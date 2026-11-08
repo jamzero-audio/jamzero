@@ -1,0 +1,6 @@
+{
+  "schema_version": 1, "id": "lstm8-cab", "name": "LSTM 8 + cab",
+  "model": {"path": "models/lstm8.json"},
+  "cabinet": {"path": "impulses/cab.wav", "normalize": true},
+  "processors": {"gate": false}
+}

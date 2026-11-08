@@ -292,20 +292,22 @@ void controlTaskMain(void*) {
     std::printf("\n== Calibration: cycle counter on known code\n");
     calibration();
 
-    // 1. Cost of each configuration, free-running
+    // 1. Cost of each preset, free-running (preset 0 is active after the import)
     std::printf("\n== Cost per block, free-running (cycles)\n");
-    runBurst(400, "guitar / clean");
-    pass &= command("select_preset crunch", Command::selectPreset(1));
-    vTaskDelay(pdMS_TO_TICKS(50));
-    runBurst(400, "guitar / crunch");
+    const size_t presetCount = report.presets.size();
+    for (size_t i = 0; i < presetCount; ++i) {
+        if (i > 0) pass &= command(("select_preset " + report.presets[i].id).c_str(), Command::selectPreset(static_cast<int32_t>(i)));
+        vTaskDelay(pdMS_TO_TICKS(50));
+        runBurst(400, report.presets[i].id.c_str());
+    }
     pass &= command("change_mode jam", Command::changeMode(DeviceMode::Jam));
     vTaskDelay(pdMS_TO_TICKS(50));
-    runBurst(400, "jam / crunch");
+    runBurst(400, "jam (last preset)");
     pass &= command("change_mode audio", Command::changeMode(DeviceMode::Audio));
     vTaskDelay(pdMS_TO_TICKS(50));
     runBurst(400, "audio (no neural chain)");
     pass &= command("change_mode guitar", Command::changeMode(DeviceMode::Guitar));
-    pass &= command("select_preset clean", Command::selectPreset(0));
+    pass &= command("select_preset lstm12-cab", Command::selectPreset(0));
     vTaskDelay(pdMS_TO_TICKS(50));
 
     // 2. Paced run with changes while audio is flowing
@@ -313,7 +315,7 @@ void controlTaskMain(void*) {
     a.output.resetPeak();
     startPacing();
     vTaskDelay(pdMS_TO_TICKS(1000));
-    pass &= command("select_preset crunch", Command::selectPreset(1));
+    pass &= command("select_preset lstm12-amp", Command::selectPreset(1));
     vTaskDelay(pdMS_TO_TICKS(1000));
     pass &= command("set_volume -12 dB", Command::setVolume(-12.0f));
     vTaskDelay(pdMS_TO_TICKS(1000));
@@ -321,9 +323,10 @@ void controlTaskMain(void*) {
     vTaskDelay(pdMS_TO_TICKS(1000));
     pass &= command("select_preset 9 (invalid)", Command::selectPreset(9), CommandStatus::InvalidArgument);
     pass &= command("change_mode guitar", Command::changeMode(DeviceMode::Guitar));
+    pass &= command("select_preset lstm12-cab", Command::selectPreset(0));
     vTaskDelay(pdMS_TO_TICKS(2000));
     stopPacing();
-    printStats("paced", a.stats, a.budgetCycles);
+    printStats("paced (lstm12)", a.stats, a.budgetCycles);
     const uint64_t late = a.lateBlocks.load();
     std::printf("  blocks played: %u frames, wake-ups with a backlog: %u, peak %.3f, packets AoO wanted to send: %u\n",
                 static_cast<unsigned>(a.output.frames()), static_cast<unsigned>(late), a.output.peak(),

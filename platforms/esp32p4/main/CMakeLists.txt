@@ -31,4 +31,4 @@ if(NOT CMAKE_BUILD_EARLY_EXPANSION)
 endif()
 
 # The package is a plain directory of files; here it is baked into a read-only FAT partition
-fatfs_create_rawflash_image(package ${CMAKE_CURRENT_LIST_DIR}/../../../tests/fixtures/packages/guitarist FLASH_IN_PROJECT PRESERVE_TIME)
+fatfs_create_rawflash_image(package ${CMAKE_CURRENT_LIST_DIR}/../../../tests/fixtures/packages/p4bench FLASH_IN_PROJECT PRESERVE_TIME)

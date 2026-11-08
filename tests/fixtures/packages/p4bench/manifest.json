@@ -1,0 +1,52 @@
+{
+  "files": [
+    {
+      "path": "config.json",
+      "sha256": "512a9d9bf1b9e4f6faba8956cf6fa0de07679e5114846571e727e3fcfebe4108",
+      "size": 530
+    },
+    {
+      "path": "impulses/cab.wav",
+      "sha256": "7055ae3cb7b64933e6b462ac799453cf097a27bbe0e1cd515effd9d731302d2e",
+      "size": 9044
+    },
+    {
+      "path": "models/lstm12.json",
+      "sha256": "224728938686906e583f7af56bd0ad830e556cb719ece602d0d682a36f669628",
+      "size": 8949
+    },
+    {
+      "path": "models/lstm16.json",
+      "sha256": "0a557eb0407a50098882388af01d95de6318f423b22ec29af5615d647fd7263c",
+      "size": 15184
+    },
+    {
+      "path": "models/lstm8.json",
+      "sha256": "dbcb7163b1c04298d2c069c16667b4fe2c57b3a5b073857af15aaa1eaeeb34bd",
+      "size": 4421
+    },
+    {
+      "path": "presets/lstm12-amp.json",
+      "sha256": "ffe2cb3001106a84854089d3f6bd41c18d5527fa70093424b693f7d978d86127",
+      "size": 150
+    },
+    {
+      "path": "presets/lstm12-cab.json",
+      "sha256": "e2c7d811b3b722b06fef7cf4af1eb69c8e750b1390997deecf48f71cee0096be",
+      "size": 209
+    },
+    {
+      "path": "presets/lstm16-cab.json",
+      "sha256": "beecec462b12673e240c989e3fd9f246709b811cb7000c34869f6232e777970d",
+      "size": 209
+    },
+    {
+      "path": "presets/lstm8-cab.json",
+      "sha256": "207521df8082a07267f17aed4fa70f5b9860447dda905490540bbe672fad38dc",
+      "size": 206
+    }
+  ],
+  "name": "p4bench",
+  "schema_version": 1,
+  "version": "1.0"
+}

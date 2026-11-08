@@ -1,0 +1,13 @@
+{
+  "schema_version": 1,
+  "device": {"name": "P4 benchmark", "mode": "guitar"},
+  "audio": {"sample_rate": 48000, "bit_depth": 24, "block_frames": 64},
+  "preset": {"id": "lstm12-cab", "path": "presets/lstm12-cab.json"},
+  "presets": [
+    {"id": "lstm12-cab", "path": "presets/lstm12-cab.json"},
+    {"id": "lstm12-amp", "path": "presets/lstm12-amp.json"},
+    {"id": "lstm8-cab", "path": "presets/lstm8-cab.json"},
+    {"id": "lstm16-cab", "path": "presets/lstm16-cab.json"}
+  ],
+  "monitor": {"local": true, "remote": true}
+}

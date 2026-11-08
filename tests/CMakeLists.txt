@@ -20,9 +20,17 @@ add_subdirectory(integration)
 
 # The command line tool must run the shipped scenarios end to end
 if(TARGET audio-node-sim)
-    foreach(scenario two-nodes four-piece-band remote-studio stress guitar-chain)
+    foreach(scenario two-nodes four-piece-band remote-studio stress guitar-chain package-modes)
         add_test(NAME cli_${scenario}
             COMMAND audio-node-sim --scenario ${CMAKE_SOURCE_DIR}/tests/scenarios/${scenario}.json
                     --out ${CMAKE_BINARY_DIR}/sim-out/${scenario} --quiet)
+    endforeach()
+endif()
+
+# Fixture packages must always pass the full import validation (stale hashes are caught here)
+if(TARGET config-tool)
+    foreach(package guitarist bassist listener)
+        add_test(NAME package_${package}
+            COMMAND config-tool validate ${CMAKE_SOURCE_DIR}/tests/fixtures/packages/${package})
     endforeach()
 endif()

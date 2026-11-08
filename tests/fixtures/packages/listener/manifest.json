@@ -1,0 +1,12 @@
+{
+  "files": [
+    {
+      "path": "config.json",
+      "sha256": "0070c262e5835f6bb2ee7223e9a7a71d17aafc5b06f4b5eab69565154e894c58",
+      "size": 475
+    }
+  ],
+  "name": "listener",
+  "schema_version": 1,
+  "version": "1.0"
+}

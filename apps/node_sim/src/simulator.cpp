@@ -8,6 +8,9 @@
 #include <fstream>
 
 #include "audionode/guitar/guitar_chain.hpp"
+#include "audionode/host/directory_file_source.hpp"
+#include "audionode/node/node_controller.hpp"
+#include "audionode/node/node_host.hpp"
 #include "audionode/guitar/neural_model.hpp"
 #include "audionode/metrics/json_writer.hpp"
 #include "audionode/metrics/report.hpp"
@@ -101,10 +104,14 @@ struct Simulator::SimNode {
     std::unique_ptr<SimClock> clock;
     std::unique_ptr<IAudioInput> input;
     std::unique_ptr<host::CaptureOutput> output;
-    std::unique_ptr<node::AudioNode> node;
-    std::vector<std::unique_ptr<guitar::GuitarChain>> chains;  // guitar chains installed on local inputs
+    std::vector<std::unique_ptr<guitar::GuitarChain>> chains;  // chains of hand-built nodes (declared before the host)
+    std::unique_ptr<node::NodeHost> host;                      // runs and swaps the node graphs
+    std::unique_ptr<node::NodeController> controller;          // only for nodes configured by a package
     double blockNs = 0.0;
     uint64_t startNs = 0;
+    uint64_t blocksRun = 0;
+
+    node::AudioNode& current() const { return *host->current()->node; }
 };
 
 Simulator::Simulator(ScenarioSpec spec, size_t traceCapacity) : spec_(std::move(spec)), trace_(traceCapacity) {}
@@ -120,7 +127,7 @@ Simulator::SimNode& Simulator::find(const std::string& name) const {
     throw std::out_of_range("unknown node " + name);
 }
 
-node::AudioNode& Simulator::node(const std::string& name) { return *find(name).node; }
+node::AudioNode& Simulator::node(const std::string& name) { return find(name).current(); }
 
 const host::CaptureOutput& Simulator::output(const std::string& name) const { return *find(name).output; }
 
@@ -190,77 +197,99 @@ bool Simulator::build(std::string* error) {
             4u * spec_.blockFrames;
         sn->output = std::make_unique<host::CaptureOutput>(2, maxFrames);
 
-        // Node configuration derived from the scenario
-        node::NodeConfig cfg;
-        cfg.nodeId = sn->id;
-        cfg.name = ns.name;
-        cfg.mode = ns.mode;
-        cfg.sampleRate = spec_.sampleRate;
-        cfg.blockFrames = spec_.blockFrames;
-        cfg.captureChannels = cap.channels;
-        cfg.aoo = ns.aoo;
-        cfg.costUnit = "host_ns";
-        cfg.deadlineTicks = static_cast<uint64_t>(spec_.blockFrames * 1e9 / spec_.sampleRate);
-        cfg.routing.masterGainDb = ns.masterGainDb;
-        cfg.routing.limiterEnabled = ns.limiter;
-
-        for (const auto& l : ns.local) {
-            audiobus::InputSpec in;
-            in.id = l.id;
-            in.name = l.name;
-            in.origin = audiobus::InputOrigin::Local;
-            in.channels = l.channels;
-            in.gainDb = l.gainDb;
-            in.pan = l.pan;
-            in.muted = l.muted;
-            in.monitor = l.monitor;
-            in.sendToNetwork = l.hasSend;
-            cfg.routing.inputs.push_back(in);
-            cfg.localInputs.push_back({l.id, l.captureChannel});
-            if (cfg.inputTrimStream == 0) cfg.inputTrimStream = l.id;
-            if (l.hasSend) {
-                node::SendStreamConfig ss;
-                ss.busInputId = l.id;
-                ss.aooStreamId = l.sendStream;
-                for (const auto& d : l.destinations) ss.destinations.push_back({endpointOf(d.node), d.sink});
-                cfg.sendStreams.push_back(std::move(ss));
-            }
-        }
-        for (const auto& r : ns.receive) {
-            audiobus::InputSpec in;
-            in.id = r.inputId;
-            in.name = r.name;
-            in.origin = audiobus::InputOrigin::Network;
-            in.channels = r.channels;
-            in.gainDb = r.gainDb;
-            in.pan = r.pan;
-            in.muted = r.muted;
-            cfg.routing.inputs.push_back(in);
-            cfg.receiveStreams.push_back({r.sink, r.channels, r.inputId});
-        }
-
-        sn->node = std::make_unique<node::AudioNode>(std::move(cfg), network_->transport(ns.endpoint), *sn->input,
-                                                     *sn->output, *sn->clock, &trace_);
+        sn->host = std::make_unique<node::NodeHost>(*sn->output, spec_.blockFrames);
+        const uint64_t deadlineTicks = static_cast<uint64_t>(spec_.blockFrames * 1e9 / spec_.sampleRate);
         std::string nerr;
-        if (!sn->node->prepare(&nerr)) return fail(ns.name + ": " + nerr);
 
-        for (const auto& l : ns.local) {
-            if (!l.hasChain) continue;
-            auto chain = buildGuitarChain(l.chain, spec_.sampleRate, spec_.blockFrames, &nerr);
-            if (!chain) return fail(ns.name + ": guitar chain: " + nerr);
-            if (!sn->node->bus().swapInputProcessor(l.id, chain.get())) return fail(ns.name + ": cannot attach chain");
-            sn->chains.push_back(std::move(chain));
+        if (!ns.packageDir.empty()) {
+            // Configuration package on the (virtual) SD card decides the graph, presets and rooms
+            node::ControllerSettings settings;
+            settings.nodeId = sn->id;
+            settings.costUnit = "host_ns";
+            settings.deadlineTicks = deadlineTicks;
+            settings.overrideMode = ns.hasMode;
+            settings.mode = ns.mode;
+            sn->controller = std::make_unique<node::NodeController>(*sn->host, *sn->input, network_->transport(ns.endpoint),
+                                                                    *sn->clock, settings, &trace_);
+            if (!sn->controller->importPackage(std::make_shared<host::DirectoryFileSource>(ns.packageDir), &nerr)) {
+                return fail(ns.name + ": package " + ns.packageDir + ": " + nerr);
+            }
+        } else {
+            // Node configuration derived from the scenario
+            node::NodeConfig cfg;
+            cfg.nodeId = sn->id;
+            cfg.name = ns.name;
+            cfg.mode = ns.mode;
+            cfg.sampleRate = spec_.sampleRate;
+            cfg.blockFrames = spec_.blockFrames;
+            cfg.captureChannels = cap.channels;
+            cfg.aoo = ns.aoo;
+            cfg.costUnit = "host_ns";
+            cfg.deadlineTicks = deadlineTicks;
+            cfg.routing.masterGainDb = ns.masterGainDb;
+            cfg.routing.limiterEnabled = ns.limiter;
+
+            for (const auto& l : ns.local) {
+                audiobus::InputSpec in;
+                in.id = l.id;
+                in.name = l.name;
+                in.origin = audiobus::InputOrigin::Local;
+                in.channels = l.channels;
+                in.gainDb = l.gainDb;
+                in.pan = l.pan;
+                in.muted = l.muted;
+                in.monitor = l.monitor;
+                in.sendToNetwork = l.hasSend;
+                cfg.routing.inputs.push_back(in);
+                cfg.localInputs.push_back({l.id, l.captureChannel});
+                if (cfg.inputTrimStream == 0) cfg.inputTrimStream = l.id;
+                if (l.hasSend) {
+                    node::SendStreamConfig ss;
+                    ss.busInputId = l.id;
+                    ss.aooStreamId = l.sendStream;
+                    for (const auto& d : l.destinations) ss.destinations.push_back({endpointOf(d.node), d.sink});
+                    cfg.sendStreams.push_back(std::move(ss));
+                }
+            }
+            for (const auto& r : ns.receive) {
+                audiobus::InputSpec in;
+                in.id = r.inputId;
+                in.name = r.name;
+                in.origin = audiobus::InputOrigin::Network;
+                in.channels = r.channels;
+                in.gainDb = r.gainDb;
+                in.pan = r.pan;
+                in.muted = r.muted;
+                cfg.routing.inputs.push_back(in);
+                cfg.receiveStreams.push_back({r.sink, r.channels, r.inputId});
+            }
+
+            auto instance = std::make_shared<node::NodeInstance>();
+            instance->mode = ns.mode;
+            instance->node = std::make_unique<node::AudioNode>(std::move(cfg), network_->transport(ns.endpoint), *sn->input,
+                                                               sn->host->output(), *sn->clock, &trace_);
+            if (!instance->node->prepare(&nerr)) return fail(ns.name + ": " + nerr);
+
+            for (const auto& l : ns.local) {
+                if (!l.hasChain) continue;
+                auto chain = buildGuitarChain(l.chain, spec_.sampleRate, spec_.blockFrames, &nerr);
+                if (!chain) return fail(ns.name + ": guitar chain: " + nerr);
+                if (!instance->node->bus().swapInputProcessor(l.id, chain.get())) return fail(ns.name + ": cannot attach chain");
+                sn->chains.push_back(std::move(chain));
+            }
+            sn->host->activate(instance);
         }
 
-        node::AudioNode* nodePtr = sn->node.get();
-        network_->attach(ns.endpoint, [nodePtr](const uint8_t* data, uint32_t size, const network::Endpoint& from) {
-            nodePtr->onPacket(data, size, from);
+        node::NodeHost* hostPtr = sn->host.get();
+        network_->attach(ns.endpoint, [hostPtr](const uint8_t* data, uint32_t size, const network::Endpoint& from) {
+            hostPtr->onPacket(data, size, from);
         });
         nodes_.push_back(std::move(sn));
     }
 
     for (auto& n : nodes_) {
-        if (!n->node->start()) return fail(n->spec.name + ": failed to start");
+        // Packaged nodes start inside the controller; hand-built nodes start here
+        if (!n->controller && !n->current().start()) return fail(n->spec.name + ": failed to start");
         scheduleBlock(*n, 0);
         scheduleNetTick(*n, 0);
     }
@@ -273,7 +302,9 @@ void Simulator::scheduleBlock(SimNode& n, uint64_t blockIndex) {
     const uint64_t at = blockTimeNs(n, blockIndex);
     if (at > endNs_) return;
     scheduler_.schedule(at, [this, &n, blockIndex] {
-        n.node->processAudioBlock();
+        n.host->processAudioBlock();
+        ++n.blocksRun;
+        if (blockIndex % 256 == 255) n.host->collectRetired();
 
         // The network task wakes up shortly after the audio task has queued the block
         const double ntpSeconds =
@@ -281,8 +312,8 @@ void Simulator::scheduleBlock(SimNode& n, uint64_t blockIndex) {
         const uint64_t ntp = network::AooSession::ntpFromSeconds(ntpSeconds);
         const uint64_t pumpAt = scheduler_.nowNs() + static_cast<uint64_t>(spec_.netTaskLatencyUs * 1e3);
         scheduler_.schedule(pumpAt, [&n, ntp] {
-            n.node->networkPump(ntp);
-            n.node->networkSend();
+            n.host->networkPump(ntp);
+            n.host->networkSend();
         });
         scheduleBlock(n, blockIndex + 1);
     });
@@ -292,7 +323,7 @@ void Simulator::scheduleNetTick(SimNode& n, uint64_t tick) {
     const uint64_t at = n.startNs + static_cast<uint64_t>(static_cast<double>(tick) * spec_.netTickUs * 1e3);
     if (at > endNs_) return;
     scheduler_.schedule(at, [this, &n, tick] {
-        n.node->networkSend();
+        n.host->networkSend();
         scheduleNetTick(n, tick + 1);
     });
 }
@@ -317,7 +348,9 @@ void Simulator::scheduleExternalEvents() {
     commandResults_.reserve(spec_.commands.size());
     for (const auto& cs : spec_.commands) {
         scheduler_.schedule(static_cast<uint64_t>(cs.atSeconds * 1e9), [this, cs] {
-            const auto status = find(cs.node).node->device().apply(cs.command);
+            SimNode& target = find(cs.node);
+            const auto status = target.controller ? target.controller->submit(cs.command)
+                                                  : target.current().device().apply(cs.command);
             commandResults_.push_back(
                 {cs.atSeconds, cs.node, domain::commandTypeName(cs.command.type), domain::commandStatusName(status)});
         });
@@ -327,7 +360,10 @@ void Simulator::scheduleExternalEvents() {
 void Simulator::run() {
     if (!built_) return;
     scheduler_.runUntil(endNs_);
-    for (auto& n : nodes_) n->node->stop();
+    for (auto& n : nodes_) {
+        n->host->collectRetired();
+        n->current().stop();
+    }
 }
 
 void Simulator::runFor(double seconds) {
@@ -368,7 +404,20 @@ std::string Simulator::summaryJson() const {
         w.key("output_frames").value(static_cast<uint64_t>(out.frames()));
         w.key("output_dropped_frames").value(out.droppedFrames());
         w.key("output_hash").value(hex64(outputHash(n->spec.name)));
-        w.key("audio_blocks").value(n->node->blocksProcessed());
+        w.key("audio_blocks").value(n->blocksRun);
+        w.key("mode").value(domain::deviceModeName(n->host->current()->mode));
+        if (n->controller) {
+            const node::ControllerStats cs = n->controller->stats();
+            w.key("package").beginObject();
+            w.key("path").value(n->spec.packageDir);
+            w.key("room").value(n->controller->room());
+            w.key("imports").value(cs.imports);
+            w.key("mode_changes").value(cs.modeChanges);
+            w.key("room_changes").value(cs.roomChanges);
+            w.key("preset_changes").value(cs.presetChanges);
+            w.key("failed_commands").value(cs.failedCommands);
+            w.endObject();
+        }
         w.endObject();
     }
     w.endArray();
@@ -443,7 +492,7 @@ bool Simulator::writeOutputs(const std::string& directory, bool writeTrace, std:
             if (error) *error = werr;
             return false;
         }
-        const metrics::Report report = n->node->buildReport(metrics::DataOrigin::Simulated, metrics::DataOrigin::HostMeasured);
+        const metrics::Report report = n->current().buildReport(metrics::DataOrigin::Simulated, metrics::DataOrigin::HostMeasured);
         if (!writeText(n->spec.name + ".report.json", report.toJson()) ||
             !writeText(n->spec.name + ".report.csv", report.toCsv())) {
             if (error) *error = "cannot write report for " + n->spec.name;

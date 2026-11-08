@@ -1,0 +1,122 @@
+#include "audionode/node/mode_profile.hpp"
+
+#include <algorithm>
+
+namespace audionode::node {
+
+namespace {
+
+network::PcmBitDepth wireDepth(uint32_t bits) {
+    switch (bits) {
+        case 16: return network::PcmBitDepth::Int16;
+        case 32: return network::PcmBitDepth::Float32;
+        default: return network::PcmBitDepth::Int24;
+    }
+}
+
+}  // namespace
+
+bool buildModePlan(const config::LoadedPackage& package, const ModeOptions& options, ModePlan& out, std::string* error) {
+    auto fail = [&](const std::string& msg) {
+        if (error) *error = msg;
+        return false;
+    };
+    const config::DeviceConfig& cfg = package.config;
+    const domain::DeviceMode mode = options.mode;
+    const bool guitar = mode == domain::DeviceMode::Guitar || mode == domain::DeviceMode::Jam;
+    if (guitar && cfg.presets.empty()) return fail(std::string(domain::deviceModeName(mode)) + " mode needs a preset");
+    if (options.captureChannels == 0) return fail("the platform input has no channels");
+
+    const config::RoomConfig* room = options.room.empty() ? nullptr : cfg.findRoom(options.room);
+    if (!options.room.empty() && room == nullptr && !cfg.rooms.empty()) return fail("unknown room '" + options.room + "'");
+
+    ModePlan plan;
+    NodeConfig& nc = plan.config;
+    nc.nodeId = options.nodeId;
+    nc.name = cfg.name;
+    nc.mode = mode;
+    nc.sampleRate = cfg.audio.sampleRate;
+    nc.blockFrames = cfg.audio.blockFrames;
+    nc.captureChannels = options.captureChannels;
+    nc.costUnit = options.costUnit;
+    nc.deadlineTicks = options.deadlineTicks;
+    nc.routing.masterGainDb = cfg.audio.outputGainDb;
+    nc.routing.limiterEnabled = cfg.audio.limiterEnabled;
+    nc.routing.limiterCeilingDb = cfg.audio.limiterCeilingDb;
+
+    nc.aoo.bitDepth = wireDepth(cfg.audio.bitDepth);
+    nc.aoo.sinkLatencySeconds = cfg.aoo.latencyMs * 1e-3;
+    nc.aoo.resendEnabled = cfg.aoo.resend;
+    if (mode == domain::DeviceMode::Jam) {
+        // Jam trades robustness for latency: shallow jitter buffer and a short retransmission window
+        nc.aoo.sinkLatencySeconds = std::min(nc.aoo.sinkLatencySeconds, 0.005);
+        nc.aoo.resendBufferSeconds = 0.1;
+    }
+
+    // Local input
+    const bool hasLocal = mode != domain::DeviceMode::Monitor;
+    std::vector<config::PeerConfig> peers;
+    if (room) peers = room->peers;
+    if (hasLocal) {
+        audiobus::InputSpec in;
+        in.id = kLocalInputId;
+        in.name = guitar ? "Guitar" : "Line";
+        in.origin = audiobus::InputOrigin::Local;
+        in.channels = guitar ? 1u : std::min(2u, options.captureChannels);
+        // Jam monitors the player locally without any network round trip; elsewhere it is a setting
+        in.monitor = mode == domain::DeviceMode::Jam ? true : cfg.monitor.local;
+        in.gainDb = 0.0f;
+
+        SendStreamConfig send;
+        send.busInputId = kLocalInputId;
+        send.aooStreamId = kLocalSendStreamId;
+        for (const auto& p : peers) {
+            if (p.hasSend) send.destinations.push_back({network::Endpoint{p.ipv4, p.port}, p.sendSink});
+        }
+        in.sendToNetwork = !send.destinations.empty();
+        nc.routing.inputs.push_back(in);
+        nc.localInputs.push_back({kLocalInputId, 0});
+        nc.inputTrimStream = kLocalInputId;
+        if (in.sendToNetwork) nc.sendStreams.push_back(std::move(send));
+        plan.guitarChain = guitar;
+    }
+
+    // Remote streams: always heard in Audio/Monitor/Jam, optional in Guitar mode
+    const bool hearRemote = mode == domain::DeviceMode::Guitar ? cfg.monitor.remote : true;
+    if (hearRemote) {
+        for (size_t i = 0; i < peers.size(); ++i) {
+            const auto& p = peers[i];
+            if (!p.hasReceive) continue;
+            audiobus::InputSpec in;
+            in.id = kFirstPeerInputId + static_cast<audiobus::StreamId>(i);
+            in.name = p.name.empty() ? "Peer " + std::to_string(i + 1) : p.name;
+            in.origin = audiobus::InputOrigin::Network;
+            in.channels = p.channels;
+            in.gainDb = p.gainDb;
+            in.muted = p.muted;
+            in.pan = p.pan;
+            nc.routing.inputs.push_back(in);
+            nc.receiveStreams.push_back({p.receiveSink, p.channels, in.id});
+        }
+    }
+
+    // Controller-visible state
+    for (const auto& ref : cfg.presets) {
+        std::string name = ref.id;
+        for (size_t i = 0; i < package.presets.size(); ++i) {
+            if (package.presets[i].id == ref.id) name = package.presets[i].name;
+        }
+        nc.presets.push_back({ref.id, name});
+    }
+    nc.presetIndex = cfg.presetIndex(cfg.activePresetId);
+    for (const auto& r : cfg.rooms) nc.rooms.push_back({r.id, r.name});
+    nc.roomIndex = -1;
+    for (size_t i = 0; i < cfg.rooms.size(); ++i) {
+        if (cfg.rooms[i].id == options.room) nc.roomIndex = static_cast<int32_t>(i);
+    }
+
+    out = std::move(plan);
+    return true;
+}
+
+}  // namespace audionode::node

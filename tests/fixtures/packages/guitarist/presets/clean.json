@@ -1,0 +1,10 @@
+{
+  "schema_version": 1,
+  "id": "clean",
+  "name": "Clean",
+  "model": {"path": "models/clean-amp.json"},
+  "cabinet": {"path": "impulses/clean-cab.wav", "normalize": true},
+  "input_trim_db": -3,
+  "output_gain_db": -6,
+  "processors": {"gate": false}
+}

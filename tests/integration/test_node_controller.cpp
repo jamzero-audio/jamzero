@@ -1,0 +1,462 @@
+#include <doctest.h>
+
+#include <atomic>
+#include <chrono>
+#include <cmath>
+#include <memory>
+#include <string>
+#include <thread>
+#include <vector>
+
+#include "audionode/host/virtual_audio.hpp"
+#include "audionode/network/aoo_runtime.hpp"
+#include "audionode/node/node_controller.hpp"
+#include "audionode/node/node_host.hpp"
+#include "audionode/testkit/alloc_guard.hpp"
+#include "audionode/testkit/analysis.hpp"
+#include "package_fixtures.hpp"
+
+using namespace audionode;
+using audionode::testing::PackageBuilder;
+using audionode::testing::makeStandardPackage;
+using domain::Command;
+using domain::CommandStatus;
+using domain::DeviceMode;
+
+namespace {
+
+constexpr uint32_t kRate = 48000;
+constexpr uint32_t kBlock = 64;
+
+class TestClock final : public IClock {
+public:
+    uint64_t nowNs() const noexcept override { return 0; }
+    uint64_t cycles() const noexcept override {
+        return static_cast<uint64_t>(
+            std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch()).count());
+    }
+};
+
+// Peers are unreachable in these tests: datagrams go nowhere
+class DropTransport final : public network::IPacketTransport {
+public:
+    void sendPacket(const uint8_t*, uint32_t, const network::Endpoint&) noexcept override {}
+};
+
+std::string text(PackageBuilder& b, const std::string& path) {
+    const auto* bytes = b.source.find(path);
+    return std::string(bytes->begin(), bytes->end());
+}
+
+std::string replaceOnce(std::string s, const std::string& from, const std::string& to) {
+    const size_t pos = s.find(from);
+    REQUIRE_MESSAGE(pos != std::string::npos, from);
+    s.replace(pos, from.size(), to);
+    return s;
+}
+
+// A node host fed by a sine "guitar", driven block by block from the test
+struct Rig {
+    std::shared_ptr<config::MemoryFileSource> source;
+    TestClock clock;
+    DropTransport transport;
+    host::SineInput input;
+    host::CaptureOutput output;
+    node::NodeHost host;
+    node::NodeController controller;
+    std::string error;
+
+    explicit Rig(const PackageBuilder& pkg, node::ControllerSettings settings = {})
+        : source(std::make_shared<config::MemoryFileSource>(pkg.source)),
+          input(1, 220.0, 0.3, kRate),
+          output(2, kRate * 20),
+          host(output, kBlock),
+          controller(host, input, transport, clock, std::move(settings)) {
+        network::initAooRuntime(16u << 20);
+    }
+
+    bool import() { return controller.importPackage(source, &error); }
+
+    void run(int blocks) {
+        for (int i = 0; i < blocks; ++i) host.processAudioBlock();
+        host.collectRetired();
+    }
+
+    uint64_t hash() const {
+        uint64_t h = 0;
+        for (uint32_t c = 0; c < 2; ++c) h = h * 1099511628211ull ^ testkit::hashSignal(output.channel(c));
+        return h;
+    }
+
+    // Largest sample-to-sample step of the left channel inside [begin, end) frames
+    float maxStep(size_t begin, size_t end) const {
+        const auto& ch = output.channel(0);
+        end = std::min(end, output.frames());
+        float step = 0.0f;
+        for (size_t i = std::max<size_t>(begin, 1); i < end; ++i) step = std::max(step, std::fabs(ch[i] - ch[i - 1]));
+        return step;
+    }
+};
+
+// Largest step of the last 100 blocks written so far (the steady sound of the current configuration)
+float steadyStep(const Rig& rig) {
+    const size_t end = rig.output.frames();
+    return rig.maxStep(end - kBlock * 100, end);
+}
+
+PackageBuilder standardPackage() {
+    PackageBuilder b;
+    makeStandardPackage(b);
+    return b;
+}
+
+node::ControllerSettings forcedMode(DeviceMode mode) {
+    node::ControllerSettings s;
+    s.overrideMode = true;
+    s.mode = mode;
+    return s;
+}
+
+}  // namespace
+
+TEST_CASE("Each operating mode is a different audio graph built from the same package") {
+    PackageBuilder b = standardPackage();
+
+    {
+        Rig rig(b);
+        REQUIRE_MESSAGE(rig.import(), rig.error);
+        const auto inst = rig.host.current();
+        CHECK(inst->mode == DeviceMode::Guitar);
+        REQUIRE(inst->chain != nullptr);
+        const auto& cfg = inst->node->config();
+        REQUIRE(cfg.localInputs.size() == 1);
+        CHECK(cfg.routing.inputs[0].channels == 1);
+        CHECK(cfg.routing.inputs[0].sendToNetwork);
+        CHECK(cfg.sendStreams.size() == 1);
+        CHECK(cfg.sendStreams[0].destinations.size() == 1);  // only the bass takes our guitar
+        REQUIRE(cfg.receiveStreams.size() == 2);
+        CHECK(cfg.receiveStreams[0].busInputId == node::kFirstPeerInputId);
+        CHECK(cfg.receiveStreams[1].busInputId == node::kFirstPeerInputId + 1);
+        CHECK(cfg.receiveStreams[1].channels == 2);
+        CHECK(cfg.name == "Guitar Node A");
+        CHECK(cfg.routing.masterGainDb == doctest::Approx(-6.0f));
+        CHECK(cfg.aoo.sinkLatencySeconds == doctest::Approx(0.010));
+        CHECK(cfg.aoo.bitDepth == network::PcmBitDepth::Int24);
+        const auto state = inst->node->device().snapshot();
+        CHECK(state->presets.size() == 2);
+        CHECK(state->presets[1].name == "Crunch");
+        CHECK(state->presetIndex == 0);
+        CHECK(state->rooms.size() == 1);
+        CHECK(state->roomIndex == 0);
+        CHECK(rig.controller.report().presets.size() == 2);
+    }
+    {
+        Rig rig(b, forcedMode(DeviceMode::Audio));
+        REQUIRE_MESSAGE(rig.import(), rig.error);
+        const auto inst = rig.host.current();
+        CHECK(inst->chain == nullptr);  // no neural processing in audio mode
+        CHECK(inst->node->config().routing.inputs[0].name == "Line");
+        CHECK(inst->node->config().receiveStreams.size() == 2);
+    }
+    {
+        Rig rig(b, forcedMode(DeviceMode::Monitor));
+        REQUIRE_MESSAGE(rig.import(), rig.error);
+        const auto& cfg = rig.host.current()->node->config();
+        CHECK(cfg.localInputs.empty());
+        CHECK(cfg.sendStreams.empty());  // monitor mode never sends
+        CHECK(cfg.receiveStreams.size() == 2);
+        rig.run(200);
+        CHECK(testkit::peak(rig.output.channel(0)) == 0.0);  // nothing to hear
+    }
+    {
+        // Jam monitors locally even if the package says otherwise, and uses a shallow jitter buffer
+        PackageBuilder quiet;
+        makeStandardPackage(quiet);
+        quiet.source.add("config.json", replaceOnce(text(quiet, "config.json"), "\"local\": true", "\"local\": false"));
+        quiet.writeManifest();
+        Rig jam(quiet, forcedMode(DeviceMode::Jam));
+        REQUIRE_MESSAGE(jam.import(), jam.error);
+        const auto& cfg = jam.host.current()->node->config();
+        CHECK(jam.host.current()->chain != nullptr);
+        CHECK(cfg.routing.inputs[0].monitor);
+        CHECK(cfg.aoo.sinkLatencySeconds <= 0.005);
+
+        Rig guitar(quiet);
+        REQUIRE_MESSAGE(guitar.import(), guitar.error);
+        CHECK_FALSE(guitar.host.current()->node->config().routing.inputs[0].monitor);
+    }
+}
+
+TEST_CASE("The guitar mode outputs the processed guitar and the configured preset is audible") {
+    PackageBuilder b = standardPackage();
+    Rig rig(b);
+    REQUIRE_MESSAGE(rig.import(), rig.error);
+    rig.run(400);
+    CHECK(testkit::peak(rig.output.channel(0)) > 0.01);
+    CHECK(testkit::peak(rig.output.channel(0)) < 1.0);
+    for (const float v : rig.output.channel(0)) REQUIRE(std::isfinite(v));
+}
+
+TEST_CASE("Selecting a preset changes the sound without a click") {
+    PackageBuilder b = standardPackage();
+    Rig rig(b);
+    REQUIRE_MESSAGE(rig.import(), rig.error);
+    rig.run(300);
+    const size_t before = rig.output.frames();
+    const float stepBefore = steadyStep(rig);
+    const double levelBefore = testkit::rms(rig.output.channel(0), before - kBlock * 100, before);
+
+    CHECK(rig.controller.submit(Command::selectPreset(1)) == CommandStatus::Ok);
+    rig.run(300);
+    const size_t after = rig.output.frames();
+    const float stepAfter = steadyStep(rig);
+    const double levelAfter = testkit::rms(rig.output.channel(0), after - kBlock * 100, after);
+
+    CHECK(rig.host.current()->node->device().snapshot()->presetIndex == 1);
+    CHECK(rig.controller.stats().presetChanges == 1);
+    CHECK(levelAfter != doctest::Approx(levelBefore).epsilon(0.02));  // a different amp and cabinet
+    CHECK(rig.maxStep(before, after) <= 1.5f * std::max(stepBefore, stepAfter));
+
+    // Going back restores the first sound
+    CHECK(rig.controller.submit(Command::selectPreset(0)) == CommandStatus::Ok);
+    rig.run(300);
+    CHECK(testkit::rms(rig.output.channel(0), rig.output.frames() - kBlock * 100, rig.output.frames()) ==
+          doctest::Approx(levelBefore).epsilon(0.02));
+}
+
+TEST_CASE("A preset that cannot be prepared is rejected and the running sound is untouched") {
+    PackageBuilder b = standardPackage();
+
+    Rig control(b);
+    REQUIRE_MESSAGE(control.import(), control.error);
+    control.run(400);
+
+    Rig rig(b);
+    REQUIRE_MESSAGE(rig.import(), rig.error);
+    rig.run(150);
+    // Damage appears after the import (card removed, file changed): the hash check catches it
+    (*rig.source->find("models/crunch-amp.json"))[300] ^= 0x04;
+    CHECK(rig.controller.submit(Command::selectPreset(1)) == CommandStatus::Failed);
+    CHECK(rig.controller.lastError().find("SHA-256") != std::string::npos);
+    CHECK(rig.controller.submit(Command::selectPreset(9)) == CommandStatus::InvalidArgument);
+    CHECK(rig.controller.submit(Command::selectPreset(-1)) == CommandStatus::InvalidArgument);
+    rig.run(250);
+
+    CHECK(rig.host.current()->node->device().snapshot()->presetIndex == 0);
+    CHECK(rig.controller.stats().failedCommands == 1);
+    CHECK(rig.controller.stats().presetChanges == 0);
+    CHECK(rig.hash() == control.hash());
+}
+
+TEST_CASE("Mode changes carry the user's levels over and never click") {
+    PackageBuilder b = standardPackage();
+    Rig rig(b);
+    REQUIRE_MESSAGE(rig.import(), rig.error);
+    CHECK(rig.controller.submit(Command::setVolume(-9.0f)) == CommandStatus::Ok);
+    CHECK(rig.controller.submit(Command::setGain(3.0f)) == CommandStatus::Ok);
+    CHECK(rig.controller.submit(Command::setStreamGain(node::kFirstPeerInputId, -4.0f)) == CommandStatus::Ok);
+    CHECK(rig.controller.submit(Command::selectPreset(1)) == CommandStatus::Ok);
+    rig.run(300);
+
+    for (const DeviceMode mode : {DeviceMode::Jam, DeviceMode::Audio, DeviceMode::Monitor, DeviceMode::Guitar}) {
+        CAPTURE(domain::deviceModeName(mode));
+        const size_t at = rig.output.frames();
+        const float stepBefore = steadyStep(rig);
+        CHECK(rig.controller.submit(Command::changeMode(mode)) == CommandStatus::Ok);
+        rig.run(300);
+        CHECK(rig.controller.mode() == mode);
+        CHECK(rig.host.current()->mode == mode);
+
+        const auto state = rig.host.current()->node->device().snapshot();
+        CHECK(state->mode == mode);
+        CHECK(state->volumeDb == doctest::Approx(-9.0f));
+        CHECK(state->presetIndex == 1);
+        if (const auto* s = state->findStream(node::kFirstPeerInputId)) CHECK(s->gainDb == doctest::Approx(-4.0f));
+        if (mode == DeviceMode::Jam || mode == DeviceMode::Audio) CHECK(state->inputGainDb == doctest::Approx(3.0f));
+
+        // Levels differ between modes, but the switch itself must never add a spike
+        CHECK(rig.maxStep(at, rig.output.frames()) <= 1.5f * std::max(stepBefore, steadyStep(rig)) + 1e-4f);
+        if (mode == DeviceMode::Guitar) rig.controller.submit(Command::setGain(3.0f));  // monitor mode could not keep it
+    }
+    CHECK(rig.controller.stats().modeChanges == 4);
+    CHECK(rig.controller.submit(Command::changeMode(DeviceMode::Guitar)) == CommandStatus::Ok);  // already active
+    CHECK(rig.controller.stats().modeChanges == 4);
+    // Old graphs are released once the audio thread has moved on
+    CHECK(rig.host.collectRetired() == 0);
+}
+
+TEST_CASE("A mode the package cannot support is refused and the current mode keeps running") {
+    PackageBuilder noPresets;
+    noPresets.add("config.json", R"({"schema_version":1,"device":{"mode":"audio"}})");
+    noPresets.writeManifest();
+
+    Rig control(noPresets);
+    REQUIRE_MESSAGE(control.import(), control.error);
+    control.run(300);
+
+    Rig rig(noPresets);
+    REQUIRE_MESSAGE(rig.import(), rig.error);
+    rig.run(100);
+    CHECK(rig.controller.submit(Command::changeMode(DeviceMode::Guitar)) == CommandStatus::Failed);
+    CHECK(rig.controller.submit(Command::changeMode(DeviceMode::Jam)) == CommandStatus::Failed);
+    CHECK(rig.controller.lastError().find("needs a preset") != std::string::npos);
+    rig.run(200);
+    CHECK(rig.controller.mode() == DeviceMode::Audio);
+    CHECK(rig.host.current()->mode == DeviceMode::Audio);
+    CHECK(rig.controller.stats().failedCommands == 2);
+    CHECK(rig.hash() == control.hash());
+
+    // Monitor mode needs nothing, so it works
+    CHECK(rig.controller.submit(Command::changeMode(DeviceMode::Monitor)) == CommandStatus::Ok);
+}
+
+TEST_CASE("Importing a package is all or nothing") {
+    PackageBuilder good = standardPackage();
+
+    Rig control(good);
+    REQUIRE_MESSAGE(control.import(), control.error);
+    control.run(400);
+
+    Rig rig(good);
+    REQUIRE_MESSAGE(rig.import(), rig.error);
+    rig.run(150);
+
+    // Corrupted package: nothing changes
+    auto bad = std::make_shared<config::MemoryFileSource>(good.source);
+    (*bad->find("models/clean-amp.json"))[200] ^= 0x40;
+    std::string err;
+    CHECK_FALSE(rig.controller.importPackage(bad, &err));
+    CHECK(err.find("SHA-256") != std::string::npos);
+    CHECK(rig.controller.report().ok() == false);
+    CHECK_FALSE(rig.controller.importPackage(nullptr, &err));
+    CHECK(rig.controller.stats().importFailures == 2);
+    CHECK(rig.host.current()->mode == DeviceMode::Guitar);
+
+    // A valid package that fails to start (mode needs a preset the package does not have) also changes nothing
+    PackageBuilder presetless;
+    presetless.add("config.json", R"({"schema_version":1,"device":{"mode":"guitar"}})");
+    presetless.writeManifest();
+    CHECK_FALSE(rig.controller.importPackage(std::make_shared<config::MemoryFileSource>(presetless.source), &err));
+    rig.run(250);
+    CHECK(rig.hash() == control.hash());
+    // Later preset changes still read from the original package
+    CHECK(rig.controller.submit(Command::selectPreset(1)) == CommandStatus::Ok);
+
+    // A different valid package replaces the configuration
+    PackageBuilder next;
+    next.add("config.json", R"({"schema_version":1,"device":{"name":"Second","mode":"audio"},"audio":{"output_gain_db":-3}})");
+    next.writeManifest();
+    CHECK(rig.controller.importPackage(std::make_shared<config::MemoryFileSource>(next.source), &err));
+    rig.run(200);
+    CHECK(rig.host.current()->mode == DeviceMode::Audio);
+    CHECK(rig.host.current()->node->config().name == "Second");
+    CHECK(rig.controller.stats().imports == 2);
+}
+
+TEST_CASE("Rooms are switched by rebuilding the network side only") {
+    PackageBuilder rooms;
+    makeStandardPackage(rooms);
+    std::string cfg = text(rooms, "config.json");
+    cfg = replaceOnce(cfg, "\"rooms\": [{\"id\": \"studio\"",
+                      "\"rooms\": [{\"id\": \"garage\", \"name\": \"Garage\", \"peers\": [{\"name\": \"solo\", "
+                      "\"address\": \"10.0.1.9:9000\", \"send_sink\": 5}]},\n    {\"id\": \"studio\"");
+    rooms.source.add("config.json", cfg);
+    rooms.writeManifest();
+
+    Rig rig(rooms);
+    REQUIRE_MESSAGE(rig.import(), rig.error);
+    CHECK(rig.controller.room() == "studio");
+    CHECK(rig.host.current()->node->device().snapshot()->roomIndex == 1);
+    CHECK(rig.host.current()->node->config().sendStreams[0].destinations.size() == 1);
+    CHECK(rig.host.current()->node->config().sendStreams[0].destinations[0].remoteSinkId == 1);
+
+    rig.run(100);
+    CHECK(rig.controller.submit(Command::selectRoom(0)) == CommandStatus::Ok);
+    rig.run(100);
+    CHECK(rig.controller.room() == "garage");
+    const auto& cfgNow = rig.host.current()->node->config();
+    REQUIRE(cfgNow.sendStreams.size() == 1);
+    CHECK(cfgNow.sendStreams[0].destinations.size() == 1);
+    CHECK(cfgNow.sendStreams[0].destinations[0].remoteSinkId == 5);
+    CHECK(cfgNow.receiveStreams.empty());
+    CHECK(rig.host.current()->node->device().snapshot()->roomIndex == 0);
+    CHECK(rig.controller.stats().roomChanges == 1);
+
+    CHECK(rig.controller.submit(Command::selectRoom(0)) == CommandStatus::Ok);  // already there
+    CHECK(rig.controller.stats().roomChanges == 1);
+    CHECK(rig.controller.submit(Command::selectRoom(5)) == CommandStatus::InvalidArgument);
+    CHECK(rig.controller.submit(Command::selectRoom(-1)) == CommandStatus::InvalidArgument);
+}
+
+TEST_CASE("Commands are refused before a configuration exists") {
+    PackageBuilder b = standardPackage();
+    Rig rig(b);
+    CHECK_FALSE(rig.controller.hasConfiguration());
+    CHECK(rig.controller.submit(Command::setVolume(-3.0f)) == CommandStatus::Unsupported);
+    CHECK(rig.controller.submit(Command::selectPreset(0)) == CommandStatus::Unsupported);
+    rig.run(10);  // nothing to run, nothing breaks
+    CHECK(rig.output.frames() == 0);
+    REQUIRE_MESSAGE(rig.import(), rig.error);
+    CHECK(rig.controller.hasConfiguration());
+}
+
+TEST_CASE("The audio thread never allocates, including while it adopts a new graph") {
+    PackageBuilder b = standardPackage();
+    Rig rig(b);
+    REQUIRE_MESSAGE(rig.import(), rig.error);
+
+    testkit::AllocGuard guard;
+    uint64_t audioAllocations = 0;
+    const auto measured = [&](int blocks) {
+        for (int i = 0; i < blocks; ++i) {
+            const uint64_t before = guard.allocations();
+            rig.host.processAudioBlock();
+            audioAllocations += guard.allocations() - before;
+        }
+    };
+    measured(100);
+    // Preparation runs on the control thread and is allowed to allocate
+    REQUIRE(rig.controller.submit(Command::changeMode(DeviceMode::Jam)) == CommandStatus::Ok);
+    measured(200);  // fade out, adoption and fade in all happen inside these blocks
+    REQUIRE(rig.controller.submit(Command::selectPreset(1)) == CommandStatus::Ok);
+    measured(200);
+    CHECK(audioAllocations == 0);
+    CHECK(rig.host.activeSeq() == 2);
+}
+
+TEST_CASE("Switching modes from a control thread while audio runs is safe") {
+    PackageBuilder b = standardPackage();
+    Rig rig(b);
+    REQUIRE_MESSAGE(rig.import(), rig.error);
+
+    std::atomic<bool> stop{false};
+    std::atomic<uint64_t> blocks{0};
+    std::thread audio([&] {
+        while (!stop.load()) {
+            rig.host.processAudioBlock();
+            blocks.fetch_add(1);
+            std::this_thread::sleep_for(std::chrono::microseconds(100));
+        }
+    });
+
+    const DeviceMode modes[] = {DeviceMode::Jam, DeviceMode::Audio, DeviceMode::Monitor, DeviceMode::Guitar};
+    for (int i = 0; i < 24; ++i) {
+        const CommandStatus status = rig.controller.submit(Command::changeMode(modes[i % 4]));
+        CHECK(status == CommandStatus::Ok);
+        if (i % 3 == 0) rig.controller.submit(Command::selectPreset(i % 2));
+        // Let the audio thread run a few blocks so adoption and retirement interleave with control calls
+        const uint64_t target = blocks.load() + 20;
+        while (blocks.load() < target) std::this_thread::sleep_for(std::chrono::microseconds(200));
+        rig.host.collectRetired();
+    }
+    stop = true;
+    audio.join();
+
+    CHECK(rig.controller.stats().modeChanges == 24);
+    rig.host.processAudioBlock();
+    for (uint32_t c = 0; c < 2; ++c) {
+        for (const float v : rig.output.channel(c)) REQUIRE(std::isfinite(v));
+    }
+    rig.run(30);  // let the last pending graph be adopted
+    CHECK(rig.host.activeSeq() == rig.host.current()->seq);
+}

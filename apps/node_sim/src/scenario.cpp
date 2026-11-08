@@ -189,7 +189,7 @@ void parseAoo(const json& j, const std::string& path, network::AooSessionConfig&
 
 NodeSpec parseNode(const json& j, const std::string& path, const std::string& baseDir) {
     checkKeys(j, path, {"name", "address", "clock_ppm", "start_offset_ms", "ntp_offset_ms", "mode", "capture",
-                        "local", "receive", "master_gain_db", "limiter", "output_wav", "aoo"});
+                        "local", "receive", "master_gain_db", "limiter", "output_wav", "aoo", "package"});
     NodeSpec n;
     n.name = require<std::string>(j, path, "name");
     n.endpoint = parseAddress(require<std::string>(j, path, "address"), path + ".address");
@@ -202,6 +202,9 @@ NodeSpec parseNode(const json& j, const std::string& path, const std::string& ba
 
     const std::string mode = get<std::string>(j, path, "mode", "audio");
     if (!domain::parseDeviceMode(mode.c_str(), n.mode)) fail(path + ".mode", "unknown mode '" + mode + "'");
+    n.hasMode = j.contains("mode");
+    const std::string package = get<std::string>(j, path, "package", "");
+    if (!package.empty()) n.packageDir = package[0] == '/' ? package : baseDir + "/" + package;
 
     if (j.contains("capture")) n.capture = parseCapture(j["capture"], path + ".capture", baseDir);
     if (j.contains("local")) {
@@ -358,6 +361,9 @@ bool validateScenario(const ScenarioSpec& spec, std::string* error) {
 
     for (const auto& n : spec.nodes) {
         std::set<uint32_t> ids, sendStreams, sinks;
+        if (!n.packageDir.empty() && (!n.local.empty() || !n.receive.empty())) {
+            return bad(n.name + ": a node with a package takes its inputs from the package, not from 'local'/'receive'");
+        }
         for (const auto& l : n.local) {
             if (!ids.insert(l.id).second) return bad(n.name + ": duplicate input id " + std::to_string(l.id));
             if (l.channels < 1 || l.channels > 2) return bad(n.name + ": local input channels must be 1 or 2");
@@ -371,7 +377,7 @@ bool validateScenario(const ScenarioSpec& spec, std::string* error) {
                     const auto it = byName.find(d.node);
                     if (it == byName.end()) return bad(n.name + ": unknown destination node '" + d.node + "'");
                     if (d.node == n.name) return bad(n.name + ": a node cannot send to itself");
-                    bool sinkFound = false;
+                    bool sinkFound = !it->second->packageDir.empty();  // sinks of packaged nodes live in their package
                     for (const auto& r : it->second->receive) {
                         if (r.sink == d.sink) {
                             sinkFound = true;

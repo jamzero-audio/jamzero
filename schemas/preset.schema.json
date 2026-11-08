@@ -1,0 +1,88 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://audionode.local/schemas/preset.schema.json",
+  "title": "Audio Node guitar preset",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "id"],
+  "$defs": {
+    "band": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "freq_hz": {"type": "number", "minimum": 20, "maximum": 20000},
+        "gain_db": {"type": "number", "minimum": -18, "maximum": 18},
+        "q": {"type": "number", "minimum": 0.1, "maximum": 10}
+      }
+    }
+  },
+  "properties": {
+    "schema_version": {"const": 1},
+    "id": {"type": "string", "pattern": "^[a-z0-9][a-z0-9_-]{0,63}$"},
+    "name": {"type": "string", "maxLength": 64},
+    "model": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["path"],
+      "properties": {
+        "path": {"type": "string", "maxLength": 128, "pattern": "^[A-Za-z0-9._/-]+\\.json$"},
+        "activation": {"enum": ["fast", "accurate"]}
+      }
+    },
+    "cabinet": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["path"],
+      "properties": {
+        "path": {"type": "string", "maxLength": 128, "pattern": "^[A-Za-z0-9._/-]+\\.wav$"},
+        "normalize": {"type": "boolean"}
+      }
+    },
+    "input_trim_db": {"type": "number", "minimum": -24, "maximum": 24},
+    "output_gain_db": {"type": "number", "minimum": -60, "maximum": 12},
+    "gate": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "threshold_db": {"type": "number", "minimum": -100, "maximum": 0},
+        "hysteresis_db": {"type": "number", "minimum": 0, "maximum": 24},
+        "attack_ms": {"type": "number", "minimum": 0.1, "maximum": 100},
+        "hold_ms": {"type": "number", "minimum": 0, "maximum": 1000},
+        "release_ms": {"type": "number", "minimum": 1, "maximum": 2000},
+        "floor_db": {"type": "number", "minimum": -120, "maximum": 0}
+      }
+    },
+    "eq": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["bands"],
+      "properties": {
+        "bands": {"type": "array", "minItems": 3, "maxItems": 3, "items": {"$ref": "#/$defs/band"}}
+      }
+    },
+    "processors": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "gate": {"type": "boolean"},
+        "amp": {"type": "boolean"},
+        "cabinet": {"type": "boolean"},
+        "eq": {"type": "boolean"}
+      }
+    }
+  },
+  "examples": [
+    {
+      "schema_version": 1,
+      "id": "crunch",
+      "name": "Crunch",
+      "model": {"path": "models/amp.json", "activation": "fast"},
+      "cabinet": {"path": "impulses/cab.wav", "normalize": true},
+      "input_trim_db": -2,
+      "output_gain_db": -3,
+      "gate": {"threshold_db": -55, "hysteresis_db": 4, "attack_ms": 1, "hold_ms": 50, "release_ms": 100, "floor_db": -90},
+      "eq": {"bands": [{"freq_hz": 100, "gain_db": 1, "q": 0.7}, {"freq_hz": 800, "gain_db": -1, "q": 1}, {"freq_hz": 6000, "gain_db": 2, "q": 0.7}]},
+      "processors": {"gate": true, "amp": true, "cabinet": true, "eq": true}
+    }
+  ]
+}

@@ -1,0 +1,19 @@
+{
+  "schema_version": 1,
+  "device": {"name": "Guitar Node", "mode": "guitar"},
+  "audio": {"sample_rate": 48000, "bit_depth": 24, "block_frames": 64, "output_gain_db": -6},
+  "preset": {"id": "clean", "path": "presets/clean.json"},
+  "presets": [
+    {"id": "clean", "path": "presets/clean.json"},
+    {"id": "crunch", "path": "presets/crunch.json"}
+  ],
+  "aoo": {"room": "studio", "auto_join": true, "latency_ms": 10},
+  "monitor": {"local": true, "remote": true},
+  "rooms": [
+    {"id": "studio", "name": "Studio", "peers": [
+      {"name": "bass", "address": "10.0.0.2:9000", "send_sink": 1, "receive_sink": 11},
+      {"name": "listener", "address": "10.0.0.3:9000", "send_sink": 21}
+    ]}
+  ],
+  "ui": {"brightness_percent": 80, "theme": "dark"}
+}

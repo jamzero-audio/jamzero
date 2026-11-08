@@ -1,0 +1,12 @@
+{
+  "schema_version": 1,
+  "device": {"name": "Monitor Node", "mode": "monitor"},
+  "audio": {"sample_rate": 48000, "bit_depth": 24, "block_frames": 64, "output_gain_db": -6},
+  "aoo": {"room": "studio", "auto_join": true, "latency_ms": 10},
+  "rooms": [
+    {"id": "studio", "name": "Studio", "peers": [
+      {"name": "guitar", "address": "10.0.0.1:9000", "receive_sink": 21},
+      {"name": "bass", "address": "10.0.0.2:9000", "receive_sink": 22, "pan": 0.3}
+    ]}
+  ]
+}

@@ -234,10 +234,12 @@ TEST_CASE("Manifest entries are validated") {
     const std::string shortHash = "{\"path\":\"x.json\",\"size\":1,\"sha256\":\"abcd\"}";
     const std::string dup = "{\"path\":\"config.json\",\"size\":1,\"sha256\":\"" + hash + "\"}";
     const std::string huge = "{\"path\":\"x.wav\",\"size\":4000000000,\"sha256\":\"" + hash + "\"}";
-    for (const auto& [entry, expect] : std::initializer_list<std::pair<std::string, const char*>>{
+    for (const auto& item : std::initializer_list<std::pair<std::string, const char*>>{
              {traversal, "path traversal"}, {absolute, "absolute path"}, {exe, "only .json and .wav"},
              {self, "cannot list itself"}, {upper, "64 lowercase hex"}, {shortHash, "64 lowercase hex"},
              {dup, "duplicate file entry"}, {huge, "larger than"}}) {
+        const std::string& entry = item.first;
+        const char* expect = item.second;
         CAPTURE(entry);
         PackageBuilder b = withEntry(entry);
         CHECK_FALSE(load(b, report));

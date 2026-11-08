@@ -1,0 +1,13 @@
+{
+  "schema_version": 1,
+  "device": {"name": "Bass Node", "mode": "audio"},
+  "audio": {"sample_rate": 48000, "bit_depth": 24, "block_frames": 64, "output_gain_db": -6},
+  "aoo": {"room": "studio", "auto_join": true, "latency_ms": 10},
+  "monitor": {"local": true, "remote": true},
+  "rooms": [
+    {"id": "studio", "name": "Studio", "peers": [
+      {"name": "guitar", "address": "10.0.0.1:9000", "send_sink": 11, "receive_sink": 1},
+      {"name": "listener", "address": "10.0.0.3:9000", "send_sink": 22}
+    ]}
+  ]
+}

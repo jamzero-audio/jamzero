@@ -22,6 +22,7 @@ const char* commandStatusName(CommandStatus status) noexcept {
         case CommandStatus::InvalidArgument: return "invalid_argument";
         case CommandStatus::UnknownStream: return "unknown_stream";
         case CommandStatus::Unsupported: return "unsupported";
+        case CommandStatus::Failed: return "failed";
     }
     return "unknown";
 }

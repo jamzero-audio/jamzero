@@ -20,3 +20,5 @@ audionode_add_test(test_config SOURCES test_config.cpp LIBS audionode::config au
 foreach(t test_neural test_guitar_chain test_guitar_realtime test_config)
     target_compile_definitions(${t} PRIVATE ${AUDIONODE_FIXTURE_DEF})
 endforeach()
+audionode_add_test(test_schemas SOURCES test_schemas.cpp LIBS audionode::config audionode_json
+    WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})

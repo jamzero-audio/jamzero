@@ -74,6 +74,8 @@ struct NodeSpec {
     double startOffsetMs = 0.0;   // boot phase of the audio clock
     double ntpOffsetMs = 0.0;     // wall-clock offset of this node
     domain::DeviceMode mode = domain::DeviceMode::Audio;
+    bool hasMode = false;      // "mode" given explicitly (overrides the package's mode)
+    std::string packageDir;    // configuration package directory; replaces local/receive when set
     CaptureSpec capture;
     std::vector<LocalInputSpec> local;
     std::vector<ReceiveSpec> receive;

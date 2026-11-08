@@ -1,0 +1,41 @@
+{
+  "schema_version": 1,
+  "name": "package-modes",
+  "seed": 5,
+  "duration_s": 6.0,
+  "sample_rate": 48000,
+  "block_frames": 64,
+  "default_link": { "base_delay_ms": 2.0, "jitter_ms": 0.3 },
+  "nodes": [
+    {
+      "name": "guitarist",
+      "address": "10.0.0.1:9000",
+      "capture": { "type": "wav", "channels": 1, "path": "../fixtures/guitar/di_pluck.wav", "loop": true },
+      "package": "../fixtures/packages/guitarist",
+      "output_wav": "guitarist.wav"
+    },
+    {
+      "name": "bassist",
+      "address": "10.0.0.2:9000",
+      "capture": { "type": "sine", "channels": 1, "frequency_hz": 110.0, "amplitude": 0.3 },
+      "package": "../fixtures/packages/bassist",
+      "output_wav": "bassist.wav"
+    },
+    {
+      "name": "listener",
+      "address": "10.0.0.3:9000",
+      "capture": { "type": "silence", "channels": 1 },
+      "package": "../fixtures/packages/listener",
+      "output_wav": "listener.wav"
+    }
+  ],
+  "commands": [
+    { "at_s": 1.5, "node": "guitarist", "type": "select_preset", "index": 1 },
+    { "at_s": 2.0, "node": "guitarist", "type": "set_volume", "value": -12.0 },
+    { "at_s": 3.0, "node": "guitarist", "type": "change_mode", "mode": "jam" },
+    { "at_s": 4.0, "node": "listener", "type": "set_stream_gain", "stream": 100, "value": -6.0 },
+    { "at_s": 4.2, "node": "listener", "type": "change_mode", "mode": "guitar" },
+    { "at_s": 4.5, "node": "guitarist", "type": "change_mode", "mode": "audio" },
+    { "at_s": 5.0, "node": "guitarist", "type": "select_room", "index": 0 }
+  ]
+}

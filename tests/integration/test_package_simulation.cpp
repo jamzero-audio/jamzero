@@ -1,0 +1,151 @@
+#include <doctest.h>
+
+#include <filesystem>
+#include <fstream>
+#include <string>
+
+#include "audionode/config/package.hpp"
+#include "audionode/host/directory_file_source.hpp"
+#include "audionode/network/aoo_runtime.hpp"
+#include "audionode/node/mode_profile.hpp"
+#include "audionode/sim/scenario.hpp"
+#include "audionode/sim/simulator.hpp"
+#include "audionode/testkit/analysis.hpp"
+
+using namespace audionode;
+using namespace audionode::sim;
+namespace fs = std::filesystem;
+namespace tk = audionode::testkit;
+
+namespace {
+
+ScenarioSpec loadPackageScenario() {
+    ScenarioSpec spec;
+    std::string err;
+    REQUIRE_MESSAGE(loadScenarioFile("tests/scenarios/package-modes.json", spec, &err), err);
+    return spec;
+}
+
+const CommandResult* findResult(const Simulator& sim, const std::string& node, const std::string& command, double at) {
+    for (const auto& r : sim.commandResults()) {
+        if (r.node == node && r.command == command && std::abs(r.atSeconds - at) < 1e-6) return &r;
+    }
+    return nullptr;
+}
+
+}  // namespace
+
+TEST_CASE("Three nodes configured only by package directories run through mode changes") {
+    network::initAooRuntime(64u << 20);
+    Simulator sim(loadPackageScenario());
+    std::string err;
+    REQUIRE_MESSAGE(sim.build(&err), err);
+
+    // The configuration decides the mode, no code does
+    CHECK(sim.node("guitarist").config().mode == domain::DeviceMode::Guitar);
+    CHECK(sim.node("bassist").config().mode == domain::DeviceMode::Audio);
+    CHECK(sim.node("listener").config().mode == domain::DeviceMode::Monitor);
+
+    sim.runFor(3.5);  // past the guitarist's switch to Jam at 3.0 s
+    {
+        auto& guitarist = sim.node("guitarist");
+        CHECK(guitarist.config().mode == domain::DeviceMode::Jam);
+        CHECK(guitarist.config().aoo.sinkLatencySeconds <= 0.005);
+        const auto state = guitarist.device().snapshot();
+        CHECK(state->mode == domain::DeviceMode::Jam);
+        CHECK(state->presetIndex == 1);              // chosen at 1.5 s, kept across the mode change
+        CHECK(state->volumeDb == doctest::Approx(-12.0f));  // set at 2.0 s, kept as well
+    }
+
+    sim.run();
+    CHECK(sim.node("guitarist").config().mode == domain::DeviceMode::Audio);
+
+    const auto* select = findResult(sim, "guitarist", "SelectPreset", 1.5);
+    REQUIRE(select);
+    CHECK(select->status == "ok");
+    const auto* change = findResult(sim, "guitarist", "ChangeMode", 3.0);
+    REQUIRE(change);
+    CHECK(change->status == "ok");
+    // The listener's package has no preset, so a guitar mode is impossible: refused, monitor keeps running
+    const auto* refused = findResult(sim, "listener", "ChangeMode", 4.2);
+    REQUIRE(refused);
+    CHECK(refused->status == "failed");
+    CHECK(sim.node("listener").config().mode == domain::DeviceMode::Monitor);
+    const auto* streamGain = findResult(sim, "listener", "SetStreamGain", 4.0);
+    REQUIRE(streamGain);
+    CHECK(streamGain->status == "ok");
+    const auto* listenerState = &*sim.node("listener").device().snapshot();
+    REQUIRE(listenerState->findStream(node::kFirstPeerInputId));
+    CHECK(listenerState->findStream(node::kFirstPeerInputId)->gainDb == doctest::Approx(-6.0f));
+
+    // Nobody lost audio on the way, and the listener really heard both players until the end
+    for (const char* name : {"guitarist", "bassist", "listener"}) {
+        CAPTURE(name);
+        CHECK(sim.output(name).droppedFrames() == 0);
+    }
+    const auto& heard = sim.output("listener").channel(0);
+    CHECK(tk::rms(heard, heard.size() - 48000, heard.size()) > 0.005);
+    CHECK(sim.summaryJson().find("\"preset_changes\"") != std::string::npos);
+}
+
+TEST_CASE("The packaged simulation is deterministic") {
+    network::initAooRuntime(64u << 20);
+    uint64_t hashes[2][3];
+    for (auto& run : hashes) {
+        Simulator sim(loadPackageScenario());
+        std::string err;
+        REQUIRE_MESSAGE(sim.build(&err), err);
+        sim.run();
+        run[0] = sim.outputHash("guitarist");
+        run[1] = sim.outputHash("bassist");
+        run[2] = sim.outputHash("listener");
+    }
+    for (int i = 0; i < 3; ++i) CHECK(hashes[0][i] == hashes[1][i]);
+}
+
+TEST_CASE("The shipped fixture packages validate from the filesystem") {
+    for (const char* name : {"guitarist", "bassist", "listener"}) {
+        CAPTURE(name);
+        host::DirectoryFileSource source(std::string("tests/fixtures/packages/") + name);
+        config::LoadedPackage package;
+        config::PackageReport report;
+        CHECK_MESSAGE(config::loadPackage(source, config::PackageLimits{}, package, report), report.message());
+    }
+}
+
+TEST_CASE("DirectoryFileSource only reads regular files inside its root") {
+    const fs::path base = fs::temp_directory_path() / "audionode-dirsource-test";
+    const fs::path root = base / "pkg";
+    fs::remove_all(base);
+    fs::create_directories(root / "sub");
+    { std::ofstream(root / "a.json") << "{}"; }
+    { std::ofstream(root / "sub" / "b.json") << "[1,2,3]"; }
+    { std::ofstream(base / "secret.json") << "outside"; }
+    std::error_code ec;
+    fs::create_symlink(base / "secret.json", root / "link.json", ec);
+    const bool haveSymlinks = !ec;
+    fs::create_directory_symlink(base, root / "dirlink", ec);
+
+    host::DirectoryFileSource source(root.string());
+    std::vector<uint8_t> bytes;
+    std::string err;
+    uint64_t size = 0;
+
+    CHECK(source.fileSize("a.json", size));
+    CHECK(size == 2);
+    CHECK(source.read("sub/b.json", 1024, bytes, &err));
+    CHECK(bytes.size() == 7);
+
+    CHECK_FALSE(source.read("missing.json", 1024, bytes, &err));
+    CHECK_FALSE(source.read("sub", 1024, bytes, &err));         // a directory
+    CHECK_FALSE(source.read("a.json", 1, bytes, &err));         // larger than the caller allows
+    CHECK_FALSE(source.read("../secret.json", 1024, bytes, &err));
+    CHECK_FALSE(source.read("/etc/hosts", 1024, bytes, &err));
+    CHECK_FALSE(source.read("sub/../../secret.json", 1024, bytes, &err));
+    if (haveSymlinks) {
+        CHECK_FALSE(source.read("link.json", 1024, bytes, &err));
+        CHECK_FALSE(source.fileSize("link.json", size));
+        CHECK_FALSE(source.read("dirlink/secret.json", 1024, bytes, &err));
+    }
+    fs::remove_all(base);
+}

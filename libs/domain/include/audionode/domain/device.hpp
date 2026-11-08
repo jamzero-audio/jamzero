@@ -65,7 +65,8 @@ struct DeviceState {
     const StreamState* findStream(StreamId id) const noexcept;
 };
 
-enum class CommandStatus : uint8_t { Ok, Clamped, InvalidArgument, UnknownStream, Unsupported };
+// Failed: the command was valid but the new configuration could not be prepared; the previous one stays active
+enum class CommandStatus : uint8_t { Ok, Clamped, InvalidArgument, UnknownStream, Unsupported, Failed };
 
 const char* commandStatusName(CommandStatus status) noexcept;
 

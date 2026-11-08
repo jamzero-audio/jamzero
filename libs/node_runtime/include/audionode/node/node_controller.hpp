@@ -1,0 +1,81 @@
+#pragma once
+
+#include <memory>
+#include <mutex>
+#include <string>
+
+#include "audionode/config/file_source.hpp"
+#include "audionode/config/package.hpp"
+#include "audionode/node/mode_profile.hpp"
+#include "audionode/node/node_host.hpp"
+
+namespace audionode::node {
+
+struct ControllerSettings {
+    uint16_t nodeId = 0;
+    std::string costUnit = "cycles";
+    uint64_t deadlineTicks = 0;
+    config::PackageLimits limits;
+    // Mode forced instead of the one in config.json (used by simulation scenarios and tests)
+    bool overrideMode = false;
+    domain::DeviceMode mode = domain::DeviceMode::Guitar;
+};
+
+struct ControllerStats {
+    uint64_t imports = 0;
+    uint64_t importFailures = 0;
+    uint64_t modeChanges = 0;
+    uint64_t roomChanges = 0;
+    uint64_t presetChanges = 0;
+    uint64_t failedCommands = 0;
+};
+
+// Control-side owner of the active configuration: imports packages, switches modes, rooms and presets.
+// Everything is prepared off the audio thread and activated atomically; any failure keeps the previous
+// configuration running. One control thread at a time (calls are serialized internally).
+class NodeController {
+public:
+    NodeController(NodeHost& host, IAudioInput& input, network::IPacketTransport& transport, const IClock& clock,
+                   ControllerSettings settings = {}, metrics::TraceBuffer* trace = nullptr);
+
+    // Validates the package (manifest, hashes, schemas, models, impulse responses, memory), builds the audio graph of
+    // its mode and activates it. On failure nothing changes and the report explains why.
+    bool importPackage(std::shared_ptr<config::IFileSource> source, std::string* error = nullptr);
+
+    // Single entry point for every control surface; selecting a preset, room or mode prepares first and only
+    // reports success once the new configuration is active
+    domain::CommandStatus submit(const domain::Command& command);
+
+    bool hasConfiguration() const;
+    domain::DeviceMode mode() const;
+    std::string room() const;
+    const config::PackageReport& report() const { return report_; }
+    const std::string& lastError() const { return lastError_; }
+    ControllerStats stats() const;
+
+private:
+    // Builds and starts an instance; no state of the controller is modified
+    std::shared_ptr<NodeInstance> build(const config::LoadedPackage& package, domain::DeviceMode mode, const std::string& room,
+                                        int32_t presetIndex, std::string* error);
+    void carryState(const domain::DeviceState& previous, domain::Device& next);
+    domain::CommandStatus rebuild(domain::DeviceMode mode, const std::string& room);
+    domain::CommandStatus selectPreset(const domain::Command& command);
+
+    NodeHost& host_;
+    IAudioInput& input_;
+    network::IPacketTransport& transport_;
+    const IClock& clock_;
+    ControllerSettings settings_;
+    metrics::TraceBuffer* trace_;
+
+    mutable std::mutex mutex_;
+    std::shared_ptr<config::IFileSource> source_;
+    std::unique_ptr<config::LoadedPackage> package_;
+    domain::DeviceMode mode_ = domain::DeviceMode::Guitar;
+    std::string room_;
+    config::PackageReport report_;
+    std::string lastError_;
+    ControllerStats stats_;
+};
+
+}  // namespace audionode::node

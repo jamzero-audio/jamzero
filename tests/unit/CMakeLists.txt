@@ -16,6 +16,7 @@ audionode_add_test(test_neural SOURCES test_neural.cpp LIBS audionode::guitar au
 audionode_add_test(test_guitar_chain SOURCES test_guitar_chain.cpp LIBS audionode::guitar audionode::testkit)
 audionode_add_test(test_guitar_realtime SOURCES test_guitar_realtime.cpp
     LIBS audionode::guitar audionode::testkit audionode::alloc_guard)
-foreach(t test_neural test_guitar_chain test_guitar_realtime)
+audionode_add_test(test_config SOURCES test_config.cpp LIBS audionode::config audionode::testkit)
+foreach(t test_neural test_guitar_chain test_guitar_realtime test_config)
     target_compile_definitions(${t} PRIVATE ${AUDIONODE_FIXTURE_DEF})
 endforeach()

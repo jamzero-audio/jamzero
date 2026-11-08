@@ -1,0 +1,80 @@
+#include "audionode/config/prepared_preset.hpp"
+
+#include <string_view>
+
+namespace audionode::config {
+
+namespace {
+
+bool fail(std::string* error, const std::string& msg) {
+    if (error) *error = msg;
+    return false;
+}
+
+}  // namespace
+
+bool preparePreset(IFileSource& source, const LoadedPackage& package, size_t index, PreparedPreset& out, std::string* error) {
+    if (index >= package.presets.size()) return fail(error, "preset index out of range");
+    const PresetDoc& doc = package.presets[index];
+    const uint32_t rate = package.config.audio.sampleRate;
+
+    PreparedPreset p;
+    p.id = doc.id;
+    p.name = doc.name;
+    p.settings = doc.settings;
+
+    std::vector<uint8_t> bytes;
+    std::string err;
+    if (!doc.modelPath.empty()) {
+        if (!readVerifiedFile(source, package.manifest, doc.modelPath, package.limits.maxModelBytes, bytes, &err)) return fail(error, err);
+        p.model = guitar::loadNeuralModel(std::string_view(reinterpret_cast<const char*>(bytes.data()), bytes.size()), &err,
+                                          doc.activation);
+        if (!p.model) return fail(error, doc.modelPath + ": " + err);
+        const uint32_t trained = p.model->info().trainedSampleRate;
+        if (trained != 0 && trained != rate) {
+            return fail(error, doc.modelPath + ": model was trained at " + std::to_string(trained) + " Hz, device runs at " +
+                                   std::to_string(rate) + " Hz");
+        }
+    }
+    if (!doc.impulsePath.empty()) {
+        if (!readVerifiedFile(source, package.manifest, doc.impulsePath, package.limits.maxImpulseBytes, bytes, &err)) return fail(error, err);
+        if (!decodeImpulseWav(bytes.data(), bytes.size(), package.limits.maxImpulseSamples, p.impulse, &err)) {
+            return fail(error, doc.impulsePath + ": " + err);
+        }
+        if (p.impulse.sampleRate != rate) {
+            return fail(error, doc.impulsePath + ": impulse response is " + std::to_string(p.impulse.sampleRate) +
+                                   " Hz, device runs at " + std::to_string(rate) + " Hz");
+        }
+        p.hasImpulse = true;
+        p.impulseNormalize = doc.impulseNormalize;
+    }
+    out = std::move(p);
+    return true;
+}
+
+bool installPreset(guitar::GuitarChain& chain, PreparedPreset&& preset, uint32_t sampleRate, std::string* error) {
+    // Checks first: once the model is queued it cannot be taken back
+    if (preset.model) {
+        const uint32_t trained = preset.model->info().trainedSampleRate;
+        if (trained != 0 && trained != sampleRate) return fail(error, "model sample rate does not match the chain");
+    }
+    if (preset.hasImpulse) {
+        if (preset.impulse.sampleRate != sampleRate) return fail(error, "impulse response sample rate does not match the chain");
+        if (preset.impulse.samples.empty() || preset.impulse.samples.size() > chain.cabinet().maxImpulseLength()) {
+            return fail(error, "impulse response length is not supported by the cabinet");
+        }
+    }
+
+    std::string err;
+    if (preset.model && !chain.installModel(std::move(preset.model), &err)) return fail(error, "model: " + err);
+    if (preset.hasImpulse &&
+        !chain.installImpulseResponse(preset.impulse.samples.data(), preset.impulse.samples.size(), preset.impulse.sampleRate,
+                                      &err, preset.impulseNormalize)) {
+        return fail(error, "impulse response: " + err);
+    }
+    chain.applyPreset(preset.settings);
+    chain.reclaim();
+    return true;
+}
+
+}  // namespace audionode::config

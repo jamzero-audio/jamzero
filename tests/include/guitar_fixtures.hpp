@@ -3,6 +3,7 @@
 #include <doctest.h>
 
 #include <fstream>
+#include <iterator>
 #include <sstream>
 #include <string>
 #include <vector>
@@ -24,6 +25,13 @@ inline std::string loadFixtureText(const std::string& name) {
     std::ostringstream ss;
     ss << f.rdbuf();
     return ss.str();
+}
+
+// Whole binary file; fails the test when it is missing
+inline std::vector<uint8_t> loadFixtureBytes(const std::string& name) {
+    std::ifstream f(fixturePath(name), std::ios::binary);
+    REQUIRE_MESSAGE(static_cast<bool>(f), "missing fixture " << name << " (run guitar-fixture-gen)");
+    return std::vector<uint8_t>(std::istreambuf_iterator<char>(f), std::istreambuf_iterator<char>());
 }
 
 // First channel of a mono fixture WAV at the stated rate

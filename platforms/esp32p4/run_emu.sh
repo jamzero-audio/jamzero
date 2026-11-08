@@ -20,14 +20,13 @@ idf.py merge-bin >/dev/null
 extra=""
 [ "$1" = "--trace" ] && extra="--elf build/audio_node_p4.elf --trace $2 --trace-pc-period 4"
 
-# Peers start once the device has its UDP socket (as on a real network, nobody listens before). They send to the device
-# through the emulator's host forwarding; the device reaches them through its gateway address.
+# The peers start first and stay silent until the device sends its first datagram, so none is lost to a late start. They send
+# to the device through the emulator's host forwarding; the device reaches them through its gateway address.
 PIDFILE=/tmp/udp_peer.pid
 rm -f "$PIDFILE"
-start_peers() {
-    "$UDP_PEER" --peers 3 --time-scale "$PEER_TIME_SCALE" --follow-device --base-port 9101 --guest 127.0.0.1:$HOST_FWD_PORT >/tmp/udp_peer.log 2>&1 &
-    echo $! >"$PIDFILE"
-}
+"$UDP_PEER" --peers 3 --base-port 9101 --guest 127.0.0.1:$HOST_FWD_PORT --wait-for-device \
+    --time-scale "$PEER_TIME_SCALE" --follow-device >/tmp/udp_peer.log 2>&1 &
+echo $! >"$PIDFILE"
 stop_peers() {
     [ -f "$PIDFILE" ] || return 0
     kill -TERM "$(cat "$PIDFILE")" 2>/dev/null || true
@@ -40,7 +39,6 @@ esp-emu --chip esp32p4 --firmware build/merged-binary.bin --timeout 900 --exit-o
     grep --line-buffered -vE '^(I|W) \(|^\[INFO|^ +[╻┏━┫┗╹]|^MEPC|^Core|^[A-Z0-9/]+ +: 0x' |
     while IFS= read -r line; do
         printf '[%4ds] %s\n' "$SECONDS" "$line"
-        case "$line" in *"udp socket bound"*) start_peers ;; esac
     done
 
 stop_peers

@@ -131,7 +131,7 @@ int runProcess(const Options& o) {
     if (!testkit::readWav(o.in, input, &error)) { std::fprintf(stderr, "cannot read input: %s\n", error.c_str()); return 1; }
     if (input.channelCount() < 1 || input.frames() == 0) { std::fprintf(stderr, "input is empty\n"); return 1; }
 
-    dsp::ConvolverConfig conv;
+    dsp::ConvolverConfig conv = guitar::GuitarChain::defaultCabinetConfig();
     conv.maxImpulseLength = o.irMax;
     guitar::GuitarChain chain(conv);
     size_t irLength = 0;
@@ -168,7 +168,7 @@ int runProcess(const Options& o) {
 
 int runReport(const Options& o) {
     constexpr uint32_t kRate = 48000;
-    dsp::ConvolverConfig conv;
+    dsp::ConvolverConfig conv = guitar::GuitarChain::defaultCabinetConfig();
     conv.maxImpulseLength = o.irMax;
     guitar::GuitarChain chain(conv);
     std::string error;

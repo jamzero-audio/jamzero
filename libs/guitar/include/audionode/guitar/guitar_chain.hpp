@@ -31,7 +31,14 @@ struct GuitarPreset {
 // Every stage can be bypassed click-free. Presets, models and IRs change while audio runs.
 class GuitarChain final : public AudioProcessor {
 public:
-    explicit GuitarChain(const dsp::ConvolverConfig& convolver = {});
+    // Guitar input is mono, so the default cabinet convolves a single channel
+    static dsp::ConvolverConfig defaultCabinetConfig() {
+        dsp::ConvolverConfig config;
+        config.maxChannels = 1;
+        return config;
+    }
+
+    explicit GuitarChain(const dsp::ConvolverConfig& convolver = defaultCabinetConfig());
 
     // Allocates every stage (not real-time safe)
     void prepare(uint32_t sampleRate, uint32_t maxBlockSize) override;

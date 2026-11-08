@@ -19,7 +19,9 @@ struct ConvolverConfig {
     uint32_t directMaxTaps = 128;      // IRs up to this length use a direct FIR instead of FFT partitions
 };
 
-// Cabinet IR convolution: direct FIR for short responses, uniformly partitioned FFT convolution for long ones.
+// Cabinet IR convolution: direct FIR for short responses, partitioned FFT convolution for long ones.
+// Long responses use two stages: the first 2T taps run with block-sized partitions P (zero latency) and the rest
+// with partitions of T = min(8P, 1024) whose FFT work is spread over the following blocks, delayed by 2T.
 // Impulse responses are prepared on the control thread and swapped in with a one-partition crossfade.
 // Without an impulse response the input passes through unchanged.
 class Convolver final : public AudioProcessor {
@@ -44,6 +46,8 @@ public:
 
     // --- Introspection ---
     uint32_t partitionSize() const noexcept { return partition_; }
+    // Partition of the second stage; 0 when the configured maximum length fits in the first stage
+    uint32_t tailPartitionSize() const noexcept { return tailPartition_; }
     uint32_t sampleRate() const noexcept { return sampleRate_; }
     uint32_t maxImpulseLength() const noexcept { return config_.maxImpulseLength; }
     uint32_t impulseLength() const noexcept { return activeLength_.load(std::memory_order_relaxed); }
@@ -63,23 +67,31 @@ private:
 
     void runPartitionAll() noexcept;
     void wetOutput(Channel& ch, const Kernel& kernel, float* out) noexcept;
+    void tailStep(Channel& ch, const Kernel* kernel) noexcept;
 
     ConvolverConfig config_;
     uint32_t sampleRate_ = 0;
     uint32_t partition_ = 0;
     uint32_t maxBlock_ = 0;
     uint32_t latency_ = 0;
-    uint32_t maxPartitions_ = 0;
+    uint32_t maxHeadPartitions_ = 0;
+    uint32_t maxTailPartitions_ = 0;
+    uint32_t tailPartition_ = 0;
+    uint32_t tailSteps_ = 1;  // head partitions per tail partition
+    uint32_t sub_ = 0;        // head partitions processed in the current tail block
     uint32_t channelsAllocated_ = 0;
     uint32_t fill_ = 0;
     uint32_t fifoAvailable_ = 0;
     uint32_t fifoCapacity_ = 0;
 
     std::unique_ptr<RealFft> fft_;
+    std::unique_ptr<RealFft> tailFft_;
     std::vector<std::unique_ptr<Channel>> channels_;
     AlignedFloats work_;       // FFT work area
     AlignedFloats acc_;        // spectral accumulator
     AlignedFloats timeOut_;    // inverse transform output
+    AlignedFloats tailWork_;   // second-stage FFT work area
+    AlignedFloats tailTime_;   // second-stage inverse transform output
     std::vector<float> wetOld_;
     std::vector<float> wetNew_;
 

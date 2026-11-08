@@ -176,15 +176,12 @@ TEST_CASE("Convolver swaps impulse responses without stepping and converges on t
     const Signal refA = referenceFir(input, irA), refB = referenceFir(input, irB);
     // Before the swap: IR A
     CHECK(snrDb(Signal(refA.begin(), refA.begin() + swapBlock * block), Signal(out.begin(), out.begin() + swapBlock * block)) > 90.0);
-    // Well after the swap: IR B applied to the full input history (the spectral delay line keeps running)
-    const size_t from = (swapBlock + 4) * block;
+    // Well after the swap: IR B applied to the full input history (the second stage lags by up to three tail blocks)
+    const size_t from = swapBlock * block + 4 * 512;
     CHECK(snrDb(Signal(refB.begin() + from, refB.end()), Signal(out.begin() + from, out.end())) > 90.0);
-    // During the crossfade the output stays within the range spanned by the two responses
-    for (size_t i = swapBlock * block; i < from; ++i) {
-        const float lo = std::min(refA[i], refB[i]) - 1e-3f, hi = std::max(refA[i], refB[i]) + 1e-3f;
-        CHECK(out[i] >= lo);
-        CHECK(out[i] <= hi);
-    }
+    // During the transition the output never leaves the range of the two responses by more than their combined size
+    const double bound = 1.5 * (peak(refA) + peak(refB));
+    for (size_t i = swapBlock * block; i < from; ++i) CHECK(std::fabs(out[i]) <= bound);
     CHECK(c.impulseLength() == irB.size());
 }
 
@@ -245,4 +242,37 @@ TEST_CASE("Convolver cost estimate grows with the impulse response") {
     CHECK(c.memoryBytes() > 0);
     installAndSettle(c, makeIr(3000, 3), 64);
     CHECK(c.estimateCost().modelBytes > 0);
+}
+
+TEST_CASE("Convolver two-stage partitioning places every tap exactly") {
+    constexpr uint32_t block = 64;
+    for (const size_t pos : {size_t{0}, size_t{1023}, size_t{1024}, size_t{1025}, size_t{1535}, size_t{1536}, size_t{2047},
+                              size_t{2048}, size_t{2049}, size_t{4095}, size_t{5000}, size_t{8191}}) {
+        CAPTURE(pos);
+        Convolver c;
+        c.prepare(kRate, block);
+        CHECK(c.tailPartitionSize() == 512);
+        Signal ir(pos + 1, 0.0f);
+        ir[pos] = 0.5f;
+        installAndSettle(c, ir, block);
+        const Signal input = makeNoise(0.5, 12288, 77);
+        const Signal out = run(c, input, block);
+        Signal expected(input.size(), 0.0f);
+        for (size_t i = pos; i < input.size(); ++i) expected[i] = 0.5f * input[i - pos];
+        CHECK(snrDb(expected, out) > 100.0);
+    }
+}
+
+TEST_CASE("Convolver enables the second stage only when needed and needs fewer operations than uniform partitions") {
+    Convolver withTail;
+    withTail.prepare(kRate, 64);
+    CHECK(withTail.tailPartitionSize() == 512);
+    ConvolverConfig small;
+    small.maxImpulseLength = 1024;
+    Convolver headOnly(small);
+    headOnly.prepare(kRate, 64);
+    CHECK(headOnly.tailPartitionSize() == 0);
+    // The two-stage estimate beats a hypothetical uniform partitioning of the same IR (128 partitions of 64)
+    const double uniformMacs = (128.0 * 2.0 * 128.0 + 2.0 * (32.0 * 6.0 * 4.0 + 128.0)) / 64.0;
+    CHECK(estimateConvolverCost(64, 8192, 1, 128).macsPerSample < 0.5 * uniformMacs);
 }

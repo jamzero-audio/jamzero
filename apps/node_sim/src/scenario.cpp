@@ -102,6 +102,27 @@ CaptureSpec parseCapture(const json& j, const std::string& path, const std::stri
     return c;
 }
 
+ShieldSpec parseShield(const json& j, const std::string& path) {
+    checkKeys(j, path, {"input_mode", "source_peak_volts", "load_ohms", "input_gain_db", "output_volume_db", "noise",
+                        "adc_delay_frames", "dac_delay_frames"});
+    ShieldSpec c;
+    c.inputMode = get<std::string>(j, path, "input_mode", c.inputMode);
+    c.sourcePeakVolts = get<double>(j, path, "source_peak_volts", c.sourcePeakVolts);
+    c.loadOhms = get<double>(j, path, "load_ohms", c.loadOhms);
+    c.inputGainDb = get<float>(j, path, "input_gain_db", c.inputGainDb);
+    c.outputVolumeDb = get<float>(j, path, "output_volume_db", c.outputVolumeDb);
+    c.noise = get<bool>(j, path, "noise", c.noise);
+    c.adcDelayFrames = get<uint32_t>(j, path, "adc_delay_frames", c.adcDelayFrames);
+    c.dacDelayFrames = get<uint32_t>(j, path, "dac_delay_frames", c.dacDelayFrames);
+    if (c.inputMode != "line" && c.inputMode != "instrument") fail(path + ".input_mode", "expected line or instrument");
+    if (c.sourcePeakVolts <= 0.0 || c.sourcePeakVolts > 20.0) fail(path + ".source_peak_volts", "must be within (0, 20]");
+    if (c.loadOhms < 0.0) fail(path + ".load_ohms", "must not be negative");
+    if (c.inputGainDb < 0.0f || c.inputGainDb > 24.0f) fail(path + ".input_gain_db", "must be within [0, 24]");
+    if (c.outputVolumeDb < -45.0f || c.outputVolumeDb > 4.5f) fail(path + ".output_volume_db", "must be within [-45, 4.5]");
+    if (c.adcDelayFrames > 1024 || c.dacDelayFrames > 1024) fail(path, "codec delays must not exceed 1024 frames");
+    return c;
+}
+
 ChainSpec parseChain(const json& j, const std::string& path, const std::string& baseDir) {
     checkKeys(j, path, {"model", "ir", "ir_normalize", "trim_db", "output_gain_db", "gate_db"});
     ChainSpec c;
@@ -189,7 +210,7 @@ void parseAoo(const json& j, const std::string& path, network::AooSessionConfig&
 
 NodeSpec parseNode(const json& j, const std::string& path, const std::string& baseDir) {
     checkKeys(j, path, {"name", "address", "clock_ppm", "start_offset_ms", "ntp_offset_ms", "mode", "capture",
-                        "local", "receive", "master_gain_db", "limiter", "output_wav", "aoo", "package"});
+                        "local", "receive", "master_gain_db", "limiter", "output_wav", "aoo", "package", "shield"});
     NodeSpec n;
     n.name = require<std::string>(j, path, "name");
     n.endpoint = parseAddress(require<std::string>(j, path, "address"), path + ".address");
@@ -207,6 +228,10 @@ NodeSpec parseNode(const json& j, const std::string& path, const std::string& ba
     if (!package.empty()) n.packageDir = package[0] == '/' ? package : baseDir + "/" + package;
 
     if (j.contains("capture")) n.capture = parseCapture(j["capture"], path + ".capture", baseDir);
+    if (j.contains("shield")) {
+        n.hasShield = true;
+        n.shield = parseShield(j["shield"], path + ".shield");
+    }
     if (j.contains("local")) {
         for (size_t i = 0; i < j["local"].size(); ++i) {
             n.local.push_back(parseLocal(j["local"][i], path + ".local[" + std::to_string(i) + "]", baseDir));
@@ -250,7 +275,7 @@ bool parseScenario(const std::string& jsonText, const std::string& baseDir, Scen
         const json j = json::parse(jsonText);
         const std::string root = "scenario";
         checkKeys(j, root, {"schema_version", "name", "seed", "duration_s", "sample_rate", "block_frames", "net_tick_us",
-                            "net_task_latency_us", "default_link", "links", "network_events", "commands", "nodes"});
+                            "net_task_latency_us", "default_link", "links", "network_events", "commands", "shield_events", "nodes"});
         if (get<int>(j, root, "schema_version", 0) != 1) fail(root + ".schema_version", "unsupported (expected 1)");
 
         ScenarioSpec s;
@@ -303,6 +328,25 @@ bool parseScenario(const std::string& jsonText, const std::string& baseDir, Scen
                 cs.node = require<std::string>(c, p, "node");
                 cs.command = parseCommand(c, p);
                 s.commands.push_back(cs);
+            }
+        }
+        if (j.contains("shield_events")) {
+            for (size_t i = 0; i < j["shield_events"].size(); ++i) {
+                const std::string p = root + ".shield_events[" + std::to_string(i) + "]";
+                const json& e = j["shield_events"][i];
+                checkKeys(e, p, {"at_s", "node", "input_mode", "input_gain_db", "output_volume_db", "output_muted"});
+                ShieldEventSpec ev;
+                ev.atSeconds = require<double>(e, p, "at_s");
+                ev.node = require<std::string>(e, p, "node");
+                if (e.contains("input_mode")) {
+                    ev.inputMode = get<std::string>(e, p, "input_mode", "");
+                    if (*ev.inputMode != "line" && *ev.inputMode != "instrument") fail(p + ".input_mode", "expected line or instrument");
+                }
+                if (e.contains("input_gain_db")) ev.inputGainDb = get<float>(e, p, "input_gain_db", 0.0f);
+                if (e.contains("output_volume_db")) ev.outputVolumeDb = get<float>(e, p, "output_volume_db", 0.0f);
+                if (e.contains("output_muted")) ev.outputMuted = get<bool>(e, p, "output_muted", false);
+                if (!ev.inputMode && !ev.inputGainDb && !ev.outputVolumeDb && !ev.outputMuted) fail(p, "changes nothing");
+                s.shieldEvents.push_back(ev);
             }
         }
         if (!j.contains("nodes") || !j["nodes"].is_array() || j["nodes"].empty()) {
@@ -410,6 +454,11 @@ bool validateScenario(const ScenarioSpec& spec, std::string* error) {
     for (const auto& c : spec.commands) {
         if (!knownNode(c.node)) return bad("command references unknown node '" + c.node + "'");
         if (c.atSeconds < 0 || c.atSeconds > spec.durationSeconds) return bad("command outside the run");
+    }
+    for (const auto& e : spec.shieldEvents) {
+        if (!knownNode(e.node)) return bad("shield event references unknown node '" + e.node + "'");
+        if (!byName[e.node]->hasShield) return bad("shield event for node '" + e.node + "' which has no shield");
+        if (e.atSeconds < 0 || e.atSeconds > spec.durationSeconds) return bad("shield event outside the run");
     }
     return true;
 }

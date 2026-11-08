@@ -23,3 +23,4 @@ endforeach()
 audionode_add_test(test_schemas SOURCES test_schemas.cpp LIBS audionode::config audionode_json
     WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
 audionode_add_test(test_udp_socket SOURCES test_udp_socket.cpp LIBS audionode::node_runtime audionode::host)
+audionode_add_test(test_audio_shield SOURCES test_audio_shield.cpp LIBS audionode::host audionode::audio_device)

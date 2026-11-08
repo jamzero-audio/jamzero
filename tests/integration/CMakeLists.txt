@@ -18,3 +18,7 @@ target_compile_definitions(test_node_controller PRIVATE
 audionode_add_test(test_package_simulation SOURCES test_package_simulation.cpp
     LIBS audionode::sim audionode::host audionode::config audionode::testkit
     WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
+
+audionode_add_test(test_shield_simulation SOURCES test_shield_simulation.cpp
+    LIBS audionode::sim audionode::host
+    WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})

@@ -23,6 +23,30 @@ struct CaptureSpec {
     bool loop = true;
 };
 
+// Audio shield (ES8388 + front end) between the jacks and the node, instead of ideal virtual converters.
+// The capture source then represents the signal at the input jack (1.0 = sourcePeakVolts) and the output WAV the analog signal
+// across the load on the output jack, scaled to the DAC full scale.
+struct ShieldSpec {
+    std::string inputMode = "line";  // line | instrument
+    double sourcePeakVolts = 1.0;
+    double loadOhms = 32.0;  // 0 = open
+    float inputGainDb = 0.0f;    // codec PGA
+    float outputVolumeDb = 0.0f; // headphone driver
+    bool noise = true;
+    uint32_t adcDelayFrames = 16;  // assumed until measured on the board
+    uint32_t dacDelayFrames = 16;
+};
+
+// Scheduled change of the shield settings, applied between two audio blocks
+struct ShieldEventSpec {
+    double atSeconds = 0.0;
+    std::string node;
+    std::optional<std::string> inputMode;
+    std::optional<float> inputGainDb;
+    std::optional<float> outputVolumeDb;
+    std::optional<bool> outputMuted;
+};
+
 struct DestinationSpec {
     std::string node;
     uint32_t sink = 0;
@@ -77,6 +101,8 @@ struct NodeSpec {
     bool hasMode = false;      // "mode" given explicitly (overrides the package's mode)
     std::string packageDir;    // configuration package directory; replaces local/receive when set
     CaptureSpec capture;
+    bool hasShield = false;
+    ShieldSpec shield;
     std::vector<LocalInputSpec> local;
     std::vector<ReceiveSpec> receive;
     float masterGainDb = 0.0f;
@@ -119,6 +145,7 @@ struct ScenarioSpec {
     std::vector<LinkSpec> links;
     std::vector<NetworkEventSpec> networkEvents;
     std::vector<CommandSpec> commands;
+    std::vector<ShieldEventSpec> shieldEvents;
     std::vector<NodeSpec> nodes;
     std::string baseDir = ".";
 };

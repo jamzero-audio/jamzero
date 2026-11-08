@@ -21,6 +21,7 @@ include(cmake/ThirdParty.cmake)
 
 # Portable libraries (no OS or hardware dependency in the core)
 add_subdirectory(libs/audio_core)
+add_subdirectory(libs/audio_device)
 add_subdirectory(libs/metrics)
 add_subdirectory(libs/domain)
 add_subdirectory(libs/dsp)

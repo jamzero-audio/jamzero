@@ -1,0 +1,29 @@
+{
+  "schema_version": 1,
+  "name": "shield-guitar",
+  "seed": 5,
+  "duration_s": 2.0,
+  "sample_rate": 48000,
+  "block_frames": 64,
+  "shield_events": [
+    { "at_s": 0.8, "node": "pedal", "output_volume_db": -12.0 },
+    { "at_s": 1.2, "node": "pedal", "input_gain_db": 6.0 },
+    { "at_s": 1.6, "node": "pedal", "output_muted": true }
+  ],
+  "nodes": [
+    {
+      "name": "pedal",
+      "address": "10.0.0.1:9000",
+      "mode": "guitar",
+      "capture": { "type": "wav", "channels": 1, "path": "../fixtures/guitar/di_pluck.wav", "loop": true },
+      "shield": { "input_mode": "instrument", "source_peak_volts": 0.5, "load_ohms": 32 },
+      "local": [
+        {
+          "id": 1, "name": "guitar", "channels": 1, "capture_channel": 0, "monitor": true,
+          "chain": { "model": "../fixtures/guitar/amp_lstm16.json", "ir": "../fixtures/guitar/cab_ir_long.wav" }
+        }
+      ],
+      "output_wav": "pedal.wav"
+    }
+  ]
+}

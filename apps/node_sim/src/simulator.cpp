@@ -9,6 +9,7 @@
 
 #include "audionode/guitar/guitar_chain.hpp"
 #include "audionode/host/directory_file_source.hpp"
+#include "audionode/host/shield_rig.hpp"
 #include "audionode/node/node_controller.hpp"
 #include "audionode/node/node_host.hpp"
 #include "audionode/guitar/neural_model.hpp"
@@ -104,6 +105,7 @@ struct Simulator::SimNode {
     std::unique_ptr<SimClock> clock;
     std::unique_ptr<IAudioInput> input;
     std::unique_ptr<host::CaptureOutput> output;
+    std::unique_ptr<host::ShieldRig> shield;                   // between the jacks (input/output above) and the node
     std::vector<std::unique_ptr<guitar::GuitarChain>> chains;  // chains of hand-built nodes (declared before the host)
     std::unique_ptr<node::NodeHost> host;                      // runs and swaps the node graphs
     std::unique_ptr<node::NodeController> controller;          // only for nodes configured by a package
@@ -197,7 +199,31 @@ bool Simulator::build(std::string* error) {
             4u * spec_.blockFrames;
         sn->output = std::make_unique<host::CaptureOutput>(2, maxFrames);
 
-        sn->host = std::make_unique<node::NodeHost>(*sn->output, spec_.blockFrames);
+        // The node talks to ideal virtual converters, or to the audio shield model whose jacks are those converters
+        IAudioInput* deviceIn = sn->input.get();
+        IAudioOutput* deviceOut = sn->output.get();
+        if (ns.hasShield) {
+            host::ShieldRigConfig rc;
+            rc.board.sampleRate = spec_.sampleRate;
+            rc.board.blockFrames = spec_.blockFrames;
+            rc.board.seed = spec_.seed * 1000 + sn->id;
+            rc.board.sourcePeakVolts = ns.shield.sourcePeakVolts;
+            rc.board.loadOhms = ns.shield.loadOhms;
+            rc.board.jackChannels = cap.channels;
+            rc.board.noise = ns.shield.noise;
+            rc.board.adcDelayFrames = ns.shield.adcDelayFrames;
+            rc.board.dacDelayFrames = ns.shield.dacDelayFrames;
+            rc.shield.inputMode = ns.shield.inputMode == "instrument" ? device::InputMode::Instrument : device::InputMode::Line;
+            rc.shield.codec.adcPgaDb = ns.shield.inputGainDb;
+            rc.shield.codec.outputVolumeDb = ns.shield.outputVolumeDb;
+            sn->shield = std::make_unique<host::ShieldRig>(rc, *sn->input, sn->output.get());
+            std::string serr;
+            if (!sn->shield->begin(&serr)) return fail(ns.name + ": " + serr);
+            deviceIn = &sn->shield->input();
+            deviceOut = &sn->shield->output();
+        }
+
+        sn->host = std::make_unique<node::NodeHost>(*deviceOut, spec_.blockFrames);
         const uint64_t deadlineTicks = static_cast<uint64_t>(spec_.blockFrames * 1e9 / spec_.sampleRate);
         std::string nerr;
 
@@ -209,7 +235,7 @@ bool Simulator::build(std::string* error) {
             settings.deadlineTicks = deadlineTicks;
             settings.overrideMode = ns.hasMode;
             settings.mode = ns.mode;
-            sn->controller = std::make_unique<node::NodeController>(*sn->host, *sn->input, network_->transport(ns.endpoint),
+            sn->controller = std::make_unique<node::NodeController>(*sn->host, *deviceIn, network_->transport(ns.endpoint),
                                                                     *sn->clock, settings, &trace_);
             if (!sn->controller->importPackage(std::make_shared<host::DirectoryFileSource>(ns.packageDir), &nerr)) {
                 return fail(ns.name + ": package " + ns.packageDir + ": " + nerr);
@@ -222,7 +248,7 @@ bool Simulator::build(std::string* error) {
             cfg.mode = ns.mode;
             cfg.sampleRate = spec_.sampleRate;
             cfg.blockFrames = spec_.blockFrames;
-            cfg.captureChannels = cap.channels;
+            cfg.captureChannels = deviceIn->channelCount();
             cfg.aoo = ns.aoo;
             cfg.costUnit = "host_ns";
             cfg.deadlineTicks = deadlineTicks;
@@ -266,7 +292,7 @@ bool Simulator::build(std::string* error) {
 
             auto instance = std::make_shared<node::NodeInstance>();
             instance->mode = ns.mode;
-            instance->node = std::make_unique<node::AudioNode>(std::move(cfg), network_->transport(ns.endpoint), *sn->input,
+            instance->node = std::make_unique<node::AudioNode>(std::move(cfg), network_->transport(ns.endpoint), *deviceIn,
                                                                sn->host->output(), *sn->clock, &trace_);
             if (!instance->node->prepare(&nerr)) return fail(ns.name + ": " + nerr);
 
@@ -345,6 +371,16 @@ void Simulator::scheduleExternalEvents() {
         });
     }
 
+    for (const auto& ev : spec_.shieldEvents) {
+        scheduler_.schedule(static_cast<uint64_t>(ev.atSeconds * 1e9), [this, ev] {
+            device::AudioShield& shield = find(ev.node).shield->shield();
+            if (ev.inputMode) shield.setInputMode(*ev.inputMode == "instrument" ? device::InputMode::Instrument : device::InputMode::Line);
+            if (ev.inputGainDb) shield.setInputGainDb(*ev.inputGainDb);
+            if (ev.outputVolumeDb) shield.setOutputVolumeDb(*ev.outputVolumeDb);
+            if (ev.outputMuted) shield.setOutputMuted(*ev.outputMuted);
+        });
+    }
+
     commandResults_.reserve(spec_.commands.size());
     for (const auto& cs : spec_.commands) {
         scheduler_.schedule(static_cast<uint64_t>(cs.atSeconds * 1e9), [this, cs] {
@@ -406,6 +442,29 @@ std::string Simulator::summaryJson() const {
         w.key("output_hash").value(hex64(outputHash(n->spec.name)));
         w.key("audio_blocks").value(n->blocksRun);
         w.key("mode").value(domain::deviceModeName(n->host->current()->mode));
+        if (n->shield) {
+            const host::ShieldBoard& board = n->shield->board();
+            const host::Es8388Events& ev = board.codec().events();
+            const host::ShieldStats& st = board.stats();
+            const device::I2sStats io = board.i2s_const().stats();
+            w.key("shield").beginObject();
+            w.key("input_mode").value(n->shield->shield().inputMode() == device::InputMode::Instrument ? "instrument" : "line");
+            w.key("latency_frames").value(board.latencyFrames());
+            w.key("latency_ms").value(board.latencyFrames() * 1000.0 / spec_.sampleRate);
+            w.key("codec_delay_is_assumed").value(true);
+            w.key("adc_clipped_frames").value(st.adcClippedFrames);
+            w.key("driver_clipped_frames").value(st.driverClippedFrames);
+            w.key("dac_input_clipped_samples").value(n->shield->device().conversionStats().clippedSamples);
+            w.key("line_mode_switches").value(st.lineModeSwitches);
+            w.key("audible_mode_steps").value(st.audibleModeSteps);
+            w.key("sequence_violations").value(ev.sequenceViolations);
+            w.key("input_clicks").value(ev.inputClicks);
+            w.key("output_clicks").value(ev.outputClicks);
+            w.key("input_unsettled").value(ev.inputUnsettled);
+            w.key("i2s_frames_read").value(io.framesRead);
+            w.key("i2s_frames_written").value(io.framesWritten);
+            w.endObject();
+        }
         if (n->controller) {
             const node::ControllerStats cs = n->controller->stats();
             w.key("package").beginObject();

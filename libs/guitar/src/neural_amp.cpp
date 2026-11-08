@@ -17,7 +17,7 @@ NeuralAmp::~NeuralAmp() {
 
 void NeuralAmp::prepare(uint32_t sampleRate, uint32_t maxBlockSize) {
     sampleRate_ = sampleRate;
-    fadeTotal_ = std::max<uint32_t>(1, static_cast<uint32_t>(sampleRate * crossfadeMs_ * 0.001));
+    fadeTotal_ = std::max<uint32_t>(1, static_cast<uint32_t>(sampleRate * fadeMs_ * 0.001));
     scratchOld_.assign(maxBlockSize, 0.0f);
     scratchNew_.assign(maxBlockSize, 0.0f);
 }
@@ -51,39 +51,60 @@ void NeuralAmp::process(const ConstAudioBlock& input, AudioBlock& output) noexce
 
     ScopedNoDenormals noDenormals;
 
-    if (incoming_ == nullptr) {
+    if (phase_ == Phase::Idle && incoming_ == nullptr) {
         NeuralModel* fresh = handoff_.takeNewest();
         if (fresh != nullptr) {
             incoming_ = fresh;
             fadeDone_ = 0;
+            phase_ = active_ != nullptr ? Phase::FadingOut : Phase::Blending;
         }
     }
 
     const float* x = input.channels[0];
     float* y = output.channels[0];
+    const float total = static_cast<float>(fadeTotal_);
 
-    if (incoming_ != nullptr) {
-        // Old path (or the dry signal) and the new model run side by side during the crossfade
-        float* oldOut = scratchOld_.data();
-        float* newOut = scratchNew_.data();
-        if (active_ != nullptr) {
-            active_->process(x, oldOut, frames);
-        } else {
-            std::memcpy(oldOut, x, frames * sizeof(float));
-        }
-        incoming_->process(x, newOut, frames);
+    if (phase_ == Phase::Blending) {
+        // First model: the dry signal crossfades into it (no second model runs, so the cost does not double)
+        float* dry = scratchOld_.data();
+        float* wet = scratchNew_.data();
+        std::memcpy(dry, x, frames * sizeof(float));
+        incoming_->process(x, wet, frames);
         for (uint32_t i = 0; i < frames; ++i) {
             const uint32_t pos = fadeDone_ + i + 1;
-            const float w = pos >= fadeTotal_ ? 1.0f : static_cast<float>(pos) / static_cast<float>(fadeTotal_);
-            y[i] = oldOut[i] * (1.0f - w) + newOut[i] * w;
+            const float w = pos >= fadeTotal_ ? 1.0f : static_cast<float>(pos) / total;
+            y[i] = dry[i] * (1.0f - w) + wet[i] * w;
+        }
+        fadeDone_ += frames;
+        if (fadeDone_ >= fadeTotal_) {
+            active_ = incoming_;
+            incoming_ = nullptr;
+            phase_ = Phase::Idle;
+            hasModel_.store(true, std::memory_order_relaxed);
+        }
+    } else if (phase_ == Phase::FadingOut) {
+        // Only the old model runs: it fades to silence, then the new one takes over, so two models never run together
+        active_->process(x, y, frames);
+        for (uint32_t i = 0; i < frames; ++i) {
+            const uint32_t pos = fadeDone_ + i + 1;
+            y[i] *= pos >= fadeTotal_ ? 0.0f : 1.0f - static_cast<float>(pos) / total;
         }
         fadeDone_ += frames;
         if (fadeDone_ >= fadeTotal_) {
             handoff_.retire(active_);
             active_ = incoming_;
             incoming_ = nullptr;
-            hasModel_.store(true, std::memory_order_relaxed);
+            fadeDone_ = 0;
+            phase_ = Phase::FadingIn;
         }
+    } else if (phase_ == Phase::FadingIn) {
+        active_->process(x, y, frames);
+        for (uint32_t i = 0; i < frames; ++i) {
+            const uint32_t pos = fadeDone_ + i + 1;
+            y[i] *= pos >= fadeTotal_ ? 1.0f : static_cast<float>(pos) / total;
+        }
+        fadeDone_ += frames;
+        if (fadeDone_ >= fadeTotal_) phase_ = Phase::Idle;
     } else if (active_ != nullptr) {
         active_->process(x, y, frames);
     } else if (x != y) {

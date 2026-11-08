@@ -12,8 +12,8 @@
 namespace audionode::guitar {
 
 // Neural amplifier processor: runs the first channel through the active model and repeats the result on
-// every output channel. Models are loaded and reset on the control thread and swapped in with a crossfade;
-// without a model the input passes through unchanged.
+// every output channel. Models are loaded and reset on the control thread and swapped by fading the old one out and
+// the new one in (never both running at once); without a model the input passes through unchanged.
 class NeuralAmp final : public AudioProcessor {
 public:
     NeuralAmp();
@@ -26,13 +26,14 @@ public:
     void reset() noexcept override;
 
     // Control thread: validates the model against the engine's sample rate, resets it and queues it.
-    // The previous model keeps running for `crossfadeMs` while the new one fades in.
+    // The previous model fades out over `fadeMs`, then the new one fades in over `fadeMs`.
     bool installModel(std::unique_ptr<NeuralModel> model, std::string* error = nullptr);
 
     // Control thread: frees replaced models
     void reclaim() { handoff_.reclaim(); }
 
-    void setCrossfadeMs(double ms) noexcept { crossfadeMs_ = ms; }
+    // Duration of each fade, applied at the next prepare()
+    void setFadeMs(double ms) noexcept { fadeMs_ = ms; }
 
     // Thread-safe: true once a model is active
     bool hasModel() const noexcept { return hasModel_.load(std::memory_order_relaxed); }
@@ -44,12 +45,14 @@ private:
     Handoff<NeuralModel> handoff_;
     NeuralModel* active_ = nullptr;    // audio thread only
     NeuralModel* incoming_ = nullptr;  // audio thread only
+    enum class Phase { Idle, Blending, FadingOut, FadingIn };
+    Phase phase_ = Phase::Idle;  // audio thread only
     uint32_t fadeDone_ = 0;
     uint32_t fadeTotal_ = 1;
     std::atomic<bool> hasModel_{false};
 
     uint32_t sampleRate_ = 0;
-    double crossfadeMs_ = 10.0;
+    double fadeMs_ = 2.0;
     std::vector<float> scratchOld_;
     std::vector<float> scratchNew_;
     CostEstimate estimate_;

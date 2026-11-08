@@ -235,14 +235,14 @@ TEST_CASE("NeuralAmp rejects models trained for another sample rate") {
     CHECK_FALSE(amp.installModel(nullptr, &err));
 }
 
-TEST_CASE("NeuralAmp switches models with a crossfade and lands on the new model") {
+TEST_CASE("NeuralAmp switches models through a short fade to silence and lands on the new model") {
     constexpr uint32_t block = 64;
     const Signal di = loadFixtureWav("di_pluck.wav");
     NeuralAmp amp;
     amp.prepare(kRate, block);
     std::string err;
     REQUIRE(amp.installModel(loadFixtureModel(8), &err));
-    runProcessor(amp, {Signal(block * 16, 0.0f)}, block);  // longer than the 10 ms install fade
+    runProcessor(amp, {Signal(block * 16, 0.0f)}, block);  // longer than the install fade
     amp.reset();
 
     const size_t swapBlock = 300;
@@ -259,12 +259,25 @@ TEST_CASE("NeuralAmp switches models with a crossfade and lands on the new model
     const Signal ref8 = referenceLstm(fixtureWeights(8), di);
     CHECK(snrDb(Signal(ref8.begin(), ref8.begin() + swapBlock * block), Signal(out.begin(), out.begin() + swapBlock * block)) > 80.0);
 
-    // After the fade: model 32 started from a cleared state at the switch block
-    const size_t start = (swapBlock + 1) * block;
+    // The 2 ms fades are 96 samples: the old model fades out over two blocks, the new one starts from a cleared state after
+    constexpr size_t fadeBlocks = 2;
+    const size_t start = (swapBlock + fadeBlocks) * block;
     const Signal tail(di.begin() + static_cast<std::ptrdiff_t>(start), di.end());
     const Signal ref32 = referenceLstm(fixtureWeights(32), tail);
-    const size_t fadeEnd = static_cast<size_t>(0.012 * kRate);
+    const size_t fadeEnd = 2 * block;
     CHECK(snrDb(Signal(ref32.begin() + fadeEnd, ref32.end()), Signal(out.begin() + start + fadeEnd, out.end())) > 70.0);
+
+    // The fade-out reaches exact silence before the new model fades in
+    for (size_t i = (swapBlock + 1) * block + 40; i < start; ++i) REQUIRE(out[i] == 0.0f);
+
+    // No click through the switch: steps stay within what the signals and the 96 sample ramps allow
+    float refStep = 0.0f;
+    for (size_t i = swapBlock * block; i < start + fadeEnd; ++i) {
+        refStep = std::max({refStep, std::fabs(ref8[i] - ref8[i - 1]), std::fabs(di[i] - di[i - 1])});
+    }
+    float outStep = 0.0f;
+    for (size_t i = swapBlock * block; i < start + fadeEnd; ++i) outStep = std::max(outStep, std::fabs(out[i] - out[i - 1]));
+    CHECK(outStep <= 1.5f * refStep + static_cast<float>(peak(out)) / 48.0f);
 
     // No sample leaves the range of the signals being blended
     CHECK(peak(out) <= 1.0);

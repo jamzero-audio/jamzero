@@ -28,6 +28,17 @@ struct DestinationSpec {
     uint32_t sink = 0;
 };
 
+// Guitar processing chain (RTNeural amp + cabinet IR) applied to a local input before it enters the bus
+struct ChainSpec {
+    std::string modelPath;  // RTNeural LSTM JSON; empty leaves the amp stage disabled
+    std::string irPath;     // cabinet impulse response WAV; empty leaves the cabinet stage disabled
+    bool irNormalize = false;
+    float inputTrimDb = 0.0f;
+    float outputGainDb = 0.0f;
+    bool hasGate = false;
+    float gateThresholdDb = -60.0f;
+};
+
 // Local capture channel(s) entering the AudioBus, optionally published as an AoO stream
 struct LocalInputSpec {
     uint32_t id = 0;
@@ -41,6 +52,8 @@ struct LocalInputSpec {
     bool hasSend = false;
     uint32_t sendStream = 0;
     std::vector<DestinationSpec> destinations;
+    bool hasChain = false;
+    ChainSpec chain;
 };
 
 // Incoming AoO stream entering the AudioBus

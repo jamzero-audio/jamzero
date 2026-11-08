@@ -1,0 +1,195 @@
+#include "audionode/guitar/neural_model.hpp"
+
+#include <cmath>
+#include <exception>
+
+#include <RTNeural.h>
+
+namespace audionode::guitar {
+
+namespace {
+
+using json = nlohmann::json;
+
+// Network shapes compiled into the engine: LSTM(H) followed by a one-output dense layer
+template <int H>
+class LstmModel final : public NeuralModel {
+public:
+    LstmModel(const json& root, NeuralModelInfo info) : info_(std::move(info)) {
+        net_.parseJson(root);
+        net_.reset();
+    }
+
+    const NeuralModelInfo& info() const noexcept override { return info_; }
+
+    void reset() noexcept override { net_.reset(); }
+
+    void process(const float* in, float* out, uint32_t n) noexcept override {
+        if (info_.residual) {
+            for (uint32_t i = 0; i < n; ++i) {
+                const float x = in[i];
+                out[i] = net_.forward(&x) + x;
+            }
+        } else {
+            for (uint32_t i = 0; i < n; ++i) {
+                const float x = in[i];
+                out[i] = net_.forward(&x);
+            }
+        }
+    }
+
+private:
+    RTNeural::ModelT<float, 1, 1, RTNeural::LSTMLayerT<float, 1, H>, RTNeural::DenseT<float, H, 1>> net_;
+    NeuralModelInfo info_;
+};
+
+bool fail(std::string* error, const std::string& message) {
+    if (error) *error = message;
+    return false;
+}
+
+// True if `j` is an array of exactly `count` finite numbers
+bool isNumberArray(const json& j, size_t count) {
+    if (!j.is_array() || j.size() != count) return false;
+    for (const auto& v : j) {
+        if (!v.is_number()) return false;
+        const double d = v.get<double>();
+        if (!std::isfinite(d) || std::fabs(d) > 1.0e6) return false;
+    }
+    return true;
+}
+
+// True if `j` is `rows` arrays of `cols` finite numbers
+bool isMatrix(const json& j, size_t rows, size_t cols) {
+    if (!j.is_array() || j.size() != rows) return false;
+    for (const auto& row : j) {
+        if (!isNumberArray(row, cols)) return false;
+    }
+    return true;
+}
+
+bool lastDimIs(const json& shape, int64_t expected) {
+    if (!shape.is_array() || shape.empty()) return false;
+    const json& last = shape.back();
+    return last.is_number_integer() && last.get<int64_t>() == expected;
+}
+
+// Checks the whole document against the supported shape; fills `info` on success
+bool validate(const json& root, NeuralModelInfo& info, std::string* error) {
+    if (!root.is_object()) return fail(error, "model root must be a JSON object");
+    if (!root.contains("in_shape") || !lastDimIs(root["in_shape"], 1)) {
+        return fail(error, "in_shape must end with 1 (single input per sample)");
+    }
+    if (!root.contains("layers") || !root["layers"].is_array() || root["layers"].size() != 2) {
+        return fail(error, "layers must contain exactly an lstm layer followed by a dense layer");
+    }
+    const json& lstm = root["layers"][0];
+    const json& dense = root["layers"][1];
+
+    if (!lstm.is_object() || lstm.value("type", "") != "lstm") return fail(error, "layer 0 must be of type lstm");
+    if (!lstm.contains("shape") || !lstm["shape"].is_array() || lstm["shape"].empty() ||
+        !lstm["shape"].back().is_number_integer()) {
+        return fail(error, "layer 0 has no valid shape");
+    }
+    const int64_t hidden = lstm["shape"].back().get<int64_t>();
+    bool supported = false;
+    for (const uint32_t h : supportedHiddenUnits()) supported = supported || static_cast<int64_t>(h) == hidden;
+    if (!supported) return fail(error, "unsupported LSTM size " + std::to_string(hidden) + " (supported: 8, 16, 32)");
+    const size_t h = static_cast<size_t>(hidden);
+
+    if (lstm.contains("activation") && lstm["activation"].is_string() && !lstm["activation"].get<std::string>().empty()) {
+        return fail(error, "layer 0: lstm activation is fixed (tanh/sigmoid), none may be declared");
+    }
+    if (!lstm.contains("weights") || !lstm["weights"].is_array() || lstm["weights"].size() != 3) {
+        return fail(error, "layer 0: lstm needs weights [kernel, recurrent, bias]");
+    }
+    const json& lw = lstm["weights"];
+    if (!isMatrix(lw[0], 1, 4 * h)) return fail(error, "layer 0: kernel weights must be 1 x " + std::to_string(4 * h));
+    if (!isMatrix(lw[1], h, 4 * h)) {
+        return fail(error, "layer 0: recurrent weights must be " + std::to_string(h) + " x " + std::to_string(4 * h));
+    }
+    if (!isNumberArray(lw[2], 4 * h)) return fail(error, "layer 0: bias must have " + std::to_string(4 * h) + " values");
+
+    if (!dense.is_object()) return fail(error, "layer 1 must be an object");
+    const std::string denseType = dense.value("type", "");
+    if (denseType != "dense" && denseType != "time-distributed-dense") return fail(error, "layer 1 must be of type dense");
+    if (!dense.contains("shape") || !lastDimIs(dense["shape"], 1)) return fail(error, "layer 1: dense output must be 1");
+    if (dense.contains("activation") && dense["activation"].is_string() &&
+        !dense["activation"].get<std::string>().empty()) {
+        return fail(error, "layer 1: dense activation is not supported");
+    }
+    if (!dense.contains("weights") || !dense["weights"].is_array() || dense["weights"].size() != 2) {
+        return fail(error, "layer 1: dense needs weights [kernel, bias]");
+    }
+    if (!isMatrix(dense["weights"][0], h, 1)) return fail(error, "layer 1: dense kernel must be " + std::to_string(h) + " x 1");
+    if (!isNumberArray(dense["weights"][1], 1)) return fail(error, "layer 1: dense bias must have 1 value");
+
+    info = NeuralModelInfo{};
+    info.hiddenUnits = static_cast<uint32_t>(h);
+    info.parameterCount = 4 * h + 4 * h * h + 4 * h + h + 1;
+    if (root.contains("audionode")) {
+        const json& meta = root["audionode"];
+        if (!meta.is_object()) return fail(error, "audionode metadata must be an object");
+        for (auto it = meta.begin(); it != meta.end(); ++it) {
+            const std::string& key = it.key();
+            if (key == "name" && it->is_string()) info.name = it->get<std::string>();
+            else if (key == "residual" && it->is_boolean()) info.residual = it->get<bool>();
+            else if (key == "sample_rate" && it->is_number_unsigned()) info.trainedSampleRate = it->get<uint32_t>();
+            else return fail(error, "audionode metadata: unknown or mistyped key '" + key + "'");
+        }
+    }
+    return true;
+}
+
+}  // namespace
+
+const std::vector<uint32_t>& supportedHiddenUnits() {
+    static const std::vector<uint32_t> sizes{8, 16, 32};
+    return sizes;
+}
+
+std::unique_ptr<NeuralModel> loadNeuralModel(std::string_view text, std::string* error) {
+    if (text.size() > kMaxModelJsonBytes) {
+        fail(error, "model file is larger than " + std::to_string(kMaxModelJsonBytes) + " bytes");
+        return nullptr;
+    }
+    try {
+        const json root = json::parse(text.begin(), text.end(), nullptr, /*allow_exceptions=*/false);
+        if (root.is_discarded()) {
+            fail(error, "model is not valid JSON");
+            return nullptr;
+        }
+        NeuralModelInfo info;
+        if (!validate(root, info, error)) return nullptr;
+
+        switch (info.hiddenUnits) {
+            case 8: return std::make_unique<LstmModel<8>>(root, info);
+            case 16: return std::make_unique<LstmModel<16>>(root, info);
+            case 32: return std::make_unique<LstmModel<32>>(root, info);
+            default: break;
+        }
+        fail(error, "unsupported LSTM size");
+    } catch (const std::exception& e) {
+        fail(error, std::string("model rejected: ") + e.what());
+    }
+    return nullptr;
+}
+
+CostEstimate estimateNeuralModelCost(const NeuralModelInfo& info) {
+    CostEstimate c;
+    c.name = "rtneural_lstm" + std::to_string(info.hiddenUnits);
+    const double h = info.hiddenUnits;
+    const double in = info.inputSize;
+    // Gate pre-activations: 4 gates x h units x (input + recurrent) MACs, dense output h MACs,
+    // cell update (f*c + i*g) and output (o*tanh(c)) 3h MACs
+    c.macsPerSample = 4.0 * h * (in + h) + h + 3.0 * h;
+    // 3h sigmoids (f, i, o) and 2h tanh (candidate, cell output)
+    c.transcendentalsPerSample = 5.0 * h;
+    c.otherOpsPerSample = 4.0 * h + (info.residual ? 1.0 : 0.0);  // bias additions
+    c.modelBytes = info.parameterCount * sizeof(float);
+    c.stateBytes = static_cast<uint64_t>(2.0 * h) * sizeof(float);    // h and c vectors
+    c.scratchBytes = static_cast<uint64_t>(6.0 * h) * sizeof(float);  // gate temporaries
+    return c;
+}
+
+}  // namespace audionode::guitar

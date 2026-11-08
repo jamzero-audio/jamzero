@@ -7,8 +7,10 @@ add_library(audionode_dsp STATIC
     src/eq.cpp
     src/channel_mixer.cpp
     src/limiter.cpp
+    src/fft.cpp
+    src/convolver.cpp
 )
 add_library(audionode::dsp ALIAS audionode_dsp)
 target_include_directories(audionode_dsp PUBLIC include)
-target_link_libraries(audionode_dsp PUBLIC audionode::audio_core)
+target_link_libraries(audionode_dsp PUBLIC audionode::audio_core PRIVATE audionode_pffft)
 audionode_target_defaults(audionode_dsp)

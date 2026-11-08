@@ -1,0 +1,153 @@
+#include <doctest.h>
+
+#include <cmath>
+
+#include "audionode/guitar/guitar_chain.hpp"
+#include "audionode/guitar/neural_model.hpp"
+#include "audionode/guitar/offline.hpp"
+#include "audionode/testkit/analysis.hpp"
+#include "audionode/testkit/reference_models.hpp"
+#include "audionode/testkit/signals.hpp"
+#include "guitar_fixtures.hpp"
+
+using namespace audionode;
+using namespace audionode::guitar;
+using namespace audionode::testkit;
+using audionode::testing::loadFixtureText;
+using audionode::testing::loadFixtureWav;
+
+namespace {
+
+constexpr uint32_t kRate = 48000;
+
+// Chain with the lstm16 model and the long cabinet installed
+std::unique_ptr<GuitarChain> makeChain(uint32_t block, const GuitarPreset& preset, bool amp = true, bool cab = true) {
+    auto chain = std::make_unique<GuitarChain>();
+    chain->prepare(kRate, block);
+    chain->applyPreset(preset);
+    std::string err;
+    if (amp) {
+        auto model = loadNeuralModel(loadFixtureText("amp_lstm16.json"), &err);
+        REQUIRE_MESSAGE(model != nullptr, err);
+        REQUIRE_MESSAGE(chain->installModel(std::move(model), &err), err);
+    }
+    if (cab) {
+        const Signal ir = loadFixtureWav("cab_ir_long.wav");
+        REQUIRE_MESSAGE(chain->installImpulseResponse(ir.data(), ir.size(), kRate, &err), err);
+    }
+    return chain;
+}
+
+}  // namespace
+
+TEST_CASE("Chain with every stage bypassed is transparent") {
+    GuitarPreset preset;
+    preset.ampEnabled = false;
+    preset.cabEnabled = false;
+    auto chain = makeChain(64, preset);
+    const Signal di = loadFixtureWav("di_pluck.wav");
+    const Signal out = renderOffline(*chain, kRate, di, 64);
+    CHECK(maxAbsDiff(di, out) < 1e-6);
+}
+
+TEST_CASE("Chain matches the golden amp and cabinet outputs") {
+    const Signal di = loadFixtureWav("di_pluck.wav");
+    const Signal goldenAmp = loadFixtureWav("golden_lstm16.wav");
+    const Signal goldenChain = loadFixtureWav("golden_chain_lstm16_cab_long.wav");
+
+    for (const uint32_t block : {64u, 128u, 256u}) {
+        CAPTURE(block);
+        GuitarPreset ampOnly;
+        ampOnly.cabEnabled = false;
+        auto a = makeChain(block, ampOnly);
+        CHECK(snrDb(goldenAmp, renderOffline(*a, kRate, di, block)) > 75.0);
+
+        GuitarPreset full;
+        auto c = makeChain(block, full);
+        CHECK(c->latencySamples() == 0);
+        const Signal out = renderOffline(*c, kRate, di, block);
+        REQUIRE(out.size() == goldenChain.size());
+        CHECK(snrDb(goldenChain, out) > 70.0);
+        CHECK(peak(out) <= 1.0);
+    }
+}
+
+TEST_CASE("Chain output does not depend on the processing block size") {
+    const Signal di = loadFixtureWav("di_pluck.wav");
+    GuitarPreset preset;
+    auto a = makeChain(64, preset);
+    auto b = makeChain(256, preset);
+    CHECK(snrDb(renderOffline(*a, kRate, di, 64), renderOffline(*b, kRate, di, 256)) > 70.0);
+}
+
+TEST_CASE("Preset gains scale the output") {
+    const Signal di = loadFixtureWav("di_pluck.wav");
+    GuitarPreset base;
+    auto ref = makeChain(64, base);
+    const Signal baseline = renderOffline(*ref, kRate, di, 64);
+
+    GuitarPreset quieter = base;
+    quieter.outputGainDb = -6.0206f;
+    auto q = makeChain(64, quieter);
+    const Signal half = renderOffline(*q, kRate, di, 64);
+    Signal expected = baseline;
+    for (auto& v : expected) v *= 0.5f;
+    CHECK(snrDb(expected, half) > 60.0);
+}
+
+TEST_CASE("Preset changes at runtime keep the audio finite and continuous") {
+    const Signal di = loadFixtureWav("di_pluck.wav");
+    GuitarPreset preset;
+    auto chain = makeChain(64, preset);
+    Signal out(di.size());
+    float* ptr = nullptr;
+    std::vector<float> block(64);
+    ptr = block.data();
+    AudioBlock io{&ptr, 1, 64, 0};
+    for (size_t pos = 0, n = 0; pos + 64 <= di.size(); pos += 64, ++n) {
+        std::copy(di.begin() + pos, di.begin() + pos + 64, block.begin());
+        if (n % 100 == 50) {
+            preset.ampEnabled = !preset.ampEnabled;
+            preset.cabEnabled = !preset.cabEnabled;
+            chain->applyPreset(preset);
+        }
+        chain->process(ConstAudioBlock(io), io);
+        std::copy(block.begin(), block.end(), out.begin() + pos);
+    }
+    for (float v : out) REQUIRE(std::isfinite(v));
+    CHECK(peak(out) <= 1.5);
+    // Toggling bypass must not click: no sample step bigger than the loudest stage output allows
+    double maxStep = 0.0;
+    for (size_t i = 1; i < out.size(); ++i) maxStep = std::max(maxStep, static_cast<double>(std::fabs(out[i] - out[i - 1])));
+    CHECK(maxStep < 1.5);
+}
+
+TEST_CASE("Chain cost estimate counts only the enabled stages") {
+    GuitarPreset both;
+    auto full = makeChain(64, both);
+    GuitarPreset ampOnly;
+    ampOnly.cabEnabled = false;
+    auto amp = makeChain(64, ampOnly);
+    GuitarPreset none;
+    none.ampEnabled = false;
+    none.cabEnabled = false;
+    auto idle = makeChain(64, none);
+
+    const CostEstimate f = full->estimateCost(), a = amp->estimateCost(), n = idle->estimateCost();
+    CHECK(f.macsPerSample > a.macsPerSample);
+    CHECK(a.macsPerSample > n.macsPerSample);
+    CHECK(a.transcendentalsPerSample > 0.0);
+    CHECK(f.totalBytes() > a.totalBytes());
+}
+
+TEST_CASE("Cycle model turns operation counts into a budget share") {
+    NeuralModelInfo info;
+    info.hiddenUnits = 16;
+    const CostEstimate c = estimateNeuralModelCost(info);
+    CycleModel m;
+    const double frac = m.budgetFraction(c, 64, kRate);
+    CHECK(frac > 0.0);
+    CHECK(frac == doctest::Approx(m.cyclesPerSample(c) * kRate / m.cpuHz));
+    m.memoryStallFactor = 2.0;
+    CHECK(m.budgetFraction(c, 64, kRate) == doctest::Approx(2.0 * frac));
+}

@@ -24,3 +24,35 @@ target_include_directories(audionode_doctest SYSTEM INTERFACE ${CMAKE_SOURCE_DIR
 
 add_library(audionode_json INTERFACE)
 target_include_directories(audionode_json SYSTEM INTERFACE ${CMAKE_SOURCE_DIR}/third_party)
+
+# RTNeural (header-only use; the vendored copy is pinned in third_party/VERSIONS.txt).
+# STL is the portable backend that also targets the ESP32-P4; EIGEN is a faster host-only option.
+set(AUDIONODE_RTNEURAL_BACKEND "STL" CACHE STRING "RTNeural backend: STL or EIGEN")
+set_property(CACHE AUDIONODE_RTNEURAL_BACKEND PROPERTY STRINGS STL EIGEN)
+set(AUDIONODE_RTNEURAL_DIR ${CMAKE_SOURCE_DIR}/third_party/RTNeural)
+
+add_library(audionode_rtneural INTERFACE)
+target_include_directories(audionode_rtneural SYSTEM INTERFACE
+    ${AUDIONODE_RTNEURAL_DIR}
+    ${AUDIONODE_RTNEURAL_DIR}/RTNeural
+    ${AUDIONODE_RTNEURAL_DIR}/modules/json
+)
+target_compile_definitions(audionode_rtneural INTERFACE RTNEURAL_DEFAULT_ALIGNMENT=16)
+if(AUDIONODE_RTNEURAL_BACKEND STREQUAL "EIGEN")
+    target_compile_definitions(audionode_rtneural INTERFACE RTNEURAL_USE_EIGEN=1)
+    target_include_directories(audionode_rtneural SYSTEM INTERFACE ${AUDIONODE_RTNEURAL_DIR}/modules/Eigen)
+elseif(NOT AUDIONODE_RTNEURAL_BACKEND STREQUAL "STL")
+    message(FATAL_ERROR "AUDIONODE_RTNEURAL_BACKEND must be STL or EIGEN")
+endif()
+message(STATUS "RTNeural backend: ${AUDIONODE_RTNEURAL_BACKEND}")
+
+# PFFFT (single precision real FFT): SIMD on x86 (SSE), ARM (NEON) and RISC-V (RVV), portable C elsewhere
+add_library(audionode_pffft STATIC
+    ${CMAKE_SOURCE_DIR}/third_party/pffft/src/pffft.c
+    ${CMAKE_SOURCE_DIR}/third_party/pffft/src/pffft_common.c
+)
+target_include_directories(audionode_pffft
+    SYSTEM PUBLIC ${CMAKE_SOURCE_DIR}/third_party/pffft/include
+    PRIVATE ${CMAKE_SOURCE_DIR}/third_party/pffft/src ${CMAKE_SOURCE_DIR}/third_party/pffft/include/pffft)
+target_compile_definitions(audionode_pffft PRIVATE _USE_MATH_DEFINES PFFFT_SCALVEC_ENABLED=1)
+set_target_properties(audionode_pffft PROPERTIES POSITION_INDEPENDENT_CODE ON)

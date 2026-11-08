@@ -1,0 +1,253 @@
+// guitar-tool: runs a guitar WAV through the RTNeural amp and cabinet IR, and reports cost estimates.
+//   guitar-tool process --in di.wav --model amp.json [--ir cab.wav] --out out.wav [options]
+//   guitar-tool report  --model amp.json [--ir cab.wav] --out <dir> [options]
+#include <chrono>
+#include <cmath>
+#include <cstdio>
+#include <cstdlib>
+#include <filesystem>
+#include <fstream>
+#include <iostream>
+#include <map>
+#include <sstream>
+#include <string>
+
+#include "audionode/guitar/guitar_chain.hpp"
+#include "audionode/guitar/offline.hpp"
+#include "audionode/metrics/json_writer.hpp"
+#include "audionode/metrics/report.hpp"
+#include "audionode/metrics/stats.hpp"
+#include "audionode/testkit/analysis.hpp"
+#include "audionode/testkit/signals.hpp"
+#include "audionode/testkit/wav.hpp"
+
+using namespace audionode;
+
+namespace {
+
+void usage() {
+    std::fprintf(stderr,
+                 "usage:\n"
+                 "  guitar-tool process --in <di.wav> --model <amp.json> --out <out.wav> [options]\n"
+                 "  guitar-tool report  --model <amp.json> --out <dir> [options]\n"
+                 "options:\n"
+                 "  --ir <cab.wav>       cabinet impulse response (same sample rate as the input)\n"
+                 "  --ir-normalize       scale the IR to unit energy\n"
+                 "  --ir-max <samples>   longest accepted IR (default 8192)\n"
+                 "  --trim-db <dB>       input trim (default 0)\n"
+                 "  --out-gain-db <dB>   output gain (default 0)\n"
+                 "  --gate-db <dB>       enable the noise gate with this threshold\n"
+                 "  --block <frames>     processing block size (default 64)\n"
+                 "  --cpu-mhz <MHz>      core clock for the cycle budget estimate (default 360)\n"
+                 "  --allow-clip         do not fail when the output exceeds full scale\n");
+}
+
+bool readFile(const std::string& path, std::string& out) {
+    std::ifstream f(path, std::ios::binary);
+    if (!f) return false;
+    std::ostringstream ss;
+    ss << f.rdbuf();
+    out = ss.str();
+    return true;
+}
+
+struct Options {
+    std::string command, in, model, ir, out;
+    bool irNormalize = false, allowClip = false;
+    uint32_t irMax = 8192, block = 64;
+    float trimDb = 0.0f, outGainDb = 0.0f;
+    bool gate = false;
+    float gateDb = -60.0f;
+    double cpuMhz = 360.0;
+};
+
+bool parseArgs(int argc, char** argv, Options& o) {
+    if (argc < 2) return false;
+    o.command = argv[1];
+    for (int i = 2; i < argc; ++i) {
+        const std::string a = argv[i];
+        auto next = [&]() -> const char* { return i + 1 < argc ? argv[++i] : nullptr; };
+        const char* v = nullptr;
+        if (a == "--ir-normalize") o.irNormalize = true;
+        else if (a == "--allow-clip") o.allowClip = true;
+        else if (!(v = next())) { std::fprintf(stderr, "missing value for %s\n", a.c_str()); return false; }
+        else if (a == "--in") o.in = v;
+        else if (a == "--model") o.model = v;
+        else if (a == "--ir") o.ir = v;
+        else if (a == "--out") o.out = v;
+        else if (a == "--ir-max") o.irMax = static_cast<uint32_t>(std::strtoul(v, nullptr, 10));
+        else if (a == "--block") o.block = static_cast<uint32_t>(std::strtoul(v, nullptr, 10));
+        else if (a == "--trim-db") o.trimDb = std::strtof(v, nullptr);
+        else if (a == "--out-gain-db") o.outGainDb = std::strtof(v, nullptr);
+        else if (a == "--gate-db") { o.gate = true; o.gateDb = std::strtof(v, nullptr); }
+        else if (a == "--cpu-mhz") o.cpuMhz = std::strtod(v, nullptr);
+        else { std::fprintf(stderr, "unknown argument %s\n", a.c_str()); return false; }
+    }
+    return o.block > 0 && !o.model.empty() && !o.out.empty();
+}
+
+// Builds a prepared chain with the requested model and IR installed; returns false with a message on failure
+bool buildChain(const Options& o, uint32_t sampleRate, guitar::GuitarChain& chain, size_t& irLength, std::string& error) {
+    irLength = 0;
+    chain.prepare(sampleRate, o.block);
+
+    guitar::GuitarPreset preset;
+    preset.inputTrimDb = o.trimDb;
+    preset.outputGainDb = o.outGainDb;
+    preset.gateEnabled = o.gate;
+    preset.gate.thresholdDb = o.gateDb;
+    preset.cabEnabled = !o.ir.empty();
+    chain.applyPreset(preset);
+
+    std::string json;
+    if (!readFile(o.model, json)) { error = "cannot read model " + o.model; return false; }
+    std::string modelError;
+    auto model = guitar::loadNeuralModel(json, &modelError);
+    if (!model) { error = "model rejected: " + modelError; return false; }
+    if (!chain.installModel(std::move(model), &modelError)) { error = "model rejected: " + modelError; return false; }
+
+    if (!o.ir.empty()) {
+        testkit::WavData ir;
+        std::string irError;
+        if (!testkit::readWav(o.ir, ir, &irError)) { error = "cannot read IR: " + irError; return false; }
+        if (ir.channelCount() < 1) { error = "IR has no channels"; return false; }
+        irLength = ir.channels[0].size();
+        if (!chain.installImpulseResponse(ir.channels[0].data(), ir.channels[0].size(), ir.sampleRate, &irError,
+                                          o.irNormalize)) {
+            error = "IR rejected: " + irError;
+            return false;
+        }
+    }
+    return true;
+}
+
+int runProcess(const Options& o) {
+    if (o.in.empty()) { usage(); return 2; }
+    testkit::WavData input;
+    std::string error;
+    if (!testkit::readWav(o.in, input, &error)) { std::fprintf(stderr, "cannot read input: %s\n", error.c_str()); return 1; }
+    if (input.channelCount() < 1 || input.frames() == 0) { std::fprintf(stderr, "input is empty\n"); return 1; }
+
+    dsp::ConvolverConfig conv;
+    conv.maxImpulseLength = o.irMax;
+    guitar::GuitarChain chain(conv);
+    size_t irLength = 0;
+    if (!buildChain(o, input.sampleRate, chain, irLength, error)) { std::fprintf(stderr, "%s\n", error.c_str()); return 1; }
+
+    // The cabinet tail rings out after the last input sample
+    const uint32_t tail = static_cast<uint32_t>(irLength);
+    const std::vector<float> rendered = guitar::renderOffline(chain, input.sampleRate, input.channels[0], o.block, tail);
+
+    // Output validation
+    uint64_t nonFinite = 0;
+    for (float v : rendered) nonFinite += std::isfinite(v) ? 0 : 1;
+    const double pk = testkit::peak(rendered);
+    const double rmsValue = testkit::rms(rendered);
+    double dc = 0.0;
+    for (float v : rendered) dc += v;
+    dc /= static_cast<double>(rendered.size());
+
+    std::fprintf(stdout,
+                 "{\"frames\":%zu,\"sample_rate\":%u,\"peak\":%.6f,\"rms\":%.6f,\"dc\":%.6f,\"non_finite\":%llu,"
+                 "\"amp_active\":%s,\"ir_length\":%u,\"latency_samples\":%u}\n",
+                 rendered.size(), input.sampleRate, pk, rmsValue, dc, static_cast<unsigned long long>(nonFinite),
+                 chain.amp().hasModel() ? "true" : "false", static_cast<uint32_t>(irLength), chain.latencySamples());
+
+    if (nonFinite > 0) { std::fprintf(stderr, "invalid output: %llu non-finite samples\n", static_cast<unsigned long long>(nonFinite)); return 1; }
+    if (pk > 1.0 && !o.allowClip) { std::fprintf(stderr, "invalid output: peak %.3f exceeds full scale (use --allow-clip or lower the gain)\n", pk); return 1; }
+
+    testkit::WavData out;
+    out.sampleRate = input.sampleRate;
+    out.channels = {rendered};
+    if (!testkit::writeWav(o.out, out, testkit::WavFormat::Pcm24, &error)) { std::fprintf(stderr, "cannot write output: %s\n", error.c_str()); return 1; }
+    return 0;
+}
+
+int runReport(const Options& o) {
+    constexpr uint32_t kRate = 48000;
+    dsp::ConvolverConfig conv;
+    conv.maxImpulseLength = o.irMax;
+    guitar::GuitarChain chain(conv);
+    std::string error;
+    size_t irLength = 0;
+    if (!buildChain(o, kRate, chain, irLength, error)) { std::fprintf(stderr, "%s\n", error.c_str()); return 1; }
+
+    // Settle crossfades before measuring
+    const std::vector<float> signal = testkit::makeNoise(0.3, kRate * 2, 1);
+    guitar::renderOffline(chain, kRate, std::vector<float>(0), o.block);
+
+    // Host timing of the whole chain, block by block
+    std::vector<float> buffer(o.block);
+    float* ptr = buffer.data();
+    AudioBlock io{&ptr, 1, o.block, 0};
+    std::vector<double> nsPerBlock;
+    for (size_t pos = 0; pos + o.block <= signal.size(); pos += o.block) {
+        std::copy(signal.begin() + static_cast<std::ptrdiff_t>(pos), signal.begin() + static_cast<std::ptrdiff_t>(pos + o.block), buffer.begin());
+        const auto t0 = std::chrono::steady_clock::now();
+        chain.process(ConstAudioBlock(io), io);
+        const auto t1 = std::chrono::steady_clock::now();
+        nsPerBlock.push_back(static_cast<double>(std::chrono::duration_cast<std::chrono::nanoseconds>(t1 - t0).count()));
+    }
+
+    const double blockPeriodNs = o.block * 1e9 / kRate;
+    metrics::Report host;
+    host.title = "guitar_chain_host";
+    host.origin = metrics::DataOrigin::HostMeasured;
+    host.metadata = {{"block_frames", std::to_string(o.block)}, {"sample_rate", std::to_string(kRate)},
+                     {"note", "timing taken on the development machine, not on the ESP32-P4"}};
+    host.distributions.push_back({"chain_process_time", "ns", metrics::summarize(nsPerBlock), std::nullopt});
+    const metrics::Summary s = metrics::summarize(nsPerBlock);
+    host.gauges.push_back({"block_period", "ns", blockPeriodNs});
+    host.gauges.push_back({"host_cpu_fraction_p99", "ratio", s.p99 / blockPeriodNs});
+
+    const CostEstimate cost = chain.estimateCost();
+    CycleModel cycles;
+    cycles.cpuHz = o.cpuMhz * 1e6;
+    metrics::Report est;
+    est.title = "guitar_chain_estimate";
+    est.origin = metrics::DataOrigin::Estimated;
+    est.metadata = {{"block_frames", std::to_string(o.block)}, {"sample_rate", std::to_string(kRate)},
+                    {"cycles_per_mac", std::to_string(cycles.cyclesPerMac)},
+                    {"cycles_per_transcendental", std::to_string(cycles.cyclesPerTranscendental)},
+                    {"cpu_mhz", std::to_string(o.cpuMhz)},
+                    {"note", "operation counts are exact; cycles use the stated assumptions and are not measurements"}};
+    auto addStage = [&](const CostEstimate& c) {
+        const std::string p = c.name + ".";
+        est.gauges.push_back({p + "macs_per_sample", "ops", c.macsPerSample});
+        est.gauges.push_back({p + "transcendentals_per_sample", "ops", c.transcendentalsPerSample});
+        est.gauges.push_back({p + "other_ops_per_sample", "ops", c.otherOpsPerSample});
+        est.gauges.push_back({p + "state_bytes", "bytes", static_cast<double>(c.stateBytes)});
+        est.gauges.push_back({p + "model_bytes", "bytes", static_cast<double>(c.modelBytes)});
+        est.gauges.push_back({p + "scratch_bytes", "bytes", static_cast<double>(c.scratchBytes)});
+        est.gauges.push_back({p + "latency", "samples", static_cast<double>(c.latencySamples)});
+        est.gauges.push_back({p + "estimated_cycles_per_block", "cycles", cycles.cyclesPerBlock(c, o.block)});
+        est.gauges.push_back({p + "estimated_budget_fraction", "ratio", cycles.budgetFraction(c, o.block, kRate)});
+    };
+    addStage(chain.amp().estimateCost());
+    if (!o.ir.empty()) addStage(chain.cabinet().estimateCost());
+    addStage(cost);
+
+    std::filesystem::create_directories(o.out);
+    for (const auto* r : {&est, &host}) {
+        std::ofstream(o.out + "/" + r->title + ".json") << r->toJson();
+        std::ofstream(o.out + "/" + r->title + ".csv") << r->toCsv();
+    }
+    std::printf("amp: %.0f MAC/sample, %.0f transcendentals/sample, est. %.0f%% of one %.0f MHz core per block (assumptions in report)\n",
+                chain.amp().estimateCost().macsPerSample, chain.amp().estimateCost().transcendentalsPerSample,
+                100.0 * cycles.budgetFraction(chain.amp().estimateCost(), o.block, kRate), o.cpuMhz);
+    std::printf("host: p50 %.0f ns, p99 %.0f ns per %u-sample block (%.1f%% of the %.0f ns period at p99)\n", s.p50, s.p99,
+                o.block, 100.0 * s.p99 / blockPeriodNs, blockPeriodNs);
+    std::printf("reports written to %s\n", o.out.c_str());
+    return 0;
+}
+
+}  // namespace
+
+int main(int argc, char** argv) {
+    Options o;
+    if (!parseArgs(argc, argv, o)) { usage(); return 2; }
+    if (o.command == "process") return runProcess(o);
+    if (o.command == "report") return runReport(o);
+    usage();
+    return 2;
+}

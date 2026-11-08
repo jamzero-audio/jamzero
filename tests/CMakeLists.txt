@@ -20,7 +20,7 @@ add_subdirectory(integration)
 
 # The command line tool must run the shipped scenarios end to end
 if(TARGET audio-node-sim)
-    foreach(scenario two-nodes four-piece-band remote-studio stress)
+    foreach(scenario two-nodes four-piece-band remote-studio stress guitar-chain)
         add_test(NAME cli_${scenario}
             COMMAND audio-node-sim --scenario ${CMAKE_SOURCE_DIR}/tests/scenarios/${scenario}.json
                     --out ${CMAKE_BINARY_DIR}/sim-out/${scenario} --quiet)

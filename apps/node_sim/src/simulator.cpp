@@ -7,6 +7,8 @@
 #include <filesystem>
 #include <fstream>
 
+#include "audionode/guitar/guitar_chain.hpp"
+#include "audionode/guitar/neural_model.hpp"
 #include "audionode/metrics/json_writer.hpp"
 #include "audionode/metrics/report.hpp"
 #include "audionode/testkit/analysis.hpp"
@@ -34,6 +36,57 @@ private:
     const host::VirtualScheduler& scheduler_;
 };
 
+// Reads a whole file into a string
+bool readTextFile(const std::string& path, std::string& out) {
+    std::ifstream f(path, std::ios::binary);
+    if (!f) return false;
+    out.assign(std::istreambuf_iterator<char>(f), std::istreambuf_iterator<char>());
+    return true;
+}
+
+// Builds a prepared guitar chain with the scenario's model and IR installed
+std::unique_ptr<guitar::GuitarChain> buildGuitarChain(const ChainSpec& spec, uint32_t sampleRate, uint32_t blockFrames,
+                                                      std::string* error) {
+    auto chain = std::make_unique<guitar::GuitarChain>();
+    chain->prepare(sampleRate, blockFrames);
+
+    guitar::GuitarPreset preset;
+    preset.inputTrimDb = spec.inputTrimDb;
+    preset.outputGainDb = spec.outputGainDb;
+    preset.gateEnabled = spec.hasGate;
+    preset.gate.thresholdDb = spec.gateThresholdDb;
+    preset.ampEnabled = !spec.modelPath.empty();
+    preset.cabEnabled = !spec.irPath.empty();
+    chain->applyPreset(preset);
+
+    std::string err;
+    if (!spec.modelPath.empty()) {
+        std::string json;
+        if (!readTextFile(spec.modelPath, json)) {
+            *error = "cannot read model " + spec.modelPath;
+            return nullptr;
+        }
+        auto model = guitar::loadNeuralModel(json, &err);
+        if (!model || !chain->installModel(std::move(model), &err)) {
+            *error = spec.modelPath + ": " + err;
+            return nullptr;
+        }
+    }
+    if (!spec.irPath.empty()) {
+        testkit::WavData ir;
+        if (!testkit::readWav(spec.irPath, ir, &err) || ir.channelCount() < 1) {
+            *error = spec.irPath + ": " + (err.empty() ? "no channels" : err);
+            return nullptr;
+        }
+        if (!chain->installImpulseResponse(ir.channels[0].data(), ir.channels[0].size(), ir.sampleRate, &err,
+                                           spec.irNormalize)) {
+            *error = spec.irPath + ": " + err;
+            return nullptr;
+        }
+    }
+    return chain;
+}
+
 std::string hex64(uint64_t v) {
     char buf[20];
     std::snprintf(buf, sizeof(buf), "%016llx", static_cast<unsigned long long>(v));
@@ -49,6 +102,7 @@ struct Simulator::SimNode {
     std::unique_ptr<IAudioInput> input;
     std::unique_ptr<host::CaptureOutput> output;
     std::unique_ptr<node::AudioNode> node;
+    std::vector<std::unique_ptr<guitar::GuitarChain>> chains;  // guitar chains installed on local inputs
     double blockNs = 0.0;
     uint64_t startNs = 0;
 };
@@ -189,6 +243,14 @@ bool Simulator::build(std::string* error) {
                                                      *sn->output, *sn->clock, &trace_);
         std::string nerr;
         if (!sn->node->prepare(&nerr)) return fail(ns.name + ": " + nerr);
+
+        for (const auto& l : ns.local) {
+            if (!l.hasChain) continue;
+            auto chain = buildGuitarChain(l.chain, spec_.sampleRate, spec_.blockFrames, &nerr);
+            if (!chain) return fail(ns.name + ": guitar chain: " + nerr);
+            if (!sn->node->bus().swapInputProcessor(l.id, chain.get())) return fail(ns.name + ": cannot attach chain");
+            sn->chains.push_back(std::move(chain));
+        }
 
         node::AudioNode* nodePtr = sn->node.get();
         network_->attach(ns.endpoint, [nodePtr](const uint8_t* data, uint32_t size, const network::Endpoint& from) {

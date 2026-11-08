@@ -102,8 +102,28 @@ CaptureSpec parseCapture(const json& j, const std::string& path, const std::stri
     return c;
 }
 
-LocalInputSpec parseLocal(const json& j, const std::string& path) {
-    checkKeys(j, path, {"id", "name", "channels", "capture_channel", "monitor", "gain_db", "pan", "muted", "send"});
+ChainSpec parseChain(const json& j, const std::string& path, const std::string& baseDir) {
+    checkKeys(j, path, {"model", "ir", "ir_normalize", "trim_db", "output_gain_db", "gate_db"});
+    ChainSpec c;
+    const auto resolve = [&](const char* key) {
+        const std::string p = get<std::string>(j, path, key, "");
+        return p.empty() || p[0] == '/' ? p : baseDir + "/" + p;
+    };
+    c.modelPath = resolve("model");
+    c.irPath = resolve("ir");
+    c.irNormalize = get<bool>(j, path, "ir_normalize", c.irNormalize);
+    c.inputTrimDb = get<float>(j, path, "trim_db", c.inputTrimDb);
+    c.outputGainDb = get<float>(j, path, "output_gain_db", c.outputGainDb);
+    if (j.contains("gate_db")) {
+        c.hasGate = true;
+        c.gateThresholdDb = get<float>(j, path, "gate_db", c.gateThresholdDb);
+    }
+    if (c.modelPath.empty() && c.irPath.empty()) fail(path, "chain needs a 'model' and/or an 'ir'");
+    return c;
+}
+
+LocalInputSpec parseLocal(const json& j, const std::string& path, const std::string& baseDir) {
+    checkKeys(j, path, {"id", "name", "channels", "capture_channel", "monitor", "gain_db", "pan", "muted", "send", "chain"});
     LocalInputSpec l;
     l.id = require<uint32_t>(j, path, "id");
     l.name = get<std::string>(j, path, "name", "local" + std::to_string(l.id));
@@ -113,6 +133,10 @@ LocalInputSpec parseLocal(const json& j, const std::string& path) {
     l.gainDb = get<float>(j, path, "gain_db", l.gainDb);
     l.pan = get<float>(j, path, "pan", l.pan);
     l.muted = get<bool>(j, path, "muted", l.muted);
+    if (j.contains("chain")) {
+        l.hasChain = true;
+        l.chain = parseChain(j["chain"], path + ".chain", baseDir);
+    }
     if (j.contains("send")) {
         const json& s = j["send"];
         const std::string sp = path + ".send";
@@ -182,7 +206,7 @@ NodeSpec parseNode(const json& j, const std::string& path, const std::string& ba
     if (j.contains("capture")) n.capture = parseCapture(j["capture"], path + ".capture", baseDir);
     if (j.contains("local")) {
         for (size_t i = 0; i < j["local"].size(); ++i) {
-            n.local.push_back(parseLocal(j["local"][i], path + ".local[" + std::to_string(i) + "]"));
+            n.local.push_back(parseLocal(j["local"][i], path + ".local[" + std::to_string(i) + "]", baseDir));
         }
     }
     if (j.contains("receive")) {
@@ -337,6 +361,7 @@ bool validateScenario(const ScenarioSpec& spec, std::string* error) {
         for (const auto& l : n.local) {
             if (!ids.insert(l.id).second) return bad(n.name + ": duplicate input id " + std::to_string(l.id));
             if (l.channels < 1 || l.channels > 2) return bad(n.name + ": local input channels must be 1 or 2");
+            if (l.hasChain && l.channels != 1) return bad(n.name + ": a guitar chain needs a mono local input");
             if (l.captureChannel + l.channels > n.capture.channels) {
                 return bad(n.name + ": local input " + std::to_string(l.id) + " exceeds capture channels");
             }

@@ -8,6 +8,7 @@ target_link_libraries(audionode_sim PUBLIC
     audionode::node_runtime
     audionode::host
     audionode::testkit
+    audionode::guitar
     audionode_json
 )
 audionode_target_defaults(audionode_sim)

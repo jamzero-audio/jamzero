@@ -2,10 +2,11 @@ add_library(audionode_testkit STATIC
     src/wav.cpp
     src/signals.cpp
     src/analysis.cpp
+    src/reference_models.cpp
 )
 add_library(audionode::testkit ALIAS audionode_testkit)
 target_include_directories(audionode_testkit PUBLIC include)
-target_link_libraries(audionode_testkit PUBLIC audionode::audio_core)
+target_link_libraries(audionode_testkit PUBLIC audionode::audio_core PRIVATE audionode_json)
 audionode_target_defaults(audionode_testkit)
 
 # Counting operator new/delete replacement; link only into test executables that check for allocations

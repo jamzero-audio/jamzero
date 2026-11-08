@@ -1,0 +1,35 @@
+{
+  "schema_version": 1,
+  "name": "guitar-chain",
+  "seed": 3,
+  "duration_s": 2.0,
+  "sample_rate": 48000,
+  "block_frames": 64,
+  "default_link": { "base_delay_ms": 2.0, "jitter_ms": 0.3 },
+  "nodes": [
+    {
+      "name": "guitar",
+      "address": "10.0.0.1:9000",
+      "mode": "guitar",
+      "capture": { "type": "wav", "channels": 1, "path": "../fixtures/guitar/di_pluck.wav", "loop": false },
+      "local": [
+        {
+          "id": 1, "name": "guitar", "channels": 1, "capture_channel": 0, "monitor": true,
+          "chain": { "model": "../fixtures/guitar/amp_lstm16.json", "ir": "../fixtures/guitar/cab_ir_long.wav" },
+          "send": { "stream": 1, "to": [ { "node": "mixer", "sink": 1 } ] }
+        }
+      ],
+      "output_wav": "guitar.wav",
+      "aoo": { "latency_ms": 10, "bit_depth": "int24" }
+    },
+    {
+      "name": "mixer",
+      "address": "10.0.0.2:9000",
+      "mode": "audio",
+      "capture": { "type": "silence", "channels": 1 },
+      "receive": [ { "sink": 1, "input_id": 10, "name": "guitar", "channels": 1 } ],
+      "output_wav": "mixer.wav",
+      "aoo": { "latency_ms": 10, "bit_depth": "int24" }
+    }
+  ]
+}

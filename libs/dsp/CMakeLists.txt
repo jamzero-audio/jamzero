@@ -1,0 +1,14 @@
+add_library(audionode_dsp STATIC
+    src/gain.cpp
+    src/bypass.cpp
+    src/soft_clipper.cpp
+    src/noise_gate.cpp
+    src/biquad.cpp
+    src/eq.cpp
+    src/channel_mixer.cpp
+    src/limiter.cpp
+)
+add_library(audionode::dsp ALIAS audionode_dsp)
+target_include_directories(audionode_dsp PUBLIC include)
+target_link_libraries(audionode_dsp PUBLIC audionode::audio_core)
+audionode_target_defaults(audionode_dsp)

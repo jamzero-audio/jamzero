@@ -1,0 +1,105 @@
+#pragma once
+
+#include <cstdint>
+#include <functional>
+#include <memory>
+#include <mutex>
+#include <string>
+#include <vector>
+
+#include "audionode/domain/command.hpp"
+
+namespace audionode::domain {
+
+enum class ConnectionState : uint8_t { Disconnected, Connecting, Connected, Failed };
+
+const char* connectionStateName(ConnectionState state) noexcept;
+
+struct PresetInfo {
+    std::string id;
+    std::string name;
+};
+
+struct RoomInfo {
+    std::string id;
+    std::string name;
+};
+
+// Per-stream mix settings
+struct StreamState {
+    StreamId id = 0;
+    std::string name;
+    float gainDb = 0.0f;
+    bool muted = false;
+};
+
+// Static limits of the device; commands are validated against them
+struct DeviceCapabilities {
+    uint32_t supportedModes = 0xF;  // bitmask of 1 << DeviceMode
+    uint32_t maxPresets = 64;
+    uint32_t maxRooms = 16;
+    uint32_t maxStreams = 32;
+    float minVolumeDb = -60.0f;
+    float maxVolumeDb = 6.0f;
+    float minGainDb = -24.0f;
+    float maxGainDb = 24.0f;
+
+    bool supportsMode(DeviceMode m) const noexcept { return (supportedModes >> static_cast<unsigned>(m)) & 1u; }
+};
+
+// Value type describing everything the UI and the audio side need to know
+struct DeviceState {
+    std::string name;
+    DeviceMode mode = DeviceMode::Guitar;
+    std::vector<PresetInfo> presets;
+    int32_t presetIndex = -1;
+    std::vector<RoomInfo> rooms;
+    int32_t roomIndex = -1;
+    ConnectionState connection = ConnectionState::Disconnected;
+    float volumeDb = 0.0f;
+    bool muted = false;
+    float inputGainDb = 0.0f;
+    std::vector<StreamState> streams;
+    uint64_t revision = 0;
+
+    const StreamState* findStream(StreamId id) const noexcept;
+};
+
+enum class CommandStatus : uint8_t { Ok, Clamped, InvalidArgument, UnknownStream, Unsupported };
+
+const char* commandStatusName(CommandStatus status) noexcept;
+
+inline bool isAccepted(CommandStatus s) noexcept { return s == CommandStatus::Ok || s == CommandStatus::Clamped; }
+
+// Owns the device state; validates commands and publishes immutable snapshots
+class Device {
+public:
+    // Called after a command has been committed; must not call apply()
+    using Listener = std::function<void(const Command&, const DeviceState&)>;
+
+    Device(DeviceState initial, DeviceCapabilities capabilities = {});
+
+    // Thread-safe; validates, applies and publishes a new snapshot
+    CommandStatus apply(const Command& command);
+
+    // Thread-safe; updates state owned by the network layer
+    void setConnectionState(ConnectionState state);
+
+    // Thread-safe immutable snapshot of the current state
+    std::shared_ptr<const DeviceState> snapshot() const;
+
+    const DeviceCapabilities& capabilities() const noexcept { return capabilities_; }
+
+    // Registers a listener; call before commands start flowing
+    void addListener(Listener listener);
+
+private:
+    void publish(DeviceState&& next);
+
+    DeviceCapabilities capabilities_;
+    mutable std::mutex mutex_;
+    std::shared_ptr<const DeviceState> state_;
+    std::vector<Listener> listeners_;
+};
+
+}  // namespace audionode::domain

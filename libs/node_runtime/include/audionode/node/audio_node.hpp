@@ -1,0 +1,134 @@
+#pragma once
+
+#include <cstdint>
+#include <memory>
+#include <string>
+#include <vector>
+
+#include "audionode/audio_io.hpp"
+#include "audionode/audiobus/audio_bus.hpp"
+#include "audionode/clock.hpp"
+#include "audionode/domain/device.hpp"
+#include "audionode/metrics/report.hpp"
+#include "audionode/metrics/stats.hpp"
+#include "audionode/metrics/trace_buffer.hpp"
+#include "audionode/network/aoo_session.hpp"
+
+namespace audionode::node {
+
+// Maps a local capture channel range to an AudioBus input
+struct LocalInputMap {
+    audiobus::StreamId busInputId = 0;
+    uint32_t firstChannel = 0;  // channel count comes from the bus input spec
+};
+
+// Publishes a local bus input as an AoO stream to remote sinks
+struct SendStreamConfig {
+    audiobus::StreamId busInputId = 0;
+    uint32_t aooStreamId = 0;
+    struct Destination {
+        network::Endpoint peer;
+        uint32_t remoteSinkId = 0;
+    };
+    std::vector<Destination> destinations;
+};
+
+// Receives an AoO stream into a bus input
+struct ReceiveStreamConfig {
+    uint32_t sinkId = 0;
+    uint32_t channels = 1;
+    audiobus::StreamId busInputId = 0;
+};
+
+struct NodeConfig {
+    uint16_t nodeId = 0;
+    std::string name = "Audio Node";
+    domain::DeviceMode mode = domain::DeviceMode::Audio;
+    uint32_t sampleRate = 48000;
+    uint32_t blockFrames = 64;
+
+    audiobus::RoutingSpec routing;
+    std::vector<LocalInputMap> localInputs;
+    std::vector<SendStreamConfig> sendStreams;
+    std::vector<ReceiveStreamConfig> receiveStreams;
+    audiobus::StreamId inputTrimStream = 0;  // target of SetGain commands (if present in routing)
+
+    std::vector<domain::PresetInfo> presets;
+    std::vector<domain::RoomInfo> rooms;
+    int32_t presetIndex = -1;
+    int32_t roomIndex = -1;
+
+    network::AooSessionConfig aoo;  // nodeId, sampleRate and blockFrames are overridden
+
+    uint32_t captureChannels = 2;  // channels delivered by the IAudioInput
+    size_t costRecorderCapacity = 1 << 16;
+
+    // Unit of the values returned by IClock::cycles(); "cycles" on hardware, "host_ns" in the simulator
+    std::string costUnit = "cycles";
+    uint64_t deadlineTicks = 0;  // 0 disables deadline-miss counting
+};
+
+// The shared node runtime: one audio graph, one AoO session and one device state, driven by a platform.
+// Used identically by the native simulator and the ESP32-P4 firmware.
+class AudioNode {
+public:
+    AudioNode(NodeConfig config, network::IPacketTransport& transport, IAudioInput& input, IAudioOutput& output,
+              const IClock& clock, metrics::TraceBuffer* trace = nullptr);
+    ~AudioNode();
+
+    AudioNode(const AudioNode&) = delete;
+    AudioNode& operator=(const AudioNode&) = delete;
+
+    // Builds bus, session and device state; allocates everything (not real-time safe)
+    bool prepare(std::string* error = nullptr);
+    bool start();
+    void stop();
+
+    // --- Audio thread: one call per hardware block, exactly blockFrames long ---
+    void processAudioBlock() noexcept;
+
+    // --- Network thread ---
+    void networkPump(uint64_t ntpNow);
+    void networkSend();
+    void onPacket(const uint8_t* data, uint32_t size, const network::Endpoint& from);
+
+    // --- Control ---
+    domain::Device& device() { return *device_; }
+    audiobus::AudioBus& bus() { return bus_; }
+    network::AooSession& session() { return *session_; }
+    const NodeConfig& config() const { return config_; }
+    uint64_t blocksProcessed() const noexcept { return blockIndex_; }
+
+    // Builds a report; `origin` labels counters/gauges, `costOrigin` labels the processing-cost distribution
+    metrics::Report buildReport(metrics::DataOrigin origin, metrics::DataOrigin costOrigin) const;
+
+private:
+    void applyCommand(const domain::Command& command, const domain::DeviceState& state);
+
+    NodeConfig config_;
+    network::IPacketTransport& transport_;
+    IAudioInput& input_;
+    IAudioOutput& output_;
+    const IClock& clock_;
+    metrics::TraceBuffer* trace_;
+
+    std::unique_ptr<domain::Device> device_;
+    audiobus::AudioBus bus_;
+    std::unique_ptr<network::AooSession> session_;
+
+    // Preallocated audio scratch (planar)
+    std::vector<float> captureStorage_;
+    std::vector<float*> capturePtrs_;
+    std::vector<float> rxStorage_;
+    std::vector<float*> rxPtrs_;
+    std::vector<float> outStorage_;
+    std::vector<float*> outPtrs_;
+
+    metrics::SampleRecorder cost_;
+    metrics::Counter deadlineMisses_;
+    uint64_t blockIndex_ = 0;
+    uint32_t pumpsSinceConnectionCheck_ = 0;
+    bool prepared_ = false;
+};
+
+}  // namespace audionode::node

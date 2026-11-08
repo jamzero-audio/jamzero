@@ -1,0 +1,526 @@
+#include "audionode/network/aoo_session.hpp"
+
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <cstdio>
+#include <cstring>
+#include <set>
+#include <vector>
+
+#include "aoo.h"
+#include "aoo_events.h"
+#include "aoo_sink.hpp"
+#include "aoo_source.hpp"
+#include "codec/aoo_pcm.h"
+
+#include "audionode/block_ring.hpp"
+#include "audionode/metrics/stats.hpp"
+#include "audionode/network/aoo_runtime.hpp"
+
+namespace audionode::network {
+
+namespace {
+
+using metrics::Counter;
+using metrics::EventType;
+
+constexpr AooAddrSize kMaxSockAddr = 128;
+
+AooPcmBitDepth toAooBitDepth(PcmBitDepth d) {
+    switch (d) {
+        case PcmBitDepth::Int16: return kAooPcmInt16;
+        case PcmBitDepth::Int24: return kAooPcmInt24;
+        case PcmBitDepth::Float32: return kAooPcmFloat32;
+    }
+    return kAooPcmInt24;
+}
+
+}  // namespace
+
+namespace {
+
+// Cached socket address of a peer, in the representation AoO expects
+struct PeerAddr {
+    Endpoint endpoint;
+    alignas(8) uint8_t bytes[kMaxSockAddr] = {};
+    AooAddrSize length = 0;
+};
+
+// Remote AoO source seen by one of our sinks
+struct RemoteSource {
+    const PeerAddr* peer = nullptr;
+    AooId id = kAooIdInvalid;
+    bool active = false;
+};
+
+struct SendStream {
+    uint32_t id = 0;
+    uint32_t channels = 0;
+    AooSource::Ptr source;
+    BlockRing ring;
+    std::vector<float> scratch;
+    std::array<float*, kMaxChannels> ptrs{};
+    std::atomic<uint64_t> enqueued{0};
+};
+
+struct ReceiveStream {
+    uint32_t id = 0;
+    uint32_t channels = 0;
+    AooSink::Ptr sink;
+    BlockRing ring;
+    std::vector<float> scratch;
+    std::array<float*, kMaxChannels> ptrs{};
+    std::vector<RemoteSource> remotes;
+    std::atomic<uint64_t> consumed{0};
+    uint64_t produced = 0;
+};
+
+// User data passed to AoO's poll-mode event handlers
+struct EventCtx {
+    AooSession::Impl* impl = nullptr;
+    ReceiveStream* sink = nullptr;
+    SendStream* source = nullptr;
+};
+
+}  // namespace
+
+struct AooSession::Impl {
+    AooSessionConfig config;
+    IPacketTransport& transport;
+    metrics::TraceBuffer* trace;
+    const IClock* clock;
+
+    std::vector<std::unique_ptr<SendStream>> sends;
+    std::vector<std::unique_ptr<ReceiveStream>> receives;
+    std::vector<std::unique_ptr<PeerAddr>> peers;
+    std::set<Endpoint> observedPeers;
+    std::vector<std::unique_ptr<EventCtx>> eventContexts;
+    bool started = false;
+    uint64_t ntpBlockDelta = 0;
+
+    Counter packetsSent, packetsReceived, bytesSent, bytesReceived, malformed;
+    Counter blocksDropped, blocksResent, blocksXRun, framesResent, bufferOverruns, bufferUnderruns;
+    Counter streamStarts, streamStops, txOverruns, rxUnderruns, rxOverruns;
+    std::atomic<double> reportedLoss{0.0};
+
+    Impl(const AooSessionConfig& c, IPacketTransport& t, metrics::TraceBuffer* tr, const IClock* cl)
+        : config(c), transport(t), trace(tr), clock(cl) {}
+
+    uint64_t nowNs() const noexcept { return clock ? clock->nowNs() : 0; }
+
+    void record(EventType type, uint32_t block, uint32_t stream, uint32_t data) noexcept {
+        if (trace) trace->record(type, nowNs(), config.nodeId, block, stream, data);
+    }
+
+    PeerAddr* peerFor(const Endpoint& ep);
+    PeerAddr* peerFor(const void* sockaddr, AooAddrSize len);
+    SendStream* findSend(uint32_t id) const noexcept;
+    ReceiveStream* findReceive(uint32_t id) const noexcept;
+
+    static AooInt32 AOO_CALL sendCallback(void* user, const AooByte* data, AooInt32 size, const void* address,
+                                          AooAddrSize addrlen, AooFlag flags);
+    void handleEvent(ReceiveStream* sink, SendStream* source, const AooEvent& e);
+};
+
+namespace {
+
+void AOO_CALL eventCallback(void* user, const AooEvent* event, AooThreadLevel) {
+    auto* ctx = static_cast<EventCtx*>(user);
+    ctx->impl->handleEvent(ctx->sink, ctx->source, *event);
+}
+
+}  // namespace
+
+PeerAddr* AooSession::Impl::peerFor(const Endpoint& ep) {
+    for (auto& p : peers) {
+        if (p->endpoint == ep) return p.get();
+    }
+    auto peer = std::make_unique<PeerAddr>();
+    peer->endpoint = ep;
+    char ip[24];
+    std::snprintf(ip, sizeof(ip), "%u.%u.%u.%u", (ep.ipv4 >> 24) & 0xFF, (ep.ipv4 >> 16) & 0xFF,
+                  (ep.ipv4 >> 8) & 0xFF, ep.ipv4 & 0xFF);
+    peer->length = kMaxSockAddr;
+    if (aoo_ipEndpointToSockAddr(ip, ep.port, kAooSocketIPv4, peer->bytes, &peer->length) != kAooOk) return nullptr;
+    peers.push_back(std::move(peer));
+    return peers.back().get();
+}
+
+PeerAddr* AooSession::Impl::peerFor(const void* sockaddr, AooAddrSize len) {
+    for (auto& p : peers) {
+        if (aoo_sockAddrEqual(p->bytes, p->length, sockaddr, len)) return p.get();
+    }
+    char ip[64];
+    AooSize ipSize = sizeof(ip);
+    AooUInt16 port = 0;
+    AooSocketFlags type = 0;
+    if (aoo_sockAddrToIpEndpoint(sockaddr, len, ip, &ipSize, &port, &type) != kAooOk) return nullptr;
+    unsigned a = 0, b = 0, c = 0, d = 0;
+    if (std::sscanf(ip, "%u.%u.%u.%u", &a, &b, &c, &d) != 4) return nullptr;
+    return peerFor(Endpoint::make(uint8_t(a), uint8_t(b), uint8_t(c), uint8_t(d), port));
+}
+
+SendStream* AooSession::Impl::findSend(uint32_t id) const noexcept {
+    for (const auto& s : sends) {
+        if (s->id == id) return s.get();
+    }
+    return nullptr;
+}
+
+ReceiveStream* AooSession::Impl::findReceive(uint32_t id) const noexcept {
+    for (const auto& r : receives) {
+        if (r->id == id) return r.get();
+    }
+    return nullptr;
+}
+
+AooInt32 AOO_CALL AooSession::Impl::sendCallback(void* user, const AooByte* data, AooInt32 size,
+                                                 const void* address, AooAddrSize addrlen, AooFlag) {
+    auto* self = static_cast<Impl*>(user);
+    const PeerAddr* peer = self->peerFor(address, addrlen);
+    if (!peer) return -1;
+    self->transport.sendPacket(data, static_cast<uint32_t>(size), peer->endpoint);
+    self->packetsSent.add();
+    self->bytesSent.add(static_cast<uint64_t>(size));
+    self->record(EventType::AOO_PACKET_SEND, 0, metrics::kNoStream, static_cast<uint32_t>(size));
+    return size;
+}
+
+void AooSession::Impl::handleEvent(ReceiveStream* sink, SendStream*, const AooEvent& e) {
+    auto findRemote = [&](const AooEndpoint& ep) -> RemoteSource* {
+        if (!sink) return nullptr;
+        for (auto& r : sink->remotes) {
+            if (r.id == ep.id && aoo_sockAddrEqual(r.peer->bytes, r.peer->length, ep.address, ep.addrlen)) return &r;
+        }
+        return nullptr;
+    };
+
+    switch (e.type) {
+        case kAooEventSourceAdd:
+            if (sink && !findRemote(e.sourceAdd.endpoint)) {
+                if (const PeerAddr* peer = peerFor(e.sourceAdd.endpoint.address, e.sourceAdd.endpoint.addrlen)) {
+                    sink->remotes.push_back(RemoteSource{peer, e.sourceAdd.endpoint.id, false});
+                }
+            }
+            break;
+        case kAooEventSourceRemove:
+            if (sink) {
+                auto* r = findRemote(e.sourceRemove.endpoint);
+                if (r) sink->remotes.erase(sink->remotes.begin() + (r - sink->remotes.data()));
+            }
+            break;
+        case kAooEventStreamState:
+            if (auto* r = findRemote(e.streamState.endpoint)) r->active = e.streamState.state == kAooStreamStateActive;
+            break;
+        case kAooEventStreamStart: streamStarts.add(); break;
+        case kAooEventStreamStop: streamStops.add(); break;
+        case kAooEventBlockDrop: blocksDropped.add(static_cast<uint64_t>(std::max(e.blockDrop.count, 0))); break;
+        case kAooEventBlockResend: blocksResent.add(static_cast<uint64_t>(std::max(e.blockResend.count, 0))); break;
+        case kAooEventBlockXRun: blocksXRun.add(static_cast<uint64_t>(std::max(e.blockXRun.count, 0))); break;
+        case kAooEventFrameResend: framesResent.add(static_cast<uint64_t>(std::max(e.frameResend.count, 0))); break;
+        case kAooEventBufferOverrun: bufferOverruns.add(); break;
+        case kAooEventBufferUnderrun: bufferUnderruns.add(); break;
+        case kAooEventSinkPing: reportedLoss.store(static_cast<double>(e.sinkPing.packetLoss)); break;
+        default: break;
+    }
+}
+
+AooSession::AooSession(const AooSessionConfig& config, IPacketTransport& transport, metrics::TraceBuffer* trace,
+                       const IClock* clock)
+    : impl_(std::make_unique<Impl>(config, transport, trace, clock)) {
+    initAooRuntime();
+    impl_->ntpBlockDelta = ntpFromSeconds(static_cast<double>(config.blockFrames) / config.sampleRate);
+}
+
+AooSession::~AooSession() = default;
+
+uint64_t AooSession::ntpFromSeconds(double seconds) { return aoo_ntpTimeFromSeconds(seconds); }
+double AooSession::secondsFromNtp(uint64_t ntp) { return aoo_ntpTimeToSeconds(ntp); }
+
+bool AooSession::addSendStream(uint32_t streamId, uint32_t channels, std::string* error) {
+    auto fail = [&](const char* msg) {
+        if (error) *error = msg;
+        return false;
+    };
+    if (impl_->started) return fail("cannot add streams after start");
+    if (channels < 1 || channels > kMaxChannels) return fail("invalid channel count");
+    if (impl_->findSend(streamId)) return fail("duplicate send stream id");
+
+    const auto& cfg = impl_->config;
+    auto s = std::make_unique<SendStream>();
+    s->id = streamId;
+    s->channels = channels;
+    s->source = AooSource::create(static_cast<AooId>(streamId));
+    if (!s->source) return fail("AooSource_new failed");
+    if (s->source->setup(static_cast<AooInt32>(channels), cfg.sampleRate, static_cast<AooInt32>(cfg.blockFrames), 0) !=
+        kAooOk) {
+        return fail("AooSource::setup failed");
+    }
+
+    AooFormatPcm format;
+    AooFormatPcm_init(&format, static_cast<AooInt32>(channels), static_cast<AooInt32>(cfg.sampleRate),
+                      static_cast<AooInt32>(cfg.blockFrames), toAooBitDepth(cfg.bitDepth));
+    if (s->source->setFormat(format.header) != kAooOk) return fail("AooSource::setFormat failed");
+
+    s->source->setDynamicResampling(cfg.dynamicResampling ? kAooTrue : kAooFalse);
+    s->source->setResendBufferSize(cfg.resendEnabled ? cfg.resendBufferSeconds : 0.0);
+    if (cfg.packetSizeBytes > 0) s->source->setPacketSize(static_cast<AooInt32>(cfg.packetSizeBytes));
+
+    auto ctx = std::make_unique<EventCtx>();
+    ctx->impl = impl_.get();
+    ctx->source = s.get();
+    s->source->setEventHandler(eventCallback, ctx.get(), kAooEventModePoll);
+    impl_->eventContexts.push_back(std::move(ctx));
+
+    s->ring.configure(cfg.txRingBlocks, channels, cfg.blockFrames);
+    s->scratch.assign(static_cast<size_t>(channels) * cfg.blockFrames, 0.0f);
+    for (uint32_t c = 0; c < channels; ++c) s->ptrs[c] = s->scratch.data() + static_cast<size_t>(c) * cfg.blockFrames;
+    impl_->sends.push_back(std::move(s));
+    return true;
+}
+
+bool AooSession::addReceiveStream(uint32_t sinkId, uint32_t channels, std::string* error) {
+    auto fail = [&](const char* msg) {
+        if (error) *error = msg;
+        return false;
+    };
+    if (impl_->started) return fail("cannot add streams after start");
+    if (channels < 1 || channels > kMaxChannels) return fail("invalid channel count");
+    if (impl_->findReceive(sinkId)) return fail("duplicate receive stream id");
+
+    const auto& cfg = impl_->config;
+    auto r = std::make_unique<ReceiveStream>();
+    r->id = sinkId;
+    r->channels = channels;
+    r->sink = AooSink::create(static_cast<AooId>(sinkId));
+    if (!r->sink) return fail("AooSink_new failed");
+    if (r->sink->setup(static_cast<AooInt32>(channels), cfg.sampleRate, static_cast<AooInt32>(cfg.blockFrames), 0) !=
+        kAooOk) {
+        return fail("AooSink::setup failed");
+    }
+    r->sink->setLatency(cfg.sinkLatencySeconds);
+    r->sink->setDynamicResampling(cfg.dynamicResampling ? kAooTrue : kAooFalse);
+    r->sink->setResendData(cfg.resendEnabled ? kAooTrue : kAooFalse);
+    if (cfg.packetSizeBytes > 0) r->sink->setPacketSize(static_cast<AooInt32>(cfg.packetSizeBytes));
+
+    auto ctx = std::make_unique<EventCtx>();
+    ctx->impl = impl_.get();
+    ctx->sink = r.get();
+    r->sink->setEventHandler(eventCallback, ctx.get(), kAooEventModePoll);
+    impl_->eventContexts.push_back(std::move(ctx));
+
+    r->ring.configure(cfg.rxRingBlocks, channels, cfg.blockFrames);
+    r->scratch.assign(static_cast<size_t>(channels) * cfg.blockFrames, 0.0f);
+    for (uint32_t c = 0; c < channels; ++c) r->ptrs[c] = r->scratch.data() + static_cast<size_t>(c) * cfg.blockFrames;
+    impl_->receives.push_back(std::move(r));
+    return true;
+}
+
+bool AooSession::addDestination(uint32_t sendStreamId, const Endpoint& peer, uint32_t remoteSinkId) {
+    SendStream* s = impl_->findSend(sendStreamId);
+    PeerAddr* addr = impl_->peerFor(peer);
+    if (!s || !addr) return false;
+    AooEndpoint ep{addr->bytes, addr->length, static_cast<AooId>(remoteSinkId)};
+    return s->source->addSink(ep, kAooTrue) == kAooOk;
+}
+
+bool AooSession::removeDestination(uint32_t sendStreamId, const Endpoint& peer, uint32_t remoteSinkId) {
+    SendStream* s = impl_->findSend(sendStreamId);
+    PeerAddr* addr = impl_->peerFor(peer);
+    if (!s || !addr) return false;
+    AooEndpoint ep{addr->bytes, addr->length, static_cast<AooId>(remoteSinkId)};
+    return s->source->removeSink(ep) == kAooOk;
+}
+
+bool AooSession::start() {
+    if (impl_->started) return true;
+    for (auto& s : impl_->sends) {
+        if (s->source->startStream(0, nullptr) != kAooOk) return false;
+    }
+    for (auto& r : impl_->receives) {
+        // Prefill keeps the queue depth constant: the pump produces one block per block consumed
+        for (uint32_t i = 0; i < impl_->config.rxPrefillBlocks; ++i) {
+            if (r->ring.tryWriteSilence(impl_->config.blockFrames, false)) ++r->produced;
+        }
+    }
+    impl_->started = true;
+    return true;
+}
+
+void AooSession::stop() {
+    if (!impl_->started) return;
+    for (auto& s : impl_->sends) s->source->stopStream(0);
+    impl_->started = false;
+}
+
+bool AooSession::isStarted() const noexcept { return impl_->started; }
+
+bool AooSession::pushSendBlock(uint32_t streamId, const ConstAudioBlock& block) noexcept {
+    SendStream* s = impl_->findSend(streamId);
+    if (!s) return false;
+    const uint64_t n = s->enqueued.fetch_add(1, std::memory_order_relaxed);
+    if (!s->ring.tryWrite(block, true)) {
+        impl_->txOverruns.add();
+        return false;
+    }
+    impl_->record(EventType::AOO_PACKET_ENQUEUE, static_cast<uint32_t>(n), streamId, s->ring.size());
+    return true;
+}
+
+bool AooSession::popReceiveBlock(uint32_t sinkId, AudioBlock& out, bool& valid) noexcept {
+    ReceiveStream* r = impl_->findReceive(sinkId);
+    if (!r) return false;
+    const uint64_t n = r->consumed.fetch_add(1, std::memory_order_relaxed);
+    if (!r->ring.tryRead(out, valid)) {
+        impl_->rxUnderruns.add();
+        impl_->record(EventType::AUDIO_UNDERRUN, static_cast<uint32_t>(n), sinkId, 0);
+        valid = false;
+        return false;
+    }
+    impl_->record(EventType::AOO_PACKET_DEQUEUE, static_cast<uint32_t>(n), sinkId, r->ring.size());
+    return true;
+}
+
+void AooSession::pump(uint64_t ntpNow) {
+    if (!impl_->started) return;
+    const uint32_t frames = impl_->config.blockFrames;
+
+    // Send direction: queued audio blocks enter the AoO sources
+    for (auto& s : impl_->sends) {
+        const uint32_t queued = s->ring.size();
+        for (uint32_t k = 0; k < queued; ++k) {
+            AudioBlock block{s->ptrs.data(), s->channels, frames, 0};
+            bool valid = false;
+            if (!s->ring.tryRead(block, valid)) break;
+            const uint64_t t = ntpNow - static_cast<uint64_t>(queued - 1 - k) * impl_->ntpBlockDelta;
+            s->source->process(s->ptrs.data(), static_cast<AooInt32>(block.frames), t);
+        }
+    }
+
+    // Receive direction: produce exactly as many blocks as the audio thread consumed
+    for (auto& r : impl_->receives) {
+        const uint64_t target = r->consumed.load(std::memory_order_relaxed) + impl_->config.rxPrefillBlocks;
+        const uint64_t missing = target > r->produced ? target - r->produced : 0;
+        for (uint64_t k = 0; k < missing; ++k) {
+            const uint64_t t = ntpNow - (missing - 1 - k) * impl_->ntpBlockDelta;
+            const AooError err = r->sink->process(r->ptrs.data(), static_cast<AooInt32>(frames), t, nullptr, nullptr);
+            const bool valid = err == kAooOk;
+            AudioBlock produced{r->ptrs.data(), r->channels, frames, 0};
+            bool ok = valid ? r->ring.tryWrite(ConstAudioBlock(produced), true) : r->ring.tryWriteSilence(frames, false);
+            if (!ok) {
+                impl_->rxOverruns.add();
+                break;
+            }
+            ++r->produced;
+        }
+    }
+
+    // Diagnostics
+    for (auto& s : impl_->sends) {
+        if (s->source->eventsAvailable()) s->source->pollEvents();
+    }
+    for (auto& r : impl_->receives) {
+        if (r->sink->eventsAvailable()) r->sink->pollEvents();
+    }
+}
+
+void AooSession::sendPending() {
+    for (auto& s : impl_->sends) s->source->send(&Impl::sendCallback, impl_.get());
+    for (auto& r : impl_->receives) r->sink->send(&Impl::sendCallback, impl_.get());
+}
+
+void AooSession::onPacket(const uint8_t* data, uint32_t size, const Endpoint& from) {
+    impl_->packetsReceived.add();
+    impl_->bytesReceived.add(size);
+    impl_->record(EventType::AOO_PACKET_RECEIVE, 0, metrics::kNoStream, size);
+
+    AooMsgType type;
+    AooId id;
+    AooInt32 offset;
+    if (aoo_parsePattern(data, static_cast<AooInt32>(size), &type, &id, &offset) != kAooOk) {
+        impl_->malformed.add();
+        return;
+    }
+    const PeerAddr* addr = impl_->peerFor(from);
+    if (!addr) {
+        impl_->malformed.add();
+        return;
+    }
+    impl_->observedPeers.insert(from);
+
+    bool handled = false;
+    if (type == kAooMsgTypeSource) {
+        // Messages addressed to a source (requests/pings coming from a sink)
+        for (auto& s : impl_->sends) {
+            if (id < 0 || static_cast<uint32_t>(id) == s->id) {
+                handled = s->source->handleMessage(data, static_cast<AooInt32>(size), addr->bytes, addr->length) ==
+                              kAooOk ||
+                          handled;
+            }
+        }
+    } else if (type == kAooMsgTypeSink) {
+        // Messages addressed to a sink (data, format, start/stop from a source)
+        for (auto& r : impl_->receives) {
+            if (id < 0 || static_cast<uint32_t>(id) == r->id) {
+                handled = r->sink->handleMessage(data, static_cast<AooInt32>(size), addr->bytes, addr->length) ==
+                              kAooOk ||
+                          handled;
+            }
+        }
+    }
+    if (!handled) impl_->malformed.add();
+}
+
+NetworkStats AooSession::stats() {
+    NetworkStats s;
+    const Impl& i = *impl_;
+    s.packetsSent = i.packetsSent.get();
+    s.packetsReceived = i.packetsReceived.get();
+    s.bytesSent = i.bytesSent.get();
+    s.bytesReceived = i.bytesReceived.get();
+    s.malformedPackets = i.malformed.get();
+    s.blocksDropped = i.blocksDropped.get();
+    s.blocksResent = i.blocksResent.get();
+    s.blocksXRun = i.blocksXRun.get();
+    s.framesResent = i.framesResent.get();
+    s.bufferOverruns = i.bufferOverruns.get();
+    s.bufferUnderruns = i.bufferUnderruns.get();
+    s.streamStarts = i.streamStarts.get();
+    s.streamStops = i.streamStops.get();
+    s.txQueueOverruns = i.txOverruns.get();
+    s.rxQueueUnderruns = i.rxUnderruns.get();
+    s.rxQueueOverruns = i.rxOverruns.get();
+    s.reportedPacketLoss = i.reportedLoss.load();
+
+    s.activePeers = static_cast<uint32_t>(i.observedPeers.size());
+
+    for (const auto& snd : i.sends) {
+        s.txQueueDepth = std::max(s.txQueueDepth, snd->ring.size());
+        double sr = 0.0;
+        if (snd->source->getRealSampleRate(sr) == kAooOk && sr > 0.0) {
+            const double ppm = (sr / i.config.sampleRate - 1.0) * 1e6;
+            if (std::abs(ppm) > std::abs(s.driftPpm)) s.driftPpm = ppm;
+        }
+    }
+    double fillSum = 0.0;
+    uint32_t fillCount = 0;
+    uint32_t minDepth = 0xFFFFFFFFu;
+    for (const auto& r : i.receives) {
+        minDepth = std::min(minDepth, r->ring.size());
+        for (const auto& remote : r->remotes) {
+            if (remote.active) ++s.activeStreams;
+            double ratio = 0.0;
+            AooEndpoint ep{remote.peer->bytes, remote.peer->length, remote.id};
+            if (r->sink->getBufferFillRatio(ep, ratio) == kAooOk) {
+                fillSum += ratio;
+                ++fillCount;
+            }
+        }
+    }
+    s.rxQueueDepth = i.receives.empty() ? 0 : minDepth;
+    if (fillCount > 0) s.jitterBufferFill = fillSum / fillCount;
+    return s;
+}
+
+}  // namespace audionode::network

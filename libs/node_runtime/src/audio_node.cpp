@@ -1,0 +1,292 @@
+#include "audionode/node/audio_node.hpp"
+
+#include <algorithm>
+
+namespace audionode::node {
+
+using metrics::EventType;
+
+AudioNode::AudioNode(NodeConfig config, network::IPacketTransport& transport, IAudioInput& input,
+                     IAudioOutput& output, const IClock& clock, metrics::TraceBuffer* trace)
+    : config_(std::move(config)),
+      transport_(transport),
+      input_(input),
+      output_(output),
+      clock_(clock),
+      trace_(trace),
+      cost_(config_.costRecorderCapacity) {}
+
+AudioNode::~AudioNode() = default;
+
+bool AudioNode::prepare(std::string* error) {
+    auto fail = [&](const std::string& msg) {
+        if (error) *error = msg;
+        return false;
+    };
+
+    if (config_.blockFrames == 0 || config_.sampleRate == 0) return fail("invalid audio format");
+    if (config_.captureChannels != input_.channelCount()) return fail("capture channel count mismatch");
+
+    std::string busError;
+    if (!bus_.configure(config_.routing, config_.sampleRate, config_.blockFrames, &busError)) {
+        return fail("routing: " + busError);
+    }
+
+    auto findInput = [&](audiobus::StreamId id) -> const audiobus::InputSpec* {
+        for (const auto& in : config_.routing.inputs) {
+            if (in.id == id) return &in;
+        }
+        return nullptr;
+    };
+
+    for (const auto& li : config_.localInputs) {
+        const auto* spec = findInput(li.busInputId);
+        if (!spec || spec->origin != audiobus::InputOrigin::Local) return fail("local input map: bad bus input");
+        if (li.firstChannel + spec->channels > config_.captureChannels) return fail("local input map: channel range");
+    }
+    for (const auto& rs : config_.receiveStreams) {
+        const auto* spec = findInput(rs.busInputId);
+        if (!spec || spec->origin != audiobus::InputOrigin::Network || spec->channels != rs.channels) {
+            return fail("receive stream: bad bus input");
+        }
+    }
+    for (const auto& ss : config_.sendStreams) {
+        const auto* spec = findInput(ss.busInputId);
+        if (!spec || spec->origin != audiobus::InputOrigin::Local || !spec->sendToNetwork) {
+            return fail("send stream: bus input must be a local input with sendToNetwork");
+        }
+    }
+
+    network::AooSessionConfig aoo = config_.aoo;
+    aoo.nodeId = config_.nodeId;
+    aoo.sampleRate = config_.sampleRate;
+    aoo.blockFrames = config_.blockFrames;
+    session_ = std::make_unique<network::AooSession>(aoo, transport_, trace_, &clock_);
+
+    std::string sessionError;
+    for (const auto& ss : config_.sendStreams) {
+        const auto* spec = findInput(ss.busInputId);
+        if (!session_->addSendStream(ss.aooStreamId, spec->channels, &sessionError)) return fail(sessionError);
+        for (const auto& d : ss.destinations) {
+            if (!session_->addDestination(ss.aooStreamId, d.peer, d.remoteSinkId)) return fail("addDestination failed");
+        }
+    }
+    for (const auto& rs : config_.receiveStreams) {
+        if (!session_->addReceiveStream(rs.sinkId, rs.channels, &sessionError)) return fail(sessionError);
+    }
+
+    // Planar scratch buffers; the audio path never allocates
+    const uint32_t frames = config_.blockFrames;
+    const uint32_t outChannels = std::max(output_.channelCount(), 1u);
+    captureStorage_.assign(static_cast<size_t>(config_.captureChannels) * frames, 0.0f);
+    capturePtrs_.resize(config_.captureChannels);
+    for (uint32_t c = 0; c < config_.captureChannels; ++c) {
+        capturePtrs_[c] = captureStorage_.data() + static_cast<size_t>(c) * frames;
+    }
+    rxStorage_.assign(static_cast<size_t>(kMaxChannels) * frames, 0.0f);
+    rxPtrs_.resize(kMaxChannels);
+    for (uint32_t c = 0; c < kMaxChannels; ++c) rxPtrs_[c] = rxStorage_.data() + static_cast<size_t>(c) * frames;
+    outStorage_.assign(static_cast<size_t>(outChannels) * frames, 0.0f);
+    outPtrs_.resize(outChannels);
+    for (uint32_t c = 0; c < outChannels; ++c) outPtrs_[c] = outStorage_.data() + static_cast<size_t>(c) * frames;
+
+    // Device state mirrors the routing graph
+    domain::DeviceState state;
+    state.name = config_.name;
+    state.mode = config_.mode;
+    state.presets = config_.presets;
+    state.presetIndex = config_.presetIndex;
+    state.rooms = config_.rooms;
+    state.roomIndex = config_.roomIndex;
+    state.volumeDb = config_.routing.masterGainDb;
+    for (const auto& in : config_.routing.inputs) {
+        state.streams.push_back(domain::StreamState{in.id, in.name, in.gainDb, in.muted});
+    }
+    device_ = std::make_unique<domain::Device>(std::move(state));
+    device_->addListener([this](const domain::Command& c, const domain::DeviceState& s) { applyCommand(c, s); });
+
+    prepared_ = true;
+    return true;
+}
+
+bool AudioNode::start() {
+    if (!prepared_) return false;
+    return session_->start();
+}
+
+void AudioNode::stop() {
+    if (session_) session_->stop();
+}
+
+void AudioNode::applyCommand(const domain::Command& command, const domain::DeviceState& state) {
+    using domain::CommandType;
+    const uint32_t block = static_cast<uint32_t>(blockIndex_);
+    switch (command.type) {
+        case CommandType::SetVolume:
+            bus_.setMasterGainDb(state.volumeDb);
+            break;
+        case CommandType::SetMute:
+            bus_.setMasterMuted(state.muted);
+            break;
+        case CommandType::SetGain:
+            if (config_.inputTrimStream != 0) bus_.setInputGainDb(config_.inputTrimStream, state.inputGainDb);
+            break;
+        case CommandType::SetStreamGain:
+        case CommandType::SetStreamMute:
+            if (const auto* s = state.findStream(command.streamId)) {
+                bus_.setInputGainDb(s->id, s->gainDb);
+                bus_.setInputMuted(s->id, s->muted);
+            }
+            break;
+        case CommandType::SelectPreset:
+            if (trace_) {
+                trace_->record(EventType::PRESET_CHANGE, clock_.nowNs(), config_.nodeId, block, metrics::kNoStream,
+                               static_cast<uint32_t>(command.index));
+            }
+            break;
+        case CommandType::SelectRoom:
+            if (trace_) {
+                trace_->record(EventType::ROOM_CHANGE, clock_.nowNs(), config_.nodeId, block, metrics::kNoStream,
+                               static_cast<uint32_t>(command.index));
+            }
+            break;
+        case CommandType::ChangeMode:
+            break;  // mode specific graphs are introduced with the configuration milestone
+    }
+}
+
+void AudioNode::processAudioBlock() noexcept {
+    const uint32_t frames = config_.blockFrames;
+    const uint32_t block = static_cast<uint32_t>(blockIndex_);
+    const uint64_t position = blockIndex_ * frames;
+    const uint64_t ts = clock_.nowNs();
+    const uint64_t c0 = clock_.cycles();
+
+    if (trace_) {
+        trace_->record(EventType::AUDIO_DMA_READY, ts, config_.nodeId, block);
+        trace_->record(EventType::AUDIO_PROCESS_BEGIN, ts, config_.nodeId, block, metrics::kNoStream, 0, 0, c0);
+    }
+
+    // 1. Capture
+    AudioBlock capture{capturePtrs_.data(), config_.captureChannels, frames, position};
+    input_.read(capture);
+
+    // 2. Remote audio from the bounded receive queues
+    for (const auto& rs : config_.receiveStreams) {
+        AudioBlock rb{rxPtrs_.data(), rs.channels, frames, position};
+        bool valid = false;
+        if (session_->popReceiveBlock(rs.sinkId, rb, valid) && valid) {
+            bus_.submitInput(rs.busInputId, ConstAudioBlock(rb));
+        }
+    }
+
+    // 3. Local audio
+    for (const auto& li : config_.localInputs) {
+        const uint32_t channels = [&] {
+            for (const auto& in : config_.routing.inputs) {
+                if (in.id == li.busInputId) return in.channels;
+            }
+            return 0u;
+        }();
+        const ConstAudioBlock block_in(capturePtrs_.data() + li.firstChannel, channels, frames, position);
+        bus_.submitInput(li.busInputId, block_in);
+    }
+
+    // 4. Mix, then queue local streams for the network (never the mixed remote audio)
+    AudioBlock out{outPtrs_.data(), static_cast<uint32_t>(outPtrs_.size()), frames, position};
+    bus_.process(out);
+    for (const auto& ss : config_.sendStreams) {
+        ConstAudioBlock processed;
+        if (bus_.processedInput(ss.busInputId, processed)) session_->pushSendBlock(ss.aooStreamId, processed);
+    }
+
+    // 5. Playback
+    output_.write(ConstAudioBlock(out));
+
+    const uint64_t c1 = clock_.cycles();
+    const uint64_t cost = c1 - c0;
+    cost_.add(static_cast<double>(cost));
+    if (config_.deadlineTicks != 0 && cost > config_.deadlineTicks) deadlineMisses_.add();
+    if (trace_) {
+        const uint64_t te = clock_.nowNs();
+        trace_->record(EventType::DAC_BUFFER_COMMIT, te, config_.nodeId, block);
+        trace_->record(EventType::AUDIO_PROCESS_END, te, config_.nodeId, block, metrics::kNoStream, 0, 0, c1);
+    }
+    ++blockIndex_;
+}
+
+void AudioNode::networkPump(uint64_t ntpNow) {
+    if (!session_) return;
+    session_->pump(ntpNow);
+
+    // Connection state is derived from the AoO session at a low rate
+    if (++pumpsSinceConnectionCheck_ >= 64) {
+        pumpsSinceConnectionCheck_ = 0;
+        const network::NetworkStats s = session_->stats();
+        domain::ConnectionState state = domain::ConnectionState::Disconnected;
+        if (session_->isStarted()) {
+            state = (s.activeStreams > 0 || s.activePeers > 0) ? domain::ConnectionState::Connected
+                                                                : domain::ConnectionState::Connecting;
+        }
+        device_->setConnectionState(state);
+    }
+}
+
+void AudioNode::networkSend() {
+    if (session_) session_->sendPending();
+}
+
+void AudioNode::onPacket(const uint8_t* data, uint32_t size, const network::Endpoint& from) {
+    if (session_) session_->onPacket(data, size, from);
+}
+
+metrics::Report AudioNode::buildReport(metrics::DataOrigin origin, metrics::DataOrigin costOrigin) const {
+    metrics::Report r;
+    r.title = config_.name;
+    r.origin = origin;
+    r.metadata["node_id"] = std::to_string(config_.nodeId);
+    r.metadata["sample_rate"] = std::to_string(config_.sampleRate);
+    r.metadata["block_frames"] = std::to_string(config_.blockFrames);
+    r.metadata["cost_unit"] = config_.costUnit;
+
+    r.distributions.push_back({"audio_process_cost", config_.costUnit, cost_.summarize(), costOrigin});
+    r.counters.push_back({"audio_blocks_processed", blockIndex_});
+    r.counters.push_back({"deadline_misses", deadlineMisses_.get()});
+    for (const auto& in : config_.routing.inputs) {
+        const auto s = bus_.inputStats(in.id);
+        r.counters.push_back({"bus_input_" + std::to_string(in.id) + "_blocks_mixed", s.blocksMixed});
+        r.counters.push_back({"bus_input_" + std::to_string(in.id) + "_blocks_missed", s.blocksMissed});
+    }
+    r.gauges.push_back({"master_peak", "linear", bus_.masterPeak()});
+    r.gauges.push_back({"limiter_min_gain", "linear", bus_.limiterMinGain()});
+
+    if (session_) {
+        const network::NetworkStats n = session_->stats();
+        r.counters.push_back({"net_packets_sent", n.packetsSent});
+        r.counters.push_back({"net_packets_received", n.packetsReceived});
+        r.counters.push_back({"net_bytes_sent", n.bytesSent});
+        r.counters.push_back({"net_bytes_received", n.bytesReceived});
+        r.counters.push_back({"net_malformed_packets", n.malformedPackets});
+        r.counters.push_back({"net_blocks_dropped", n.blocksDropped});
+        r.counters.push_back({"net_blocks_resent", n.blocksResent});
+        r.counters.push_back({"net_blocks_xrun", n.blocksXRun});
+        r.counters.push_back({"net_frames_resent", n.framesResent});
+        r.counters.push_back({"net_jitter_buffer_overruns", n.bufferOverruns});
+        r.counters.push_back({"net_jitter_buffer_underruns", n.bufferUnderruns});
+        r.counters.push_back({"net_stream_starts", n.streamStarts});
+        r.counters.push_back({"net_stream_stops", n.streamStops});
+        r.counters.push_back({"tx_queue_overruns", n.txQueueOverruns});
+        r.counters.push_back({"rx_queue_underruns", n.rxQueueUnderruns});
+        r.counters.push_back({"rx_queue_overruns", n.rxQueueOverruns});
+        r.gauges.push_back({"net_active_streams", "streams", static_cast<double>(n.activeStreams)});
+        r.gauges.push_back({"net_active_peers", "peers", static_cast<double>(n.activePeers)});
+        r.gauges.push_back({"tx_queue_depth", "blocks", static_cast<double>(n.txQueueDepth)});
+        r.gauges.push_back({"rx_queue_depth", "blocks", static_cast<double>(n.rxQueueDepth)});
+        r.gauges.push_back({"net_jitter_buffer_fill", "ratio", n.jitterBufferFill});
+        r.gauges.push_back({"net_drift", "ppm", n.driftPpm});
+        r.gauges.push_back({"net_reported_packet_loss", "ratio", n.reportedPacketLoss});
+    }
+    return r;
+}
+
+}  // namespace audionode::node

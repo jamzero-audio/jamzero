@@ -1,0 +1,102 @@
+#include <initializer_list>
+
+#include "audionode/domain/command.hpp"
+
+#include <cstring>
+
+namespace audionode::domain {
+
+const char* deviceModeName(DeviceMode mode) noexcept {
+    switch (mode) {
+        case DeviceMode::Guitar: return "guitar";
+        case DeviceMode::Audio: return "audio";
+        case DeviceMode::Monitor: return "monitor";
+        case DeviceMode::Jam: return "jam";
+    }
+    return "unknown";
+}
+
+bool parseDeviceMode(const char* text, DeviceMode& out) noexcept {
+    if (text == nullptr) return false;
+    for (const DeviceMode m : {DeviceMode::Guitar, DeviceMode::Audio, DeviceMode::Monitor, DeviceMode::Jam}) {
+        if (std::strcmp(text, deviceModeName(m)) == 0) {
+            out = m;
+            return true;
+        }
+    }
+    return false;
+}
+
+const char* commandTypeName(CommandType type) noexcept {
+    switch (type) {
+        case CommandType::ChangeMode: return "ChangeMode";
+        case CommandType::SelectPreset: return "SelectPreset";
+        case CommandType::SelectRoom: return "SelectRoom";
+        case CommandType::SetVolume: return "SetVolume";
+        case CommandType::SetGain: return "SetGain";
+        case CommandType::SetMute: return "SetMute";
+        case CommandType::SetStreamGain: return "SetStreamGain";
+        case CommandType::SetStreamMute: return "SetStreamMute";
+    }
+    return "Unknown";
+}
+
+Command Command::changeMode(DeviceMode m) {
+    Command c;
+    c.type = CommandType::ChangeMode;
+    c.mode = m;
+    return c;
+}
+
+Command Command::selectPreset(int32_t presetIndex) {
+    Command c;
+    c.type = CommandType::SelectPreset;
+    c.index = presetIndex;
+    return c;
+}
+
+Command Command::selectRoom(int32_t roomIndex) {
+    Command c;
+    c.type = CommandType::SelectRoom;
+    c.index = roomIndex;
+    return c;
+}
+
+Command Command::setVolume(float db) {
+    Command c;
+    c.type = CommandType::SetVolume;
+    c.value = db;
+    return c;
+}
+
+Command Command::setGain(float db) {
+    Command c;
+    c.type = CommandType::SetGain;
+    c.value = db;
+    return c;
+}
+
+Command Command::setMute(bool muted) {
+    Command c;
+    c.type = CommandType::SetMute;
+    c.flag = muted;
+    return c;
+}
+
+Command Command::setStreamGain(StreamId stream, float db) {
+    Command c;
+    c.type = CommandType::SetStreamGain;
+    c.streamId = stream;
+    c.value = db;
+    return c;
+}
+
+Command Command::setStreamMute(StreamId stream, bool muted) {
+    Command c;
+    c.type = CommandType::SetStreamMute;
+    c.streamId = stream;
+    c.flag = muted;
+    return c;
+}
+
+}  // namespace audionode::domain

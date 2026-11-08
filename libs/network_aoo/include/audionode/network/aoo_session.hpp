@@ -1,0 +1,93 @@
+#pragma once
+
+#include <cstdint>
+#include <memory>
+#include <string>
+
+#include "audionode/audio_block.hpp"
+#include "audionode/clock.hpp"
+#include "audionode/metrics/trace_buffer.hpp"
+#include "audionode/network/endpoint.hpp"
+#include "audionode/network/network_stats.hpp"
+#include "audionode/network/packet_transport.hpp"
+
+namespace audionode::network {
+
+// On-wire PCM sample format; negotiated through AoO's PCM codec, never assumed from the source resolution
+enum class PcmBitDepth : uint8_t { Int16, Int24, Float32 };
+
+struct AooSessionConfig {
+    uint16_t nodeId = 0;  // used to label trace events
+    uint32_t sampleRate = 48000;
+    uint32_t blockFrames = 64;
+    PcmBitDepth bitDepth = PcmBitDepth::Int24;
+    double sinkLatencySeconds = 0.010;  // jitter buffer depth
+    bool dynamicResampling = true;      // AoO's DLL based clock drift compensation
+    bool resendEnabled = true;          // retransmission requests for lost blocks
+    double resendBufferSeconds = 0.25;  // source side history kept for retransmission
+    uint32_t packetSizeBytes = 0;       // 0 = AoO default
+    uint32_t txRingBlocks = 16;         // audio thread -> AoO source queue depth
+    uint32_t rxRingBlocks = 16;         // AoO sink -> audio thread queue depth
+    uint32_t rxPrefillBlocks = 1;       // blocks of silence queued at start; adds this much latency
+};
+
+// One node's AoO transport: independent send streams (AoO sources) and receive streams (AoO sinks).
+// The audio thread only touches bounded lock-free queues; AoO itself runs on the network side.
+//
+// Threading contract:
+//  - pushSendBlock()/popReceiveBlock(): audio thread, real-time safe.
+//  - everything else: one network-side thread (or externally serialized); never the audio thread.
+class AooSession {
+public:
+    AooSession(const AooSessionConfig& config, IPacketTransport& transport,
+               metrics::TraceBuffer* trace = nullptr, const IClock* clock = nullptr);
+    ~AooSession();
+
+    AooSession(const AooSession&) = delete;
+    AooSession& operator=(const AooSession&) = delete;
+
+    // --- Setup (before start) ---
+
+    // Creates an AoO source whose AoO id equals streamId
+    bool addSendStream(uint32_t streamId, uint32_t channels, std::string* error = nullptr);
+    // Creates an AoO sink whose AoO id equals sinkId; remote sources address it by this id
+    bool addReceiveStream(uint32_t sinkId, uint32_t channels, std::string* error = nullptr);
+
+    // Subscribes a remote sink to a local send stream
+    bool addDestination(uint32_t sendStreamId, const Endpoint& peer, uint32_t remoteSinkId);
+    bool removeDestination(uint32_t sendStreamId, const Endpoint& peer, uint32_t remoteSinkId);
+
+    bool start();
+    void stop();
+    bool isStarted() const noexcept;
+
+    // --- Audio thread ---
+
+    // Queues one block for sending; false (and counted) when the bounded queue is full
+    bool pushSendBlock(uint32_t streamId, const ConstAudioBlock& block) noexcept;
+    // Fetches the next received block; valid=false means no remote audio (silence); false if none queued
+    bool popReceiveBlock(uint32_t sinkId, AudioBlock& out, bool& valid) noexcept;
+
+    // --- Network side ---
+
+    // Moves queued blocks through AoO; ntpNow is the NTP time of the most recent audio block
+    void pump(uint64_t ntpNow);
+    // Lets AoO emit its pending packets through the transport
+    void sendPending();
+    // Feeds one received datagram into AoO
+    void onPacket(const uint8_t* data, uint32_t size, const Endpoint& from);
+
+    // Snapshot of counters and live AoO measurements
+    NetworkStats stats();
+
+    static uint64_t ntpFromSeconds(double seconds);
+    static double secondsFromNtp(uint64_t ntp);
+
+    // Implementation detail (public only so the .cpp helpers can name it)
+    struct Impl;
+
+private:
+    std::unique_ptr<Impl> impl_;
+};
+
+}  // namespace audionode::network

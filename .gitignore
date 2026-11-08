@@ -1,0 +1,4 @@
+build*/
+sim-out/
+*.wav
+!tests/fixtures/**/*.wav

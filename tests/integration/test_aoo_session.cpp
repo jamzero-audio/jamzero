@@ -1,0 +1,172 @@
+#include <doctest.h>
+
+#include <cmath>
+#include <vector>
+
+#include "audionode/host/sim_network.hpp"
+#include "audionode/host/virtual_scheduler.hpp"
+#include "audionode/network/aoo_runtime.hpp"
+#include "audionode/network/aoo_session.hpp"
+#include "audionode/testkit/analysis.hpp"
+#include "audionode/testkit/signals.hpp"
+#include "test_helpers.hpp"
+
+using namespace audionode;
+using namespace audionode::network;
+namespace tk = audionode::testkit;
+
+namespace {
+
+constexpr uint32_t kRate = 48000;
+constexpr uint32_t kBlock = 64;
+
+// Two real AoO sessions (source -> sink) joined by the simulated network and driven block by block
+struct Pair {
+    host::VirtualScheduler sched;
+    host::SimNetwork net;
+    Endpoint epA = Endpoint::make(10, 0, 0, 1, 9000);
+    Endpoint epB = Endpoint::make(10, 0, 0, 2, 9000);
+    std::unique_ptr<AooSession> a, b;
+    tk::Signal received;
+    uint64_t invalidBlocks = 0;
+
+    Pair(AooSessionConfig cfg, const host::LinkConfig& link, uint64_t seed = 1) : net(sched, seed) {
+        initAooRuntime(4u << 20);
+        net.setDefaultLink(link);
+        cfg.sampleRate = kRate;
+        cfg.blockFrames = kBlock;
+        a = std::make_unique<AooSession>(cfg, net.transport(epA));
+        b = std::make_unique<AooSession>(cfg, net.transport(epB));
+        net.attach(epA, [this](const uint8_t* d, uint32_t n, const Endpoint& from) { a->onPacket(d, n, from); });
+        net.attach(epB, [this](const uint8_t* d, uint32_t n, const Endpoint& from) { b->onPacket(d, n, from); });
+        REQUIRE(a->addSendStream(1, 1));
+        REQUIRE(a->addDestination(1, epB, 1));
+        REQUIRE(b->addReceiveStream(1, 1));
+        REQUIRE(a->start());
+        REQUIRE(b->start());
+    }
+
+    // Streams `input` and collects the sink output; returns frames produced
+    void run(const tk::Signal& input) {
+        const double blockNs = kBlock * 1e9 / kRate;
+        testing::Buf tx(1, kBlock), rx(1, kBlock);
+        const size_t blocks = input.size() / kBlock;
+        for (size_t k = 0; k < blocks; ++k) {
+            sched.runUntil(static_cast<uint64_t>(k * blockNs));
+            std::copy(input.begin() + k * kBlock, input.begin() + (k + 1) * kBlock, tx.ch(0).begin());
+            a->pushSendBlock(1, tx.cblock());
+
+            AudioBlock out = rx.block();
+            bool valid = false;
+            if (b->popReceiveBlock(1, out, valid)) {
+                if (!valid) ++invalidBlocks;
+                received.insert(received.end(), rx.ch(0).begin(), rx.ch(0).end());
+            } else {
+                received.insert(received.end(), kBlock, 0.0f);
+            }
+            const uint64_t ntp = AooSession::ntpFromSeconds(1000.0 + k * blockNs * 1e-9);
+            a->pump(ntp);
+            a->sendPending();
+            b->pump(ntp);
+            b->sendPending();
+        }
+        sched.runUntil(static_cast<uint64_t>(blocks * blockNs) + 100000000ull);
+    }
+};
+
+host::LinkConfig idealLink(double delayMs = 1.0) {
+    host::LinkConfig l;
+    l.baseDelayMs = delayMs;
+    return l;
+}
+
+// Finds the delay and returns the largest error between the aligned signals
+double alignedError(const tk::Signal& sent, const tk::Signal& got, int64_t& lag) {
+    lag = tk::bestLag(sent, got, 4000);
+    REQUIRE(lag >= 0);
+    double err = 0.0;
+    for (size_t i = 2000; i + lag < got.size() && i < sent.size(); ++i) {
+        err = std::max(err, std::abs(static_cast<double>(got[i + lag]) - sent[i]));
+    }
+    return err;
+}
+
+}  // namespace
+
+TEST_CASE("AoO carries PCM audio losslessly over a clean link") {
+    struct Case {
+        PcmBitDepth depth;
+        double tolerance;
+    } cases[] = {{PcmBitDepth::Float32, 0.0}, {PcmBitDepth::Int24, 2e-7}, {PcmBitDepth::Int16, 4e-5}};
+
+    for (const auto& c : cases) {
+        AooSessionConfig cfg;
+        cfg.bitDepth = c.depth;
+        cfg.dynamicResampling = false;
+        Pair p(cfg, idealLink());
+        const tk::Signal sent = tk::makeNoise(0.5, kBlock * 600, 11);
+        p.run(sent);
+
+        int64_t lag = 0;
+        const double err = alignedError(sent, p.received, lag);
+        INFO("bit depth index " << static_cast<int>(c.depth) << " lag " << lag);
+        CHECK(err <= c.tolerance);
+        // 10 ms sink latency + 1 ms network + block quantization, bounded on both sides
+        CHECK(lag >= 480);
+        CHECK(lag < 48 * 30);
+
+        const NetworkStats rx = p.b->stats();
+        CHECK(rx.packetsReceived > 500);
+        CHECK(rx.streamStarts >= 1);
+        CHECK(rx.malformedPackets == 0);
+        CHECK(rx.blocksDropped == 0);
+    }
+}
+
+TEST_CASE("sink reports an active stream and a filled jitter buffer") {
+    AooSessionConfig cfg;
+    Pair p(cfg, idealLink());
+    p.run(tk::makeSine(440.0, 0.5, kRate, kBlock * 400));
+    const NetworkStats rx = p.b->stats();
+    CHECK(rx.activeStreams == 1);
+    CHECK(rx.activePeers == 1);
+    CHECK(rx.jitterBufferFill > 0.0);
+    CHECK(rx.jitterBufferFill <= 1.0);
+    const NetworkStats tx = p.a->stats();
+    CHECK(tx.packetsSent > 300);
+    CHECK(tx.txQueueOverruns == 0);
+}
+
+TEST_CASE("resend requests recover packets lost on the network") {
+    AooSessionConfig cfg;
+    cfg.dynamicResampling = false;
+    cfg.sinkLatencySeconds = 0.030;  // enough time for a retransmission round trip
+    host::LinkConfig link = idealLink(1.0);
+    link.lossRate = 0.05;
+    Pair p(cfg, link, 3);
+    const tk::Signal sent = tk::makeNoise(0.5, kBlock * 1500, 5);
+    p.run(sent);
+
+    const NetworkStats rx = p.b->stats();
+    const NetworkStats tx = p.a->stats();
+    const host::LinkStats forward = p.net.stats(p.epA, p.epB);
+    CHECK(forward.lostRandom > 20);
+    CHECK(tx.framesResent > 0);
+    CHECK(rx.blocksResent > 0);
+    // Most of the audio survives thanks to retransmissions
+    CHECK(rx.blocksDropped < forward.lostRandom);
+}
+
+TEST_CASE("the same inputs always produce the same audio") {
+    const tk::Signal sent = tk::makeNoise(0.5, kBlock * 400, 21);
+    host::LinkConfig link = idealLink(2.0);
+    link.jitterMs = 1.0;
+    link.lossRate = 0.02;
+
+    AooSessionConfig cfg;
+    Pair p1(cfg, link, 9);
+    p1.run(sent);
+    Pair p2(cfg, link, 9);
+    p2.run(sent);
+    CHECK(tk::hashSignal(p1.received) == tk::hashSignal(p2.received));
+}

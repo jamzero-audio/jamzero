@@ -1,0 +1,11 @@
+audionode_add_test(test_audio_core SOURCES test_audio_core.cpp LIBS audionode::audio_core)
+audionode_add_test(test_metrics SOURCES test_metrics.cpp LIBS audionode::metrics)
+audionode_add_test(test_domain SOURCES test_domain.cpp LIBS audionode::domain)
+audionode_add_test(test_dsp SOURCES test_dsp.cpp LIBS audionode::dsp audionode::testkit)
+audionode_add_test(test_audiobus SOURCES test_audiobus.cpp LIBS audionode::audiobus audionode::testkit)
+audionode_add_test(test_routing SOURCES test_routing.cpp LIBS audionode::audiobus)
+audionode_add_test(test_wav SOURCES test_wav.cpp LIBS audionode::testkit)
+audionode_add_test(test_sim_network SOURCES test_sim_network.cpp LIBS audionode::host)
+audionode_add_test(test_scenario SOURCES test_scenario.cpp LIBS audionode::sim)
+audionode_add_test(test_realtime_alloc SOURCES test_realtime_alloc.cpp
+    LIBS audionode::node_runtime audionode::host audionode::alloc_guard)

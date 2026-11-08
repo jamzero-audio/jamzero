@@ -1,0 +1,130 @@
+#include "audionode/domain/device.hpp"
+
+#include <algorithm>
+#include <cmath>
+
+namespace audionode::domain {
+
+const char* connectionStateName(ConnectionState state) noexcept {
+    switch (state) {
+        case ConnectionState::Disconnected: return "disconnected";
+        case ConnectionState::Connecting: return "connecting";
+        case ConnectionState::Connected: return "connected";
+        case ConnectionState::Failed: return "failed";
+    }
+    return "unknown";
+}
+
+const char* commandStatusName(CommandStatus status) noexcept {
+    switch (status) {
+        case CommandStatus::Ok: return "ok";
+        case CommandStatus::Clamped: return "clamped";
+        case CommandStatus::InvalidArgument: return "invalid_argument";
+        case CommandStatus::UnknownStream: return "unknown_stream";
+        case CommandStatus::Unsupported: return "unsupported";
+    }
+    return "unknown";
+}
+
+const StreamState* DeviceState::findStream(StreamId id) const noexcept {
+    for (const auto& s : streams) {
+        if (s.id == id) return &s;
+    }
+    return nullptr;
+}
+
+namespace {
+
+// Clamps a dB value into [lo, hi]; returns false for non-finite input
+bool clampDb(float in, float lo, float hi, float& out, bool& clamped) {
+    if (!std::isfinite(in)) return false;
+    out = std::min(std::max(in, lo), hi);
+    clamped = clamped || (out != in);
+    return true;
+}
+
+}  // namespace
+
+Device::Device(DeviceState initial, DeviceCapabilities capabilities)
+    : capabilities_(capabilities), state_(std::make_shared<const DeviceState>(std::move(initial))) {}
+
+std::shared_ptr<const DeviceState> Device::snapshot() const {
+    std::lock_guard<std::mutex> lock(mutex_);
+    return state_;
+}
+
+void Device::addListener(Listener listener) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    listeners_.push_back(std::move(listener));
+}
+
+void Device::publish(DeviceState&& next) {
+    next.revision = state_->revision + 1;
+    state_ = std::make_shared<const DeviceState>(std::move(next));
+}
+
+void Device::setConnectionState(ConnectionState connection) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (state_->connection == connection) return;
+    DeviceState next = *state_;
+    next.connection = connection;
+    publish(std::move(next));
+}
+
+CommandStatus Device::apply(const Command& command) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    DeviceState next = *state_;
+    bool clamped = false;
+
+    switch (command.type) {
+        case CommandType::ChangeMode:
+            if (!capabilities_.supportsMode(command.mode)) return CommandStatus::Unsupported;
+            next.mode = command.mode;
+            break;
+        case CommandType::SelectPreset:
+            if (command.index < 0 || static_cast<size_t>(command.index) >= next.presets.size()) {
+                return CommandStatus::InvalidArgument;
+            }
+            next.presetIndex = command.index;
+            break;
+        case CommandType::SelectRoom:
+            if (command.index < 0 || static_cast<size_t>(command.index) >= next.rooms.size()) {
+                return CommandStatus::InvalidArgument;
+            }
+            next.roomIndex = command.index;
+            break;
+        case CommandType::SetVolume:
+            if (!clampDb(command.value, capabilities_.minVolumeDb, capabilities_.maxVolumeDb, next.volumeDb, clamped)) {
+                return CommandStatus::InvalidArgument;
+            }
+            break;
+        case CommandType::SetGain:
+            if (!clampDb(command.value, capabilities_.minGainDb, capabilities_.maxGainDb, next.inputGainDb, clamped)) {
+                return CommandStatus::InvalidArgument;
+            }
+            break;
+        case CommandType::SetMute:
+            next.muted = command.flag;
+            break;
+        case CommandType::SetStreamGain:
+        case CommandType::SetStreamMute: {
+            auto it = std::find_if(next.streams.begin(), next.streams.end(),
+                                   [&](const StreamState& s) { return s.id == command.streamId; });
+            if (it == next.streams.end()) return CommandStatus::UnknownStream;
+            if (command.type == CommandType::SetStreamGain) {
+                if (!clampDb(command.value, capabilities_.minVolumeDb, capabilities_.maxVolumeDb, it->gainDb, clamped)) {
+                    return CommandStatus::InvalidArgument;
+                }
+            } else {
+                it->muted = command.flag;
+            }
+            break;
+        }
+    }
+
+    publish(std::move(next));
+    for (const auto& listener : listeners_) listener(command, *state_);
+    return clamped ? CommandStatus::Clamped : CommandStatus::Ok;
+}
+
+}  // namespace audionode::domain

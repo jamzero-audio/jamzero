@@ -1,0 +1,403 @@
+#include "audionode/sim/simulator.hpp"
+
+#include <algorithm>
+#include <chrono>
+#include <cmath>
+#include <cstdio>
+#include <filesystem>
+#include <fstream>
+
+#include "audionode/metrics/json_writer.hpp"
+#include "audionode/metrics/report.hpp"
+#include "audionode/testkit/analysis.hpp"
+#include "audionode/testkit/wav.hpp"
+
+namespace audionode::sim {
+
+namespace {
+
+// Reference point of simulated wall-clock (NTP) time, in seconds
+constexpr double kNtpBaseSeconds = 1000.0;
+
+// Virtual time for trace/event stamps; cycles() reports host nanoseconds so processing cost can be measured
+class SimClock final : public IClock {
+public:
+    explicit SimClock(const host::VirtualScheduler& scheduler) : scheduler_(scheduler) {}
+    uint64_t nowNs() const noexcept override { return scheduler_.nowNs(); }
+    uint64_t cycles() const noexcept override {
+        return static_cast<uint64_t>(
+            std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch())
+                .count());
+    }
+
+private:
+    const host::VirtualScheduler& scheduler_;
+};
+
+std::string hex64(uint64_t v) {
+    char buf[20];
+    std::snprintf(buf, sizeof(buf), "%016llx", static_cast<unsigned long long>(v));
+    return buf;
+}
+
+}  // namespace
+
+struct Simulator::SimNode {
+    NodeSpec spec;
+    uint16_t id = 0;
+    std::unique_ptr<SimClock> clock;
+    std::unique_ptr<IAudioInput> input;
+    std::unique_ptr<host::CaptureOutput> output;
+    std::unique_ptr<node::AudioNode> node;
+    double blockNs = 0.0;
+    uint64_t startNs = 0;
+};
+
+Simulator::Simulator(ScenarioSpec spec, size_t traceCapacity) : spec_(std::move(spec)), trace_(traceCapacity) {}
+
+Simulator::~Simulator() = default;
+
+double Simulator::nowSeconds() const { return static_cast<double>(scheduler_.nowNs()) * 1e-9; }
+
+Simulator::SimNode& Simulator::find(const std::string& name) const {
+    for (const auto& n : nodes_) {
+        if (n->spec.name == name) return *n;
+    }
+    throw std::out_of_range("unknown node " + name);
+}
+
+node::AudioNode& Simulator::node(const std::string& name) { return *find(name).node; }
+
+const host::CaptureOutput& Simulator::output(const std::string& name) const { return *find(name).output; }
+
+uint64_t Simulator::blockTimeNs(const SimNode& n, uint64_t blockIndex) const {
+    return n.startNs + static_cast<uint64_t>(static_cast<double>(blockIndex) * n.blockNs + 0.5);
+}
+
+bool Simulator::build(std::string* error) {
+    auto fail = [&](const std::string& msg) {
+        if (error) *error = msg;
+        return false;
+    };
+    if (built_) return true;
+    if (!validateScenario(spec_, error)) return false;
+
+    endNs_ = static_cast<uint64_t>(spec_.durationSeconds * 1e9);
+    network_ = std::make_unique<host::SimNetwork>(scheduler_, spec_.seed);
+    network_->setDefaultLink(spec_.defaultLink);
+    for (const auto& l : spec_.links) {
+        const auto find_ep = [&](const std::string& name) {
+            for (const auto& n : spec_.nodes) {
+                if (n.name == name) return n.endpoint;
+            }
+            return network::Endpoint{};
+        };
+        network_->setLink(find_ep(l.from), find_ep(l.to), l.config);
+    }
+
+    const auto endpointOf = [&](const std::string& name) {
+        for (const auto& n : spec_.nodes) {
+            if (n.name == name) return n.endpoint;
+        }
+        return network::Endpoint{};
+    };
+
+    uint16_t nextId = 0;
+    for (const auto& ns : spec_.nodes) {
+        auto sn = std::make_unique<SimNode>();
+        sn->spec = ns;
+        sn->id = nextId++;
+        sn->clock = std::make_unique<SimClock>(scheduler_);
+        sn->blockNs = spec_.blockFrames * 1e9 / (spec_.sampleRate * (1.0 + ns.clockPpm * 1e-6));
+        sn->startNs = static_cast<uint64_t>(ns.startOffsetMs * 1e6);
+
+        // Virtual capture device
+        const CaptureSpec& cap = ns.capture;
+        if (cap.type == "sine") {
+            sn->input = std::make_unique<host::SineInput>(cap.channels, cap.frequencyHz, cap.amplitude, spec_.sampleRate);
+        } else if (cap.type == "impulse") {
+            sn->input = std::make_unique<host::ImpulseInput>(cap.channels, cap.impulsePeriodFrames,
+                                                             static_cast<float>(cap.amplitude));
+        } else if (cap.type == "wav") {
+            testkit::WavData wav;
+            std::string werr;
+            if (!testkit::readWav(cap.wavPath, wav, &werr)) return fail(ns.name + ": " + werr);
+            if (wav.sampleRate != spec_.sampleRate) {
+                return fail(ns.name + ": " + cap.wavPath + " has sample rate " + std::to_string(wav.sampleRate) +
+                            ", expected " + std::to_string(spec_.sampleRate));
+            }
+            sn->input = std::make_unique<host::WavInput>(std::move(wav), cap.channels, cap.loop);
+        } else {
+            sn->input = std::make_unique<host::SilenceInput>(cap.channels);
+        }
+
+        const size_t maxFrames =
+            static_cast<size_t>(spec_.durationSeconds * spec_.sampleRate * (1.0 + std::abs(ns.clockPpm) * 1e-6)) +
+            4u * spec_.blockFrames;
+        sn->output = std::make_unique<host::CaptureOutput>(2, maxFrames);
+
+        // Node configuration derived from the scenario
+        node::NodeConfig cfg;
+        cfg.nodeId = sn->id;
+        cfg.name = ns.name;
+        cfg.mode = ns.mode;
+        cfg.sampleRate = spec_.sampleRate;
+        cfg.blockFrames = spec_.blockFrames;
+        cfg.captureChannels = cap.channels;
+        cfg.aoo = ns.aoo;
+        cfg.costUnit = "host_ns";
+        cfg.deadlineTicks = static_cast<uint64_t>(spec_.blockFrames * 1e9 / spec_.sampleRate);
+        cfg.routing.masterGainDb = ns.masterGainDb;
+        cfg.routing.limiterEnabled = ns.limiter;
+
+        for (const auto& l : ns.local) {
+            audiobus::InputSpec in;
+            in.id = l.id;
+            in.name = l.name;
+            in.origin = audiobus::InputOrigin::Local;
+            in.channels = l.channels;
+            in.gainDb = l.gainDb;
+            in.pan = l.pan;
+            in.muted = l.muted;
+            in.monitor = l.monitor;
+            in.sendToNetwork = l.hasSend;
+            cfg.routing.inputs.push_back(in);
+            cfg.localInputs.push_back({l.id, l.captureChannel});
+            if (cfg.inputTrimStream == 0) cfg.inputTrimStream = l.id;
+            if (l.hasSend) {
+                node::SendStreamConfig ss;
+                ss.busInputId = l.id;
+                ss.aooStreamId = l.sendStream;
+                for (const auto& d : l.destinations) ss.destinations.push_back({endpointOf(d.node), d.sink});
+                cfg.sendStreams.push_back(std::move(ss));
+            }
+        }
+        for (const auto& r : ns.receive) {
+            audiobus::InputSpec in;
+            in.id = r.inputId;
+            in.name = r.name;
+            in.origin = audiobus::InputOrigin::Network;
+            in.channels = r.channels;
+            in.gainDb = r.gainDb;
+            in.pan = r.pan;
+            in.muted = r.muted;
+            cfg.routing.inputs.push_back(in);
+            cfg.receiveStreams.push_back({r.sink, r.channels, r.inputId});
+        }
+
+        sn->node = std::make_unique<node::AudioNode>(std::move(cfg), network_->transport(ns.endpoint), *sn->input,
+                                                     *sn->output, *sn->clock, &trace_);
+        std::string nerr;
+        if (!sn->node->prepare(&nerr)) return fail(ns.name + ": " + nerr);
+
+        node::AudioNode* nodePtr = sn->node.get();
+        network_->attach(ns.endpoint, [nodePtr](const uint8_t* data, uint32_t size, const network::Endpoint& from) {
+            nodePtr->onPacket(data, size, from);
+        });
+        nodes_.push_back(std::move(sn));
+    }
+
+    for (auto& n : nodes_) {
+        if (!n->node->start()) return fail(n->spec.name + ": failed to start");
+        scheduleBlock(*n, 0);
+        scheduleNetTick(*n, 0);
+    }
+    scheduleExternalEvents();
+    built_ = true;
+    return true;
+}
+
+void Simulator::scheduleBlock(SimNode& n, uint64_t blockIndex) {
+    const uint64_t at = blockTimeNs(n, blockIndex);
+    if (at > endNs_) return;
+    scheduler_.schedule(at, [this, &n, blockIndex] {
+        n.node->processAudioBlock();
+
+        // The network task wakes up shortly after the audio task has queued the block
+        const double ntpSeconds =
+            kNtpBaseSeconds + static_cast<double>(blockTimeNs(n, blockIndex)) * 1e-9 + n.spec.ntpOffsetMs * 1e-3;
+        const uint64_t ntp = network::AooSession::ntpFromSeconds(ntpSeconds);
+        const uint64_t pumpAt = scheduler_.nowNs() + static_cast<uint64_t>(spec_.netTaskLatencyUs * 1e3);
+        scheduler_.schedule(pumpAt, [&n, ntp] {
+            n.node->networkPump(ntp);
+            n.node->networkSend();
+        });
+        scheduleBlock(n, blockIndex + 1);
+    });
+}
+
+void Simulator::scheduleNetTick(SimNode& n, uint64_t tick) {
+    const uint64_t at = n.startNs + static_cast<uint64_t>(static_cast<double>(tick) * spec_.netTickUs * 1e3);
+    if (at > endNs_) return;
+    scheduler_.schedule(at, [this, &n, tick] {
+        n.node->networkSend();
+        scheduleNetTick(n, tick + 1);
+    });
+}
+
+void Simulator::scheduleExternalEvents() {
+    if (eventsScheduled_) return;
+    eventsScheduled_ = true;
+
+    for (const auto& ev : spec_.networkEvents) {
+        scheduler_.schedule(static_cast<uint64_t>(ev.atSeconds * 1e9), [this, ev] {
+            const network::Endpoint a = find(ev.from).spec.endpoint;
+            const network::Endpoint b = find(ev.to).spec.endpoint;
+            const auto apply = [&](const network::Endpoint& x, const network::Endpoint& y) {
+                if (ev.config) network_->setLink(x, y, *ev.config);
+                if (ev.up) network_->setLinkUp(x, y, *ev.up);
+            };
+            apply(a, b);
+            if (ev.bothDirections) apply(b, a);
+        });
+    }
+
+    commandResults_.reserve(spec_.commands.size());
+    for (const auto& cs : spec_.commands) {
+        scheduler_.schedule(static_cast<uint64_t>(cs.atSeconds * 1e9), [this, cs] {
+            const auto status = find(cs.node).node->device().apply(cs.command);
+            commandResults_.push_back(
+                {cs.atSeconds, cs.node, domain::commandTypeName(cs.command.type), domain::commandStatusName(status)});
+        });
+    }
+}
+
+void Simulator::run() {
+    if (!built_) return;
+    scheduler_.runUntil(endNs_);
+    for (auto& n : nodes_) n->node->stop();
+}
+
+void Simulator::runFor(double seconds) {
+    if (!built_) return;
+    scheduler_.runUntil(scheduler_.nowNs() + static_cast<uint64_t>(seconds * 1e9));
+}
+
+uint64_t Simulator::outputHash(const std::string& name) const {
+    const host::CaptureOutput& out = output(name);
+    const testkit::WavData wav = out.toWav(spec_.sampleRate);
+    uint64_t h = 0;
+    for (const auto& ch : wav.channels) h = h * 1099511628211ull ^ testkit::hashSignal(ch);
+    return h;
+}
+
+std::string Simulator::summaryJson() const {
+    using metrics::JsonWriter;
+    JsonWriter w;
+    w.beginObject();
+    w.key("scenario").value(spec_.name);
+    w.key("seed").value(spec_.seed);
+    w.key("duration_s").value(spec_.durationSeconds);
+    w.key("sample_rate").value(spec_.sampleRate);
+    w.key("block_frames").value(spec_.blockFrames);
+    w.key("data_origin").beginObject();
+    w.key("audio_and_network_behavior").value("simulated");
+    w.key("audio_process_cost").value("host_measured (this machine, not representative of ESP32-P4)");
+    w.endObject();
+
+    w.key("nodes").beginArray();
+    for (const auto& n : nodes_) {
+        const auto& out = *n->output;
+        w.beginObject();
+        w.key("name").value(n->spec.name);
+        w.key("address").value(n->spec.endpoint.toString());
+        w.key("clock_ppm").value(n->spec.clockPpm);
+        w.key("output_wav").value(n->spec.outputWav);
+        w.key("output_frames").value(static_cast<uint64_t>(out.frames()));
+        w.key("output_dropped_frames").value(out.droppedFrames());
+        w.key("output_hash").value(hex64(outputHash(n->spec.name)));
+        w.key("audio_blocks").value(n->node->blocksProcessed());
+        w.endObject();
+    }
+    w.endArray();
+
+    const auto endpointName = [&](const network::Endpoint& ep) {
+        for (const auto& n : nodes_) {
+            if (n->spec.endpoint == ep) return n->spec.name;
+        }
+        return ep.toString();
+    };
+    const auto writeStats = [&](const host::LinkStats& s) {
+        w.key("sent").value(s.sent);
+        w.key("delivered").value(s.delivered);
+        w.key("bytes_delivered").value(s.bytesDelivered);
+        w.key("lost_random").value(s.lostRandom);
+        w.key("lost_burst").value(s.lostBurst);
+        w.key("lost_queue").value(s.lostQueue);
+        w.key("lost_link_down").value(s.lostLinkDown);
+        w.key("lost_no_receiver").value(s.lostNoReceiver);
+        w.key("duplicated").value(s.duplicated);
+        w.key("reordered").value(s.reordered);
+    };
+    w.key("network").beginObject();
+    w.key("totals").beginObject();
+    writeStats(network_->totals());
+    w.endObject();
+    w.key("links").beginArray();
+    for (const auto& [from, to, stats] : network_->allLinkStats()) {
+        w.beginObject();
+        w.key("from").value(endpointName(from));
+        w.key("to").value(endpointName(to));
+        writeStats(stats);
+        w.endObject();
+    }
+    w.endArray();
+    w.endObject();
+
+    w.key("commands").beginArray();
+    for (const auto& c : commandResults_) {
+        w.beginObject();
+        w.key("at_s").value(c.atSeconds);
+        w.key("node").value(c.node);
+        w.key("command").value(c.command);
+        w.key("status").value(c.status);
+        w.endObject();
+    }
+    w.endArray();
+    w.key("trace_events_dropped").value(trace_.dropped());
+    w.endObject();
+    return w.str();
+}
+
+bool Simulator::writeOutputs(const std::string& directory, bool writeTrace, std::string* error) const {
+    namespace fs = std::filesystem;
+    std::error_code ec;
+    fs::create_directories(directory, ec);
+    if (ec) {
+        if (error) *error = "cannot create " + directory + ": " + ec.message();
+        return false;
+    }
+    const auto writeText = [&](const std::string& name, const std::string& text) {
+        std::ofstream f(directory + "/" + name, std::ios::trunc);
+        f << text;
+        return static_cast<bool>(f);
+    };
+
+    metrics::NodeNames names;
+    for (const auto& n : nodes_) {
+        std::string werr;
+        if (!testkit::writeWav(directory + "/" + n->spec.outputWav, n->output->toWav(spec_.sampleRate),
+                               testkit::WavFormat::Pcm24, &werr)) {
+            if (error) *error = werr;
+            return false;
+        }
+        const metrics::Report report = n->node->buildReport(metrics::DataOrigin::Simulated, metrics::DataOrigin::HostMeasured);
+        if (!writeText(n->spec.name + ".report.json", report.toJson()) ||
+            !writeText(n->spec.name + ".report.csv", report.toCsv())) {
+            if (error) *error = "cannot write report for " + n->spec.name;
+            return false;
+        }
+        names[n->id] = n->spec.name;
+    }
+    if (writeTrace && !writeText("trace.json", metrics::traceToChromeJson(trace_, names))) {
+        if (error) *error = "cannot write trace.json";
+        return false;
+    }
+    if (!writeText("summary.json", summaryJson())) {
+        if (error) *error = "cannot write summary.json";
+        return false;
+    }
+    return true;
+}
+
+}  // namespace audionode::sim

@@ -1,0 +1,119 @@
+{
+  "schema_version": 1,
+  "name": "remote-studio",
+  "seed": 11,
+  "duration_s": 8.0,
+  "sample_rate": 48000,
+  "block_frames": 64,
+  "default_link": {
+    "base_delay_ms": 18.0,
+    "jitter_ms": 4.0,
+    "loss": 0.01,
+    "reorder_rate": 0.01,
+    "reorder_extra_delay_ms": 6.0
+  },
+  "network_events": [
+    {
+      "at_s": 3.0,
+      "from": "paris",
+      "to": "berlin",
+      "both_directions": true,
+      "up": false
+    },
+    {
+      "at_s": 3.4,
+      "from": "paris",
+      "to": "berlin",
+      "both_directions": true,
+      "up": true
+    }
+  ],
+  "nodes": [
+    {
+      "name": "paris",
+      "address": "10.1.0.1:9000",
+      "mode": "jam",
+      "clock_ppm": 40,
+      "capture": {
+        "type": "sine",
+        "channels": 1,
+        "frequency_hz": 440,
+        "amplitude": 0.4
+      },
+      "local": [
+        {
+          "id": 1,
+          "name": "instrument",
+          "channels": 1,
+          "monitor": true,
+          "send": {
+            "stream": 1,
+            "to": [
+              {
+                "node": "berlin",
+                "sink": 1
+              }
+            ]
+          }
+        }
+      ],
+      "receive": [
+        {
+          "sink": 1,
+          "input_id": 20,
+          "name": "remote",
+          "channels": 1
+        }
+      ],
+      "output_wav": "paris.wav",
+      "aoo": {
+        "latency_ms": 40,
+        "bit_depth": "int16",
+        "resend_buffer_ms": 300
+      }
+    },
+    {
+      "name": "berlin",
+      "address": "10.1.0.2:9000",
+      "mode": "jam",
+      "clock_ppm": -35,
+      "capture": {
+        "type": "sine",
+        "channels": 1,
+        "frequency_hz": 550,
+        "amplitude": 0.4
+      },
+      "local": [
+        {
+          "id": 1,
+          "name": "instrument",
+          "channels": 1,
+          "monitor": true,
+          "send": {
+            "stream": 1,
+            "to": [
+              {
+                "node": "paris",
+                "sink": 1
+              }
+            ]
+          }
+        }
+      ],
+      "receive": [
+        {
+          "sink": 1,
+          "input_id": 20,
+          "name": "remote",
+          "channels": 1
+        }
+      ],
+      "output_wav": "berlin.wav",
+      "aoo": {
+        "latency_ms": 40,
+        "bit_depth": "int16",
+        "resend_buffer_ms": 300
+      }
+    }
+  ]
+}

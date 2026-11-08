@@ -1,0 +1,5 @@
+# Pinned third-party dependencies (vendored in this directory)
+aoo        v2.0-pre4  dc2a5be2962ba02d6cebe297f31f2774f34e7bc7  https://git.iem.at/cm/aoo.git
+doctest    v2.4.11    https://github.com/doctest/doctest
+nlohmann   v3.11.3    https://github.com/nlohmann/json
+# RTNeural is pinned when the guitar engine (M2) is integrated.

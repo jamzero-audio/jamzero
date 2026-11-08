@@ -1,0 +1,118 @@
+#pragma once
+
+#include <cstdint>
+#include <optional>
+#include <string>
+#include <vector>
+
+#include "audionode/domain/command.hpp"
+#include "audionode/host/sim_network.hpp"
+#include "audionode/network/aoo_session.hpp"
+#include "audionode/network/endpoint.hpp"
+
+namespace audionode::sim {
+
+// Virtual audio device feeding a node (replaces the ADC)
+struct CaptureSpec {
+    std::string type = "silence";  // silence | sine | impulse | wav
+    uint32_t channels = 1;
+    double frequencyHz = 440.0;
+    double amplitude = 0.5;
+    uint64_t impulsePeriodFrames = 0;
+    std::string wavPath;  // resolved against the scenario directory
+    bool loop = true;
+};
+
+struct DestinationSpec {
+    std::string node;
+    uint32_t sink = 0;
+};
+
+// Local capture channel(s) entering the AudioBus, optionally published as an AoO stream
+struct LocalInputSpec {
+    uint32_t id = 0;
+    std::string name;
+    uint32_t channels = 1;
+    uint32_t captureChannel = 0;
+    bool monitor = true;
+    float gainDb = 0.0f;
+    float pan = 0.0f;
+    bool muted = false;
+    bool hasSend = false;
+    uint32_t sendStream = 0;
+    std::vector<DestinationSpec> destinations;
+};
+
+// Incoming AoO stream entering the AudioBus
+struct ReceiveSpec {
+    uint32_t sink = 0;
+    uint32_t inputId = 0;
+    std::string name;
+    uint32_t channels = 1;
+    float gainDb = 0.0f;
+    float pan = 0.0f;
+    bool muted = false;
+};
+
+struct NodeSpec {
+    std::string name;
+    network::Endpoint endpoint;
+    double clockPpm = 0.0;        // sample clock deviation from 48 kHz
+    double startOffsetMs = 0.0;   // boot phase of the audio clock
+    double ntpOffsetMs = 0.0;     // wall-clock offset of this node
+    domain::DeviceMode mode = domain::DeviceMode::Audio;
+    CaptureSpec capture;
+    std::vector<LocalInputSpec> local;
+    std::vector<ReceiveSpec> receive;
+    float masterGainDb = 0.0f;
+    bool limiter = true;
+    std::string outputWav;  // file name inside the output directory; defaults to "<name>.wav"
+    network::AooSessionConfig aoo;  // nodeId/sampleRate/blockFrames are filled in by the simulator
+};
+
+struct LinkSpec {
+    std::string from;
+    std::string to;
+    host::LinkConfig config;
+};
+
+// Scheduled change of a link (interruptions, degradation): either toggles it or replaces its config
+struct NetworkEventSpec {
+    double atSeconds = 0.0;
+    std::string from;
+    std::string to;
+    bool bothDirections = true;
+    std::optional<bool> up;
+    std::optional<host::LinkConfig> config;
+};
+
+struct CommandSpec {
+    double atSeconds = 0.0;
+    std::string node;
+    domain::Command command;
+};
+
+struct ScenarioSpec {
+    std::string name = "scenario";
+    uint64_t seed = 1;
+    double durationSeconds = 5.0;
+    uint32_t sampleRate = 48000;
+    uint32_t blockFrames = 64;
+    double netTickUs = 1000.0;         // period of the network task's periodic send/resend wakeup
+    double netTaskLatencyUs = 100.0;   // delay between a finished audio block and the network task running
+    host::LinkConfig defaultLink;
+    std::vector<LinkSpec> links;
+    std::vector<NetworkEventSpec> networkEvents;
+    std::vector<CommandSpec> commands;
+    std::vector<NodeSpec> nodes;
+    std::string baseDir = ".";
+};
+
+// Parses and validates a scenario; `baseDir` resolves relative WAV paths
+bool parseScenario(const std::string& jsonText, const std::string& baseDir, ScenarioSpec& out, std::string* error);
+bool loadScenarioFile(const std::string& path, ScenarioSpec& out, std::string* error);
+
+// Cross-reference checks (nodes, sinks, ids, channels)
+bool validateScenario(const ScenarioSpec& spec, std::string* error);
+
+}  // namespace audionode::sim

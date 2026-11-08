@@ -1,0 +1,202 @@
+{
+  "schema_version": 1,
+  "name": "four-piece-band",
+  "seed": 4,
+  "duration_s": 3.0,
+  "sample_rate": 48000,
+  "block_frames": 64,
+  "default_link": {
+    "base_delay_ms": 1.0,
+    "jitter_ms": 0.3
+  },
+  "commands": [
+    {
+      "at_s": 1.5,
+      "node": "mixer",
+      "type": "set_stream_gain",
+      "stream": 12,
+      "value": -6.0
+    },
+    {
+      "at_s": 2.0,
+      "node": "mixer",
+      "type": "set_stream_mute",
+      "stream": 13,
+      "muted": true
+    }
+  ],
+  "nodes": [
+    {
+      "name": "guitar",
+      "address": "10.0.0.1:9000",
+      "mode": "guitar",
+      "capture": {
+        "type": "sine",
+        "channels": 1,
+        "frequency_hz": 330,
+        "amplitude": 0.2
+      },
+      "local": [
+        {
+          "id": 1,
+          "name": "guitar",
+          "channels": 1,
+          "monitor": false,
+          "send": {
+            "stream": 1,
+            "to": [
+              {
+                "node": "mixer",
+                "sink": 1
+              }
+            ]
+          }
+        }
+      ],
+      "output_wav": "guitar.wav",
+      "aoo": {
+        "latency_ms": 12,
+        "bit_depth": "int24"
+      }
+    },
+    {
+      "name": "bass",
+      "address": "10.0.0.2:9000",
+      "mode": "audio",
+      "capture": {
+        "type": "sine",
+        "channels": 1,
+        "frequency_hz": 110,
+        "amplitude": 0.3
+      },
+      "local": [
+        {
+          "id": 1,
+          "name": "bass",
+          "channels": 1,
+          "monitor": false,
+          "send": {
+            "stream": 1,
+            "to": [
+              {
+                "node": "mixer",
+                "sink": 2
+              }
+            ]
+          }
+        }
+      ],
+      "output_wav": "bass.wav",
+      "aoo": {
+        "latency_ms": 12,
+        "bit_depth": "int24"
+      }
+    },
+    {
+      "name": "drums",
+      "address": "10.0.0.3:9000",
+      "mode": "audio",
+      "capture": {
+        "type": "sine",
+        "channels": 1,
+        "frequency_hz": 880,
+        "amplitude": 0.2
+      },
+      "local": [
+        {
+          "id": 1,
+          "name": "drums",
+          "channels": 1,
+          "monitor": false,
+          "send": {
+            "stream": 1,
+            "to": [
+              {
+                "node": "mixer",
+                "sink": 3
+              }
+            ]
+          }
+        }
+      ],
+      "output_wav": "drums.wav",
+      "aoo": {
+        "latency_ms": 12,
+        "bit_depth": "int24"
+      }
+    },
+    {
+      "name": "vocals",
+      "address": "10.0.0.4:9000",
+      "mode": "audio",
+      "capture": {
+        "type": "sine",
+        "channels": 1,
+        "frequency_hz": 660,
+        "amplitude": 0.2
+      },
+      "local": [
+        {
+          "id": 1,
+          "name": "vocals",
+          "channels": 1,
+          "monitor": false,
+          "send": {
+            "stream": 1,
+            "to": [
+              {
+                "node": "mixer",
+                "sink": 4
+              }
+            ]
+          }
+        }
+      ],
+      "output_wav": "vocals.wav",
+      "aoo": {
+        "latency_ms": 12,
+        "bit_depth": "int24"
+      }
+    },
+    {
+      "name": "mixer",
+      "address": "10.0.0.10:9000",
+      "mode": "audio",
+      "capture": {
+        "type": "silence",
+        "channels": 1
+      },
+      "receive": [
+        {
+          "sink": 1,
+          "input_id": 11,
+          "name": "guitar",
+          "channels": 1
+        },
+        {
+          "sink": 2,
+          "input_id": 12,
+          "name": "bass",
+          "channels": 1
+        },
+        {
+          "sink": 3,
+          "input_id": 13,
+          "name": "drums",
+          "channels": 1
+        },
+        {
+          "sink": 4,
+          "input_id": 14,
+          "name": "vocals",
+          "channels": 1
+        }
+      ],
+      "output_wav": "mixer.wav",
+      "aoo": {
+        "latency_ms": 12,
+        "bit_depth": "int24"
+      }
+    }
+  ]
+}

@@ -1,0 +1,9 @@
+menu "Audio Node"
+
+    config AUDIONODE_REAL_I2S
+        bool "Use the I2S audio shield"
+        default n
+        help
+            Run live audio through the ES8388 shield. Leave off in the emulator, which has no I2S peripheral.
+
+endmenu

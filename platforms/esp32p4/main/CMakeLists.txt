@@ -9,12 +9,12 @@ if(NOT CMAKE_BUILD_EARLY_EXPANSION)
 
     include(${AUDIONODE_ROOT}/cmake/AudioNodeOptions.cmake)
     include(${AUDIONODE_ROOT}/cmake/ThirdParty.cmake)
-    foreach(lib audio_core metrics domain dsp guitar config audiobus network_aoo node_runtime)
+    foreach(lib audio_core metrics domain dsp guitar config audiobus audio_device network_aoo node_runtime)
         add_subdirectory(${AUDIONODE_ROOT}/libs/${lib} ${CMAKE_BINARY_DIR}/audionode/${lib})
     endforeach()
 endif()
 
-idf_component_register(SRCS "main.cpp" "esp_platform.cpp" INCLUDE_DIRS "." REQUIRES lwip esp_eth esp_netif esp_event pthread esp_timer esp_hw_support esp_system fatfs heap)
+idf_component_register(SRCS "main.cpp" "esp_platform.cpp" "esp_shield.cpp" INCLUDE_DIRS "." REQUIRES lwip esp_eth esp_netif esp_event pthread esp_timer esp_hw_support esp_system fatfs heap esp_driver_i2c esp_driver_i2s esp_driver_gpio)
 
 if(NOT CMAKE_BUILD_EARLY_EXPANSION)
     # AoO includes the BSD socket headers (for address types); lwIP provides them on the target
@@ -27,7 +27,7 @@ if(NOT CMAKE_BUILD_EARLY_EXPANSION)
             endif()
         endif()
     endforeach()
-    target_link_libraries(${COMPONENT_LIB} PRIVATE audionode::node_runtime)
+    target_link_libraries(${COMPONENT_LIB} PRIVATE audionode::node_runtime audionode::audio_device)
 endif()
 
 # The package is a plain directory of files; here it is baked into a read-only FAT partition

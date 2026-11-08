@@ -109,6 +109,7 @@ void MeterOutput::write(const ConstAudioBlock& in) noexcept {
     peak_.store(peak, std::memory_order_relaxed);
     hash_.store(h, std::memory_order_relaxed);
     frames_.fetch_add(in.frames, std::memory_order_relaxed);
+    if (downstream_) downstream_->write(in);
 }
 
 namespace {

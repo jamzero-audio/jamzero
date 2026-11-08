@@ -1,6 +1,7 @@
 #!/bin/sh
 # Builds the ESP32-P4 harness and runs it in Espressif's emulator (esp-emu). Needs ESP-IDF (IDF_PATH) and esp-emu on PATH.
 # Usage: run_emu.sh [--trace FILE]   (a trace gives per-task CPU time and a hot-function table)
+# The ES8388 is a register-file I2C device (the emulator has no I2S, so audio stays synthetic).
 # The network phase talks real UDP through the emulated EMAC to udp-peer processes on this machine
 # (build them with the host build: cmake --build build-host --target udp-peer).
 set -e
@@ -35,7 +36,7 @@ trap stop_peers EXIT
 
 # shellcheck disable=SC2086
 esp-emu --chip esp32p4 --firmware build/merged-binary.bin --timeout 900 --exit-on AUDIONODE_P4_RESULT \
-    --net "user,hostfwd=udp:127.0.0.1:$HOST_FWD_PORT-:9000" $extra 2>&1 |
+    --i2c-dev 0:0x10 --net "user,hostfwd=udp:127.0.0.1:$HOST_FWD_PORT-:9000" $extra 2>&1 |
     grep --line-buffered -vE '^(I|W) \(|^\[INFO|^ +[╻┏━┫┗╹]|^MEPC|^Core|^[A-Z0-9/]+ +: 0x' |
     while IFS= read -r line; do
         printf '[%4ds] %s\n' "$SECONDS" "$line"

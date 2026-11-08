@@ -50,10 +50,12 @@ private:
     float amplitude_;
 };
 
-// Stand-in for the I2S output: keeps the level and a hash of everything played, no sample storage
+// Meters what is played (level, frame count and a hash, no sample storage) and forwards it to the real output when there is one;
+// without a downstream it stands in for the I2S output
 class MeterOutput final : public IAudioOutput {
 public:
-    explicit MeterOutput(uint32_t channels) : channels_(channels) {}
+    explicit MeterOutput(uint32_t channels, IAudioOutput* downstream = nullptr) : channels_(channels), downstream_(downstream) {}
+    void setDownstream(IAudioOutput* downstream) { downstream_ = downstream; }
     uint32_t channelCount() const noexcept override { return channels_; }
     void write(const ConstAudioBlock& in) noexcept override;
 
@@ -64,6 +66,7 @@ public:
 
 private:
     uint32_t channels_;
+    IAudioOutput* downstream_;
     std::atomic<uint64_t> frames_{0};
     std::atomic<float> peak_{0.0f};
     std::atomic<uint64_t> hash_{1469598103934665603ull};

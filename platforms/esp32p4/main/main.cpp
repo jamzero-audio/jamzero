@@ -1,5 +1,6 @@
 // ESP32-P4 harness: the shared node runtime driven by FreeRTOS tasks, with a package stored in flash.
-// Audio I/O is synthetic until the I2S driver exists; everything else is the code the simulator runs.
+// Audio I/O is synthetic in the emulator (no I2S peripheral there) and the audio shield over I2S on the board
+// (CONFIG_AUDIONODE_REAL_I2S); everything else is the code the simulator runs.
 #include <algorithm>
 #include <atomic>
 #include <cmath>
@@ -10,6 +11,8 @@
 #include <vector>
 
 #include "audionode/cost_model.hpp"
+#include "audionode/device/audio_shield.hpp"
+#include "audionode/device/i2s_audio_device.hpp"
 #include "audionode/network/aoo_runtime.hpp"
 #include "audionode/network/aoo_session.hpp"
 #include "audionode/network/udp_socket.hpp"
@@ -19,6 +22,7 @@
 #include "esp_cpu.h"
 #include "esp_heap_caps.h"
 #include "esp_platform.hpp"
+#include "esp_shield.hpp"
 #include "esp_system.h"
 #include "esp_timer.h"
 #include "esp_vfs_fat.h"
@@ -85,7 +89,16 @@ struct App {
     esp::EspClock clock;
     network::UdpSocket transport;  // opened once the Ethernet interface has an address
     esp::SineInput input{1, 220.0f, 0.3f, kRate};
+    IAudioInput* audioIn = &input;  // the I2S device on the board
     esp::MeterOutput output{2};
+
+    // Audio shield: the codec is controlled over I2C in both builds, the I2S port only exists on the board
+    esp::EspI2cBus i2c;
+    esp::EspBoardPins pins;
+    esp::EspDelay delay;
+    esp::EspI2sPort i2sPort{kRate, kBlock};
+    std::unique_ptr<device::I2sAudioDevice> i2sDevice;
+    std::unique_ptr<device::AudioShield> shield;
     node::NodeHost host{output, kBlock};
     std::unique_ptr<node::NodeController> controller;
 
@@ -125,6 +138,11 @@ void printStats(const char* label, const BlockStats& s, uint32_t budget) {
 // Audio task: the equivalent of the I2S DMA callback. Paced by a timer, or free-running for a burst benchmark
 void audioTaskMain(void*) {
     App& a = *app;
+#if CONFIG_AUDIONODE_REAL_I2S
+    // On the board the I2S DMA paces the loop: reading a block waits for it. Starts once the node is active.
+    ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
+    for (;;) a.host.processAudioBlock();
+#endif
     for (;;) {
         const uint32_t pending = ulTaskNotifyTake(pdFALSE, portMAX_DELAY);
 
@@ -197,6 +215,38 @@ void networkTaskMain(void*) {
         a.host.networkPump(network::AooSession::ntpFromSeconds(seconds));
         a.host.networkSend();
     }
+}
+
+// Brings up the audio shield: I2C, the LINE_MODE pin, the I2S clocks (board only), then the ES8388 sequence and a register read-back
+bool shieldPhase() {
+    App& a = *app;
+    std::string error;
+    if (!a.i2c.init(&error) || !a.pins.init()) {
+        std::printf("  shield: I2C/GPIO init failed %s\n", error.c_str());
+        return false;
+    }
+#if CONFIG_AUDIONODE_REAL_I2S
+    // The codec is an I2S slave: the clocks have to run before it is configured
+    if (!a.i2sPort.start()) {
+        std::printf("  shield: I2S start failed\n");
+        return false;
+    }
+    a.i2sDevice = std::make_unique<device::I2sAudioDevice>(a.i2sPort, kBlock);
+    a.audioIn = &a.i2sDevice->input();
+    a.output.setDownstream(&a.i2sDevice->output());
+    std::printf("  I2S: master, 48 kHz, 32-bit slots, MCLK 256 x fs on GPIO%d\n", esp::ShieldPins::kMclk);
+#else
+    std::printf("  I2S: not emulated, synthetic audio stays in use (build with CONFIG_AUDIONODE_REAL_I2S on the board)\n");
+#endif
+    a.shield = std::make_unique<device::AudioShield>(a.i2c, a.pins, a.delay);
+    device::AudioShieldConfig config;
+    config.inputMode = device::InputMode::Instrument;
+    const int64_t t0 = esp_timer_get_time();
+    const bool ok = a.shield->begin(config);
+    std::printf("  ES8388 at 0x%02x: %s after %.0f ms (registers read back, input %s)\n", device::es8388::kAddress,
+                ok ? "started" : "NOT STARTED", static_cast<double>(esp_timer_get_time() - t0) / 1000.0,
+                a.shield->inputMode() == device::InputMode::Instrument ? "instrument" : "line");
+    return ok;
 }
 
 // Known instruction mixes timed with the cycle counter: shows what one "cycle" means on this target (emulator or silicon)
@@ -359,6 +409,9 @@ void controlTaskMain(void*) {
                 static_cast<unsigned>(cpuHz / 1000000), static_cast<unsigned>(kBlock), static_cast<unsigned>(a.budgetCycles),
                 1000.0 * kBlock / kRate);
 
+    std::printf("\n== Audio shield (ES8388 over I2C)\n");
+    pass &= shieldPhase();
+
     // Package in flash (a microSD card later: only the mount call changes)
     esp_vfs_fat_mount_config_t mount{};
     mount.max_files = 4;
@@ -373,7 +426,7 @@ void controlTaskMain(void*) {
     node::ControllerSettings settings;
     settings.costUnit = "cycles";
     settings.deadlineTicks = a.budgetCycles;
-    a.controller = std::make_unique<node::NodeController>(a.host, a.input, a.transport, a.clock, settings);
+    a.controller = std::make_unique<node::NodeController>(a.host, *a.audioIn, a.transport, a.clock, settings);
 
     xTaskCreatePinnedToCore(audioTaskMain, "audio", 12288, nullptr, kAudioPriority, &a.audioTask, kAudioCore);
     xTaskCreatePinnedToCore(networkTaskMain, "net", 8192, nullptr, kNetworkPriority, nullptr, kControlCore);
@@ -397,6 +450,22 @@ void controlTaskMain(void*) {
     std::printf("  heap after import: internal %u KiB free, psram %u KiB free\n",
                 static_cast<unsigned>(heap_caps_get_free_size(MALLOC_CAP_INTERNAL) / 1024),
                 static_cast<unsigned>(heap_caps_get_free_size(MALLOC_CAP_SPIRAM) / 1024));
+
+#if CONFIG_AUDIONODE_REAL_I2S
+    // Live audio: the benchmark phases drive the audio task with synthetic pacing, so on the board it just runs and reports
+    xTaskNotifyGive(a.audioTask);
+    std::printf("\n== Live audio through the shield (status every 5 s)\n");
+    for (;;) {
+        vTaskDelay(pdMS_TO_TICKS(5000));
+        const auto io = a.i2sPort.stats();
+        const auto conv = a.i2sDevice->conversionStats();
+        std::printf("  i2s: %llu in / %llu out frames, rx overruns %llu, tx timeouts %llu, clipped %llu, read/write failures %llu/%llu, peak %.1f dBFS\n",
+                    static_cast<unsigned long long>(io.framesRead), static_cast<unsigned long long>(io.framesWritten),
+                    static_cast<unsigned long long>(io.rxOverruns), static_cast<unsigned long long>(io.txTimeouts),
+                    static_cast<unsigned long long>(conv.clippedSamples), static_cast<unsigned long long>(conv.readFailures),
+                    static_cast<unsigned long long>(conv.writeFailures), 20.0 * std::log10(std::fmax(a.output.peak(), 1e-9f)));
+    }
+#endif
 
     std::printf("\n== Calibration: cycle counter on known code\n");
     calibration();

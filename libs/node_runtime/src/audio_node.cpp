@@ -77,7 +77,7 @@ bool AudioNode::prepare(std::string* error) {
 
     // Planar scratch buffers; the audio path never allocates
     const uint32_t frames = config_.blockFrames;
-    const uint32_t outChannels = std::max(output_.channelCount(), 1u);
+    const uint32_t outChannels = std::max<uint32_t>(output_.channelCount(), 1u);
     captureStorage_.assign(static_cast<size_t>(config_.captureChannels) * frames, 0.0f);
     capturePtrs_.resize(config_.captureChannels);
     for (uint32_t c = 0; c < config_.captureChannels; ++c) {
@@ -186,7 +186,7 @@ void AudioNode::processAudioBlock() noexcept {
             for (const auto& in : config_.routing.inputs) {
                 if (in.id == li.busInputId) return in.channels;
             }
-            return 0u;
+            return uint32_t{0};
         }();
         const ConstAudioBlock block_in(capturePtrs_.data() + li.firstChannel, channels, frames, position);
         bus_.submitInput(li.busInputId, block_in);

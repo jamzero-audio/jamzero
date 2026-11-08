@@ -1,0 +1,84 @@
+#pragma once
+
+#include <atomic>
+#include <cstdint>
+#include <string>
+#include <vector>
+
+#include "audionode/audio_io.hpp"
+#include "audionode/clock.hpp"
+#include "audionode/config/file_source.hpp"
+#include "audionode/network/packet_transport.hpp"
+
+namespace audionode::esp {
+
+// 64-bit monotonic time and CPU cycle counter (the hardware counter is 32 bits and per core)
+class EspClock final : public IClock {
+public:
+    uint64_t nowNs() const noexcept override;
+    uint64_t cycles() const noexcept override;
+
+private:
+    mutable std::atomic<uint64_t> lastCycles_{0};
+};
+
+// Read-only package stored as plain files below a mounted directory (internal flash now, microSD later)
+class PosixFileSource final : public config::IFileSource {
+public:
+    explicit PosixFileSource(std::string root) : root_(std::move(root)) {}
+
+    bool fileSize(const std::string& path, uint64_t& size) override;
+    bool read(const std::string& path, uint64_t maxBytes, std::vector<uint8_t>& out, std::string* error) override;
+
+private:
+    bool resolve(const std::string& path, std::string& full, std::string* error) const;
+
+    std::string root_;
+};
+
+// Stand-in for the I2S input: a sine wave on every channel
+class SineInput final : public IAudioInput {
+public:
+    SineInput(uint32_t channels, float frequencyHz, float amplitude, uint32_t sampleRate);
+    uint32_t channelCount() const noexcept override { return channels_; }
+    void read(AudioBlock& out) noexcept override;
+
+private:
+    uint32_t channels_;
+    float phase_ = 0.0f;
+    float step_;
+    float amplitude_;
+};
+
+// Stand-in for the I2S output: keeps the level and a hash of everything played, no sample storage
+class MeterOutput final : public IAudioOutput {
+public:
+    explicit MeterOutput(uint32_t channels) : channels_(channels) {}
+    uint32_t channelCount() const noexcept override { return channels_; }
+    void write(const ConstAudioBlock& in) noexcept override;
+
+    uint64_t frames() const noexcept { return frames_.load(std::memory_order_relaxed); }
+    float peak() const noexcept { return peak_.load(std::memory_order_relaxed); }
+    uint64_t hash() const noexcept { return hash_.load(std::memory_order_relaxed); }
+    void resetPeak() noexcept { peak_.store(0.0f, std::memory_order_relaxed); }
+
+private:
+    uint32_t channels_;
+    std::atomic<uint64_t> frames_{0};
+    std::atomic<float> peak_{0.0f};
+    std::atomic<uint64_t> hash_{1469598103934665603ull};
+};
+
+// Datagrams go nowhere until the Ethernet driver is brought up; counts what the session tried to send
+class NullTransport final : public network::IPacketTransport {
+public:
+    void sendPacket(const uint8_t*, uint32_t, const network::Endpoint&) noexcept override {
+        packets_.fetch_add(1, std::memory_order_relaxed);
+    }
+    uint64_t packets() const noexcept { return packets_.load(std::memory_order_relaxed); }
+
+private:
+    std::atomic<uint64_t> packets_{0};
+};
+
+}  // namespace audionode::esp

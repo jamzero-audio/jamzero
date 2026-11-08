@@ -1,0 +1,358 @@
+// ESP32-P4 harness: the shared node runtime driven by FreeRTOS tasks, with a package stored in flash.
+// Audio I/O is synthetic until the I2S driver exists; everything else is the code the simulator runs.
+#include <algorithm>
+#include <atomic>
+#include <cmath>
+#include <cstdint>
+#include <cstdio>
+#include <cstring>
+#include <memory>
+#include <vector>
+
+#include "audionode/cost_model.hpp"
+#include "audionode/network/aoo_runtime.hpp"
+#include "audionode/network/aoo_session.hpp"
+#include "audionode/node/node_controller.hpp"
+#include "audionode/node/node_host.hpp"
+#include "esp_clk_tree.h"
+#include "esp_cpu.h"
+#include "esp_heap_caps.h"
+#include "esp_platform.hpp"
+#include "esp_system.h"
+#include "esp_timer.h"
+#include "esp_vfs_fat.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/semphr.h"
+#include "freertos/task.h"
+
+using namespace audionode;
+using domain::Command;
+using domain::CommandStatus;
+using domain::DeviceMode;
+
+namespace {
+
+constexpr uint32_t kRate = 48000;
+constexpr uint32_t kBlock = 64;
+constexpr int kAudioCore = 1;
+constexpr int kControlCore = 0;
+constexpr UBaseType_t kAudioPriority = configMAX_PRIORITIES - 1;
+constexpr UBaseType_t kNetworkPriority = 10;
+constexpr UBaseType_t kControlPriority = 5;
+
+// Cycles spent in processAudioBlock, bounded storage so the audio task never allocates
+class BlockStats {
+public:
+    static constexpr size_t kCapacity = 4096;
+
+    void reset() {
+        count_ = 0;
+        stored_ = 0;
+        max_ = 0;
+        sum_ = 0;
+        over_ = 0;
+    }
+    void add(uint32_t cycles, uint32_t budget) noexcept {
+        ++count_;
+        sum_ += cycles;
+        max_ = std::max(max_, cycles);
+        if (cycles > budget) ++over_;
+        if (stored_ < kCapacity) samples_[stored_++] = cycles;
+    }
+    uint64_t count() const { return count_; }
+    uint64_t over() const { return over_; }
+    uint32_t max() const { return max_; }
+    double mean() const { return count_ ? static_cast<double>(sum_) / static_cast<double>(count_) : 0.0; }
+    // Nearest-rank percentile over the stored samples
+    uint32_t percentile(double p) const {
+        if (stored_ == 0) return 0;
+        std::vector<uint32_t> copy(samples_, samples_ + stored_);
+        std::sort(copy.begin(), copy.end());
+        return copy[std::min(stored_ - 1, static_cast<size_t>(p * static_cast<double>(stored_)))];
+    }
+
+private:
+    uint32_t samples_[kCapacity];
+    size_t stored_ = 0;
+    uint64_t count_ = 0;
+    uint64_t sum_ = 0;
+    uint64_t over_ = 0;
+    uint32_t max_ = 0;
+};
+
+struct App {
+    esp::EspClock clock;
+    esp::NullTransport transport;
+    esp::SineInput input{1, 220.0f, 0.3f, kRate};
+    esp::MeterOutput output{2};
+    node::NodeHost host{output, kBlock};
+    std::unique_ptr<node::NodeController> controller;
+
+    uint32_t budgetCycles = 0;  // one block at the real clock
+    TaskHandle_t audioTask = nullptr;
+    SemaphoreHandle_t burstDone = nullptr;
+    esp_timer_handle_t pacer = nullptr;
+
+    // Shared with the audio task
+    std::atomic<uint32_t> burstBlocks{0};
+    std::atomic<uint64_t> pacedBlock{0};
+    std::atomic<uint64_t> pacedStartUs{0};
+    std::atomic<uint64_t> lateBlocks{0};
+    std::atomic<bool> pacing{false};
+    BlockStats stats;  // written by the audio task only while a phase is running
+};
+
+App* app = nullptr;
+
+void printStats(const char* label, const BlockStats& s, uint32_t budget) {
+    std::printf("  %-28s blocks=%-5u mean=%7.0f p50=%7u p99=%7u max=%7u cycles  (%.1f%% of budget at p99, over budget: %u)\n", label,
+                static_cast<unsigned>(s.count()), s.mean(), static_cast<unsigned>(s.percentile(0.50)),
+                static_cast<unsigned>(s.percentile(0.99)), static_cast<unsigned>(s.max()),
+                100.0 * static_cast<double>(s.percentile(0.99)) / static_cast<double>(budget), static_cast<unsigned>(s.over()));
+}
+
+// Audio task: the equivalent of the I2S DMA callback. Paced by a timer, or free-running for a burst benchmark
+void audioTaskMain(void*) {
+    App& a = *app;
+    for (;;) {
+        const uint32_t pending = ulTaskNotifyTake(pdFALSE, portMAX_DELAY);
+
+        const uint32_t burst = a.burstBlocks.exchange(0);
+        if (burst > 0) {
+            for (uint32_t i = 0; i < burst; ++i) {
+                const uint32_t t0 = esp_cpu_get_cycle_count();
+                a.host.processAudioBlock();
+                a.stats.add(esp_cpu_get_cycle_count() - t0, a.budgetCycles);
+            }
+            ulTaskNotifyTake(pdTRUE, 0);  // blocks that became due meanwhile belong to nobody
+            xSemaphoreGive(a.burstDone);
+            continue;
+        }
+        if (pending > 1 && a.pacing.load()) a.lateBlocks.fetch_add(1);  // woke up with a backlog: a deadline was missed
+        const uint32_t t0 = esp_cpu_get_cycle_count();
+        a.host.processAudioBlock();
+        if (a.pacing.load()) a.stats.add(esp_cpu_get_cycle_count() - t0, a.budgetCycles);
+    }
+}
+
+// One-shot timer chain: block n is due at start + n * 64 / 48000 s, no drift from rounding
+void pacerCallback(void*) {
+    App& a = *app;
+    if (!a.pacing.load()) return;
+    xTaskNotifyGive(a.audioTask);
+    const uint64_t next = a.pacedBlock.fetch_add(1) + 1;
+    const uint64_t dueUs = a.pacedStartUs.load() + next * kBlock * 1000000ull / kRate;
+    const uint64_t now = static_cast<uint64_t>(esp_timer_get_time());
+    esp_timer_start_once(a.pacer, dueUs > now ? dueUs - now : 1);
+}
+
+// Network task: the AoO session pump and sender, as in the simulator
+void networkTaskMain(void*) {
+    App& a = *app;
+    TickType_t last = xTaskGetTickCount();
+    for (;;) {
+        vTaskDelayUntil(&last, 2);
+        const double seconds = 3.9e9 + static_cast<double>(esp_timer_get_time()) * 1e-6;
+        a.host.networkPump(network::AooSession::ntpFromSeconds(seconds));
+        a.host.networkSend();
+    }
+}
+
+// Known instruction mixes timed with the cycle counter: shows what one "cycle" means on this target (emulator or silicon)
+__attribute__((noinline)) void calibration() {
+    constexpr int kIterations = 200000;
+    volatile uint32_t isink = 0;
+    volatile float fsink = 0.0f;
+
+    uint32_t t0 = esp_cpu_get_cycle_count();
+    uint32_t acc = 1;
+    for (int i = 0; i < kIterations; ++i) acc = acc * 1664525u + 1013904223u;
+    uint32_t t1 = esp_cpu_get_cycle_count();
+    isink = acc;
+    std::printf("  integer multiply-add chain   %6.2f cycles/iteration\n", static_cast<double>(t1 - t0) / kIterations);
+
+    float f = 0.5f;
+    t0 = esp_cpu_get_cycle_count();
+    for (int i = 0; i < kIterations; ++i) f = f * 0.99999f + 0.00001f;
+    t1 = esp_cpu_get_cycle_count();
+    fsink = f;
+    std::printf("  float multiply-add chain     %6.2f cycles/iteration\n", static_cast<double>(t1 - t0) / kIterations);
+
+    float a[64], b[64];
+    for (int i = 0; i < 64; ++i) {
+        a[i] = 0.01f * static_cast<float>(i);
+        b[i] = 1.0f - 0.01f * static_cast<float>(i);
+    }
+    float dot = 0.0f;
+    t0 = esp_cpu_get_cycle_count();
+    for (int rep = 0; rep < kIterations / 64; ++rep) {
+        for (int i = 0; i < 64; ++i) dot += a[i] * b[i];
+        a[rep & 63] += dot * 1e-9f;
+    }
+    t1 = esp_cpu_get_cycle_count();
+    fsink = dot;
+    std::printf("  float dot product (64)       %6.2f cycles/MAC\n", static_cast<double>(t1 - t0) / (kIterations / 64 * 64));
+
+    t0 = esp_cpu_get_cycle_count();
+    float s = 0.0f;
+    for (int i = 0; i < kIterations / 20; ++i) s += sinf(0.001f * static_cast<float>(i));
+    t1 = esp_cpu_get_cycle_count();
+    fsink = s;
+    std::printf("  sinf                         %6.2f cycles/call\n", static_cast<double>(t1 - t0) / (kIterations / 20));
+    (void)isink;
+    (void)fsink;
+}
+
+void runBurst(uint32_t blocks, const char* label) {
+    App& a = *app;
+    a.stats.reset();
+    a.burstBlocks.store(blocks);
+    xTaskNotifyGive(a.audioTask);
+    xSemaphoreTake(a.burstDone, portMAX_DELAY);
+    printStats(label, a.stats, a.budgetCycles);
+}
+
+void startPacing() {
+    App& a = *app;
+    a.stats.reset();
+    a.lateBlocks.store(0);
+    a.pacedBlock.store(0);
+    a.pacedStartUs.store(static_cast<uint64_t>(esp_timer_get_time()));
+    a.pacing.store(true);
+    esp_timer_start_once(a.pacer, kBlock * 1000000ull / kRate);
+}
+
+void stopPacing() {
+    app->pacing.store(false);
+    esp_timer_stop(app->pacer);
+    vTaskDelay(pdMS_TO_TICKS(10));
+}
+
+const char* status(CommandStatus s) { return domain::commandStatusName(s); }
+
+bool command(const char* what, const Command& c, CommandStatus expected = CommandStatus::Ok) {
+    const CommandStatus s = app->controller->submit(c);
+    const bool ok = s == expected;
+    std::printf("  %-26s -> %s%s\n", what, status(s), ok ? "" : "   <-- UNEXPECTED");
+    return ok;
+}
+
+void controlTaskMain(void*) {
+    App& a = *app;
+    bool pass = true;
+    const uint32_t cpuHz = [] {
+        uint32_t hz = 0;
+        esp_clk_tree_src_get_freq_hz(SOC_MOD_CLK_CPU, ESP_CLK_TREE_SRC_FREQ_PRECISION_CACHED, &hz);
+        return hz;
+    }();
+    a.budgetCycles = static_cast<uint32_t>(static_cast<uint64_t>(cpuHz) * kBlock / kRate);
+    std::printf("\n== Audio Node on ESP32-P4: cpu %u MHz, block %u frames, budget %u cycles (%.3f ms)\n",
+                static_cast<unsigned>(cpuHz / 1000000), static_cast<unsigned>(kBlock), static_cast<unsigned>(a.budgetCycles),
+                1000.0 * kBlock / kRate);
+
+    // Package in flash (a microSD card later: only the mount call changes)
+    esp_vfs_fat_mount_config_t mount{};
+    mount.max_files = 4;
+    const esp_err_t err = esp_vfs_fat_spiflash_mount_ro("/package", "package", &mount);
+    if (err != ESP_OK) {
+        std::printf("package mount failed: %d\n", static_cast<int>(err));
+        std::printf("AUDIONODE_P4_RESULT FAIL\n");
+        vTaskDelete(nullptr);
+    }
+
+    network::initAooRuntime(1u << 20);
+    node::ControllerSettings settings;
+    settings.costUnit = "cycles";
+    settings.deadlineTicks = a.budgetCycles;
+    a.controller = std::make_unique<node::NodeController>(a.host, a.input, a.transport, a.clock, settings);
+
+    xTaskCreatePinnedToCore(audioTaskMain, "audio", 12288, nullptr, kAudioPriority, &a.audioTask, kAudioCore);
+    xTaskCreatePinnedToCore(networkTaskMain, "net", 8192, nullptr, kNetworkPriority, nullptr, kControlCore);
+
+    const int64_t importStart = esp_timer_get_time();
+    std::string error;
+    if (!a.controller->importPackage(std::make_shared<esp::PosixFileSource>("/package"), &error)) {
+        std::printf("import failed: %s\n", error.c_str());
+        std::printf("AUDIONODE_P4_RESULT FAIL\n");
+        vTaskDelete(nullptr);
+    }
+    std::printf("package imported in %.1f ms (validation of every file, hash and preset)\n",
+                static_cast<double>(esp_timer_get_time() - importStart) / 1000.0);
+    const auto& report = a.controller->report();
+    for (const auto& p : report.presets) {
+        const double estimated = CycleModel{}.cyclesPerBlock(p.cost, kBlock);
+        std::printf("  preset %-8s estimate: %.0f cycles/block (%.1f%% at the assumed 360 MHz), %u KiB\n", p.id.c_str(), estimated,
+                    p.budgetFraction * 100.0, static_cast<unsigned>(p.cost.totalBytes() / 1024));
+    }
+    std::printf("  switch needs %u KiB peak\n", static_cast<unsigned>(report.peakBytes / 1024));
+    std::printf("  heap after import: internal %u KiB free, psram %u KiB free\n",
+                static_cast<unsigned>(heap_caps_get_free_size(MALLOC_CAP_INTERNAL) / 1024),
+                static_cast<unsigned>(heap_caps_get_free_size(MALLOC_CAP_SPIRAM) / 1024));
+
+    std::printf("\n== Calibration: cycle counter on known code\n");
+    calibration();
+
+    // 1. Cost of each configuration, free-running
+    std::printf("\n== Cost per block, free-running (cycles)\n");
+    runBurst(400, "guitar / clean");
+    pass &= command("select_preset crunch", Command::selectPreset(1));
+    vTaskDelay(pdMS_TO_TICKS(50));
+    runBurst(400, "guitar / crunch");
+    pass &= command("change_mode jam", Command::changeMode(DeviceMode::Jam));
+    vTaskDelay(pdMS_TO_TICKS(50));
+    runBurst(400, "jam / crunch");
+    pass &= command("change_mode audio", Command::changeMode(DeviceMode::Audio));
+    vTaskDelay(pdMS_TO_TICKS(50));
+    runBurst(400, "audio (no neural chain)");
+    pass &= command("change_mode guitar", Command::changeMode(DeviceMode::Guitar));
+    pass &= command("select_preset clean", Command::selectPreset(0));
+    vTaskDelay(pdMS_TO_TICKS(50));
+
+    // 2. Paced run with changes while audio is flowing
+    std::printf("\n== Paced run (timer-driven, 6 s) with live changes\n");
+    a.output.resetPeak();
+    startPacing();
+    vTaskDelay(pdMS_TO_TICKS(1000));
+    pass &= command("select_preset crunch", Command::selectPreset(1));
+    vTaskDelay(pdMS_TO_TICKS(1000));
+    pass &= command("set_volume -12 dB", Command::setVolume(-12.0f));
+    vTaskDelay(pdMS_TO_TICKS(1000));
+    pass &= command("change_mode jam", Command::changeMode(DeviceMode::Jam));
+    vTaskDelay(pdMS_TO_TICKS(1000));
+    pass &= command("select_preset 9 (invalid)", Command::selectPreset(9), CommandStatus::InvalidArgument);
+    pass &= command("change_mode guitar", Command::changeMode(DeviceMode::Guitar));
+    vTaskDelay(pdMS_TO_TICKS(2000));
+    stopPacing();
+    printStats("paced", a.stats, a.budgetCycles);
+    const uint64_t late = a.lateBlocks.load();
+    std::printf("  blocks played: %u frames, wake-ups with a backlog: %u, peak %.3f, packets AoO wanted to send: %u\n",
+                static_cast<unsigned>(a.output.frames()), static_cast<unsigned>(late), a.output.peak(),
+                static_cast<unsigned>(a.transport.packets()));
+    pass &= a.output.peak() > 0.01f && a.output.peak() <= 1.0f;
+    const auto stats = a.controller->stats();
+    pass &= stats.failedCommands == 0;
+
+    std::printf("\n== Resources\n");
+    std::printf("  internal heap: %u KiB free, minimum ever %u KiB; psram: %u KiB free\n",
+                static_cast<unsigned>(heap_caps_get_free_size(MALLOC_CAP_INTERNAL) / 1024),
+                static_cast<unsigned>(heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL) / 1024),
+                static_cast<unsigned>(heap_caps_get_free_size(MALLOC_CAP_SPIRAM) / 1024));
+    std::printf("  stack high water (bytes free): audio %u, control %u\n",
+                static_cast<unsigned>(uxTaskGetStackHighWaterMark(a.audioTask)),
+                static_cast<unsigned>(uxTaskGetStackHighWaterMark(nullptr)));
+    std::printf("  controller: %u mode changes, %u preset changes, %u failed\n", static_cast<unsigned>(stats.modeChanges),
+                static_cast<unsigned>(stats.presetChanges), static_cast<unsigned>(stats.failedCommands));
+    std::printf("\nAUDIONODE_P4_RESULT %s\n", pass ? "PASS" : "FAIL");
+    vTaskDelete(nullptr);
+}
+
+}  // namespace
+
+extern "C" void app_main(void) {
+    app = new App();
+    app->burstDone = xSemaphoreCreateBinary();
+    const esp_timer_create_args_t args = {.callback = pacerCallback, .arg = nullptr, .dispatch_method = ESP_TIMER_TASK,
+                                          .name = "pacer", .skip_unhandled_events = false};
+    esp_timer_create(&args, &app->pacer);
+    xTaskCreatePinnedToCore(controlTaskMain, "control", 32768, nullptr, kControlPriority, nullptr, kControlCore);
+}

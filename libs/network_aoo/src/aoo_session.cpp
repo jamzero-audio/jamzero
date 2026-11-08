@@ -215,10 +215,10 @@ void AooSession::Impl::handleEvent(ReceiveStream* sink, SendStream*, const AooEv
             break;
         case kAooEventStreamStart: streamStarts.add(); break;
         case kAooEventStreamStop: streamStops.add(); break;
-        case kAooEventBlockDrop: blocksDropped.add(static_cast<uint64_t>(std::max(e.blockDrop.count, 0))); break;
-        case kAooEventBlockResend: blocksResent.add(static_cast<uint64_t>(std::max(e.blockResend.count, 0))); break;
-        case kAooEventBlockXRun: blocksXRun.add(static_cast<uint64_t>(std::max(e.blockXRun.count, 0))); break;
-        case kAooEventFrameResend: framesResent.add(static_cast<uint64_t>(std::max(e.frameResend.count, 0))); break;
+        case kAooEventBlockDrop: blocksDropped.add(static_cast<uint64_t>(std::max<int32_t>(e.blockDrop.count, 0))); break;
+        case kAooEventBlockResend: blocksResent.add(static_cast<uint64_t>(std::max<int32_t>(e.blockResend.count, 0))); break;
+        case kAooEventBlockXRun: blocksXRun.add(static_cast<uint64_t>(std::max<int32_t>(e.blockXRun.count, 0))); break;
+        case kAooEventFrameResend: framesResent.add(static_cast<uint64_t>(std::max<int32_t>(e.frameResend.count, 0))); break;
         case kAooEventBufferOverrun: bufferOverruns.add(); break;
         case kAooEventBufferUnderrun: bufferUnderruns.add(); break;
         case kAooEventSinkPing: reportedLoss.store(static_cast<double>(e.sinkPing.packetLoss)); break;

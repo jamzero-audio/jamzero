@@ -18,8 +18,9 @@ struct Endpoint {
 
     std::string toString() const {
         char buf[32];
-        std::snprintf(buf, sizeof(buf), "%u.%u.%u.%u:%u", (ipv4 >> 24) & 0xFF, (ipv4 >> 16) & 0xFF,
-                      (ipv4 >> 8) & 0xFF, ipv4 & 0xFF, port);
+        std::snprintf(buf, sizeof(buf), "%u.%u.%u.%u:%u", static_cast<unsigned>((ipv4 >> 24) & 0xFF),
+                      static_cast<unsigned>((ipv4 >> 16) & 0xFF), static_cast<unsigned>((ipv4 >> 8) & 0xFF),
+                      static_cast<unsigned>(ipv4 & 0xFF), static_cast<unsigned>(port));
         return buf;
     }
 

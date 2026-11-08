@@ -62,7 +62,7 @@ bool buildModePlan(const config::LoadedPackage& package, const ModeOptions& opti
         in.id = kLocalInputId;
         in.name = guitar ? "Guitar" : "Line";
         in.origin = audiobus::InputOrigin::Local;
-        in.channels = guitar ? 1u : std::min(2u, options.captureChannels);
+        in.channels = guitar ? 1u : std::min<uint32_t>(2u, options.captureChannels);
         // Jam monitors the player locally without any network round trip; elsewhere it is a setting
         in.monitor = mode == domain::DeviceMode::Jam ? true : cfg.monitor.local;
         in.gainDb = 0.0f;

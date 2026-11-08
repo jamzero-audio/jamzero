@@ -39,6 +39,7 @@ void usage() {
                  "  --gate-db <dB>       enable the noise gate with this threshold\n"
                  "  --block <frames>     processing block size (default 64)\n"
                  "  --cpu-mhz <MHz>      core clock for the cycle budget estimate (default 360)\n"
+                 "  --accurate           use libm activations instead of the fast approximation\n"
                  "  --allow-clip         do not fail when the output exceeds full scale\n");
 }
 
@@ -53,7 +54,7 @@ bool readFile(const std::string& path, std::string& out) {
 
 struct Options {
     std::string command, in, model, ir, out;
-    bool irNormalize = false, allowClip = false;
+    bool irNormalize = false, allowClip = false, accurate = false;
     uint32_t irMax = 8192, block = 64;
     float trimDb = 0.0f, outGainDb = 0.0f;
     bool gate = false;
@@ -70,6 +71,7 @@ bool parseArgs(int argc, char** argv, Options& o) {
         const char* v = nullptr;
         if (a == "--ir-normalize") o.irNormalize = true;
         else if (a == "--allow-clip") o.allowClip = true;
+        else if (a == "--accurate") o.accurate = true;
         else if (!(v = next())) { std::fprintf(stderr, "missing value for %s\n", a.c_str()); return false; }
         else if (a == "--in") o.in = v;
         else if (a == "--model") o.model = v;
@@ -102,7 +104,8 @@ bool buildChain(const Options& o, uint32_t sampleRate, guitar::GuitarChain& chai
     std::string json;
     if (!readFile(o.model, json)) { error = "cannot read model " + o.model; return false; }
     std::string modelError;
-    auto model = guitar::loadNeuralModel(json, &modelError);
+    auto model = guitar::loadNeuralModel(json, &modelError,
+                                         o.accurate ? guitar::ActivationMode::Accurate : guitar::ActivationMode::Fast);
     if (!model) { error = "model rejected: " + modelError; return false; }
     if (!chain.installModel(std::move(model), &modelError)) { error = "model rejected: " + modelError; return false; }
 
@@ -209,12 +212,14 @@ int runReport(const Options& o) {
     est.metadata = {{"block_frames", std::to_string(o.block)}, {"sample_rate", std::to_string(kRate)},
                     {"cycles_per_mac", std::to_string(cycles.cyclesPerMac)},
                     {"cycles_per_transcendental", std::to_string(cycles.cyclesPerTranscendental)},
+                    {"cycles_per_fast_activation", std::to_string(cycles.cyclesPerFastActivation)},
                     {"cpu_mhz", std::to_string(o.cpuMhz)},
                     {"note", "operation counts are exact; cycles use the stated assumptions and are not measurements"}};
     auto addStage = [&](const CostEstimate& c) {
         const std::string p = c.name + ".";
         est.gauges.push_back({p + "macs_per_sample", "ops", c.macsPerSample});
         est.gauges.push_back({p + "transcendentals_per_sample", "ops", c.transcendentalsPerSample});
+        est.gauges.push_back({p + "fast_activations_per_sample", "ops", c.fastActivationsPerSample});
         est.gauges.push_back({p + "other_ops_per_sample", "ops", c.otherOpsPerSample});
         est.gauges.push_back({p + "state_bytes", "bytes", static_cast<double>(c.stateBytes)});
         est.gauges.push_back({p + "model_bytes", "bytes", static_cast<double>(c.modelBytes)});
@@ -232,8 +237,9 @@ int runReport(const Options& o) {
         std::ofstream(o.out + "/" + r->title + ".json") << r->toJson();
         std::ofstream(o.out + "/" + r->title + ".csv") << r->toCsv();
     }
-    std::printf("amp: %.0f MAC/sample, %.0f transcendentals/sample, est. %.0f%% of one %.0f MHz core per block (assumptions in report)\n",
+    std::printf("amp: %.0f MAC/sample, %.0f libm + %.0f fast activations/sample, est. %.0f%% of one %.0f MHz core per block (assumptions in report)\n",
                 chain.amp().estimateCost().macsPerSample, chain.amp().estimateCost().transcendentalsPerSample,
+                chain.amp().estimateCost().fastActivationsPerSample,
                 100.0 * cycles.budgetFraction(chain.amp().estimateCost(), o.block, kRate), o.cpuMhz);
     std::printf("host: p50 %.0f ns, p99 %.0f ns per %u-sample block (%.1f%% of the %.0f ns period at p99)\n", s.p50, s.p99,
                 o.block, 100.0 * s.p99 / blockPeriodNs, blockPeriodNs);

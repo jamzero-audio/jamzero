@@ -9,7 +9,8 @@ namespace audionode {
 struct CostEstimate {
     std::string name;
     double macsPerSample = 0.0;             // multiply-accumulate operations
-    double transcendentalsPerSample = 0.0;  // exp/tanh evaluations
+    double transcendentalsPerSample = 0.0;  // libm exp/tanh evaluations
+    double fastActivationsPerSample = 0.0;  // rational-approximation tanh/sigmoid evaluations
     double otherOpsPerSample = 0.0;         // additions, multiplications and moves outside MACs
     uint64_t stateBytes = 0;                // recurrent / delay-line state per instance
     uint64_t modelBytes = 0;                // weights or impulse-response spectra
@@ -21,6 +22,7 @@ struct CostEstimate {
     CostEstimate& operator+=(const CostEstimate& o) {
         macsPerSample += o.macsPerSample;
         transcendentalsPerSample += o.transcendentalsPerSample;
+        fastActivationsPerSample += o.fastActivationsPerSample;
         otherOpsPerSample += o.otherOpsPerSample;
         stateBytes += o.stateBytes;
         modelBytes += o.modelBytes;
@@ -34,12 +36,14 @@ struct CostEstimate {
 struct CycleModel {
     double cyclesPerMac = 2.0;              // scalar single-precision FPU with loads and loop overhead
     double cyclesPerTranscendental = 120.0; // libm expf/tanhf class routine on an in-order RISC-V core
+    double cyclesPerFastActivation = 50.0;  // 13-term rational tanh: ~11 MACs, one division and a clamp
     double cyclesPerOtherOp = 1.0;
     double cpuHz = 360e6;                   // core clock the budget is computed against
     double memoryStallFactor = 1.0;         // >1 inflates the estimate for cache/PSRAM effects
 
     double cyclesPerSample(const CostEstimate& c) const {
         return (c.macsPerSample * cyclesPerMac + c.transcendentalsPerSample * cyclesPerTranscendental +
+                c.fastActivationsPerSample * cyclesPerFastActivation +
                 c.otherOpsPerSample * cyclesPerOtherOp) *
                memoryStallFactor;
     }

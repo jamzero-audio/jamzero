@@ -136,7 +136,7 @@ TEST_CASE("Chain cost estimate counts only the enabled stages") {
     const CostEstimate f = full->estimateCost(), a = amp->estimateCost(), n = idle->estimateCost();
     CHECK(f.macsPerSample > a.macsPerSample);
     CHECK(a.macsPerSample > n.macsPerSample);
-    CHECK(a.transcendentalsPerSample > 0.0);
+    CHECK(a.fastActivationsPerSample > 0.0);
     CHECK(f.totalBytes() > a.totalBytes());
 }
 

@@ -148,7 +148,7 @@ int main(int argc, char** argv) {
     ok = writeMono(dir / "cab_ir_short.wav", shortIr, WavFormat::Pcm24) && ok;
     ok = writeMono(dir / "cab_ir_long.wav", longIr, WavFormat::Pcm24) && ok;
 
-    for (const uint32_t hidden : {8u, 16u, 32u}) {
+    for (const uint32_t hidden : {8u, 12u, 16u, 32u}) {
         const LstmReferenceWeights w = makeScaledWeights(hidden, 100 + hidden, di);
         const std::string name = "lstm" + std::to_string(hidden);
         ok = writeText(dir / ("amp_" + name + ".json"), lstmWeightsToJson(w)) && ok;

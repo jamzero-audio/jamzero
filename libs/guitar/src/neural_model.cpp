@@ -5,14 +5,23 @@
 
 #include <RTNeural.h>
 
+#include "audionode/guitar/fast_math.hpp"
+
 namespace audionode::guitar {
 
 namespace {
 
 using json = nlohmann::json;
 
+// The Eigen backend vectorizes its own activations, so the scalar approximations only apply to the STL backend
+#if defined(RTNEURAL_USE_EIGEN)
+using FastProvider = RTNeural::DefaultMathsProvider;
+#else
+using FastProvider = FastMathsProvider;
+#endif
+
 // Network shapes compiled into the engine: LSTM(H) followed by a one-output dense layer
-template <int H>
+template <int H, typename Maths>
 class LstmModel final : public NeuralModel {
 public:
     LstmModel(const json& root, NeuralModelInfo info) : info_(std::move(info)) {
@@ -39,9 +48,14 @@ public:
     }
 
 private:
-    RTNeural::ModelT<float, 1, 1, RTNeural::LSTMLayerT<float, 1, H>, RTNeural::DenseT<float, H, 1>> net_;
+    RTNeural::ModelT<float, 1, 1, RTNeural::LSTMLayerT<float, 1, H, RTNeural::SampleRateCorrectionMode::None, Maths>, RTNeural::DenseT<float, H, 1>> net_;
     NeuralModelInfo info_;
 };
+
+template <int H, typename Maths>
+std::unique_ptr<NeuralModel> makeModel(const json& root, const NeuralModelInfo& info) {
+    return std::make_unique<LstmModel<H, Maths>>(root, info);
+}
 
 bool fail(std::string* error, const std::string& message) {
     if (error) *error = message;
@@ -94,7 +108,7 @@ bool validate(const json& root, NeuralModelInfo& info, std::string* error) {
     const int64_t hidden = lstm["shape"].back().get<int64_t>();
     bool supported = false;
     for (const uint32_t h : supportedHiddenUnits()) supported = supported || static_cast<int64_t>(h) == hidden;
-    if (!supported) return fail(error, "unsupported LSTM size " + std::to_string(hidden) + " (supported: 8, 16, 32)");
+    if (!supported) return fail(error, "unsupported LSTM size " + std::to_string(hidden) + " (supported: 8, 12, 16, 32)");
     const size_t h = static_cast<size_t>(hidden);
 
     if (lstm.contains("activation") && lstm["activation"].is_string() && !lstm["activation"].get<std::string>().empty()) {
@@ -144,11 +158,11 @@ bool validate(const json& root, NeuralModelInfo& info, std::string* error) {
 }  // namespace
 
 const std::vector<uint32_t>& supportedHiddenUnits() {
-    static const std::vector<uint32_t> sizes{8, 16, 32};
+    static const std::vector<uint32_t> sizes{8, 12, 16, 32};
     return sizes;
 }
 
-std::unique_ptr<NeuralModel> loadNeuralModel(std::string_view text, std::string* error) {
+std::unique_ptr<NeuralModel> loadNeuralModel(std::string_view text, std::string* error, ActivationMode activation) {
     if (text.size() > kMaxModelJsonBytes) {
         fail(error, "model file is larger than " + std::to_string(kMaxModelJsonBytes) + " bytes");
         return nullptr;
@@ -162,10 +176,13 @@ std::unique_ptr<NeuralModel> loadNeuralModel(std::string_view text, std::string*
         NeuralModelInfo info;
         if (!validate(root, info, error)) return nullptr;
 
+        info.activation = activation;
+        const bool fast = activation == ActivationMode::Fast;
         switch (info.hiddenUnits) {
-            case 8: return std::make_unique<LstmModel<8>>(root, info);
-            case 16: return std::make_unique<LstmModel<16>>(root, info);
-            case 32: return std::make_unique<LstmModel<32>>(root, info);
+            case 8: return fast ? makeModel<8, FastProvider>(root, info) : makeModel<8, RTNeural::DefaultMathsProvider>(root, info);
+            case 12: return fast ? makeModel<12, FastProvider>(root, info) : makeModel<12, RTNeural::DefaultMathsProvider>(root, info);
+            case 16: return fast ? makeModel<16, FastProvider>(root, info) : makeModel<16, RTNeural::DefaultMathsProvider>(root, info);
+            case 32: return fast ? makeModel<32, FastProvider>(root, info) : makeModel<32, RTNeural::DefaultMathsProvider>(root, info);
             default: break;
         }
         fail(error, "unsupported LSTM size");
@@ -184,7 +201,8 @@ CostEstimate estimateNeuralModelCost(const NeuralModelInfo& info) {
     // cell update (f*c + i*g) and output (o*tanh(c)) 3h MACs
     c.macsPerSample = 4.0 * h * (in + h) + h + 3.0 * h;
     // 3h sigmoids (f, i, o) and 2h tanh (candidate, cell output)
-    c.transcendentalsPerSample = 5.0 * h;
+    if (info.activation == ActivationMode::Fast) c.fastActivationsPerSample = 5.0 * h;
+    else c.transcendentalsPerSample = 5.0 * h;
     c.otherOpsPerSample = 4.0 * h + (info.residual ? 1.0 : 0.0);  // bias additions
     c.modelBytes = info.parameterCount * sizeof(float);
     c.stateBytes = static_cast<uint64_t>(2.0 * h) * sizeof(float);    // h and c vectors

@@ -10,6 +10,9 @@
 
 namespace audionode::guitar {
 
+// Gate activation implementation: libm (exact) or a vectorizable rational approximation (~1e-7 error)
+enum class ActivationMode { Accurate, Fast };
+
 // Describes a loaded network; every supported shape is listed explicitly
 struct NeuralModelInfo {
     std::string name;
@@ -21,6 +24,7 @@ struct NeuralModelInfo {
     bool residual = false;         // output = network(x) + x
     uint32_t trainedSampleRate = 0;  // 0 = not declared by the model file
     uint64_t parameterCount = 0;
+    ActivationMode activation = ActivationMode::Fast;
 };
 
 // Streaming mono neural amplifier; one instance holds the recurrent state of one signal path.
@@ -45,10 +49,11 @@ const std::vector<uint32_t>& supportedHiddenUnits();
 constexpr size_t kMaxModelJsonBytes = 1u << 20;
 
 // Parses and validates an RTNeural (Keras export) JSON model:
-//   in_shape [.., 1], layers = [lstm (8|16|32 units), dense (1 output)], optional "audionode" metadata
+//   in_shape [.., 1], layers = [lstm (8|12|16|32 units), dense (1 output)], optional "audionode" metadata
 //   {"name": str, "residual": bool, "sample_rate": int}.
 // Every dimension and weight is checked before the network is built; returns nullptr and sets `error` otherwise.
-std::unique_ptr<NeuralModel> loadNeuralModel(std::string_view json, std::string* error = nullptr);
+std::unique_ptr<NeuralModel> loadNeuralModel(std::string_view json, std::string* error = nullptr,
+                                             ActivationMode activation = ActivationMode::Fast);
 
 // Analytical operation and memory estimate per processed sample
 CostEstimate estimateNeuralModelCost(const NeuralModelInfo& info);

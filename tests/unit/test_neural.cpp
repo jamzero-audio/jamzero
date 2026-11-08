@@ -4,6 +4,7 @@
 #include <cmath>
 #include <string>
 
+#include "audionode/guitar/fast_math.hpp"
 #include "audionode/guitar/neural_amp.hpp"
 #include "audionode/guitar/neural_model.hpp"
 #include "audionode/testkit/analysis.hpp"
@@ -56,12 +57,12 @@ bool rejected(const std::string& json, std::string* why = nullptr) {
 }  // namespace
 
 TEST_CASE("Supported LSTM shapes are listed explicitly") {
-    CHECK(supportedHiddenUnits() == std::vector<uint32_t>{8, 16, 32});
+    CHECK(supportedHiddenUnits() == std::vector<uint32_t>{8, 12, 16, 32});
 }
 
 TEST_CASE("RTNeural LSTM models match the double-precision reference") {
     const Signal di = loadFixtureWav("di_pluck.wav");
-    for (const uint32_t hidden : {8u, 16u, 32u}) {
+    for (const uint32_t hidden : {8u, 12u, 16u, 32u}) {
         CAPTURE(hidden);
         auto model = loadFixtureModel(hidden);
         CHECK(model->info().hiddenUnits == hidden);
@@ -73,7 +74,7 @@ TEST_CASE("RTNeural LSTM models match the double-precision reference") {
 
 TEST_CASE("RTNeural output matches the golden WAV files") {
     const Signal di = loadFixtureWav("di_pluck.wav");
-    for (const uint32_t hidden : {8u, 16u, 32u}) {
+    for (const uint32_t hidden : {8u, 12u, 16u, 32u}) {
         CAPTURE(hidden);
         auto model = loadFixtureModel(hidden);
         const Signal golden = loadFixtureWav("golden_lstm" + std::to_string(hidden) + ".wav");
@@ -145,14 +146,14 @@ TEST_CASE("Neural model loading rejects invalid files") {
 
     SUBCASE("unsupported hidden size") {
         LstmReferenceWeights w = fixtureWeights(8);
-        const size_t h = 12;
+        const size_t h = 10;
         w.hidden = h;
         w.kernel.assign(4 * h, 0.1);
         w.recurrent.assign(4 * h * h, 0.01);
         w.bias.assign(4 * h, 0.0);
         w.denseKernel.assign(h, 0.1);
         CHECK(rejected(lstmWeightsToJson(w), &why));
-        CHECK(why.find("12") != std::string::npos);
+        CHECK(why.find("10") != std::string::npos);
     }
     SUBCASE("weight array with the wrong size") {
         // Declared sizes disagree with the stored arrays
@@ -179,14 +180,15 @@ TEST_CASE("Neural model loading rejects invalid files") {
 }
 
 TEST_CASE("Neural model cost estimate follows the LSTM equations") {
-    for (const uint32_t h : {8u, 16u, 32u}) {
+    for (const uint32_t h : {8u, 12u, 16u, 32u}) {
         const NeuralModelInfo info = loadFixtureModel(h)->info();
         CHECK(info.parameterCount == 4 * h + 4 * h * h + 4 * h + h + 1);
         const CostEstimate c = estimateNeuralModelCost(info);
         CHECK(c.modelBytes == info.parameterCount * sizeof(float));
         // 4H gates x (1 input + H recurrent) plus the dense layer
         CHECK(c.macsPerSample == doctest::Approx(4.0 * h * (1 + h) + h + 3.0 * h).epsilon(0.2));
-        CHECK(c.transcendentalsPerSample == doctest::Approx(5.0 * h));
+        CHECK(c.fastActivationsPerSample == doctest::Approx(5.0 * h));
+        CHECK(c.transcendentalsPerSample == 0.0);
         CHECK(c.stateBytes >= 2 * h * sizeof(float));
         CHECK(c.modelBytes > 0);
     }
@@ -265,4 +267,39 @@ TEST_CASE("NeuralAmp switches models with a crossfade and lands on the new model
 
     // No sample leaves the range of the signals being blended
     CHECK(peak(out) <= 1.0);
+}
+
+TEST_CASE("Fast tanh and sigmoid stay within 1e-6 of libm and saturate cleanly") {
+    double worstTanh = 0.0, worstSigmoid = 0.0;
+    for (double x = -20.0; x <= 20.0; x += 0.0005) {
+        const float xf = static_cast<float>(x);
+        worstTanh = std::max(worstTanh, std::fabs(static_cast<double>(fastTanh(xf)) - std::tanh(static_cast<double>(xf))));
+        worstSigmoid = std::max(worstSigmoid, std::fabs(static_cast<double>(fastSigmoid(xf)) - 1.0 / (1.0 + std::exp(-static_cast<double>(xf)))));
+    }
+    CHECK(worstTanh < 1e-6);
+    CHECK(worstSigmoid < 1e-6);
+    CHECK(fastTanh(1000.0f) == doctest::Approx(1.0f));
+    CHECK(fastTanh(-1000.0f) == doctest::Approx(-1.0f));
+    CHECK(fastTanh(0.0f) == 0.0f);
+    CHECK(fastSigmoid(0.0f) == doctest::Approx(0.5f));
+}
+
+TEST_CASE("Accurate and fast activations both track the reference; fast is declared in the cost model") {
+    const Signal di = loadFixtureWav("di_pluck.wav");
+    for (const uint32_t hidden : {12u, 32u}) {
+        CAPTURE(hidden);
+        const std::string json = loadFixtureText("amp_lstm" + std::to_string(hidden) + ".json");
+        const Signal ref = referenceLstm(fixtureWeights(hidden), di);
+        auto accurate = loadNeuralModel(json, nullptr, ActivationMode::Accurate);
+        auto fast = loadNeuralModel(json, nullptr, ActivationMode::Fast);
+        REQUIRE(accurate);
+        REQUIRE(fast);
+        CHECK(snrDb(ref, runModel(*accurate, di, 64)) > 100.0);
+        CHECK(snrDb(ref, runModel(*fast, di, 64)) > 80.0);
+        CHECK(estimateNeuralModelCost(accurate->info()).transcendentalsPerSample > 0.0);
+        CHECK(estimateNeuralModelCost(fast->info()).transcendentalsPerSample == 0.0);
+        CycleModel cycles;
+        CHECK(cycles.cyclesPerSample(estimateNeuralModelCost(fast->info())) <
+              0.75 * cycles.cyclesPerSample(estimateNeuralModelCost(accurate->info())));
+    }
 }

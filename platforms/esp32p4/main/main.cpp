@@ -100,9 +100,13 @@ struct App {
     std::atomic<uint64_t> lateBlocks{0};
     std::atomic<bool> pacing{false};
     BlockStats stats;  // written by the audio task only while a phase is running
+    uint32_t switchPeak = 0;  // worst block among the first kSwitchWindow blocks of a burst (preset crossfade runs there)
 };
 
 App* app = nullptr;
+
+// Blocks at the start of a burst that are excluded from the steady-state stats (preset crossfade)
+constexpr uint32_t kSwitchWindow = 16;
 
 void printStats(const char* label, const BlockStats& s, uint32_t budget) {
     std::printf("  %-28s blocks=%-5u mean=%7.0f p50=%7u p99=%7u max=%7u cycles  (%.1f%% of budget at p99, over budget: %u)\n", label,
@@ -122,7 +126,9 @@ void audioTaskMain(void*) {
             for (uint32_t i = 0; i < burst; ++i) {
                 const uint32_t t0 = esp_cpu_get_cycle_count();
                 a.host.processAudioBlock();
-                a.stats.add(esp_cpu_get_cycle_count() - t0, a.budgetCycles);
+                const uint32_t cycles = esp_cpu_get_cycle_count() - t0;
+                if (i < kSwitchWindow) a.switchPeak = std::max(a.switchPeak, cycles);
+                else a.stats.add(cycles, a.budgetCycles);
             }
             ulTaskNotifyTake(pdTRUE, 0);  // blocks that became due meanwhile belong to nobody
             xSemaphoreGive(a.burstDone);
@@ -206,10 +212,13 @@ __attribute__((noinline)) void calibration() {
 void runBurst(uint32_t blocks, const char* label) {
     App& a = *app;
     a.stats.reset();
+    a.switchPeak = 0;
     a.burstBlocks.store(blocks);
     xTaskNotifyGive(a.audioTask);
     xSemaphoreTake(a.burstDone, portMAX_DELAY);
     printStats(label, a.stats, a.budgetCycles);
+    std::printf("  %-28s worst of the first %u blocks (switch window) = %u cycles (%.1f%% of budget)\n", "", static_cast<unsigned>(kSwitchWindow),
+                static_cast<unsigned>(a.switchPeak), 100.0 * static_cast<double>(a.switchPeak) / static_cast<double>(a.budgetCycles));
 }
 
 void startPacing() {

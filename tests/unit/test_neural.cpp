@@ -346,3 +346,45 @@ TEST_CASE("Native engine cost estimate is labelled with its engine") {
         CHECK(estimateNeuralModelCost(loadFixtureModel(12, NeuralEngine::RTNeural)->info()).name == "rtneural_lstm12");
     }
 }
+
+TEST_CASE("A real trained amp capture loads and matches the double-precision reference") {
+    const std::string text = loadFixtureText("third_party/tw40_british_rhythm_deerinkstudios.json");
+    LstmReferenceWeights weights;
+    std::string err;
+    REQUIRE_MESSAGE(lstmWeightsFromJson(text, weights, &err), err);
+
+    // Clean pluck, a hard-driven chord-like sine mix and noise exercise the saturating range
+    Signal drive = makeSine(110.0, 0.7, kRate, 24000);
+    const Signal fifth = makeSine(165.0, 0.7, kRate, 24000);
+    for (size_t i = 0; i < drive.size(); ++i) drive[i] = std::clamp(0.5f * (drive[i] + fifth[i]) * 1.4f, -1.0f, 1.0f);
+    const std::vector<Signal> inputs = {loadFixtureWav("di_pluck.wav"), drive, makeNoise(0.3, 24000, 7)};
+
+    // The capture declares 48 kHz, so an amp running at 44.1 kHz must refuse it
+    NeuralAmp wrongRate;
+    wrongRate.prepare(44100, 64);
+    CHECK_FALSE(wrongRate.installModel(loadNeuralModel(text, &err), &err));
+    CHECK(err.find("sample rate") != std::string::npos);
+    NeuralAmp rightRate;
+    rightRate.prepare(kRate, 64);
+    CHECK_MESSAGE(rightRate.installModel(loadNeuralModel(text, &err), &err), err);
+
+    for (const ActivationMode mode : {ActivationMode::Accurate, ActivationMode::Fast}) {
+        auto model = loadNeuralModel(text, &err, mode, NeuralEngine::Native);
+        REQUIRE_MESSAGE(model != nullptr, err);
+        CHECK(model->info().hiddenUnits == 12);
+        CHECK(model->info().name == "tw40_british_rhythm_deerinkstudios");
+        CHECK(model->info().trainedSampleRate == kRate);
+        for (const Signal& in : inputs) {
+            model->reset();
+            const Signal out = runModel(*model, in, 64);
+            CHECK(peak(out) > 0.01);
+            CHECK(peak(out) < 4.0);
+            CHECK(snrDb(referenceLstm(weights, in), out) > (mode == ActivationMode::Accurate ? 110.0 : 90.0));
+            if (rtneuralEngineAvailable()) {
+                auto rt = loadNeuralModel(text, &err, mode, NeuralEngine::RTNeural);
+                REQUIRE_MESSAGE(rt != nullptr, err);
+                CHECK(snrDb(runModel(*rt, in, 64), out) > (mode == ActivationMode::Accurate ? 100.0 : 85.0));
+            }
+        }
+    }
+}

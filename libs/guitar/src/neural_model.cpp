@@ -1,6 +1,7 @@
 #include "audionode/guitar/neural_model.hpp"
 
 #include <cmath>
+#include <cstdlib>
 #include <exception>
 
 #if AUDIONODE_WITH_RTNEURAL
@@ -205,6 +206,18 @@ bool validate(const json& root, NeuralModelInfo& info, std::string* error) {
             else if (key == "residual" && it->is_boolean()) info.residual = it->get<bool>();
             else if (key == "sample_rate" && it->is_number_unsigned()) info.trainedSampleRate = it->get<uint32_t>();
             else return fail(error, "audionode metadata: unknown or mistyped key '" + key + "'");
+        }
+    }
+    // Free-form training metadata written by common capture tools; our own keys win
+    if (root.contains("metadata") && root["metadata"].is_object()) {
+        const json& meta = root["metadata"];
+        if (info.name.empty() && meta.contains("name") && meta["name"].is_string()) info.name = meta["name"].get<std::string>();
+        if (info.trainedSampleRate == 0 && meta.contains("samplerate")) {
+            const json& sr = meta["samplerate"];
+            unsigned long rate = 0;
+            if (sr.is_number_unsigned()) rate = sr.get<unsigned long>();
+            else if (sr.is_string()) rate = std::strtoul(sr.get<std::string>().c_str(), nullptr, 10);
+            if (rate >= 8000 && rate <= 384000) info.trainedSampleRate = static_cast<uint32_t>(rate);
         }
     }
     return true;

@@ -43,4 +43,20 @@ struct FastMathsProvider {
     }
 };
 
+// Exact maths provider backed by libm
+struct LibmMathsProvider {
+    template <typename T>
+    static T tanh(T x) {
+        return static_cast<T>(std::tanh(static_cast<float>(x)));
+    }
+    template <typename T>
+    static T sigmoid(T x) {
+        return static_cast<T>(1.0f / (1.0f + std::exp(-static_cast<float>(x))));
+    }
+    template <typename T>
+    static T exp(T x) {
+        return static_cast<T>(std::exp(static_cast<float>(x)));
+    }
+};
+
 }  // namespace audionode::guitar

@@ -40,6 +40,7 @@ void usage() {
                  "  --block <frames>     processing block size (default 64)\n"
                  "  --cpu-mhz <MHz>      core clock for the cycle budget estimate (default 360)\n"
                  "  --accurate           use libm activations instead of the fast approximation\n"
+                 "  --engine <name>      native (default) or rtneural (host reference)\n"
                  "  --allow-clip         do not fail when the output exceeds full scale\n");
 }
 
@@ -55,6 +56,7 @@ bool readFile(const std::string& path, std::string& out) {
 struct Options {
     std::string command, in, model, ir, out;
     bool irNormalize = false, allowClip = false, accurate = false;
+    guitar::NeuralEngine engine = guitar::NeuralEngine::Native;
     uint32_t irMax = 8192, block = 64;
     float trimDb = 0.0f, outGainDb = 0.0f;
     bool gate = false;
@@ -73,6 +75,11 @@ bool parseArgs(int argc, char** argv, Options& o) {
         else if (a == "--allow-clip") o.allowClip = true;
         else if (a == "--accurate") o.accurate = true;
         else if (!(v = next())) { std::fprintf(stderr, "missing value for %s\n", a.c_str()); return false; }
+        else if (a == "--engine") {
+            if (std::string(v) == "native") o.engine = guitar::NeuralEngine::Native;
+            else if (std::string(v) == "rtneural") o.engine = guitar::NeuralEngine::RTNeural;
+            else { std::fprintf(stderr, "unknown engine %s\n", v); return false; }
+        }
         else if (a == "--in") o.in = v;
         else if (a == "--model") o.model = v;
         else if (a == "--ir") o.ir = v;
@@ -105,7 +112,7 @@ bool buildChain(const Options& o, uint32_t sampleRate, guitar::GuitarChain& chai
     if (!readFile(o.model, json)) { error = "cannot read model " + o.model; return false; }
     std::string modelError;
     auto model = guitar::loadNeuralModel(json, &modelError,
-                                         o.accurate ? guitar::ActivationMode::Accurate : guitar::ActivationMode::Fast);
+                                         o.accurate ? guitar::ActivationMode::Accurate : guitar::ActivationMode::Fast, o.engine);
     if (!model) { error = "model rejected: " + modelError; return false; }
     if (!chain.installModel(std::move(model), &modelError)) { error = "model rejected: " + modelError; return false; }
 

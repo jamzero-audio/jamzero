@@ -3,9 +3,14 @@
 #include <cmath>
 #include <exception>
 
+#if AUDIONODE_WITH_RTNEURAL
 #include <RTNeural.h>
+#else
+#include <nlohmann/json.hpp>
+#endif
 
 #include "audionode/guitar/fast_math.hpp"
+#include "native_lstm.hpp"
 
 namespace audionode::guitar {
 
@@ -13,6 +18,39 @@ namespace {
 
 using json = nlohmann::json;
 
+// Native engine: weights are repacked from the validated JSON into the fused layout
+template <int H, typename Maths>
+class NativeModel final : public NeuralModel {
+public:
+    NativeModel(const LstmWeights& weights, NeuralModelInfo info)
+        : net_(weights), info_(std::move(info)) {}
+
+    const NeuralModelInfo& info() const noexcept override { return info_; }
+
+    void reset() noexcept override { net_.reset(); }
+
+    void process(const float* in, float* out, uint32_t n) noexcept override {
+        if (info_.residual) {
+            for (uint32_t i = 0; i < n; ++i) {
+                const float x = in[i];
+                out[i] = net_.forward(x) + x;
+            }
+        } else {
+            for (uint32_t i = 0; i < n; ++i) out[i] = net_.forward(in[i]);
+        }
+    }
+
+private:
+    NativeLstm<H, Maths> net_;
+    NeuralModelInfo info_;
+};
+
+template <int H, typename Maths>
+std::unique_ptr<NeuralModel> makeNative(const LstmWeights& weights, const NeuralModelInfo& info) {
+    return std::make_unique<NativeModel<H, Maths>>(weights, info);
+}
+
+#if AUDIONODE_WITH_RTNEURAL
 // The Eigen backend vectorizes its own activations, so the scalar approximations only apply to the STL backend
 #if defined(RTNEURAL_USE_EIGEN)
 using FastProvider = RTNeural::DefaultMathsProvider;
@@ -55,6 +93,23 @@ private:
 template <int H, typename Maths>
 std::unique_ptr<NeuralModel> makeModel(const json& root, const NeuralModelInfo& info) {
     return std::make_unique<LstmModel<H, Maths>>(root, info);
+}
+#endif
+
+// Copies the weights of an already validated document into the engine layout
+LstmWeights extractWeights(const json& root, size_t h) {
+    LstmWeights w;
+    const json& lw = root["layers"][0]["weights"];
+    const json& dw = root["layers"][1]["weights"];
+    for (const auto& v : lw[0][0]) w.kernel.push_back(v.get<float>());
+    for (const auto& row : lw[1]) {
+        for (const auto& v : row) w.recurrent.push_back(v.get<float>());
+    }
+    for (const auto& v : lw[2]) w.bias.push_back(v.get<float>());
+    for (const auto& row : dw[0]) w.denseKernel.push_back(row[0].get<float>());
+    w.denseBias = dw[1][0].get<float>();
+    (void)h;
+    return w;
 }
 
 bool fail(std::string* error, const std::string& message) {
@@ -162,9 +217,16 @@ const std::vector<uint32_t>& supportedHiddenUnits() {
     return sizes;
 }
 
-std::unique_ptr<NeuralModel> loadNeuralModel(std::string_view text, std::string* error, ActivationMode activation) {
+bool rtneuralEngineAvailable() noexcept { return AUDIONODE_WITH_RTNEURAL != 0; }
+
+std::unique_ptr<NeuralModel> loadNeuralModel(std::string_view text, std::string* error, ActivationMode activation,
+                                             NeuralEngine engine) {
     if (text.size() > kMaxModelJsonBytes) {
         fail(error, "model file is larger than " + std::to_string(kMaxModelJsonBytes) + " bytes");
+        return nullptr;
+    }
+    if (engine == NeuralEngine::RTNeural && !rtneuralEngineAvailable()) {
+        fail(error, "the RTNeural engine is not compiled in (AUDIONODE_WITH_RTNEURAL=OFF)");
         return nullptr;
     }
     try {
@@ -177,14 +239,30 @@ std::unique_ptr<NeuralModel> loadNeuralModel(std::string_view text, std::string*
         if (!validate(root, info, error)) return nullptr;
 
         info.activation = activation;
+        info.engine = engine;
         const bool fast = activation == ActivationMode::Fast;
-        switch (info.hiddenUnits) {
-            case 8: return fast ? makeModel<8, FastProvider>(root, info) : makeModel<8, RTNeural::DefaultMathsProvider>(root, info);
-            case 12: return fast ? makeModel<12, FastProvider>(root, info) : makeModel<12, RTNeural::DefaultMathsProvider>(root, info);
-            case 16: return fast ? makeModel<16, FastProvider>(root, info) : makeModel<16, RTNeural::DefaultMathsProvider>(root, info);
-            case 32: return fast ? makeModel<32, FastProvider>(root, info) : makeModel<32, RTNeural::DefaultMathsProvider>(root, info);
-            default: break;
+
+        if (engine == NeuralEngine::Native) {
+            const LstmWeights weights = extractWeights(root, info.hiddenUnits);
+            switch (info.hiddenUnits) {
+                case 8: return fast ? makeNative<8, FastMathsProvider>(weights, info) : makeNative<8, LibmMathsProvider>(weights, info);
+                case 12: return fast ? makeNative<12, FastMathsProvider>(weights, info) : makeNative<12, LibmMathsProvider>(weights, info);
+                case 16: return fast ? makeNative<16, FastMathsProvider>(weights, info) : makeNative<16, LibmMathsProvider>(weights, info);
+                case 32: return fast ? makeNative<32, FastMathsProvider>(weights, info) : makeNative<32, LibmMathsProvider>(weights, info);
+                default: break;
+            }
         }
+#if AUDIONODE_WITH_RTNEURAL
+        else {
+            switch (info.hiddenUnits) {
+                case 8: return fast ? makeModel<8, FastProvider>(root, info) : makeModel<8, RTNeural::DefaultMathsProvider>(root, info);
+                case 12: return fast ? makeModel<12, FastProvider>(root, info) : makeModel<12, RTNeural::DefaultMathsProvider>(root, info);
+                case 16: return fast ? makeModel<16, FastProvider>(root, info) : makeModel<16, RTNeural::DefaultMathsProvider>(root, info);
+                case 32: return fast ? makeModel<32, FastProvider>(root, info) : makeModel<32, RTNeural::DefaultMathsProvider>(root, info);
+                default: break;
+            }
+        }
+#endif
         fail(error, "unsupported LSTM size");
     } catch (const std::exception& e) {
         fail(error, std::string("model rejected: ") + e.what());
@@ -194,7 +272,7 @@ std::unique_ptr<NeuralModel> loadNeuralModel(std::string_view text, std::string*
 
 CostEstimate estimateNeuralModelCost(const NeuralModelInfo& info) {
     CostEstimate c;
-    c.name = "rtneural_lstm" + std::to_string(info.hiddenUnits);
+    c.name = std::string(info.engine == NeuralEngine::Native ? "native_lstm" : "rtneural_lstm") + std::to_string(info.hiddenUnits);
     const double h = info.hiddenUnits;
     const double in = info.inputSize;
     // Gate pre-activations: 4 gates x h units x (input + recurrent) MACs, dense output h MACs,

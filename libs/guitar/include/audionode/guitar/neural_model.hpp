@@ -13,6 +13,9 @@ namespace audionode::guitar {
 // Gate activation implementation: libm (exact) or a vectorizable rational approximation (~1e-7 error)
 enum class ActivationMode { Accurate, Fast };
 
+// Inference engine: our fused LSTM (default, runs everywhere) or RTNeural (host reference, optional at build time)
+enum class NeuralEngine { Native, RTNeural };
+
 // Describes a loaded network; every supported shape is listed explicitly
 struct NeuralModelInfo {
     std::string name;
@@ -25,6 +28,7 @@ struct NeuralModelInfo {
     uint32_t trainedSampleRate = 0;  // 0 = not declared by the model file
     uint64_t parameterCount = 0;
     ActivationMode activation = ActivationMode::Fast;
+    NeuralEngine engine = NeuralEngine::Native;
 };
 
 // Streaming mono neural amplifier; one instance holds the recurrent state of one signal path.
@@ -53,7 +57,11 @@ constexpr size_t kMaxModelJsonBytes = 1u << 20;
 //   {"name": str, "residual": bool, "sample_rate": int}.
 // Every dimension and weight is checked before the network is built; returns nullptr and sets `error` otherwise.
 std::unique_ptr<NeuralModel> loadNeuralModel(std::string_view json, std::string* error = nullptr,
-                                             ActivationMode activation = ActivationMode::Fast);
+                                             ActivationMode activation = ActivationMode::Fast,
+                                             NeuralEngine engine = NeuralEngine::Native);
+
+// True when the RTNeural engine was compiled in (AUDIONODE_WITH_RTNEURAL)
+bool rtneuralEngineAvailable() noexcept;
 
 // Analytical operation and memory estimate per processed sample
 CostEstimate estimateNeuralModelCost(const NeuralModelInfo& info);

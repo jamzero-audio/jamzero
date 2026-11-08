@@ -24,9 +24,10 @@ namespace {
 
 constexpr uint32_t kRate = 48000;
 
-std::unique_ptr<NeuralModel> loadFixtureModel(uint32_t hidden) {
+std::unique_ptr<NeuralModel> loadFixtureModel(uint32_t hidden, NeuralEngine engine = NeuralEngine::Native,
+                                              ActivationMode mode = ActivationMode::Fast) {
     std::string err;
-    auto model = loadNeuralModel(loadFixtureText("amp_lstm" + std::to_string(hidden) + ".json"), &err);
+    auto model = loadNeuralModel(loadFixtureText("amp_lstm" + std::to_string(hidden) + ".json"), &err, mode, engine);
     REQUIRE_MESSAGE(model != nullptr, err);
     return model;
 }
@@ -301,5 +302,47 @@ TEST_CASE("Accurate and fast activations both track the reference; fast is decla
         CycleModel cycles;
         CHECK(cycles.cyclesPerSample(estimateNeuralModelCost(fast->info())) <
               0.75 * cycles.cyclesPerSample(estimateNeuralModelCost(accurate->info())));
+    }
+}
+
+TEST_CASE("The native engine agrees with RTNeural sample by sample") {
+    if (!rtneuralEngineAvailable()) return;
+    const Signal di = loadFixtureWav("di_pluck.wav");
+    for (const uint32_t hidden : {8u, 12u, 16u, 32u}) {
+        CAPTURE(hidden);
+        for (const ActivationMode mode : {ActivationMode::Accurate, ActivationMode::Fast}) {
+            auto native = loadFixtureModel(hidden, NeuralEngine::Native, mode);
+            auto rt = loadFixtureModel(hidden, NeuralEngine::RTNeural, mode);
+            CHECK(native->info().engine == NeuralEngine::Native);
+            CHECK(rt->info().engine == NeuralEngine::RTNeural);
+            // Both implement the same equations; only the summation order differs
+            CHECK(snrDb(runModel(*rt, di, 64), runModel(*native, di, 64)) > (mode == ActivationMode::Accurate ? 100.0 : 85.0));
+        }
+    }
+}
+
+TEST_CASE("RTNeural engine tracks the reference and the engine can be requested explicitly") {
+    if (!rtneuralEngineAvailable()) {
+        std::string err;
+        CHECK(loadNeuralModel(loadFixtureText("amp_lstm8.json"), &err, ActivationMode::Fast, NeuralEngine::RTNeural) == nullptr);
+        CHECK(err.find("not compiled in") != std::string::npos);
+        return;
+    }
+    const Signal di = loadFixtureWav("di_pluck.wav");
+    for (const uint32_t hidden : {8u, 12u, 16u, 32u}) {
+        auto rt = loadFixtureModel(hidden, NeuralEngine::RTNeural);
+        CHECK(snrDb(referenceLstm(fixtureWeights(hidden), di), runModel(*rt, di, 64)) > 80.0);
+        // Streaming behaviour is the same for both engines
+        auto a = loadFixtureModel(hidden, NeuralEngine::RTNeural);
+        CHECK(hashSignal(runModel(*rt, di, 64)) != 0);
+        rt->reset();
+        CHECK(hashSignal(runModel(*rt, di, 1)) == hashSignal(runModel(*a, di, 64)));
+    }
+}
+
+TEST_CASE("Native engine cost estimate is labelled with its engine") {
+    CHECK(estimateNeuralModelCost(loadFixtureModel(12)->info()).name == "native_lstm12");
+    if (rtneuralEngineAvailable()) {
+        CHECK(estimateNeuralModelCost(loadFixtureModel(12, NeuralEngine::RTNeural)->info()).name == "rtneural_lstm12");
     }
 }

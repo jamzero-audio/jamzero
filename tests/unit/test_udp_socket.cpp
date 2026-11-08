@@ -1,0 +1,132 @@
+#include <doctest.h>
+
+#include <chrono>
+#include <thread>
+
+#include "audionode/host/virtual_audio.hpp"
+#include "audionode/network/aoo_runtime.hpp"
+#include "audionode/network/udp_socket.hpp"
+#include "audionode/node/audio_node.hpp"
+
+using namespace audionode;
+
+namespace {
+
+constexpr uint32_t kRate = 48000;
+constexpr uint32_t kBlock = 64;
+
+class HostClock final : public IClock {
+public:
+    uint64_t nowNs() const noexcept override { return 0; }
+    uint64_t cycles() const noexcept override {
+        return static_cast<uint64_t>(
+            std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch()).count());
+    }
+};
+
+}  // namespace
+
+TEST_CASE("UdpSocket carries datagrams over loopback and reports timeouts") {
+    network::UdpSocket a, b;
+    std::string err;
+    REQUIRE_MESSAGE(a.open(0, &err), err);
+    REQUIRE_MESSAGE(b.open(0, &err), err);
+    CHECK(a.port() != 0);
+    CHECK(a.port() != b.port());
+
+    const uint8_t payload[5] = {1, 2, 3, 4, 5};
+    a.sendPacket(payload, sizeof(payload), network::Endpoint::make(127, 0, 0, 1, b.port()));
+
+    uint8_t buffer[64];
+    network::Endpoint from;
+    const uint32_t n = b.receive(buffer, sizeof(buffer), from, 500);
+    REQUIRE(n == 5);
+    CHECK(std::equal(payload, payload + 5, buffer));
+    CHECK(from == network::Endpoint::make(127, 0, 0, 1, a.port()));
+
+    // Nothing pending: a zero timeout returns at once, a short one waits and gives up
+    CHECK(b.receive(buffer, sizeof(buffer), from, 0) == 0);
+    const auto t0 = std::chrono::steady_clock::now();
+    CHECK(b.receive(buffer, sizeof(buffer), from, 20) == 0);
+    CHECK(std::chrono::steady_clock::now() - t0 >= std::chrono::milliseconds(15));
+
+    CHECK(a.sent() == 1);
+    CHECK(b.received() == 1);
+}
+
+TEST_CASE("UdpSocket drops sends while closed and refuses a port that is taken") {
+    network::UdpSocket a, b;
+    const uint8_t byte = 7;
+    a.sendPacket(&byte, 1, network::Endpoint::make(127, 0, 0, 1, 9));
+    CHECK(a.dropped() == 1);
+    CHECK_FALSE(a.isOpen());
+
+    REQUIRE(a.open(0));
+    std::string err;
+    CHECK_FALSE(b.open(a.port(), &err));
+    CHECK(err.find("bind") != std::string::npos);
+}
+
+TEST_CASE("Two audio nodes exchange audio through the real AoO library over UDP sockets") {
+    network::initAooRuntime(8u << 20);
+    HostClock clock;
+    network::UdpSocket sockA, sockB;
+    REQUIRE(sockA.open(0));
+    REQUIRE(sockB.open(0));
+    const network::Endpoint epB = network::Endpoint::make(127, 0, 0, 1, sockB.port());
+
+    node::NodeConfig a;
+    a.nodeId = 0;
+    a.captureChannels = 1;
+    audiobus::InputSpec guitar;
+    guitar.id = 1;
+    guitar.name = "guitar";
+    guitar.sendToNetwork = true;
+    guitar.monitor = false;
+    a.routing.inputs = {guitar};
+    a.localInputs = {{1, 0}};
+    a.sendStreams = {{1, 1, {{epB, 1}}}};
+
+    node::NodeConfig b;
+    b.nodeId = 1;
+    b.captureChannels = 1;
+    audiobus::InputSpec remote;
+    remote.id = 10;
+    remote.name = "remote";
+    remote.origin = audiobus::InputOrigin::Network;
+    b.routing.inputs = {remote};
+    b.receiveStreams = {{1, 1, 10}};
+
+    host::SineInput inA(1, 440.0, 0.5, kRate), inB(1, 0.0, 0.0, kRate);
+    host::CaptureOutput outA(2, 100000), outB(2, 100000);
+    node::AudioNode nodeA(a, sockA, inA, outA, clock);
+    node::AudioNode nodeB(b, sockB, inB, outB, clock);
+    std::string err;
+    REQUIRE_MESSAGE(nodeA.prepare(&err), err);
+    REQUIRE_MESSAGE(nodeB.prepare(&err), err);
+    REQUIRE(nodeA.start());
+    REQUIRE(nodeB.start());
+
+    uint8_t packet[2048];
+    const auto drain = [&](network::UdpSocket& s, node::AudioNode& n) {
+        network::Endpoint from;
+        while (const uint32_t got = s.receive(packet, sizeof(packet), from, 0)) n.onPacket(packet, got, from);
+    };
+    for (int block = 0; block < 1500; ++block) {
+        nodeA.processAudioBlock();
+        nodeB.processAudioBlock();
+        const uint64_t ntp = network::AooSession::ntpFromSeconds(1000.0 + block * double(kBlock) / kRate);
+        nodeA.networkPump(ntp);
+        nodeB.networkPump(ntp);
+        nodeA.networkSend();
+        nodeB.networkSend();
+        // Loopback delivery is not instantaneous: give the kernel a moment instead of racing it
+        if (block % 8 == 0) std::this_thread::sleep_for(std::chrono::microseconds(200));
+        drain(sockA, nodeA);
+        drain(sockB, nodeB);
+    }
+    CHECK(nodeB.session().stats().packetsReceived > 1000);
+    CHECK(nodeB.bus().masterPeak() > 0.1f);
+    nodeA.stop();
+    nodeB.stop();
+}

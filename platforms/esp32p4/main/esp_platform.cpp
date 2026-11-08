@@ -1,5 +1,6 @@
 #include "esp_platform.hpp"
 
+#include <arpa/inet.h>
 #include <sys/stat.h>
 
 #include <cmath>
@@ -8,7 +9,12 @@
 
 #include "audionode/config/paths.hpp"
 #include "esp_cpu.h"
+#include "esp_eth.h"
+#include "esp_event.h"
+#include "esp_netif.h"
 #include "esp_timer.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/event_groups.h"
 
 namespace audionode::esp {
 
@@ -103,6 +109,84 @@ void MeterOutput::write(const ConstAudioBlock& in) noexcept {
     peak_.store(peak, std::memory_order_relaxed);
     hash_.store(h, std::memory_order_relaxed);
     frames_.fetch_add(in.frames, std::memory_order_relaxed);
+}
+
+namespace {
+
+constexpr EventBits_t kLinkBit = BIT0;
+constexpr EventBits_t kAddressBit = BIT1;
+
+struct EthState {
+    EventGroupHandle_t events = nullptr;
+    EthernetInfo* info = nullptr;
+};
+EthState gEth;
+
+void ethEvent(void*, esp_event_base_t, int32_t id, void* data) {
+    if (id == ETHERNET_EVENT_CONNECTED) {
+        esp_eth_handle_t handle = *static_cast<esp_eth_handle_t*>(data);
+        esp_eth_ioctl(handle, ETH_CMD_G_MAC_ADDR, gEth.info->mac);
+        gEth.info->linkUp = true;
+        xEventGroupSetBits(gEth.events, kLinkBit);
+    } else if (id == ETHERNET_EVENT_DISCONNECTED) {
+        gEth.info->linkUp = false;
+        xEventGroupClearBits(gEth.events, kLinkBit);
+    }
+}
+
+void ipEvent(void*, esp_event_base_t, int32_t, void* data) {
+    const auto* got = static_cast<ip_event_got_ip_t*>(data);
+    gEth.info->ipv4 = ntohl(got->ip_info.ip.addr);
+    gEth.info->gateway = ntohl(got->ip_info.gw.addr);
+    gEth.info->hasAddress = true;
+    xEventGroupSetBits(gEth.events, kAddressBit);
+}
+
+}  // namespace
+
+bool startEthernet(uint32_t timeoutMs, EthernetInfo& info) {
+    gEth.events = xEventGroupCreate();
+    gEth.info = &info;
+    if (esp_netif_init() != ESP_OK) return false;
+    if (esp_event_loop_create_default() != ESP_OK) return false;
+
+    eth_mac_config_t macConfig = ETH_MAC_DEFAULT_CONFIG();
+    eth_phy_config_t phyConfig = ETH_PHY_DEFAULT_CONFIG();
+    phyConfig.phy_addr = 1;
+    phyConfig.reset_gpio_num = 51;
+
+    eth_esp32_emac_config_t emac = ETH_ESP32_EMAC_DEFAULT_CONFIG();
+    emac.smi_gpio.mdc_num = 31;
+    emac.smi_gpio.mdio_num = 52;
+    emac.interface = EMAC_DATA_INTERFACE_RMII;
+    emac.clock_config.rmii.clock_mode = EMAC_CLK_EXT_IN;
+    emac.clock_config.rmii.clock_gpio = 50;
+#if SOC_EMAC_USE_MULTI_IO_MUX
+    emac.emac_dataif_gpio.rmii.tx_en_num = 49;
+    emac.emac_dataif_gpio.rmii.txd0_num = 34;
+    emac.emac_dataif_gpio.rmii.txd1_num = 35;
+    emac.emac_dataif_gpio.rmii.crs_dv_num = 28;
+    emac.emac_dataif_gpio.rmii.rxd0_num = 29;
+    emac.emac_dataif_gpio.rmii.rxd1_num = 30;
+#endif
+
+    esp_eth_mac_t* mac = esp_eth_mac_new_esp32(&emac, &macConfig);
+    esp_eth_phy_t* phy = esp_eth_phy_new_generic(&phyConfig);
+    if (mac == nullptr || phy == nullptr) return false;
+    esp_eth_handle_t handle = nullptr;
+    esp_eth_config_t config = ETH_DEFAULT_CONFIG(mac, phy);
+    if (esp_eth_driver_install(&config, &handle) != ESP_OK) return false;
+
+    esp_netif_config_t netifConfig = ESP_NETIF_DEFAULT_ETH();
+    esp_netif_t* netif = esp_netif_new(&netifConfig);
+    if (netif == nullptr) return false;
+    if (esp_netif_attach(netif, esp_eth_new_netif_glue(handle)) != ESP_OK) return false;
+    if (esp_event_handler_register(ETH_EVENT, ESP_EVENT_ANY_ID, &ethEvent, nullptr) != ESP_OK) return false;
+    if (esp_event_handler_register(IP_EVENT, IP_EVENT_ETH_GOT_IP, &ipEvent, nullptr) != ESP_OK) return false;
+    if (esp_eth_start(handle) != ESP_OK) return false;
+
+    const EventBits_t bits = xEventGroupWaitBits(gEth.events, kAddressBit, pdFALSE, pdTRUE, pdMS_TO_TICKS(timeoutMs));
+    return (bits & kAddressBit) != 0;
 }
 
 }  // namespace audionode::esp

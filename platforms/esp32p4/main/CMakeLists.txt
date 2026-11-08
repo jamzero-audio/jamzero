@@ -14,7 +14,7 @@ if(NOT CMAKE_BUILD_EARLY_EXPANSION)
     endforeach()
 endif()
 
-idf_component_register(SRCS "main.cpp" "esp_platform.cpp" INCLUDE_DIRS "." REQUIRES lwip pthread esp_timer esp_hw_support esp_system fatfs heap)
+idf_component_register(SRCS "main.cpp" "esp_platform.cpp" INCLUDE_DIRS "." REQUIRES lwip esp_eth esp_netif esp_event pthread esp_timer esp_hw_support esp_system fatfs heap)
 
 if(NOT CMAKE_BUILD_EARLY_EXPANSION)
     # AoO includes the BSD socket headers (for address types); lwIP provides them on the target

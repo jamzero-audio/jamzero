@@ -2,8 +2,8 @@
   "files": [
     {
       "path": "config.json",
-      "sha256": "512a9d9bf1b9e4f6faba8956cf6fa0de07679e5114846571e727e3fcfebe4108",
-      "size": 530
+      "sha256": "5a84e76e11efdfc68c621ffc87fa11e4954f6604318dac97eda2b5948faeaece",
+      "size": 1226
     },
     {
       "path": "impulses/cab.wav",
@@ -48,5 +48,5 @@
   ],
   "name": "p4bench",
   "schema_version": 1,
-  "version": "1.0"
+  "version": "2"
 }

@@ -12,6 +12,7 @@
 #include "audionode/cost_model.hpp"
 #include "audionode/network/aoo_runtime.hpp"
 #include "audionode/network/aoo_session.hpp"
+#include "audionode/network/udp_socket.hpp"
 #include "audionode/node/node_controller.hpp"
 #include "audionode/node/node_host.hpp"
 #include "esp_clk_tree.h"
@@ -82,7 +83,7 @@ private:
 
 struct App {
     esp::EspClock clock;
-    esp::NullTransport transport;
+    network::UdpSocket transport;  // opened once the Ethernet interface has an address
     esp::SineInput input{1, 220.0f, 0.3f, kRate};
     esp::MeterOutput output{2};
     node::NodeHost host{output, kBlock};
@@ -100,6 +101,12 @@ struct App {
     std::atomic<uint64_t> lateBlocks{0};
     std::atomic<bool> pacing{false};
     BlockStats stats;  // written by the audio task only while a phase is running
+
+    // Source endpoints seen by the network task, with their datagram counts (the network task writes, the control task reads at the end)
+    static constexpr size_t kMaxSources = 16;
+    network::Endpoint sources[kMaxSources];
+    std::atomic<uint32_t> sourceDatagrams[kMaxSources] = {};
+    std::atomic<uint32_t> sourceCount{0};
     uint32_t switchPeak = 0;  // worst block among the first kSwitchWindow blocks of a burst (preset crossfade runs there)
 };
 
@@ -152,12 +159,40 @@ void pacerCallback(void*) {
     esp_timer_start_once(a.pacer, dueUs > now ? dueUs - now : 1);
 }
 
-// Network task: the AoO session pump and sender, as in the simulator
+// Counts datagrams per source endpoint (bounded; extra sources are ignored)
+void noteSource(App& a, const network::Endpoint& from) {
+    const uint32_t count = a.sourceCount.load(std::memory_order_relaxed);
+    for (uint32_t i = 0; i < count; ++i) {
+        if (a.sources[i] == from) {
+            a.sourceDatagrams[i].fetch_add(1, std::memory_order_relaxed);
+            return;
+        }
+    }
+    if (count < App::kMaxSources) {
+        a.sources[count] = from;
+        a.sourceDatagrams[count].store(1, std::memory_order_relaxed);
+        a.sourceCount.store(count + 1, std::memory_order_release);
+    }
+}
+
+// Network task: receives datagrams, then pumps and sends the AoO session, as in the simulator
 void networkTaskMain(void*) {
     App& a = *app;
+    uint8_t packet[1536];
     TickType_t last = xTaskGetTickCount();
     for (;;) {
-        vTaskDelayUntil(&last, 2);
+        if (a.transport.isOpen()) {
+            // The wait for a datagram is the loop's pacing; whatever else already arrived is drained without waiting
+            network::Endpoint from;
+            uint32_t n = a.transport.receive(packet, sizeof(packet), from, 1);
+            for (int drained = 0; n > 0 && drained < 16; ++drained) {
+                noteSource(a, from);
+                a.host.onPacket(packet, n, from);
+                n = a.transport.receive(packet, sizeof(packet), from, 0);
+            }
+        } else {
+            vTaskDelayUntil(&last, 2);
+        }
         const double seconds = 3.9e9 + static_cast<double>(esp_timer_get_time()) * 1e-6;
         a.host.networkPump(network::AooSession::ntpFromSeconds(seconds));
         a.host.networkSend();
@@ -244,6 +279,71 @@ bool command(const char* what, const Command& c, CommandStatus expected = Comman
     const bool ok = s == expected;
     std::printf("  %-26s -> %s%s\n", what, status(s), ok ? "" : "   <-- UNEXPECTED");
     return ok;
+}
+
+// Dotted quad of a host-order IPv4 address
+std::string ipText(uint32_t ip) {
+    char text[16];
+    std::snprintf(text, sizeof(text), "%u.%u.%u.%u", static_cast<unsigned>(ip >> 24), static_cast<unsigned>((ip >> 16) & 0xFF),
+                  static_cast<unsigned>((ip >> 8) & 0xFF), static_cast<unsigned>(ip & 0xFF));
+    return text;
+}
+
+// Jam mode in a room of three remote peers, with real UDP datagrams crossing the emulated EMAC to processes on the host
+bool networkPhase() {
+    App& a = *app;
+    constexpr uint16_t kLocalPort = 9000;
+    constexpr uint32_t kExpectedPeers = 3;
+    constexpr uint32_t kSeconds = 12;
+
+    esp::EthernetInfo eth;
+    const int64_t t0 = esp_timer_get_time();
+    const bool up = esp::startEthernet(20000, eth);
+    std::printf("  ethernet: link %s, address %s (gateway %s) after %.0f ms, mac %02x:%02x:%02x:%02x:%02x:%02x\n",
+                eth.linkUp ? "up" : "down", eth.hasAddress ? ipText(eth.ipv4).c_str() : "none", ipText(eth.gateway).c_str(),
+                static_cast<double>(esp_timer_get_time() - t0) / 1000.0, eth.mac[0], eth.mac[1], eth.mac[2], eth.mac[3], eth.mac[4],
+                eth.mac[5]);
+    if (!up) return false;
+
+    std::string error;
+    if (!a.transport.open(kLocalPort, &error)) {
+        std::printf("  udp socket: %s\n", error.c_str());
+        return false;
+    }
+    std::printf("  udp socket bound on port %u\n", static_cast<unsigned>(a.transport.port()));
+
+    bool pass = command("select_room net", Command::selectRoom(0));
+    pass &= command("change_mode jam", Command::changeMode(DeviceMode::Jam));
+    a.output.resetPeak();
+    startPacing();
+    uint32_t bestStreams = 0;
+    for (uint32_t second = 1; second <= kSeconds; ++second) {
+        vTaskDelay(pdMS_TO_TICKS(1000));
+        const auto s = a.host.current()->node->session().stats();
+        bestStreams = std::max(bestStreams, s.activeStreams);
+        std::printf("  t=%2us  udp sent %6u received %6u | aoo peers %u streams %u, jitter fill %.2f, dropped %u, underruns %u\n", static_cast<unsigned>(second),
+                    static_cast<unsigned>(a.transport.sent()), static_cast<unsigned>(a.transport.received()), static_cast<unsigned>(s.activePeers),
+                    static_cast<unsigned>(s.activeStreams), s.jitterBufferFill, static_cast<unsigned>(s.blocksDropped), static_cast<unsigned>(s.bufferUnderruns));
+    }
+    stopPacing();
+
+    const auto s = a.host.current()->node->session().stats();
+    printStats("jam with 3 remote peers", a.stats, a.budgetCycles);
+    std::printf("  datagrams: sent %u (%u refused by the stack), received %u, malformed %u; late wake-ups %u\n",
+                static_cast<unsigned>(a.transport.sent()), static_cast<unsigned>(a.transport.dropped()),
+                static_cast<unsigned>(a.transport.received()), static_cast<unsigned>(s.malformedPackets),
+                static_cast<unsigned>(a.lateBlocks.load()));
+    std::printf("  aoo: %u peers, %u streams (best %u), blocks dropped %u resent %u, underruns %u, rx queue underruns %u, output peak %.3f\n",
+                static_cast<unsigned>(s.activePeers), static_cast<unsigned>(s.activeStreams), static_cast<unsigned>(bestStreams),
+                static_cast<unsigned>(s.blocksDropped), static_cast<unsigned>(s.blocksResent),
+                static_cast<unsigned>(s.bufferUnderruns), static_cast<unsigned>(s.rxQueueUnderruns), a.output.peak());
+    const uint32_t sourceCount = a.sourceCount.load(std::memory_order_acquire);
+    for (uint32_t i = 0; i < sourceCount; ++i) {
+        std::printf("  datagram source %s: %u datagrams\n", a.sources[i].toString().c_str(),
+                    static_cast<unsigned>(a.sourceDatagrams[i].load()));
+    }
+    pass &= a.transport.received() > 1000 && bestStreams >= kExpectedPeers && a.stats.over() == 0 && s.malformedPackets == 0;
+    return pass;
 }
 
 void controlTaskMain(void*) {
@@ -337,12 +437,15 @@ void controlTaskMain(void*) {
     stopPacing();
     printStats("paced (lstm12)", a.stats, a.budgetCycles);
     const uint64_t late = a.lateBlocks.load();
-    std::printf("  blocks played: %u frames, wake-ups with a backlog: %u, peak %.3f, packets AoO wanted to send: %u\n",
+    std::printf("  blocks played: %u frames, wake-ups with a backlog: %u, peak %.3f, datagrams sent: %u\n",
                 static_cast<unsigned>(a.output.frames()), static_cast<unsigned>(late), a.output.peak(),
-                static_cast<unsigned>(a.transport.packets()));
+                static_cast<unsigned>(a.transport.sent()));
     pass &= a.output.peak() > 0.01f && a.output.peak() <= 1.0f;
     const auto stats = a.controller->stats();
     pass &= stats.failedCommands == 0;
+
+    std::printf("\n== Network (emulated EMAC, lwIP, real UDP; peers are host processes)\n");
+    pass &= networkPhase();
 
     std::printf("\n== Resources\n");
     std::printf("  internal heap: %u KiB free, minimum ever %u KiB; psram: %u KiB free\n",

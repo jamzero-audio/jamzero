@@ -69,16 +69,17 @@ private:
     std::atomic<uint64_t> hash_{1469598103934665603ull};
 };
 
-// Datagrams go nowhere until the Ethernet driver is brought up; counts what the session tried to send
-class NullTransport final : public network::IPacketTransport {
-public:
-    void sendPacket(const uint8_t*, uint32_t, const network::Endpoint&) noexcept override {
-        packets_.fetch_add(1, std::memory_order_relaxed);
-    }
-    uint64_t packets() const noexcept { return packets_.load(std::memory_order_relaxed); }
-
-private:
-    std::atomic<uint64_t> packets_{0};
+// State of the wired network interface
+struct EthernetInfo {
+    bool linkUp = false;
+    bool hasAddress = false;
+    uint32_t ipv4 = 0;     // host byte order
+    uint32_t gateway = 0;  // host byte order
+    uint8_t mac[6] = {};
 };
+
+// Brings up the internal EMAC (RMII PHY as on the ESP32-P4 Function EV Board) and waits for a DHCP lease;
+// returns true once the interface has an address. Safe to call once.
+bool startEthernet(uint32_t timeoutMs, EthernetInfo& info);
 
 }  // namespace audionode::esp

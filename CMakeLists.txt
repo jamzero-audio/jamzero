@@ -39,6 +39,7 @@ if(AUDIONODE_BUILD_SIM)
     add_subdirectory(apps/node_sim)
     add_subdirectory(apps/guitar_tool)
     add_subdirectory(apps/config_tool)
+    add_subdirectory(apps/udp_peer)
 endif()
 
 if(AUDIONODE_BUILD_TESTS)

@@ -45,6 +45,8 @@ public:
     double nowSeconds() const;
 
     node::AudioNode& node(const std::string& name);
+    // Applies a control command to a node now, the way a touchscreen or a scheduled command would
+    domain::CommandStatus submit(const std::string& node, const domain::Command& command);
     const host::CaptureOutput& output(const std::string& name) const;
     host::SimNetwork& network() { return *network_; }
     metrics::TraceBuffer& trace() { return trace_; }

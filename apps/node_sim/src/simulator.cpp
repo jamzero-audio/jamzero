@@ -131,6 +131,11 @@ Simulator::SimNode& Simulator::find(const std::string& name) const {
 
 node::AudioNode& Simulator::node(const std::string& name) { return find(name).current(); }
 
+domain::CommandStatus Simulator::submit(const std::string& node, const domain::Command& command) {
+    SimNode& target = find(node);
+    return target.controller ? target.controller->submit(command) : target.current().device().apply(command);
+}
+
 const host::CaptureOutput& Simulator::output(const std::string& name) const { return *find(name).output; }
 
 uint64_t Simulator::blockTimeNs(const SimNode& n, uint64_t blockIndex) const {
@@ -384,9 +389,7 @@ void Simulator::scheduleExternalEvents() {
     commandResults_.reserve(spec_.commands.size());
     for (const auto& cs : spec_.commands) {
         scheduler_.schedule(static_cast<uint64_t>(cs.atSeconds * 1e9), [this, cs] {
-            SimNode& target = find(cs.node);
-            const auto status = target.controller ? target.controller->submit(cs.command)
-                                                  : target.current().device().apply(cs.command);
+            const auto status = submit(cs.node, cs.command);
             commandResults_.push_back(
                 {cs.atSeconds, cs.node, domain::commandTypeName(cs.command.type), domain::commandStatusName(status)});
         });

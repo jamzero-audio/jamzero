@@ -1,0 +1,43 @@
+#pragma once
+
+#include <cstdint>
+#include <memory>
+#include <string>
+
+#include "audionode/domain/command.hpp"
+#include "audionode/domain/device.hpp"
+
+namespace audionode::ui {
+
+// Audio and network health as the UI shows it; the backend fills it from the running node
+struct HealthInfo {
+    bool available = false;
+    uint64_t deadlineMisses = 0;  // audio blocks that took longer than the block period
+    uint64_t blocksDropped = 0;   // network blocks lost or late
+    double packetLossPercent = 0.0;
+    uint32_t activePeers = 0;
+    uint32_t activeStreams = 0;
+};
+
+// Static information shown in Settings
+struct DeviceInfo {
+    std::string firmwareVersion;
+    std::string hardware;
+    std::string address;
+    uint32_t sampleRate = 48000;
+    uint32_t blockFrames = 64;
+};
+
+// Everything the UI needs from the device, and the only way it acts on it (the UI never touches the audio or network code)
+class IUiBackend {
+public:
+    virtual ~IUiBackend() = default;
+    virtual std::shared_ptr<const domain::DeviceState> state() = 0;
+    virtual domain::DeviceCapabilities capabilities() = 0;
+    virtual HealthInfo health() = 0;
+    virtual DeviceInfo info() = 0;
+    // Single entry point for every touch action; may take a while (a preset or mode switch prepares first)
+    virtual domain::CommandStatus submit(const domain::Command& command) = 0;
+};
+
+}  // namespace audionode::ui

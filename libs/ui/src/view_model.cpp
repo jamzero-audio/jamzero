@@ -1,0 +1,53 @@
+#include "audionode/ui/view_model.hpp"
+
+namespace audionode::ui {
+
+const char* screenName(Screen screen) noexcept {
+    switch (screen) {
+        case Screen::Home: return "Home";
+        case Screen::Presets: return "Presets";
+        case Screen::Rooms: return "Rooms";
+        case Screen::Volume: return "Volume";
+        case Screen::Settings: return "Settings";
+    }
+    return "?";
+}
+
+namespace {
+
+void addRows(std::string& out, const char* title, const std::vector<Row>& rows) {
+    out += title;
+    out += ":\n";
+    for (const Row& r : rows) {
+        out += "  [";
+        out += r.active ? 'A' : '-';
+        out += r.selected ? 'S' : '-';
+        out += r.enabled ? 'E' : '-';
+        out += "] " + r.text + " | " + r.detail + "\n";
+    }
+}
+
+}  // namespace
+
+std::string ViewModel::describe() const {
+    std::string s;
+    s += std::string("screen: ") + screenName(screen) + "\n";
+    s += "header: " + deviceName + " | " + modeText + " | " + connectionText + " (" + std::to_string(static_cast<int>(connectionSeverity)) + ")\n";
+    s += "home: " + presetNumber + " | " + presetName + " | " + roomName + " | " + volumeText + " | " + std::to_string(volumePercent) + "% | gain " + inputGainText + "\n";
+    s += "health: " + audioHealthText + " (" + std::to_string(static_cast<int>(audioHealthSeverity)) + ") | " + networkHealthText + " (" +
+         std::to_string(static_cast<int>(networkHealthSeverity)) + ")\n";
+    addRows(s, "presets", presets);
+    s += std::string("confirm: ") + (confirmVisible ? "yes " : "no ") + confirmText + "\n";
+    addRows(s, "rooms", rooms);
+    s += "room status: " + roomStatus + "\n";
+    s += "input gain: " + std::to_string(inputGainDb) + " [" + std::to_string(minGainDb) + ", " + std::to_string(maxGainDb) + "]\n";
+    s += "volume: " + std::to_string(volumeDb) + " [" + std::to_string(minVolumeDb) + ", " + std::to_string(maxVolumeDb) + "] " +
+         (muted ? "muted" : "on") + "\n";
+    addRows(s, "modes", modes);
+    s += "info:\n";
+    for (const auto& kv : info) s += "  " + kv.first + ": " + kv.second + "\n";
+    s += "message: " + message + " (" + std::to_string(static_cast<int>(messageSeverity)) + ")\n";
+    return s;
+}
+
+}  // namespace audionode::ui

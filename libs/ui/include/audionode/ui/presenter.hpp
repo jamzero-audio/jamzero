@@ -1,0 +1,60 @@
+#pragma once
+
+#include <cstdint>
+#include <functional>
+#include <string>
+
+#include "audionode/ui/backend.hpp"
+#include "audionode/ui/view_model.hpp"
+
+namespace audionode::ui {
+
+// Turns device snapshots into a ViewModel and touch intents into ControlCommands. No LVGL, no audio, no network:
+//   snapshot -> UiPresenter -> ViewModel -> view          touch -> intent -> UiPresenter -> ControlCommand -> backend
+class UiPresenter {
+public:
+    explicit UiPresenter(IUiBackend& backend, uint32_t messageDurationMs = 3000);
+
+    // Pulls the latest state and health; rebuilds the view model only if something changed
+    void refresh(uint64_t nowMs);
+
+    const ViewModel& view() const { return view_; }
+    // Increments whenever the view model content changes
+    uint64_t version() const { return version_; }
+
+    // --- Intents ---
+    void showScreen(Screen screen);
+    // Marks a preset row as chosen; nothing is applied until confirmPreset()
+    void selectPresetRow(int row);
+    void confirmPreset();
+    void cancelPreset();
+    // Joins the room of a row immediately
+    void joinRoom(int row);
+    // Whole dB steps; the same value as the device already has sends nothing
+    void setVolumeDb(float db);
+    void setInputGainDb(float db);
+    void setMuted(bool muted);
+    void changeMode(domain::DeviceMode mode);
+
+private:
+    void rebuild();
+    // Submits the command; the success text is built only if the device accepted it
+    void send(const domain::Command& command, const std::function<std::string()>& successText);
+    void notify(const std::string& text, Severity severity);
+
+    IUiBackend& backend_;
+    uint32_t messageDurationMs_;
+    ViewModel view_;
+    std::string signature_;
+    uint64_t version_ = 0;
+    uint64_t nowMs_ = 0;
+    uint64_t messageUntilMs_ = 0;
+
+    Screen screen_ = Screen::Home;
+    int pendingPreset_ = -1;
+    std::string message_;
+    Severity messageSeverity_ = Severity::Neutral;
+    bool dirty_ = true;
+};
+
+}  // namespace audionode::ui

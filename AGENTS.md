@@ -11,17 +11,18 @@ Audio Node firmware: a low-latency guitar/audio node (ESP32-P4 + custom ES8388 s
 - Do not build UI, USB or other hardware-specific code before the native simulation covers it.
 - Never describe a placeholder as functional. Label unmeasured numbers as ASSUMED in the code.
 - Do not rewrite AoO or RTNeural, do not put JUCE in shared libraries, no MIDI library.
-- Implement milestones in order. M4 UI simulation, the rest of M6 and M7 are not started unless asked.
+- Implement milestones in order. M0 to M4 are done; the rest of M6 (hardware measurements) and M7 are not started unless asked.
 - Finish a milestone or feature with: what changed, the build commands actually run, test results, known limitations,
   performance assumptions, next step.
 
 ## Layout
 
 - `libs/`: portable libraries (no platform includes). `audio_core` (audio interfaces), `audio_device` (ES8388 driver, shield, I2S adapter),
-  `audiobus`, `dsp`, `guitar`, `domain`, `config`, `metrics`, `network_aoo`, `node_runtime`, `testkit`.
+  `audiobus`, `dsp`, `guitar`, `domain`, `config`, `metrics`, `network_aoo`, `node_runtime`, `testkit`,
+  `ui` (`ui_core`: presenter and view model without LVGL; `ui`: LVGL 9 screens rendered into a framebuffer).
 - `platforms/host/`: native implementations (virtual devices, simulated network, ES8388 + analog board model in `board/`).
 - `platforms/esp32p4/`: ESP-IDF project (platform layer only; the portable libs are pulled in by its CMake).
-- `apps/`: `node_sim` (scenario simulator), `udp_peer` (remote node process), `config_tool`, `guitar_tool`.
+- `apps/`: `node_sim` (scenario simulator), `ui_sim` (touchscreen UI controlling a simulated node), `udp_peer` (remote node process), `config_tool`, `guitar_tool`.
 - `tests/`: `unit`, `integration`, `scenarios` (JSON for the simulator), `fixtures`.
 - `third_party/`: AoO (develop branch), RTNeural, etc. Do not edit.
 
@@ -46,6 +47,24 @@ ctest --test-dir build-host
 Sanitizers (run over new tests before committing): `cmake -S . -B build-asan -DAUDIONODE_SANITIZE=ON`, then build and `ctest --test-dir build-asan`.
 
 Scenario simulator: `build-host/apps/node_sim/audio-node-sim <scenario.json>` (examples in `tests/scenarios/`).
+
+UI simulator (needs SDL2 for the window, `brew install sdl2`), run from the repository root:
+
+```sh
+build-host/apps/ui_sim/ui-sim                      # 640x480 window, touch = mouse, S saves a screenshot
+build-host/apps/ui_sim/ui-sim --tap nav_presets --tap preset_row_1 --screenshot out.png   # headless
+```
+
+## UI
+
+- Data flow: device snapshot -> `UiPresenter` -> `ViewModel` -> LVGL view; touch -> intent -> `UiPresenter` -> `ControlCommand` -> `IUiBackend`.
+  The UI never calls the audio, RTNeural or AoO code, and never runs in the audio path.
+- Add behavior in the presenter (unit-testable, `tests/unit/test_ui_presenter.cpp`); the LVGL view only draws the view model.
+- LVGL callbacks only queue intents; the presenter is called after LVGL returns, so widgets can be rebuilt safely.
+- Screenshot tests compare against `tests/fixtures/ui/*.png`. After an intended visual change, regenerate with
+  `AUDIONODE_UPDATE_GOLDEN=1 build-host/tests/integration/test_ui_screens` and look at the images before committing them.
+- The default display is the 480x640 DSI panel in landscape (640x480); portrait is `UiConfig` width/height swapped.
+- LVGL is vendored in `third_party/lvgl` and configured by `libs/ui/lvgl_conf/lv_conf.h`. It is not built for the ESP32-P4 yet.
 
 ESP32-P4 (needs ESP-IDF 6.1 and `esp-emu`):
 

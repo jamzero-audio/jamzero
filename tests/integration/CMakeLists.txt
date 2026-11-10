@@ -22,3 +22,10 @@ audionode_add_test(test_package_simulation SOURCES test_package_simulation.cpp
 audionode_add_test(test_shield_simulation SOURCES test_shield_simulation.cpp
     LIBS audionode::sim audionode::host
     WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
+
+if(AUDIONODE_BUILD_UI)
+    audionode_add_test(test_ui_screens SOURCES test_ui_screens.cpp LIBS audionode::ui audionode::host)
+    target_compile_definitions(test_ui_screens PRIVATE
+        AUDIONODE_UI_GOLDEN_DIR="${CMAKE_SOURCE_DIR}/tests/fixtures/ui"
+        AUDIONODE_UI_OUT_DIR="${CMAKE_BINARY_DIR}/ui-out")
+endif()

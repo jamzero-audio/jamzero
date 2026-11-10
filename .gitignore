@@ -10,3 +10,4 @@ platforms/esp32p4/sdkconfig
 platforms/esp32p4/sdkconfig.old
 platforms/esp32p4/managed_components/
 platforms/esp32p4/dependencies.lock
+ui-sim-*.png

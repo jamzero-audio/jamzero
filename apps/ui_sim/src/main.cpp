@@ -1,0 +1,217 @@
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <string>
+#include <vector>
+
+#include "audionode/host/png_io.hpp"
+#include "audionode/network/aoo_runtime.hpp"
+#include "audionode/sim/scenario.hpp"
+#include "audionode/sim/simulator.hpp"
+#include "audionode/ui/ui_view.hpp"
+#include "sim_backend.hpp"
+
+#ifdef AUDIONODE_HAVE_SDL2
+#include <SDL.h>
+#endif
+
+using namespace audionode;
+
+namespace {
+
+void printUsage() {
+    std::fprintf(stderr,
+                 "usage: ui-sim [options]\n"
+                 "  --scenario <file>    scenario with packaged nodes (default tests/scenarios/package-modes.json)\n"
+                 "  --node <name>        node the touchscreen controls (default guitarist)\n"
+                 "  --portrait           480x640 instead of 640x480\n"
+                 "  --light              light theme\n"
+                 "  --scale <f>          window scale (default 1.0)\n"
+                 "headless mode (no window, needs no display):\n"
+                 "  --tap <widget>       touch a widget, repeatable (e.g. nav_presets, preset_row_1, preset_confirm)\n"
+                 "  --screenshot <file>  write the final screen as PNG and exit\n"
+                 "  --exit-after-ms <n>  close the window by itself (smoke tests)\n"
+                 "window keys: S saves a screenshot, Esc quits\n");
+}
+
+// The simulated node and the UI advance together; one step is 10 ms of node time
+struct Session {
+    sim::Simulator& simulator;
+    ui::UiView& view;
+
+    void advance(uint32_t ms) {
+        for (uint32_t done = 0; done < ms;) {
+            const uint32_t step = std::min<uint32_t>(10, ms - done);
+            simulator.runFor(step / 1000.0);
+            view.update(step);
+            done += step;
+        }
+    }
+
+    bool tap(const std::string& widget) {
+        int x = 0, y = 0, w = 0, h = 0;
+        if (!view.widgetBounds(widget, x, y, w, h)) return false;
+        view.setPointer(x + w / 2, y + h / 2, true);
+        advance(60);
+        view.setPointer(x + w / 2, y + h / 2, false);
+        advance(60);
+        return true;
+    }
+};
+
+bool saveScreenshot(const ui::UiView& view, const std::string& path) {
+    if (!host::writePng(path, view.pixels(), view.width(), view.height())) {
+        std::fprintf(stderr, "cannot write %s\n", path.c_str());
+        return false;
+    }
+    std::printf("screenshot written to %s\n", path.c_str());
+    return true;
+}
+
+#ifdef AUDIONODE_HAVE_SDL2
+int runWindow(Session& session, ui::UiView& view, float scale, uint32_t exitAfterMs) {
+    if (SDL_Init(SDL_INIT_VIDEO) != 0) {
+        std::fprintf(stderr, "SDL_Init failed: %s\n", SDL_GetError());
+        return 1;
+    }
+    const int w = static_cast<int>(view.width()), h = static_cast<int>(view.height());
+    SDL_Window* window = SDL_CreateWindow("Audio Node UI simulator", SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED,
+                                          static_cast<int>(static_cast<float>(w) * scale), static_cast<int>(static_cast<float>(h) * scale), 0);
+    SDL_Renderer* renderer = window ? SDL_CreateRenderer(window, -1, SDL_RENDERER_ACCELERATED | SDL_RENDERER_PRESENTVSYNC) : nullptr;
+    SDL_Texture* texture = renderer ? SDL_CreateTexture(renderer, SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_STREAMING, w, h) : nullptr;
+    if (!texture) {
+        std::fprintf(stderr, "cannot create the window: %s\n", SDL_GetError());
+        return 1;
+    }
+    SDL_RenderSetLogicalSize(renderer, w, h);
+
+    bool running = true;
+    bool pressed = false;
+    int shots = 0;
+    uint32_t last = SDL_GetTicks();
+    const uint32_t started = last;
+    session.advance(10);
+    while (running) {
+        SDL_Event e;
+        while (SDL_PollEvent(&e)) {
+            if (e.type == SDL_QUIT) running = false;
+            if (e.type == SDL_KEYDOWN) {
+                if (e.key.keysym.sym == SDLK_ESCAPE) running = false;
+                if (e.key.keysym.sym == SDLK_s) saveScreenshot(view, "ui-sim-" + std::to_string(shots++) + ".png");
+            }
+            if (e.type == SDL_MOUSEBUTTONDOWN || e.type == SDL_MOUSEBUTTONUP || e.type == SDL_MOUSEMOTION) {
+                if (e.type == SDL_MOUSEBUTTONDOWN && e.button.button == SDL_BUTTON_LEFT) pressed = true;
+                if (e.type == SDL_MOUSEBUTTONUP && e.button.button == SDL_BUTTON_LEFT) pressed = false;
+                int wx = e.type == SDL_MOUSEMOTION ? e.motion.x : e.button.x;
+                int wy = e.type == SDL_MOUSEMOTION ? e.motion.y : e.button.y;
+                float lx = 0, ly = 0;
+                SDL_RenderWindowToLogical(renderer, wx, wy, &lx, &ly);
+                view.setPointer(static_cast<int>(lx), static_cast<int>(ly), pressed);
+            }
+        }
+        // The node runs at the speed of the wall clock; a slow frame never makes it jump ahead by more than 50 ms
+        const uint32_t now = SDL_GetTicks();
+        const uint32_t dt = std::min<uint32_t>(std::max<uint32_t>(now - last, 1), 50);
+        last = now;
+        session.advance(dt);
+        SDL_UpdateTexture(texture, nullptr, view.pixels(), w * 4);
+        SDL_RenderClear(renderer);
+        SDL_RenderCopy(renderer, texture, nullptr, nullptr);
+        SDL_RenderPresent(renderer);
+        if (exitAfterMs > 0 && now - started >= exitAfterMs) running = false;
+    }
+    SDL_DestroyTexture(texture);
+    SDL_DestroyRenderer(renderer);
+    SDL_DestroyWindow(window);
+    SDL_Quit();
+    return 0;
+}
+#endif
+
+}  // namespace
+
+int main(int argc, char** argv) {
+    std::string scenarioPath = "tests/scenarios/package-modes.json";
+    std::string nodeName = "guitarist";
+    std::string screenshot;
+    std::vector<std::string> taps;
+    ui::UiConfig config;
+    float scale = 1.0f;
+    uint32_t exitAfterMs = 0;
+
+    for (int i = 1; i < argc; ++i) {
+        const std::string arg = argv[i];
+        auto next = [&](const char* name) -> const char* {
+            if (i + 1 >= argc) {
+                std::fprintf(stderr, "missing value for %s\n", name);
+                std::exit(2);
+            }
+            return argv[++i];
+        };
+        if (arg == "--scenario") scenarioPath = next("--scenario");
+        else if (arg == "--node") nodeName = next("--node");
+        else if (arg == "--portrait") config.width = 480, config.height = 640;
+        else if (arg == "--light") config.theme = ui::Theme::Light;
+        else if (arg == "--scale") scale = std::strtof(next("--scale"), nullptr);
+        else if (arg == "--tap") taps.push_back(next("--tap"));
+        else if (arg == "--screenshot") screenshot = next("--screenshot");
+        else if (arg == "--exit-after-ms") exitAfterMs = static_cast<uint32_t>(std::strtoul(next("--exit-after-ms"), nullptr, 10));
+        else if (arg == "--help" || arg == "-h") { printUsage(); return 0; }
+        else { std::fprintf(stderr, "unknown option %s\n", arg.c_str()); printUsage(); return 2; }
+    }
+
+    sim::ScenarioSpec spec;
+    std::string error;
+    if (!sim::loadScenarioFile(scenarioPath, spec, &error)) {
+        std::fprintf(stderr, "scenario: %s\n", error.c_str());
+        return 1;
+    }
+    // The person at the touchscreen is the only one giving commands, and the node runs for the simulator's longest scenario (one hour)
+    spec.commands.clear();
+    spec.shieldEvents.clear();
+    spec.durationSeconds = 3600.0;  // the longest duration the simulator accepts
+
+    network::initAooRuntime(64u << 20);
+    sim::Simulator simulator(spec);
+    if (!simulator.build(&error)) {
+        std::fprintf(stderr, "simulator: %s\n", error.c_str());
+        return 1;
+    }
+    bool known = false;
+    for (const auto& n : spec.nodes) known = known || n.name == nodeName;
+    if (!known) {
+        std::fprintf(stderr, "no node named %s in %s\n", nodeName.c_str(), scenarioPath.c_str());
+        return 1;
+    }
+
+    uisim::SimBackend backend(simulator, nodeName);
+    ui::UiPresenter presenter(backend);
+    ui::UiView view(presenter, config);
+    Session session{simulator, view};
+
+    const bool headless = !screenshot.empty() || !taps.empty();
+    if (headless) {
+        session.advance(1500);  // lets the node connect to its peers
+        for (const auto& widget : taps) {
+            if (!session.tap(widget)) {
+                std::fprintf(stderr, "no widget named %s on the current screen\n", widget.c_str());
+                return 1;
+            }
+        }
+        session.advance(300);
+        if (!screenshot.empty() && !saveScreenshot(view, screenshot)) return 1;
+        const auto state = simulator.node(nodeName).device().snapshot();
+        std::printf("node %s: mode %s, preset %d, room %d, volume %.0f dB%s\n", nodeName.c_str(), domain::deviceModeName(state->mode),
+                    state->presetIndex, state->roomIndex, static_cast<double>(state->volumeDb), state->muted ? " (muted)" : "");
+        return 0;
+    }
+
+#ifdef AUDIONODE_HAVE_SDL2
+    return runWindow(session, view, scale, exitAfterMs);
+#else
+    (void)scale;
+    (void)exitAfterMs;
+    std::fprintf(stderr, "built without SDL2: use --screenshot and --tap for headless runs\n");
+    return 1;
+#endif
+}

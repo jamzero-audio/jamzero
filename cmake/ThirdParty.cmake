@@ -61,3 +61,12 @@ target_include_directories(audionode_pffft
     PRIVATE ${AUDIONODE_ROOT}/third_party/pffft/src ${AUDIONODE_ROOT}/third_party/pffft/include/pffft)
 target_compile_definitions(audionode_pffft PRIVATE _USE_MATH_DEFINES PFFFT_SCALVEC_ENABLED=1)
 set_target_properties(audionode_pffft PROPERTIES POSITION_INDEPENDENT_CODE ON)
+
+# LVGL 9 (touchscreen UI): every source file of the vendored copy, configured by libs/ui/lvgl_conf/lv_conf.h
+if(AUDIONODE_BUILD_UI)
+    file(GLOB_RECURSE AUDIONODE_LVGL_SOURCES CONFIGURE_DEPENDS ${AUDIONODE_ROOT}/third_party/lvgl/src/*.c)
+    add_library(audionode_lvgl STATIC ${AUDIONODE_LVGL_SOURCES})
+    target_include_directories(audionode_lvgl SYSTEM PUBLIC ${AUDIONODE_ROOT}/third_party/lvgl ${AUDIONODE_ROOT}/libs/ui/lvgl_conf)
+    target_compile_definitions(audionode_lvgl PUBLIC LV_CONF_INCLUDE_SIMPLE)
+    set_target_properties(audionode_lvgl PROPERTIES POSITION_INDEPENDENT_CODE ON C_STANDARD 99)
+endif()

@@ -98,6 +98,7 @@ public:
     network::AooSession& session() { return *session_; }
     const NodeConfig& config() const { return config_; }
     uint64_t blocksProcessed() const noexcept { return blockIndex_; }
+    uint64_t deadlineMisses() const noexcept { return deadlineMisses_.get(); }
 
     // Builds a report; `origin` labels counters/gauges, `costOrigin` labels the processing-cost distribution
     metrics::Report buildReport(metrics::DataOrigin origin, metrics::DataOrigin costOrigin) const;

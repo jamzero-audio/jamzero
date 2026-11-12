@@ -73,7 +73,7 @@ bool parseWaveNet(const json& doc, WaveNetSpec& spec, NeuralModelInfo& info, std
     }
     const int64_t channels = la.value("channels", 0);
     if (la.value("bottleneck", 0) != channels || channels < 1 || !isSupportedWaveNetChannels(static_cast<uint32_t>(channels))) {
-        return fail(error, "unsupported NAM channel count " + std::to_string(channels) + " (supported: 3, bottleneck equal to channels)");
+        return fail(error, "unsupported NAM channel count " + std::to_string(channels) + " (supported: 3 or 8, bottleneck equal to channels)");
     }
 
     const auto ks = la.find("kernel_sizes");
@@ -193,7 +193,7 @@ bool parseWaveNet(const json& doc, WaveNetSpec& spec, NeuralModelInfo& info, std
 
 }  // namespace
 
-bool isSupportedWaveNetChannels(uint32_t channels) { return channels == 3; }
+bool isSupportedWaveNetChannels(uint32_t channels) { return channels == 3 || channels == 8; }
 
 bool parseNamModel(std::string_view text, WaveNetSpec& spec, NeuralModelInfo& info, std::string* error) {
     const json doc = json::parse(text.begin(), text.end(), nullptr, /*allow_exceptions=*/false);

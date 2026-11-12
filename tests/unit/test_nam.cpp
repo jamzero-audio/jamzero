@@ -202,7 +202,7 @@ TEST_CASE("NAM models outside the supported shape are rejected with a reason") {
     CHECK(mutated([](json& d) { d["architecture"] = "LSTM"; }).find("architecture") != std::string::npos);
     CHECK(mutated([](json& d) { d["weights"].erase(d["weights"].size() - 1); }).find("weight count") != std::string::npos);
     CHECK(mutated([](json& d) { d["weights"][5] = "x"; }).find("weight") != std::string::npos);
-    CHECK(mutated([&](json& d) { layer(d)["channels"] = 8; layer(d)["bottleneck"] = 8; }).find("channel") != std::string::npos);
+    CHECK(mutated([&](json& d) { layer(d)["channels"] = 5; layer(d)["bottleneck"] = 5; }).find("channel") != std::string::npos);
     CHECK(mutated([&](json& d) { layer(d)["bottleneck"] = 4; }).find("channel") != std::string::npos);
     CHECK(mutated([&](json& d) { layer(d)["activation"][3]["type"] = "Tanh"; }).find("LeakyReLU") != std::string::npos);
     CHECK(mutated([&](json& d) { layer(d)["activation"][3]["negative_slope"] = 0.02; }).find("slope") != std::string::npos);

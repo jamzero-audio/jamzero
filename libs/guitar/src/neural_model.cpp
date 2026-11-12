@@ -283,6 +283,7 @@ std::unique_ptr<NeuralModel> loadNeuralModel(std::string_view text, std::string*
             info.activation = activation;
             info.engine = engine;
             if (spec.channels == 3) return std::make_unique<WaveNetModel<3>>(spec, info);
+            if (spec.channels == 8) return std::make_unique<WaveNetModel<8>>(spec, info);
             fail(error, "unsupported NAM channel count");
             return nullptr;
         }

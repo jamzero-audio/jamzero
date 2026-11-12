@@ -1,0 +1,5 @@
+# Accuracy study of an integer A2 WaveNet against float (study tool, not firmware)
+add_executable(quant-study main.cpp)
+target_link_libraries(quant-study PRIVATE audionode::guitar audionode::testkit)
+target_include_directories(quant-study PRIVATE ${CMAKE_SOURCE_DIR}/libs/guitar/src)
+audionode_target_defaults(quant-study)

@@ -35,6 +35,8 @@ Hardware access goes through the interfaces in `libs/audio_core` and `libs/audio
   WaveNet (`.nam`, 3 channels; a SlimmableContainer selects its smallest submodel). Every supported shape is validated explicitly.
 - The NAM engine (`native_wavenet.hpp`) is checked against NeuralAmpModelerCore via `tests/fixtures/guitar/golden_nam_a2_lite.f32`
   (input then output, float32; generated with NAMCore commit 0b3d3c97, generic path).
+- `apps/quant_study` (`build-host/apps/quant_study/quant-study [--model f.nam] [--config wBits:aBits]... [--peaks 0.1,1] [--wav-dir d]`)
+ compares a simulated integer WaveNet with the float engine (SNR, hiss, DC). It is a study tool, not firmware.
 - The ESP32-P4 emulator charges about one cycle per instruction and its timing moves by several percent with code layout, so
   compare variants on the same build and quote p99 from `run_emu.sh`; it is not silicon timing.
 - With `CONFIG_SPIRAM_MALLOC_ALWAYSINTERNAL=4096` the WaveNet history (about 110 KiB) lands in PSRAM on the board; place it in

@@ -8,6 +8,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <fstream>
 #include <sstream>
 #include <string>
@@ -17,26 +18,29 @@
 #include "audionode/testkit/analysis.hpp"
 #include "audionode/testkit/signals.hpp"
 #include "audionode/testkit/wav.hpp"
+#include "common.hpp"
 #include "nam_model.hpp"
 #include "native_wavenet.hpp"
 
 using namespace audionode;
 using namespace audionode::guitar;
 using namespace audionode::testkit;
+using namespace study;
 
 namespace {
 
-constexpr int C = 3;
 constexpr uint32_t kRate = 48000;
 
+template <int C>
 struct LayerW {
     int K = 0, D = 0;
     std::vector<double> conv;  // [tap][out][in]
     double bias[C] = {}, mixin[C] = {}, w1[C * C] = {}, b1[C] = {};
 };
 
+template <int C>
 struct Net {
-    std::vector<LayerW> layers;
+    std::vector<LayerW<C>> layers;
     double rech[C] = {};
     int headK = 16;
     std::vector<double> head;  // [tap][in]
@@ -49,14 +53,15 @@ struct Net {
 };
 
 // Unpacks the NAM weight stream (same order as the firmware engine)
-Net buildNet(const WaveNetSpec& s) {
-    Net n;
+template <int C>
+Net<C> buildNet(const WaveNetSpec& s) {
+    Net<C> n;
     n.slope = s.leakySlope;
     n.headK = s.headKernel;
     const float* w = s.weights.data();
     for (int c = 0; c < C; ++c) n.rech[c] = *w++;
     for (size_t li = 0; li < s.kernelSizes.size(); ++li) {
-        LayerW L;
+        LayerW<C> L;
         L.K = s.kernelSizes[li];
         L.D = s.dilations[li];
         L.conv.assign(static_cast<size_t>(L.K) * C * C, 0.0);
@@ -81,7 +86,7 @@ Net buildNet(const WaveNetSpec& s) {
 }
 
 // Column history: at(0) is the newest column, at(b) the one pushed b samples earlier
-template <typename T>
+template <typename T, int C>
 class Hist {
 public:
     explicit Hist(int lookback = 0) {
@@ -107,9 +112,10 @@ struct Stats {
 };
 
 // Double-precision network, one sample at a time; optionally records the activation ranges used to pick the scales
+template <int C>
 class FloatRef {
 public:
-    FloatRef(const Net& n) : net_(n), headHist_(n.headK - 1) {
+    FloatRef(const Net<C>& n) : net_(n), headHist_(n.headK - 1) {
         for (const auto& l : n.layers) hist_.emplace_back((l.K - 1) * l.D);
         const int warm = n.receptive() + 64;
         for (int i = 0; i < warm; ++i) step(0.0);
@@ -126,7 +132,7 @@ public:
         for (int c = 0; c < C; ++c) x[c] = net_.rech[c] * in;
         std::array<double, C> head{};
         for (size_t li = 0; li < net_.layers.size(); ++li) {
-            const LayerW& L = net_.layers[li];
+            const LayerW<C>& L = net_.layers[li];
             if (stats_) {
                 for (int c = 0; c < C; ++c) stats_->maxX[li] = std::max(stats_->maxX[li], std::fabs(x[c]));
             }
@@ -164,14 +170,15 @@ public:
     }
 
 private:
-    const Net& net_;
-    std::vector<Hist<double>> hist_;
-    Hist<double> headHist_;
+    const Net<C>& net_;
+    std::vector<Hist<double, C>> hist_;
+    Hist<double, C> headHist_;
     Stats* stats_ = nullptr;
 };
 
 struct QConfig {
     int weightBits = 16, actBits = 16;
+    int resBits = 0;  // residual stream width (0 = same as actBits); the conv inputs stay actBits
     double headroom = 1.1;
 };
 
@@ -181,23 +188,27 @@ struct QStats {
 };
 
 // Integer network: weights and activations are symmetric integers with one scale per tensor, products accumulate in 64 bits
+template <int C>
 class QuantSim {
 public:
-    QuantSim(const Net& n, const Stats& st, const QConfig& cfg) : net_(n), headHist_(n.headK - 1) {
+    QuantSim(const Net<C>& n, const Stats& st, const QConfig& cfg) : net_(n), headHist_(n.headK - 1) {
         qw_ = (int64_t{1} << (cfg.weightBits - 1)) - 1;
         qa_ = (int64_t{1} << (cfg.actBits - 1)) - 1;
+        qr_ = (int64_t{1} << ((cfg.resBits ? cfg.resBits : cfg.actBits) - 1)) - 1;
         slopeQ15_ = std::llround(n.slope * 32768.0);
         sIn_ = 1.0 / static_cast<double>(qa_);
         quantize(std::vector<double>(n.rech, n.rech + C), rechQ_, sRech_);
         sx_.resize(n.layers.size());
+        sr_.resize(n.layers.size());
         sz_.resize(n.layers.size());
         for (size_t li = 0; li < n.layers.size(); ++li) {
-            const LayerW& L = n.layers[li];
+            const LayerW<C>& L = n.layers[li];
             QLayer q;
             quantize(L.conv, q.conv, q.swc);
             quantize(std::vector<double>(L.mixin, L.mixin + C), q.mixin, q.swm);
             quantize(std::vector<double>(L.w1, L.w1 + C * C), q.w1, q.sw1);
             sx_[li] = scaleOf(st.maxX[li], cfg.headroom, qa_);
+            sr_[li] = scaleOf(st.maxX[li], cfg.headroom, qr_);
             sz_[li] = scaleOf(st.maxZ[li], cfg.headroom, qa_);
             for (int i = 0; i < C; ++i) q.biasAcc[i] = std::llround(L.bias[i] / (q.swc * sx_[li]));
             for (int i = 0; i < C; ++i) q.b1Acc[i] = std::llround(L.b1[i] / (q.sw1 * sz_[li]));
@@ -216,12 +227,14 @@ public:
     double step(double in) {
         const int64_t inq = clampTo(std::llround(in / sIn_), qa_, stats.clipIn);
         std::array<int64_t, C> x;
-        for (int c = 0; c < C; ++c) x[c] = clampTo(std::llround(static_cast<double>(rechQ_[c] * inq) * sRech_ * sIn_ / sx_[0]), qa_, stats.clipX);
+        for (int c = 0; c < C; ++c) x[c] = clampTo(std::llround(static_cast<double>(rechQ_[c] * inq) * sRech_ * sIn_ / sr_[0]), qr_, stats.clipX);
         std::array<int64_t, C> head{};
         for (size_t li = 0; li < layers_.size(); ++li) {
             const QLayer& q = layers_[li];
-            const LayerW& L = net_.layers[li];
-            hist_[li].push(x);
+            const LayerW<C>& L = net_.layers[li];
+            std::array<int64_t, C> xn;
+            for (int i = 0; i < C; ++i) xn[i] = clampTo(std::llround(static_cast<double>(x[i]) * sr_[li] / sx_[li]), qa_, stats.clipX);
+            hist_[li].push(xn);
             std::array<int64_t, C> a;
             for (int i = 0; i < C; ++i) {
                 int64_t acc = 0;
@@ -238,12 +251,12 @@ public:
                 head[i] += std::llround(static_cast<double>(a[i]) * sz_[li] / sh_);
             }
             if (li + 1 == layers_.size()) break;  // the last residual output is not used
-            const double sNext = sx_[li + 1];
+            const double sNext = sr_[li + 1];
             for (int i = 0; i < C; ++i) {
                 int64_t acc = q.b1Acc[i];
                 for (int j = 0; j < C; ++j) acc += q.w1[static_cast<size_t>(i) * C + j] * a[j];
-                const double real = static_cast<double>(x[i]) * sx_[li] + static_cast<double>(acc) * q.sw1 * sz_[li];
-                x[i] = clampTo(std::llround(real / sNext), qa_, stats.clipX);
+                const double real = static_cast<double>(x[i]) * sr_[li] + static_cast<double>(acc) * q.sw1 * sz_[li];
+                x[i] = clampTo(std::llround(real / sNext), qr_, stats.clipX);
             }
         }
         for (int c = 0; c < C; ++c) head[c] = clampTo(head[c], qa_, stats.clipHead);
@@ -280,131 +293,35 @@ private:
         return v;
     }
 
-    const Net& net_;
-    int64_t qw_ = 0, qa_ = 0, slopeQ15_ = 0;
+    const Net<C>& net_;
+    int64_t qw_ = 0, qa_ = 0, qr_ = 0, slopeQ15_ = 0;
     double sIn_ = 1.0, sRech_ = 1.0, sh_ = 1.0, swh_ = 1.0;
     std::vector<int64_t> rechQ_, headQ_;
     std::vector<QLayer> layers_;
-    std::vector<double> sx_, sz_;
-    std::vector<Hist<int64_t>> hist_;
-    Hist<int64_t> headHist_;
+    std::vector<double> sx_, sz_, sr_;
+    std::vector<Hist<int64_t, C>> hist_;
+    Hist<int64_t, C> headHist_;
 };
 
-double db(double v) { return 20.0 * std::log10(std::max(v, 1e-12)); }
-
-struct Quality {
-    double snr = 0.0;                // error without its DC part
-    double worstWindowSnr = 0.0;     // worst 100 ms window above -80 dBFS
-    double worstWindowLevelDb = 0.0;
-    double dcDb = -240.0;            // DC offset of the error (inaudible, removed by the output coupling)
-    double idleDb = -240.0;          // AC error in the trailing silence
-};
-
-// Power of (a - b) after removing its mean, and the mean itself
-double acError(const Signal& a, const Signal& b, size_t begin, size_t end, double* mean) {
-    double m = 0.0;
-    for (size_t i = begin; i < end; ++i) m += static_cast<double>(a[i]) - b[i];
-    m /= static_cast<double>(std::max<size_t>(end - begin, 1));
-    double p = 0.0;
-    for (size_t i = begin; i < end; ++i) {
-        const double e = static_cast<double>(a[i]) - b[i] - m;
-        p += e * e;
-    }
-    if (mean) *mean = m;
-    return p / static_cast<double>(std::max<size_t>(end - begin, 1));
-}
-
-double acPower(const Signal& s, size_t begin, size_t end) {
-    double m = 0.0;
-    for (size_t i = begin; i < end; ++i) m += s[i];
-    m /= static_cast<double>(std::max<size_t>(end - begin, 1));
-    double p = 0.0;
-    for (size_t i = begin; i < end; ++i) p += (s[i] - m) * (s[i] - m);
-    return p / static_cast<double>(std::max<size_t>(end - begin, 1));
-}
-
-// SNR with the DC part of the error removed, worst 100 ms window, and the AC error level in the trailing silence
-Quality measure(const Signal& ref, const Signal& test, size_t idleFrom) {
-    Quality q;
-    double dc = 0.0;
-    const double err = acError(ref, test, 0, idleFrom, &dc);
-    q.snr = err > 0.0 ? 10.0 * std::log10(acPower(ref, 0, idleFrom) / err) : 300.0;
-    q.dcDb = db(std::fabs(dc));
-    q.worstWindowSnr = 300.0;
-    constexpr size_t kWin = 4800;
-    for (size_t b = 0; b + kWin <= idleFrom; b += kWin) {
-        const double level = rms(ref, b, b + kWin);
-        if (level < 1e-4) continue;
-        const double e = acError(ref, test, b, b + kWin, nullptr);
-        const double s = e > 0.0 ? 10.0 * std::log10(acPower(ref, b, b + kWin) / e) : 300.0;
-        if (s < q.worstWindowSnr) {
-            q.worstWindowSnr = s;
-            q.worstWindowLevelDb = db(level);
-        }
-    }
-    if (ref.size() > idleFrom) q.idleDb = db(std::sqrt(acError(ref, test, idleFrom, ref.size(), nullptr)));
-    return q;
-}
-
-Signal withPeak(const Signal& s, double peakValue) {
-    Signal out = s;
-    const double p = peak(s);
-    const double g = p > 0.0 ? peakValue / p : 1.0;
-    for (auto& v : out) v = static_cast<float>(v * g);
-    return out;
-}
-
-bool readText(const std::string& path, std::string& out) {
-    std::ifstream f(path, std::ios::binary);
-    if (!f) return false;
-    std::ostringstream ss;
-    ss << f.rdbuf();
-    out = ss.str();
-    return true;
-}
-
-}  // namespace
-
-int main(int argc, char** argv) {
-    std::string modelPath = "tests/fixtures/guitar/nam_a2_lite.nam", diPath = "tests/fixtures/guitar/di_pluck.wav", wavDir;
+struct Args {
+    std::string modelPath, diPath, wavDir, text;
     std::vector<QConfig> configs;
-    std::vector<double> peaks = {0.03, 0.1, 0.3, 1.0};
-    double headroom = 1.1;
-    for (int i = 1; i < argc; ++i) {
-        const std::string a = argv[i];
-        auto next = [&]() -> std::string { return i + 1 < argc ? argv[++i] : std::string(); };
-        if (a == "--model") modelPath = next();
-        else if (a == "--di") diPath = next();
-        else if (a == "--wav-dir") wavDir = next();
-        else if (a == "--headroom") headroom = std::atof(next().c_str());
-        else if (a == "--peaks") {
-            peaks.clear();
-            std::stringstream ss(next());
-            for (std::string t; std::getline(ss, t, ',');) peaks.push_back(std::atof(t.c_str()));
-        } else if (a == "--config") {
-            const std::string v = next();
-            QConfig c;
-            if (std::sscanf(v.c_str(), "%d:%d", &c.weightBits, &c.actBits) != 2) {
-                std::fprintf(stderr, "--config expects weightBits:actBits, e.g. 16:16\n");
-                return 2;
-            }
-            configs.push_back(c);
-        } else {
-            std::fprintf(stderr, "usage: quant-study [--model m.nam] [--di di.wav] [--config w:a ...] [--peaks a,b,c] [--headroom h] [--wav-dir dir]\n");
-            return 2;
-        }
-    }
-    if (configs.empty()) configs = {{16, 16}, {16, 12}, {12, 12}, {8, 8}};
-    for (auto& c : configs) c.headroom = headroom;
+    std::vector<double> peaks;
+};
 
-    std::string text, err;
-    if (!readText(modelPath, text)) {
-        std::fprintf(stderr, "cannot read %s\n", modelPath.c_str());
-        return 1;
-    }
+// The whole study for one channel count
+template <int C>
+int runStudy(const Args& args, const NeuralModelInfo& info) {
+    const std::string& modelPath = args.modelPath;
+    const std::string& diPath = args.diPath;
+    const std::string& wavDir = args.wavDir;
+    const std::string& text = args.text;
+    const std::vector<QConfig>& configs = args.configs;
+    const std::vector<double>& peaks = args.peaks;
+    std::string err;
     WaveNetSpec spec;
-    NeuralModelInfo info;
-    if (!parseNamModel(text, spec, info, &err)) {
+    NeuralModelInfo specInfo;
+    if (!parseNamModel(text, spec, specInfo, &err)) {
         std::fprintf(stderr, "%s: %s\n", modelPath.c_str(), err.c_str());
         return 1;
     }
@@ -413,7 +330,7 @@ int main(int argc, char** argv) {
         std::fprintf(stderr, "%s: %s\n", diPath.c_str(), err.c_str());
         return 1;
     }
-    const Net net = buildNet(spec);
+    const Net<C> net = buildNet<C>(spec);
 
     // Test signals: a plucked DI and a sweep, each followed by half a second of silence
     const size_t tail = kRate / 2;
@@ -442,7 +359,7 @@ int main(int argc, char** argv) {
     calib.insert(calib.end(), noise.begin(), noise.end());
     Stats stats;
     {
-        FloatRef ref(net);
+        FloatRef<C> ref(net);
         ref.record(&stats);
         for (const float v : calib) ref.step(v);
     }
@@ -459,7 +376,7 @@ int main(int argc, char** argv) {
     std::vector<Signal> refs, f32s;
     std::string engineErr;
     for (const Case& c : cases) {
-        FloatRef ref(net);
+        FloatRef<C> ref(net);
         Signal r(c.in.size());
         for (size_t i = 0; i < c.in.size(); ++i) r[i] = static_cast<float>(ref.step(c.in[i]));
         refs.push_back(std::move(r));
@@ -476,12 +393,12 @@ int main(int argc, char** argv) {
     }
 
     for (const QConfig& cfg : configs) {
-        std::printf("\n== weights %d bit, activations %d bit, headroom %.2f\n", cfg.weightBits, cfg.actBits, cfg.headroom);
+        std::printf("\n== weights %d bit, activations %d bit, residual %d bit, headroom %.2f\n", cfg.weightBits, cfg.actBits, cfg.resBits ? cfg.resBits : cfg.actBits, cfg.headroom);
         std::printf("  %-18s %8s | %9s | %9s %12s %10s | %8s %8s %8s | %s\n", "case", "ref dBFS", "f32 SNR", "int SNR", "worst 100ms", "@level",
                     "f32 hiss", "int hiss", "int DC", "clips in/x/z/head, max acc bits");
         for (size_t ci = 0; ci < cases.size(); ++ci) {
             const Case& c = cases[ci];
-            QuantSim sim(net, stats, cfg);
+            QuantSim<C> sim(net, stats, cfg);
             Signal q(c.in.size());
             for (size_t i = 0; i < c.in.size(); ++i) q[i] = static_cast<float>(sim.step(c.in[i]));
             const Quality qf = measure(refs[ci], f32s[ci], c.idleFrom);
@@ -500,11 +417,93 @@ int main(int argc, char** argv) {
                 for (char* p = file; *p; ++p) if (*p == ' ') *p = '_';
                 writeWav(file, w, WavFormat::Float32);
                 w.channels = {q};
-                std::snprintf(file, sizeof(file), "%s/%s_w%da%d.wav", wavDir.c_str(), c.name.c_str(), cfg.weightBits, cfg.actBits);
+                std::snprintf(file, sizeof(file), "%s/%s_w%da%dr%d.wav", wavDir.c_str(), c.name.c_str(), cfg.weightBits, cfg.actBits, cfg.resBits ? cfg.resBits : cfg.actBits);
                 for (char* p = file; *p; ++p) if (*p == ' ') *p = '_';
                 writeWav(file, w, WavFormat::Float32);
             }
         }
     }
     return 0;
+}
+
+// Runs the firmware engine on a NAMCore reference file (float32 input then output) and prints the worst difference
+int checkGolden(const std::string& text, const std::string& path) {
+    std::ifstream f(path, std::ios::binary);
+    std::vector<char> raw((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
+    const size_t n = raw.size() / 8;
+    if (n == 0) {
+        std::fprintf(stderr, "cannot read %s\n", path.c_str());
+        return 1;
+    }
+    std::vector<float> in(n), ref(n), out(n);
+    std::memcpy(in.data(), raw.data(), n * 4);
+    std::memcpy(ref.data(), raw.data() + n * 4, n * 4);
+    std::string err;
+    auto engine = loadNeuralModel(text, &err);
+    if (!engine) {
+        std::fprintf(stderr, "engine: %s\n", err.c_str());
+        return 1;
+    }
+    for (size_t pos = 0; pos < n; pos += 64) engine->process(in.data() + pos, out.data() + pos, static_cast<uint32_t>(std::min<size_t>(64, n - pos)));
+    double worst = 0.0, peakRef = 0.0;
+    for (size_t i = 0; i < n; ++i) {
+        worst = std::max(worst, static_cast<double>(std::fabs(out[i] - ref[i])));
+        peakRef = std::max(peakRef, static_cast<double>(std::fabs(ref[i])));
+    }
+    std::printf("golden %s: %zu samples, reference peak %.4f, max |engine - NAMCore| = %.3g\n", path.c_str(), n, peakRef, worst);
+    return worst < 1e-4 ? 0 : 1;
+}
+
+}  // namespace
+
+int main(int argc, char** argv) {
+    std::string modelPath = "tests/fixtures/guitar/nam_a2_lite.nam", diPath = "tests/fixtures/guitar/di_pluck.wav", wavDir, goldenPath;
+    std::vector<QConfig> configs;
+    std::vector<double> peaks = {0.03, 0.1, 0.3, 1.0};
+    double headroom = 1.1;
+    for (int i = 1; i < argc; ++i) {
+        const std::string a = argv[i];
+        auto next = [&]() -> std::string { return i + 1 < argc ? argv[++i] : std::string(); };
+        if (a == "--model") modelPath = next();
+        else if (a == "--di") diPath = next();
+        else if (a == "--wav-dir") wavDir = next();
+        else if (a == "--golden") goldenPath = next();
+        else if (a == "--headroom") headroom = std::atof(next().c_str());
+        else if (a == "--peaks") {
+            peaks.clear();
+            std::stringstream ss(next());
+            for (std::string t; std::getline(ss, t, ',');) peaks.push_back(std::atof(t.c_str()));
+        } else if (a == "--config") {
+            const std::string v = next();
+            QConfig c;
+            if (std::sscanf(v.c_str(), "%d:%d:%d", &c.weightBits, &c.actBits, &c.resBits) < 2) {
+                std::fprintf(stderr, "--config expects weightBits:actBits[:residualBits], e.g. 16:16:24\n");
+                return 2;
+            }
+            configs.push_back(c);
+        } else {
+            std::fprintf(stderr, "usage: quant-study [--model m.nam] [--di di.wav] [--config w:a ...] [--peaks a,b,c] [--headroom h] [--wav-dir dir]\n");
+            return 2;
+        }
+    }
+    if (configs.empty()) configs = {{16, 16}, {16, 12}, {12, 12}, {8, 8}};
+    for (auto& c : configs) c.headroom = headroom;
+
+    std::string text, err;
+    if (!readText(modelPath, text)) {
+        std::fprintf(stderr, "cannot read %s\n", modelPath.c_str());
+        return 1;
+    }
+    WaveNetSpec spec;
+    NeuralModelInfo info;
+    if (!parseNamModel(text, spec, info, &err)) {
+        std::fprintf(stderr, "%s: %s\n", modelPath.c_str(), err.c_str());
+        return 1;
+    }
+    if (!goldenPath.empty()) return checkGolden(text, goldenPath);
+    Args args{modelPath, diPath, wavDir, text, configs, peaks};
+    if (spec.channels == 3) return runStudy<3>(args, info);
+    if (spec.channels == 8) return runStudy<8>(args, info);
+    std::fprintf(stderr, "unsupported channel count %u\n", spec.channels);
+    return 1;
 }

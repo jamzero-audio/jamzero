@@ -29,6 +29,17 @@ Audio Node firmware: a low-latency guitar/audio node (ESP32-P4 + custom ES8388 s
 Dependencies point one way: platforms depend on libs, libs never depend on platforms.
 Hardware access goes through the interfaces in `libs/audio_core` and `libs/audio_device/include/audionode/device/platform.hpp`.
 
+## Neural models
+
+- `libs/guitar` runs two kinds of models on native engines: RTNeural-format LSTM (8/12/16/32) and Neural Amp Modeler A2-Lite
+  WaveNet (`.nam`, 3 channels; a SlimmableContainer selects its smallest submodel). Every supported shape is validated explicitly.
+- The NAM engine (`native_wavenet.hpp`) is checked against NeuralAmpModelerCore via `tests/fixtures/guitar/golden_nam_a2_lite.f32`
+  (input then output, float32; generated with NAMCore commit 0b3d3c97, generic path).
+- The ESP32-P4 emulator charges about one cycle per instruction and its timing moves by several percent with code layout, so
+  compare variants on the same build and quote p99 from `run_emu.sh`; it is not silicon timing.
+- With `CONFIG_SPIRAM_MALLOC_ALWAYSINTERNAL=4096` the WaveNet history (about 110 KiB) lands in PSRAM on the board; place it in
+  internal RAM before judging real timing.
+
 ## Real-time rules (SPECS 6.4)
 
 In the audio hot path: no heap allocation, no blocking mutex, no filesystem, no sockets, no logging,

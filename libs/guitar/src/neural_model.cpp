@@ -11,13 +11,36 @@
 #endif
 
 #include "audionode/guitar/fast_math.hpp"
+#include "nam_model.hpp"
 #include "native_lstm.hpp"
+#include "native_wavenet.hpp"
 
 namespace audionode::guitar {
 
 namespace {
 
 using json = nlohmann::json;
+
+// Neural Amp Modeler WaveNet on the native block engine
+template <int C>
+class WaveNetModel final : public NeuralModel {
+public:
+    WaveNetModel(const WaveNetSpec& spec, NeuralModelInfo info) : net_(spec), info_(std::move(info)) {
+        info_.engineCost.name = "native_wavenet" + std::to_string(C);
+        info_.engineCost.stateBytes = net_.stateBytes();
+        info_.engineCost.scratchBytes = net_.scratchBytes();
+    }
+
+    const NeuralModelInfo& info() const noexcept override { return info_; }
+
+    void reset() noexcept override { net_.reset(); }
+
+    void process(const float* in, float* out, uint32_t n) noexcept override { net_.process(in, out, n); }
+
+private:
+    NativeWaveNet<C> net_;
+    NeuralModelInfo info_;
+};
 
 // Native engine: weights are repacked from the validated JSON into the fused layout
 template <int H, typename Maths>
@@ -249,6 +272,20 @@ std::unique_ptr<NeuralModel> loadNeuralModel(std::string_view text, std::string*
             return nullptr;
         }
         NeuralModelInfo info;
+        if (root.is_object() && root.contains("architecture")) {
+            // Neural Amp Modeler document
+            if (engine != NeuralEngine::Native) {
+                fail(error, "NAM models run on the native engine only");
+                return nullptr;
+            }
+            WaveNetSpec spec;
+            if (!parseNamModel(text, spec, info, error)) return nullptr;
+            info.activation = activation;
+            info.engine = engine;
+            if (spec.channels == 3) return std::make_unique<WaveNetModel<3>>(spec, info);
+            fail(error, "unsupported NAM channel count");
+            return nullptr;
+        }
         if (!validate(root, info, error)) return nullptr;
 
         info.activation = activation;
@@ -284,6 +321,7 @@ std::unique_ptr<NeuralModel> loadNeuralModel(std::string_view text, std::string*
 }
 
 CostEstimate estimateNeuralModelCost(const NeuralModelInfo& info) {
+    if (info.architecture == "wavenet") return info.engineCost;
     CostEstimate c;
     c.name = std::string(info.engine == NeuralEngine::Native ? "native_lstm" : "rtneural_lstm") + std::to_string(info.hiddenUnits);
     const double h = info.hiddenUnits;

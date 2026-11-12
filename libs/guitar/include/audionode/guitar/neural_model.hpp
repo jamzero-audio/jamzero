@@ -26,7 +26,9 @@ struct NeuralModelInfo {
     uint32_t outputSize = 1;
     bool residual = false;         // output = network(x) + x
     uint32_t trainedSampleRate = 0;  // 0 = not declared by the model file
+    uint32_t receptiveField = 0;     // samples of past input the output depends on (0 = recurrent, unbounded)
     uint64_t parameterCount = 0;
+    CostEstimate engineCost;         // filled by architectures without a closed formula in estimateNeuralModelCost
     ActivationMode activation = ActivationMode::Fast;
     NeuralEngine engine = NeuralEngine::Native;
 };
@@ -52,9 +54,11 @@ const std::vector<uint32_t>& supportedHiddenUnits();
 // Largest model file accepted, in bytes
 constexpr size_t kMaxModelJsonBytes = 1u << 20;
 
-// Parses and validates an RTNeural (Keras export) JSON model:
-//   in_shape [.., 1], layers = [lstm (8|12|16|32 units), dense (1 output)], optional "audionode" metadata
-//   {"name": str, "residual": bool, "sample_rate": int}.
+// Parses and validates a JSON model, either:
+//   - an RTNeural (Keras export) LSTM: in_shape [.., 1], layers = [lstm (8|12|16|32 units), dense (1 output)], optional
+//     "audionode" metadata {"name": str, "residual": bool, "sample_rate": int};
+//   - a Neural Amp Modeler (.nam) A2 WaveNet with 3 channels ("A2-Lite"), plain or inside a SlimmableContainer (the smallest
+//     submodel is used); native engine only.
 // Every dimension and weight is checked before the network is built; returns nullptr and sets `error` otherwise.
 std::unique_ptr<NeuralModel> loadNeuralModel(std::string_view json, std::string* error = nullptr,
                                              ActivationMode activation = ActivationMode::Fast,

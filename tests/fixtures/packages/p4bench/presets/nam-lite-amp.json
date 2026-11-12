@@ -1,0 +1,5 @@
+{
+  "schema_version": 1, "id": "nam-lite-amp", "name": "NAM A2-Lite amp only",
+  "model": {"path": "models/nam_a2_lite.nam"},
+  "processors": {"gate": false}
+}

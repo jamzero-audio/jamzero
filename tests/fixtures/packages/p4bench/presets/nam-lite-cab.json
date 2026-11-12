@@ -1,0 +1,6 @@
+{
+  "schema_version": 1, "id": "nam-lite-cab", "name": "NAM A2-Lite + cab",
+  "model": {"path": "models/nam_a2_lite.nam"},
+  "cabinet": {"path": "impulses/cab.wav", "normalize": true},
+  "processors": {"gate": false}
+}

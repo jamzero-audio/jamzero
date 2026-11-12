@@ -128,6 +128,15 @@ std::string checkedPath(const Node& node, const char* key, const PackageLimits& 
     return value;
 }
 
+// Model files are RTNeural JSON or Neural Amp Modeler (.nam) documents
+std::string checkedModelPath(const Node& node, const char* key, const PackageLimits& limits) {
+    const std::string value = node.str(key, "", limits.maxPathLength, true);
+    std::string why;
+    if (!validatePackagePath(value, limits.maxPathLength, &why)) fail(node.path() + "/" + key, why);
+    if (!hasExtension(value, ".json") && !hasExtension(value, ".nam")) fail(node.path() + "/" + key, "expected a .json or .nam file");
+    return value;
+}
+
 std::string checkedId(const Node& node, const char* key) {
     const std::string value = node.str(key, "", 64, true);
     if (!validateIdentifier(value)) fail(node.path() + "/" + key, "identifier must match [a-z0-9][a-z0-9_-]{0,63}");
@@ -244,8 +253,8 @@ bool parseManifest(std::string_view text, const PackageLimits& limits, Manifest&
             const std::string path = f.str("path", "", limits.maxPathLength, true);
             std::string why;
             if (!validatePackagePath(path, limits.maxPathLength, &why)) fail(f.path() + "/path", why);
-            if (!hasExtension(path, ".json") && !hasExtension(path, ".wav")) {
-                fail(f.path() + "/path", "only .json and .wav files are allowed in a package");
+            if (!hasExtension(path, ".json") && !hasExtension(path, ".wav") && !hasExtension(path, ".nam")) {
+                fail(f.path() + "/path", "only .json, .nam and .wav files are allowed in a package");
             }
             if (path == "manifest.json") fail(f.path() + "/path", "the manifest cannot list itself");
             if (!seen.insert(path).second) fail(f.path() + "/path", "duplicate file entry");
@@ -412,7 +421,7 @@ bool parsePreset(std::string_view text, const PackageLimits& limits, PresetDoc& 
         if (root.has("model")) {
             const Node model = root.child("model");
             model.expectObject({"path", "activation"});
-            p.modelPath = checkedPath(model, "path", limits, ".json");
+            p.modelPath = checkedModelPath(model, "path", limits);
             const std::string act = model.str("activation", "fast", 16);
             if (act == "fast") p.activation = guitar::ActivationMode::Fast;
             else if (act == "accurate") p.activation = guitar::ActivationMode::Accurate;

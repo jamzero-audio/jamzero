@@ -22,7 +22,7 @@ void usage() {
     std::fprintf(stderr,
                  "usage:\n"
                  "  config-tool manifest <package-dir> [--name <text>] [--version <text>]\n"
-                 "      lists every .json/.wav file of the directory in manifest.json with size and SHA-256\n"
+                 "      lists every .json/.nam/.wav file of the directory in manifest.json with size and SHA-256\n"
                  "  config-tool validate <package-dir>\n"
                  "      runs the full import validation (schemas, hashes, models, impulse responses, memory)\n");
 }
@@ -34,7 +34,10 @@ int writeManifest(const std::string& dir, const std::string& name, const std::st
         if (!it->is_regular_file()) continue;
         const std::string rel = fs::relative(it->path(), dir).generic_string();
         if (rel == "manifest.json") continue;
-        if (!audionode::config::hasExtension(rel, ".json") && !audionode::config::hasExtension(rel, ".wav")) continue;
+        if (!audionode::config::hasExtension(rel, ".json") && !audionode::config::hasExtension(rel, ".nam") &&
+            !audionode::config::hasExtension(rel, ".wav")) {
+            continue;
+        }
         paths.push_back(rel);
     }
     if (ec) {

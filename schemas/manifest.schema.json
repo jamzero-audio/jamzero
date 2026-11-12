@@ -17,7 +17,7 @@
         "additionalProperties": false,
         "required": ["path", "size", "sha256"],
         "properties": {
-          "path": {"type": "string", "maxLength": 128, "pattern": "^[A-Za-z0-9._/-]+\\.(json|wav)$", "not": {"const": "manifest.json"}},
+          "path": {"type": "string", "maxLength": 128, "pattern": "^[A-Za-z0-9._/-]+\\.(json|nam|wav)$", "not": {"const": "manifest.json"}},
           "size": {"type": "integer", "minimum": 0},
           "sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"}
         }

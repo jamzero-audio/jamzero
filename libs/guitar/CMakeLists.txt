@@ -1,5 +1,6 @@
 add_library(audionode_guitar STATIC
     src/neural_model.cpp
+    src/nam_model.cpp
     src/neural_amp.cpp
     src/guitar_chain.cpp
     src/offline.cpp

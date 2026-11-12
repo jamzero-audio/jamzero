@@ -2,8 +2,8 @@
   "files": [
     {
       "path": "config.json",
-      "sha256": "5a84e76e11efdfc68c621ffc87fa11e4954f6604318dac97eda2b5948faeaece",
-      "size": 1226
+      "sha256": "1d1fe5099e438408d242d979d7168ff10c30744236b63a8c23882fd1c6db7d3f",
+      "size": 1392
     },
     {
       "path": "impulses/cab.wav",
@@ -26,6 +26,11 @@
       "size": 4421
     },
     {
+      "path": "models/nam_a2_lite.nam",
+      "sha256": "74ed906b4322ff3d2be8bd9309d32ceb959ac6eda66bfed0fe9b77758c42900f",
+      "size": 40662
+    },
+    {
       "path": "presets/lstm12-amp.json",
       "sha256": "ffe2cb3001106a84854089d3f6bd41c18d5527fa70093424b693f7d978d86127",
       "size": 150
@@ -44,9 +49,19 @@
       "path": "presets/lstm8-cab.json",
       "sha256": "207521df8082a07267f17aed4fa70f5b9860447dda905490540bbe672fad38dc",
       "size": 206
+    },
+    {
+      "path": "presets/nam-lite-amp.json",
+      "sha256": "928819d4cbdc80ccc13ffa2157be6f88adb82656ed1c93370c0a326fc46dbe8e",
+      "size": 160
+    },
+    {
+      "path": "presets/nam-lite-cab.json",
+      "sha256": "621a82cfc82f716a955f1fb668abf0d3b04c0302ee25c751c3e674215d2ee6d8",
+      "size": 219
     }
   ],
   "name": "p4bench",
   "schema_version": 1,
-  "version": "2"
+  "version": "3"
 }

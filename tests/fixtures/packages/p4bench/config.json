@@ -29,6 +29,14 @@
     {
       "id": "lstm16-cab",
       "path": "presets/lstm16-cab.json"
+    },
+    {
+      "id": "nam-lite-cab",
+      "path": "presets/nam-lite-cab.json"
+    },
+    {
+      "id": "nam-lite-amp",
+      "path": "presets/nam-lite-amp.json"
     }
   ],
   "monitor": {

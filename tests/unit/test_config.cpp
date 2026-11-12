@@ -235,7 +235,7 @@ TEST_CASE("Manifest entries are validated") {
     const std::string dup = "{\"path\":\"config.json\",\"size\":1,\"sha256\":\"" + hash + "\"}";
     const std::string huge = "{\"path\":\"x.wav\",\"size\":4000000000,\"sha256\":\"" + hash + "\"}";
     for (const auto& item : std::initializer_list<std::pair<std::string, const char*>>{
-             {traversal, "path traversal"}, {absolute, "absolute path"}, {exe, "only .json and .wav"},
+             {traversal, "path traversal"}, {absolute, "absolute path"}, {exe, "only .json, .nam and .wav"},
              {self, "cannot list itself"}, {upper, "64 lowercase hex"}, {shortHash, "64 lowercase hex"},
              {dup, "duplicate file entry"}, {huge, "larger than"}}) {
         const std::string& entry = item.first;

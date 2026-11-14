@@ -90,6 +90,9 @@ build-host/apps/ui_sim/ui-sim                      # 640x480 window, touch = mou
 build-host/apps/ui_sim/ui-sim --tap nav_presets --tap preset_row_1 --screenshot out.png   # headless
 ```
 
+`ui-sim` drives a packaged node through the real `NodeController`, so effects, Save and Clone work. It edits a temporary copy of the package
+folders (`--edit-in-place` writes the fixtures).
+
 ## UI
 
 - Data flow: device snapshot -> `UiPresenter` -> `ViewModel` -> LVGL view; touch -> intent -> `UiPresenter` -> `ControlCommand` -> `IUiBackend`.

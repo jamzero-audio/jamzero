@@ -1,8 +1,11 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <filesystem>
 #include <string>
 #include <vector>
+
+#include <unistd.h>
 
 #include "audionode/host/png_io.hpp"
 #include "audionode/network/aoo_runtime.hpp"
@@ -26,6 +29,7 @@ void printUsage() {
                  "  --node <name>        node the touchscreen controls (default guitarist)\n"
                  "  --portrait           480x640 instead of 640x480\n"
                  "  --light              light theme\n"
+                 "  --edit-in-place      save presets into the scenario's package folders (default: a temporary copy)\n"
                  "  --scale <f>          window scale (default 1.0)\n"
                  "headless mode (no window, needs no display):\n"
                  "  --tap <widget>       touch a widget, repeatable (e.g. nav_presets, preset_row_1, preset_confirm)\n"
@@ -138,6 +142,7 @@ int main(int argc, char** argv) {
     ui::UiConfig config;
     float scale = 1.0f;
     uint32_t exitAfterMs = 0;
+    bool editInPlace = false;
 
     for (int i = 1; i < argc; ++i) {
         const std::string arg = argv[i];
@@ -151,6 +156,7 @@ int main(int argc, char** argv) {
         if (arg == "--scenario") scenarioPath = next("--scenario");
         else if (arg == "--node") nodeName = next("--node");
         else if (arg == "--portrait") config.width = 480, config.height = 640;
+        else if (arg == "--edit-in-place") editInPlace = true;
         else if (arg == "--light") config.theme = ui::Theme::Light;
         else if (arg == "--scale") scale = std::strtof(next("--scale"), nullptr);
         else if (arg == "--tap") taps.push_back(next("--tap"));
@@ -170,6 +176,30 @@ int main(int argc, char** argv) {
     spec.commands.clear();
     spec.shieldEvents.clear();
     spec.durationSeconds = 3600.0;  // the longest duration the simulator accepts
+
+    // Saving a preset writes files: the session works on a copy so that the fixtures stay as they are
+    const std::filesystem::path scratch = std::filesystem::temp_directory_path() / ("audionode-ui-sim-" + std::to_string(::getpid()));
+    struct Cleanup {
+        std::filesystem::path path;
+        ~Cleanup() {
+            std::error_code ignored;
+            std::filesystem::remove_all(path, ignored);
+        }
+    } cleanup{scratch};
+    if (!editInPlace) {
+        for (auto& node : spec.nodes) {
+            if (node.packageDir.empty()) continue;
+            const std::filesystem::path copy = scratch / node.name;
+            std::error_code ec;
+            std::filesystem::create_directories(copy, ec);
+            std::filesystem::copy(node.packageDir, copy, std::filesystem::copy_options::recursive, ec);
+            if (ec) {
+                std::fprintf(stderr, "cannot copy the package %s: %s\n", node.packageDir.c_str(), ec.message().c_str());
+                return 1;
+            }
+            node.packageDir = copy.string();
+        }
+    }
 
     network::initAooRuntime(64u << 20);
     sim::Simulator simulator(spec);

@@ -40,6 +40,8 @@ Severity connectionSeverity(ConnectionState c) {
     return Severity::Neutral;
 }
 
+bool hasGuitarChain(DeviceMode m) { return m == DeviceMode::Guitar || m == DeviceMode::Jam; }
+
 std::string volumeText(float db, bool muted) { return muted ? "MUTED" : format("%.0f dB", static_cast<double>(db)); }
 
 // Gain is signed so that +0 and -0 read the same way on screen
@@ -68,8 +70,15 @@ void UiPresenter::rebuild() {
     const int presetCount = static_cast<int>(state->presets.size());
     if (pendingPreset_ >= presetCount || pendingPreset_ == state->presetIndex) pendingPreset_ = -1;
 
+    // The second tab follows the mode: a mode switch moves the screen with it
+    const bool guitarChain = hasGuitarChain(state->mode);
+    if (guitarChain && screen_ == Screen::Mix) screen_ = Screen::Presets;
+    if (!guitarChain && screen_ == Screen::Presets) screen_ = Screen::Mix;
+
     ViewModel v;
     v.screen = screen_;
+    v.guitarChain = guitarChain;
+    v.secondTabText = guitarChain ? "Presets" : "Mix";
 
     v.deviceName = state->name;
     v.modeText = capitalized(domain::deviceModeName(state->mode));
@@ -77,8 +86,14 @@ void UiPresenter::rebuild() {
     v.connectionSeverity = connectionSeverity(state->connection);
 
     const bool hasPreset = state->presetIndex >= 0 && state->presetIndex < presetCount;
-    v.presetNumber = hasPreset ? format("%02d", state->presetIndex + 1) : "--";
-    v.presetName = hasPreset ? state->presets[static_cast<size_t>(state->presetIndex)].name : "No preset";
+    if (guitarChain) {
+        v.presetNumber = hasPreset ? format("%02d", state->presetIndex + 1) : "--";
+        v.presetName = hasPreset ? state->presets[static_cast<size_t>(state->presetIndex)].name : "No preset";
+    } else {
+        // Without a guitar chain the home screen names what the node does instead of a preset
+        v.presetNumber = "";
+        v.presetName = state->mode == DeviceMode::Monitor ? "Monitor mix" : "Audio interface";
+    }
     const bool hasRoom = state->roomIndex >= 0 && state->roomIndex < static_cast<int>(state->rooms.size());
     v.roomName = hasRoom ? state->rooms[static_cast<size_t>(state->roomIndex)].name : "No room";
     v.volumeText = volumeText(state->volumeDb, state->muted);
@@ -146,6 +161,18 @@ void UiPresenter::rebuild() {
     v.roomStatus = hasRoom ? state->rooms[static_cast<size_t>(state->roomIndex)].name + ": " + v.connectionText
                            : (state->rooms.empty() ? "No rooms configured" : "Not in a room");
 
+    for (const domain::StreamState& st : state->streams) {
+        StreamRow r;
+        r.name = st.name;
+        r.gainDb = st.gainDb;
+        r.muted = st.muted;
+        r.gainText = st.muted ? "MUTED" : format("%+.0f dB", static_cast<double>(st.gainDb));
+        v.streams.push_back(std::move(r));
+    }
+    v.mixStatus = state->streams.empty() ? "No remote streams" : format("%zu stream%s", state->streams.size(), state->streams.size() == 1 ? "" : "s");
+    v.minStreamGainDb = caps.minVolumeDb;
+    v.maxStreamGainDb = caps.maxVolumeDb;
+
     v.inputGainDb = state->inputGainDb;
     v.minGainDb = caps.minGainDb;
     v.maxGainDb = caps.maxGainDb;
@@ -201,6 +228,10 @@ void UiPresenter::send(const domain::Command& command, const std::function<std::
 }
 
 void UiPresenter::showScreen(Screen screen) {
+    // Presets and Mix share the second tab; the mode decides which one exists
+    const bool guitarChain = hasGuitarChain(backend_.state()->mode);
+    if (screen == Screen::Presets && !guitarChain) screen = Screen::Mix;
+    if (screen == Screen::Mix && guitarChain) screen = Screen::Presets;
     if (screen == screen_) return;
     screen_ = screen;
     pendingPreset_ = -1;  // leaving the list abandons an unconfirmed choice
@@ -255,6 +286,35 @@ void UiPresenter::setInputGainDb(float db) {
 void UiPresenter::setMuted(bool muted) {
     if (muted == backend_.state()->muted) return;
     send(domain::Command::setMute(muted), [&] { return std::string(muted ? "Muted" : "Unmuted"); });
+}
+
+void UiPresenter::setStreamGainDb(int row, float db) {
+    const auto state = backend_.state();
+    if (row < 0 || row >= static_cast<int>(state->streams.size())) return;
+    const float rounded = std::round(db);
+    const domain::StreamState& st = state->streams[static_cast<size_t>(row)];
+    if (rounded == st.gainDb) return;
+    const std::string name = st.name;
+    const domain::StreamId id = st.id;
+    send(domain::Command::setStreamGain(id, rounded), [&] {
+        const domain::StreamState* now = backend_.state()->findStream(id);
+        return name + " " + gainText(now ? now->gainDb : rounded);
+    });
+}
+
+void UiPresenter::setStreamMuted(int row, bool muted) {
+    const auto state = backend_.state();
+    if (row < 0 || row >= static_cast<int>(state->streams.size())) return;
+    const domain::StreamState& st = state->streams[static_cast<size_t>(row)];
+    if (muted == st.muted) return;
+    const std::string name = st.name;
+    send(domain::Command::setStreamMute(st.id, muted), [&] { return name + (muted ? " muted" : " unmuted"); });
+}
+
+void UiPresenter::toggleStreamMute(int row) {
+    const auto state = backend_.state();
+    if (row < 0 || row >= static_cast<int>(state->streams.size())) return;
+    setStreamMuted(row, !state->streams[static_cast<size_t>(row)].muted);
 }
 
 void UiPresenter::changeMode(DeviceMode mode) {

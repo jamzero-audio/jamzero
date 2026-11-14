@@ -7,9 +7,11 @@
 
 namespace audionode::ui {
 
-enum class Screen : uint8_t { Home, Presets, Rooms, Volume, Settings };
+// Mix replaces Presets in the navigation bar when the mode has no guitar chain (Audio, Monitor)
+enum class Screen : uint8_t { Home, Presets, Rooms, Volume, Settings, Mix };
 
-inline constexpr int kScreenCount = 5;
+inline constexpr int kScreenCount = 6;
+inline constexpr int kNavCount = 5;  // buttons of the navigation bar
 
 const char* screenName(Screen screen) noexcept;
 
@@ -24,9 +26,21 @@ struct Row {
     bool enabled = true;
 };
 
+// One remote stream of the Mix screen
+struct StreamRow {
+    std::string name;
+    std::string gainText;
+    float gainDb = 0.0f;
+    bool muted = false;
+};
+
 // Everything a screen displays, as plain strings and numbers; LVGL and the tests only read this
 struct ViewModel {
     Screen screen = Screen::Home;
+
+    // Navigation: the second tab is Presets with a guitar chain (Guitar, Jam) and Mix without one (Audio, Monitor)
+    bool guitarChain = true;
+    std::string secondTabText = "Presets";
 
     // Header, visible on every screen
     std::string deviceName;
@@ -63,6 +77,12 @@ struct ViewModel {
     float minVolumeDb = -60.0f;
     float maxVolumeDb = 6.0f;
     bool muted = false;
+
+    // Mix
+    std::vector<StreamRow> streams;
+    std::string mixStatus;
+    float minStreamGainDb = -60.0f;
+    float maxStreamGainDb = 6.0f;
 
     // Settings
     std::vector<Row> modes;

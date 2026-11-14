@@ -269,3 +269,65 @@ TEST_CASE("settings list the device information") {
     CHECK(firmware);
     CHECK(audio);
 }
+
+TEST_CASE("without a guitar chain the second tab is the mix and the home names the mode") {
+    DeviceBackend backend(testing::makeUiAudioState());
+    UiPresenter p(backend);
+    p.refresh(0);
+    CHECK_FALSE(p.view().guitarChain);
+    CHECK(p.view().secondTabText == "Mix");
+    CHECK(p.view().presetNumber.empty());
+    CHECK(p.view().presetName == "Audio interface");
+    CHECK(p.view().streams.size() == 2);
+    CHECK(p.view().streams[0].name == "Drums");
+    CHECK(p.view().streams[0].gainText == "-6 dB");
+    CHECK(p.view().mixStatus == "2 streams");
+
+    p.showScreen(Screen::Presets);  // the tab exists as Mix in this mode
+    CHECK(p.view().screen == Screen::Mix);
+}
+
+TEST_CASE("the mix controls send stream commands and report what the device kept") {
+    DeviceBackend backend(testing::makeUiAudioState());
+    UiPresenter p(backend);
+    p.refresh(0);
+    p.showScreen(Screen::Mix);
+
+    p.setStreamGainDb(1, -12.0f);
+    CHECK(backend.last.type == CommandType::SetStreamGain);
+    CHECK(backend.last.streamId == 2);
+    CHECK(p.view().streams[1].gainDb == -12.0f);
+    CHECK(p.view().message == "Bass -12 dB");
+
+    const int submitted = backend.submitted;
+    p.setStreamGainDb(1, -12.0f);  // same value: nothing is sent
+    CHECK(backend.submitted == submitted);
+
+    p.toggleStreamMute(0);
+    CHECK(backend.last.type == CommandType::SetStreamMute);
+    CHECK(p.view().streams[0].muted);
+    CHECK(p.view().streams[0].gainText == "MUTED");
+    p.toggleStreamMute(0);
+    CHECK_FALSE(p.view().streams[0].muted);
+
+    p.setStreamGainDb(5, 0.0f);  // no such row
+    p.setStreamMuted(-1, true);
+    CHECK(backend.submitted == submitted + 2);
+}
+
+TEST_CASE("switching the mode moves the screen between presets and mix") {
+    DeviceBackend backend;
+    UiPresenter p(backend);
+    p.refresh(0);
+    p.showScreen(Screen::Presets);
+    CHECK(p.view().screen == Screen::Presets);
+    p.showScreen(Screen::Mix);  // no mix with a guitar chain
+    CHECK(p.view().screen == Screen::Presets);
+
+    p.changeMode(DeviceMode::Audio);
+    CHECK(p.view().screen == Screen::Mix);
+    CHECK(p.view().secondTabText == "Mix");
+    p.changeMode(DeviceMode::Jam);
+    CHECK(p.view().screen == Screen::Presets);
+    CHECK(p.view().guitarChain);
+}

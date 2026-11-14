@@ -273,3 +273,27 @@ TEST_CASE("many presets scroll and every row can still be reached") {
     REQUIRE(h.view.widgetBounds("preset_row_0", rx, ry, rw, rh));
     CHECK(ry < y);  // the first rows moved out of view
 }
+
+TEST_CASE("the audio mode shows the mix tab and its controls work by touch") {
+    Harness h({}, testing::makeUiAudioState());
+    checkScreenshot(h.view, "home_audio");
+
+    h.tap("nav_mix");
+    REQUIRE(h.presenter.view().screen == Screen::Mix);
+    checkScreenshot(h.view, "mix");
+
+    h.tap("mix_mute_1");
+    CHECK(h.backend.device().snapshot()->streams[1].muted);
+    checkScreenshot(h.view, "mix_muted");
+
+    h.tap("mix_mute_1");
+    CHECK_FALSE(h.backend.device().snapshot()->streams[1].muted);
+
+    // A tap on the left part of the first slider lowers that stream only
+    int x = 0, y = 0, w = 0, hh = 0;
+    REQUIRE(h.view.widgetBounds("mix_slider_0", x, y, w, hh));
+    h.tapAt(x + w / 10, y + hh / 2);
+    const auto state = h.backend.device().snapshot();
+    CHECK(state->streams[0].gainDb < -30.0f);
+    CHECK(state->streams[1].gainDb == 0.0f);
+}

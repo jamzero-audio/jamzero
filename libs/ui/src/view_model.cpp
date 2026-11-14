@@ -9,6 +9,7 @@ const char* screenName(Screen screen) noexcept {
         case Screen::Rooms: return "Rooms";
         case Screen::Volume: return "Volume";
         case Screen::Settings: return "Settings";
+        case Screen::Mix: return "Mix";
     }
     return "?";
 }
@@ -43,6 +44,9 @@ std::string ViewModel::describe() const {
     s += "input gain: " + std::to_string(inputGainDb) + " [" + std::to_string(minGainDb) + ", " + std::to_string(maxGainDb) + "]\n";
     s += "volume: " + std::to_string(volumeDb) + " [" + std::to_string(minVolumeDb) + ", " + std::to_string(maxVolumeDb) + "] " +
          (muted ? "muted" : "on") + "\n";
+    s += std::string("nav: ") + secondTabText + (guitarChain ? " (guitar chain)" : " (no guitar chain)") + "\n";
+    s += "mix: " + mixStatus + " [" + std::to_string(minStreamGainDb) + ", " + std::to_string(maxStreamGainDb) + "]\n";
+    for (const StreamRow& r : streams) s += "  " + r.name + " | " + r.gainText + " | " + std::to_string(r.gainDb) + (r.muted ? " muted" : " on") + "\n";
     addRows(s, "modes", modes);
     s += "info:\n";
     for (const auto& kv : info) s += "  " + kv.first + ": " + kv.second + "\n";

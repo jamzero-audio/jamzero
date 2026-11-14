@@ -19,11 +19,13 @@ struct Palette {
 constexpr Palette kDark = {0x0E1116, 0x1A1F27, 0x2A323E, 0xE8ECF1, 0x8A94A3, 0x3DA5FF, 0x06121F, 0x39C26A, 0xF2B233, 0xE5534B};
 constexpr Palette kLight = {0xF2F4F7, 0xFFFFFF, 0xDDE3EA, 0x14181F, 0x5C6675, 0x1F7AE0, 0xFFFFFF, 0x1E9E52, 0xC98A00, 0xCC3B33};
 
-enum class IntentType : uint8_t { Screen, PresetRow, PresetConfirm, PresetCancel, Room, Volume, Gain, Mute, Mode };
+enum class IntentType : uint8_t { Screen, PresetRow, PresetConfirm, PresetCancel, Room, Volume, Gain, Mute, Mode, StreamGain, StreamMute };
 
+// `value` is the row or screen it applies to, `arg` the level or state for the stream controls
 struct Intent {
     IntentType type;
     int value;
+    int arg = 0;
 };
 
 }  // namespace
@@ -70,8 +72,8 @@ struct UiView::Impl {
     bool applied = false;
 
     lv_obj_t* screens[kScreenCount] = {};
-    lv_obj_t* navButtons[kScreenCount] = {};
-    lv_obj_t* navLabels[kScreenCount] = {};
+    lv_obj_t* navButtons[kNavCount] = {};
+    lv_obj_t* navLabels[kNavCount] = {};
 
     // Header
     lv_obj_t* deviceLabel = nullptr;
@@ -105,6 +107,17 @@ struct UiView::Impl {
     lv_obj_t* volumeMinLabel = nullptr;
     lv_obj_t* volumeMaxLabel = nullptr;
     lv_obj_t* muteSwitch = nullptr;
+    // Mix
+    List mixList;
+    struct StreamWidgets {
+        lv_obj_t* gainLabel = nullptr;
+        lv_obj_t* slider = nullptr;
+        lv_obj_t* mute = nullptr;
+        lv_obj_t* muteLabel = nullptr;
+    };
+    lv_obj_t* mixStatusLabel = nullptr;
+    std::string mixSignature;
+    std::vector<StreamWidgets> streamWidgets;
     // Settings
     List modeList;
     lv_obj_t* infoBox = nullptr;
@@ -142,13 +155,18 @@ struct UiView::Impl {
         hook->impl->queue(hook->type, static_cast<int>(lv_slider_get_value(lv_event_get_target_obj(e))));
     }
 
+    static void streamSliderCallback(lv_event_t* e) {
+        auto* hook = static_cast<Hook*>(lv_event_get_user_data(e));
+        hook->impl->queue(hook->type, hook->value, static_cast<int>(lv_slider_get_value(lv_event_get_target_obj(e))));
+    }
+
     static void switchCallback(lv_event_t* e) {
         auto* hook = static_cast<Hook*>(lv_event_get_user_data(e));
         hook->impl->queue(IntentType::Mute, lv_obj_has_state(lv_event_get_target_obj(e), LV_STATE_CHECKED) ? 1 : 0);
     }
 
     // Callbacks only record what happened; the presenter is called after LVGL returned, so widgets can be rebuilt safely
-    void queue(IntentType type, int value) {
+    void queue(IntentType type, int value, int arg = 0) {
         if (type == IntentType::Volume || type == IntentType::Gain || type == IntentType::Mute) {
             for (Intent& i : intents) {
                 if (i.type == type) {
@@ -157,7 +175,15 @@ struct UiView::Impl {
                 }
             }
         }
-        intents.push_back({type, value});
+        if (type == IntentType::StreamGain) {
+            for (Intent& i : intents) {
+                if (i.type == type && i.value == value) {
+                    i.arg = arg;
+                    return;
+                }
+            }
+        }
+        intents.push_back({type, value, arg});
     }
 
     Hook* makeStaticHook(IntentType type, int value) {
@@ -277,6 +303,7 @@ struct UiView::Impl {
         buildRooms(screens[static_cast<int>(Screen::Rooms)]);
         buildVolume(screens[static_cast<int>(Screen::Volume)]);
         buildSettings(screens[static_cast<int>(Screen::Settings)]);
+        buildMix(screens[static_cast<int>(Screen::Mix)]);
         buildNav(root, w, h - navH, navH);
         buildToast(root);
     }
@@ -437,6 +464,14 @@ struct UiView::Impl {
         name("mute_switch", muteSwitch);
     }
 
+    void buildMix(lv_obj_t* s) {
+        buildListScreen(s, mixList, "mix_list");
+        lv_obj_t* status = card(s);
+        lv_obj_set_size(status, lv_pct(100), LV_SIZE_CONTENT);
+        mixStatusLabel = label(status, &lv_font_montserrat_16, colors.text);
+        name("mix_status", mixStatusLabel);
+    }
+
     void buildSettings(lv_obj_t* s) {
         lv_obj_set_scrollable(s, true);
         lv_obj_set_scroll_dir(s, LV_DIR_VER);
@@ -461,13 +496,14 @@ struct UiView::Impl {
         lv_obj_set_style_bg_opa(bar, LV_OPA_COVER, 0);
         lv_obj_set_style_bg_color(bar, color(colors.surface), 0);
         lv_obj_set_style_pad_all(bar, 8, 0);
-        const char* labels[kScreenCount] = {"Home", "Presets", "Rooms", "Volume", "Settings"};
-        for (int i = 0; i < kScreenCount; ++i) {
+        const char* labels[kNavCount] = {"Home", "Presets", "Rooms", "Volume", "Settings"};
+        for (int i = 0; i < kNavCount; ++i) {
             lv_obj_t* b = button(bar, labels[i], false, makeStaticHook(IntentType::Screen, i), &navLabels[i]);
             lv_obj_set_flex_grow(b, 1);
             lv_obj_set_height(b, lv_pct(100));
             navButtons[i] = b;
             name(std::string("nav_") + (i == 0 ? "home" : i == 1 ? "presets" : i == 2 ? "rooms" : i == 3 ? "volume" : "settings"), b);
+            if (i == 1) name("nav_mix", b);  // the second tab shows Mix when there is no guitar chain
         }
     }
 
@@ -544,6 +580,66 @@ struct UiView::Impl {
         for (size_t i = 0; i < rows.size(); ++i) styleRow(list.rows[i], rows[i]);
     }
 
+    // One card per remote stream: name, level, a slider and a mute button; rebuilt only when the stream names change
+    void applyMix(const ViewModel& v) {
+        std::string signature;
+        for (const StreamRow& r : v.streams) signature += r.name + "\n";
+        if (signature != mixSignature || streamWidgets.size() != v.streams.size()) {
+            for (auto it = named.begin(); it != named.end();) it = it->first.compare(0, 4, "mix_") == 0 && it->first != "mix_list" && it->first != "mix_status" ? named.erase(it) : std::next(it);
+            lv_obj_clean(mixList.container);
+            streamWidgets.clear();
+            mixList.hooks.clear();
+            for (size_t i = 0; i < v.streams.size(); ++i) {
+                const int idx = static_cast<int>(i);
+                mixList.hooks.push_back(std::make_unique<Hook>(Hook{this, IntentType::StreamGain, idx}));
+                Hook* sliderHook = mixList.hooks.back().get();
+                mixList.hooks.push_back(std::make_unique<Hook>(Hook{this, IntentType::StreamMute, idx}));
+                Hook* muteHook = mixList.hooks.back().get();
+
+                StreamWidgets w;
+                lv_obj_t* c = box(mixList.container, LV_FLEX_FLOW_COLUMN, 8);
+                lv_obj_set_size(c, lv_pct(100), LV_SIZE_CONTENT);
+                lv_obj_set_style_bg_opa(c, LV_OPA_COVER, 0);
+                lv_obj_set_style_bg_color(c, color(colors.surface), 0);
+                lv_obj_set_style_radius(c, 12, 0);
+                lv_obj_set_style_pad_all(c, 14, 0);
+
+                lv_obj_t* head = box(c, LV_FLEX_FLOW_ROW, 10);
+                lv_obj_set_size(head, lv_pct(100), LV_SIZE_CONTENT);
+                lv_obj_set_flex_align(head, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+                lv_obj_t* title = label(head, &lv_font_montserrat_20, colors.text, v.streams[i].name.c_str());
+                lv_obj_set_flex_grow(title, 1);
+                lv_label_set_long_mode(title, LV_LABEL_LONG_MODE_DOTS);
+                w.gainLabel = label(head, &lv_font_montserrat_20, colors.text);
+                w.mute = button(head, "Mute", false, muteHook, &w.muteLabel);
+
+                w.slider = lv_slider_create(c);
+                lv_obj_set_size(w.slider, lv_pct(100), 18);
+                lv_obj_set_style_bg_color(w.slider, color(colors.surfaceRaised), LV_PART_MAIN);
+                lv_obj_set_style_bg_color(w.slider, color(colors.accent), LV_PART_INDICATOR);
+                lv_obj_set_style_bg_color(w.slider, color(colors.text), LV_PART_KNOB);
+                lv_obj_set_style_pad_all(w.slider, 8, LV_PART_KNOB);
+                lv_obj_add_event_cb(w.slider, streamSliderCallback, LV_EVENT_VALUE_CHANGED, sliderHook);
+
+                named["mix_slider_" + std::to_string(i)] = w.slider;
+                named["mix_mute_" + std::to_string(i)] = w.mute;
+                streamWidgets.push_back(w);
+            }
+            mixSignature = signature;
+        }
+        for (size_t i = 0; i < v.streams.size(); ++i) {
+            const StreamRow& r = v.streams[i];
+            StreamWidgets& w = streamWidgets[i];
+            setText(w.gainLabel, r.gainText);
+            lv_obj_set_style_text_color(w.gainLabel, color(r.muted ? colors.error : colors.text), 0);
+            lv_slider_set_range(w.slider, static_cast<int32_t>(v.minStreamGainDb), static_cast<int32_t>(v.maxStreamGainDb));
+            if (!lv_slider_is_dragged(w.slider)) lv_slider_set_value(w.slider, static_cast<int32_t>(r.gainDb), LV_ANIM_OFF);
+            lv_obj_set_style_bg_color(w.mute, color(r.muted ? colors.error : colors.surfaceRaised), 0);
+            lv_obj_set_style_text_color(w.muteLabel, color(r.muted ? colors.accentText : colors.text), 0);
+        }
+        setText(mixStatusLabel, v.mixStatus);
+    }
+
     void applyInfo(const ViewModel& v) {
         std::string signature;
         for (const auto& kv : v.info) signature += kv.first + "\n" + kv.second + "\n";
@@ -560,12 +656,14 @@ struct UiView::Impl {
     }
 
     void apply(const ViewModel& v) {
-        for (int i = 0; i < kScreenCount; ++i) {
-            const bool current = i == static_cast<int>(v.screen);
-            lv_obj_set_hidden(screens[i], !current);
+        for (int i = 0; i < kScreenCount; ++i) lv_obj_set_hidden(screens[i], i != static_cast<int>(v.screen));
+        const int slot = v.screen == Screen::Mix ? static_cast<int>(Screen::Presets) : static_cast<int>(v.screen);
+        for (int i = 0; i < kNavCount; ++i) {
+            const bool current = i == slot;
             lv_obj_set_style_bg_color(navButtons[i], color(current ? colors.accent : colors.surfaceRaised), 0);
             lv_obj_set_style_text_color(navLabels[i], color(current ? colors.accentText : colors.text), 0);
         }
+        setText(navLabels[static_cast<int>(Screen::Presets)], v.secondTabText);
 
         setText(deviceLabel, v.deviceName);
         setText(modeLabel, v.modeText);
@@ -573,6 +671,7 @@ struct UiView::Impl {
         setDot(connectionDot, v.connectionSeverity);
 
         setText(presetNumberLabel, v.presetNumber);
+        lv_obj_set_hidden(presetNumberLabel, v.presetNumber.empty());
         setText(presetNameLabel, v.presetName);
         setText(roomLabel, v.roomName);
         setText(volumeLabel, v.volumeText);
@@ -587,6 +686,7 @@ struct UiView::Impl {
         lv_obj_set_hidden(confirmBar, !v.confirmVisible);
         setText(confirmLabel, v.confirmText);
 
+        applyMix(v);
         applyList(roomList, v.rooms, IntentType::Room, "room_row_", false);
         setText(roomStatusLabel, v.roomStatus);
 
@@ -628,6 +728,8 @@ struct UiView::Impl {
             case IntentType::Volume: presenter.setVolumeDb(static_cast<float>(i.value)); break;
             case IntentType::Gain: presenter.setInputGainDb(static_cast<float>(i.value)); break;
             case IntentType::Mute: presenter.setMuted(i.value != 0); break;
+            case IntentType::StreamGain: presenter.setStreamGainDb(i.value, static_cast<float>(i.arg)); break;
+            case IntentType::StreamMute: presenter.toggleStreamMute(i.value); break;
             case IntentType::Mode: {
                 constexpr domain::DeviceMode modes[] = {domain::DeviceMode::Guitar, domain::DeviceMode::Audio,
                                                         domain::DeviceMode::Monitor, domain::DeviceMode::Jam};

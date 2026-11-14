@@ -35,6 +35,10 @@ public:
     void setInputGainDb(float db);
     void setMuted(bool muted);
     void changeMode(domain::DeviceMode mode);
+    // Mix screen: `row` is the index in ViewModel::streams
+    void setStreamGainDb(int row, float db);
+    void setStreamMuted(int row, bool muted);
+    void toggleStreamMute(int row);
 
 private:
     void rebuild();

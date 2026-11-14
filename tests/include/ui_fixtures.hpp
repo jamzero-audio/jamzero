@@ -21,6 +21,17 @@ inline domain::DeviceState makeUiDeviceState() {
     return s;
 }
 
+// An audio-interface node listening to two remote players, no guitar chain
+inline domain::DeviceState makeUiAudioState() {
+    domain::DeviceState s = makeUiDeviceState();
+    s.name = "Audio Node";
+    s.mode = domain::DeviceMode::Audio;
+    s.presets.clear();
+    s.presetIndex = -1;
+    s.streams = {{1, "Drums", -6.0f, false}, {2, "Bass", 0.0f, false}};
+    return s;
+}
+
 // UI backend over a plain domain::Device, with health and failures under the test's control
 class DeviceBackend final : public ui::IUiBackend {
 public:

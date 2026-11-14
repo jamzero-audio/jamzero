@@ -1,11 +1,29 @@
 #pragma once
 
 #include <memory>
+#include <optional>
+#include <string>
+#include <vector>
 
 #include "audionode/domain/device.hpp"
 #include "audionode/ui/backend.hpp"
 
 namespace audionode::testing {
+
+// The effects of a guitar preset as the controller reports them (same ranges as the effect table)
+inline std::vector<domain::EffectState> makeUiEffects() {
+    using domain::EffectParamState;
+    using domain::EffectState;
+    auto level = [](const char* name, float lo, float hi, float value) { return EffectParamState{name, "dB", lo, hi, 1.0f, value}; };
+    return {
+        EffectState{"trim", "Input trim", false, true, {level("Level", -24.0f, 24.0f, -2.0f)}},
+        EffectState{"gate", "Noise gate", true, false, {level("Threshold", -100.0f, 0.0f, -50.0f), EffectParamState{"Release", "ms", 10.0f, 1000.0f, 10.0f, 100.0f}}},
+        EffectState{"amp", "Amp", true, true, {}},
+        EffectState{"cab", "Cabinet", true, true, {}},
+        EffectState{"eq", "EQ", true, false, {level("Low", -18.0f, 18.0f, 0.0f), level("Mid", -18.0f, 18.0f, 0.0f), level("High", -18.0f, 18.0f, 0.0f)}},
+        EffectState{"output", "Output level", false, true, {level("Level", -60.0f, 12.0f, -3.0f)}},
+    };
+}
 
 // Device state used by the UI tests: a connected guitar node with four presets and two rooms
 inline domain::DeviceState makeUiDeviceState() {
@@ -18,6 +36,8 @@ inline domain::DeviceState makeUiDeviceState() {
     s.roomIndex = 0;
     s.connection = domain::ConnectionState::Connected;
     s.volumeDb = -12.0f;
+    s.effects = makeUiEffects();
+    s.presetsWritable = true;
     return s;
 }
 
@@ -28,6 +48,8 @@ inline domain::DeviceState makeUiAudioState() {
     s.mode = domain::DeviceMode::Audio;
     s.presets.clear();
     s.presetIndex = -1;
+    s.effects.clear();
+    s.presetsWritable = false;
     s.streams = {{1, "Drums", -6.0f, false}, {2, "Bass", 0.0f, false}};
     return s;
 }
@@ -46,6 +68,19 @@ public:
         ++submitted;
         last = command;
         if (forcedStatus) return *forcedStatus;
+        // Saving as the node controller does it: the edits become the saved state, a clone is appended and selected
+        if (command.type == domain::CommandType::SavePreset || command.type == domain::CommandType::ClonePreset) {
+            const auto state = device_.snapshot();
+            if (!state->presetsWritable) return domain::CommandStatus::Unsupported;
+            if (command.type == domain::CommandType::ClonePreset) {
+                auto presets = state->presets;
+                const std::string name = command.text.empty() ? "Copy" : command.text;
+                presets.push_back({"clone-" + std::to_string(presets.size()), name});
+                device_.setPresets(presets, static_cast<int32_t>(presets.size() - 1));
+            }
+            device_.setEffects(state->effects, false);
+            return domain::CommandStatus::Ok;
+        }
         return device_.apply(command);
     }
 

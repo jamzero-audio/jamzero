@@ -8,10 +8,11 @@
 namespace audionode::ui {
 
 // Mix replaces Presets in the navigation bar when the mode has no guitar chain (Audio, Monitor)
-enum class Screen : uint8_t { Home, Presets, Rooms, Volume, Settings, Mix };
+// Effects (the editable chain) only exists with a guitar chain
+enum class Screen : uint8_t { Home, Presets, Effects, Rooms, Volume, Settings, Mix };
 
-inline constexpr int kScreenCount = 6;
-inline constexpr int kNavCount = 5;  // buttons of the navigation bar
+inline constexpr int kScreenCount = 7;
+inline constexpr int kNavCount = 6;  // buttons of the navigation bar; Mix shares the Presets button
 
 const char* screenName(Screen screen) noexcept;
 
@@ -33,6 +34,27 @@ struct StreamRow {
     float gainDb = 0.0f;
     bool muted = false;
 };
+
+// One adjustable value of an effect
+struct EffectParamRow {
+    std::string name;
+    std::string valueText;
+    float value = 0.0f;
+    float min = 0.0f;
+    float max = 1.0f;
+    float step = 1.0f;
+};
+
+// One effect of the chain: a switch (when it has one) and its parameters
+struct EffectRow {
+    std::string name;
+    bool toggleable = false;
+    bool enabled = true;
+    std::vector<EffectParamRow> params;
+};
+
+// The dialog of the Effects screen's save bar
+enum class SaveDialog : uint8_t { None, ConfirmOverwrite, CloneName };
 
 // Everything a screen displays, as plain strings and numbers; LVGL and the tests only read this
 struct ViewModel {
@@ -64,6 +86,16 @@ struct ViewModel {
     std::vector<Row> presets;
     bool confirmVisible = false;
     std::string confirmText;
+
+    // Effects
+    std::vector<EffectRow> effects;
+    std::string effectsTitle;     // the preset being edited, with a mark when modified
+    bool presetModified = false;  // Revert and Overwrite are available
+    bool canSave = false;         // the card accepts writes
+    SaveDialog saveDialog = SaveDialog::None;
+    std::string saveDialogText;
+    std::string cloneName;        // text of the name field
+    bool cloneNameValid = false;
 
     // Rooms
     std::vector<Row> rooms;

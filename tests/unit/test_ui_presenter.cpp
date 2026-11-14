@@ -1,5 +1,8 @@
 #include <doctest.h>
 
+#include <limits>
+#include <string>
+
 #include "ui_fixtures.hpp"
 #include "audionode/ui/presenter.hpp"
 
@@ -330,4 +333,275 @@ TEST_CASE("switching the mode moves the screen between presets and mix") {
     p.changeMode(DeviceMode::Jam);
     CHECK(p.view().screen == Screen::Presets);
     CHECK(p.view().guitarChain);
+}
+
+namespace {
+
+constexpr int kGate = 1;
+constexpr int kAmp = 2;
+constexpr int kOutput = 5;
+
+}  // namespace
+
+TEST_CASE("the effects screen lists the chain with its values") {
+    DeviceBackend backend;
+    UiPresenter p(backend);
+    p.showScreen(Screen::Effects);
+    p.refresh(0);
+    const ViewModel& v = p.view();
+    CHECK(v.screen == Screen::Effects);
+    REQUIRE(v.effects.size() == 6);
+    CHECK(v.effectsTitle == "Clean");
+    CHECK_FALSE(v.presetModified);
+    CHECK(v.canSave);
+    CHECK(v.effects[kGate].name == "Noise gate");
+    CHECK(v.effects[kGate].toggleable);
+    CHECK_FALSE(v.effects[kGate].enabled);
+    CHECK(v.effects[kGate].params[0].valueText == "-50 dB");
+    CHECK(v.effects[kGate].params[1].valueText == "100 ms");
+    CHECK(v.effects[0].params[0].valueText == "-2 dB");
+    CHECK(v.effects[kAmp].params.empty());
+}
+
+TEST_CASE("the effects screen is not reachable without a guitar chain") {
+    DeviceBackend backend(testing::makeUiAudioState());
+    UiPresenter p(backend);
+    p.showScreen(Screen::Effects);
+    p.refresh(0);
+    CHECK(p.view().screen != Screen::Effects);
+    CHECK(p.view().effects.empty());
+}
+
+TEST_CASE("switching an effect sends a command and marks the preset modified") {
+    DeviceBackend backend;
+    UiPresenter p(backend);
+    p.refresh(0);
+    p.toggleEffect(kGate);
+    CHECK(backend.last.type == CommandType::SetEffectEnabled);
+    CHECK(backend.last.index == kGate);
+    CHECK(backend.last.flag);
+    CHECK(p.view().effects[kGate].enabled);
+    CHECK(p.view().presetModified);
+    CHECK(p.view().effectsTitle == "Clean *");
+    CHECK(p.view().message == "Noise gate on");
+
+    p.setEffectEnabled(kGate, true);  // already on: nothing is sent
+    CHECK(backend.submitted == 1);
+    p.setEffectEnabled(0, true);      // the trim has no switch
+    CHECK(backend.submitted == 1);
+    p.setEffectEnabled(42, true);
+    p.toggleEffect(-1);
+    CHECK(backend.submitted == 1);
+}
+
+TEST_CASE("an effect parameter is snapped to its step and clamped") {
+    DeviceBackend backend;
+    UiPresenter p(backend);
+    p.refresh(0);
+    p.setEffectParam(kGate, 1, 237.0f);  // release: step 10 from 10
+    CHECK(backend.last.type == CommandType::SetEffectParam);
+    CHECK(backend.last.index == kGate);
+    CHECK(backend.last.param == 1);
+    CHECK(backend.last.value == 240.0f);
+    CHECK(p.view().effects[kGate].params[1].valueText == "240 ms");
+    CHECK(p.view().message == "Noise gate Release 240 ms");
+
+    p.setEffectParam(kOutput, 0, 500.0f);
+    CHECK(backend.last.value == 12.0f);
+    CHECK(p.view().effects[kOutput].params[0].valueText == "+12 dB");
+
+    const int sent = backend.submitted;
+    p.setEffectParam(kOutput, 0, 12.4f);  // snaps to the value it already has
+    CHECK(backend.submitted == sent);
+    p.setEffectParam(kOutput, 7, 0.0f);
+    p.setEffectParam(9, 0, 0.0f);
+    p.setEffectParam(kOutput, 0, std::numeric_limits<float>::quiet_NaN());
+    CHECK(backend.submitted == sent);
+}
+
+TEST_CASE("a rejected effect command shows the failure") {
+    DeviceBackend backend;
+    UiPresenter p(backend);
+    p.refresh(0);
+    backend.forcedStatus = CommandStatus::Failed;
+    p.toggleEffect(kGate);
+    CHECK(p.view().messageSeverity == Severity::Error);
+    CHECK_FALSE(p.view().effects[kGate].enabled);
+}
+
+TEST_CASE("revert reloads the saved preset") {
+    DeviceBackend backend;
+    UiPresenter p(backend);
+    p.refresh(0);
+    p.revertPreset();
+    CHECK(backend.submitted == 0);  // nothing to revert
+    p.toggleEffect(kGate);
+    backend.submitted = 0;
+    p.revertPreset();
+    CHECK(backend.submitted == 1);
+    CHECK(backend.last.type == CommandType::SelectPreset);
+    CHECK(backend.last.index == 0);
+    CHECK(p.view().message == "Changes dropped");
+}
+
+TEST_CASE("overwrite asks for confirmation and then saves") {
+    DeviceBackend backend;
+    UiPresenter p(backend);
+    p.refresh(0);
+    p.requestOverwrite();
+    CHECK(p.view().saveDialog == SaveDialog::None);  // no edits, nothing to overwrite
+
+    p.toggleEffect(kGate);
+    backend.submitted = 0;
+    p.requestOverwrite();
+    CHECK(p.view().saveDialog == SaveDialog::ConfirmOverwrite);
+    CHECK(p.view().saveDialogText == "Overwrite Clean?");
+    CHECK(backend.submitted == 0);  // a tap alone writes nothing
+
+    p.cancelSaveDialog();
+    CHECK(p.view().saveDialog == SaveDialog::None);
+    CHECK(backend.submitted == 0);
+
+    p.requestOverwrite();
+    p.confirmSave();
+    CHECK(backend.last.type == CommandType::SavePreset);
+    CHECK(p.view().saveDialog == SaveDialog::None);
+    CHECK_FALSE(p.view().presetModified);
+    CHECK(p.view().message == "Saved Clean");
+}
+
+TEST_CASE("a clone proposes a name and takes the typed one") {
+    DeviceBackend backend;
+    UiPresenter p(backend);
+    p.refresh(0);
+    p.requestClone();
+    CHECK(p.view().saveDialog == SaveDialog::CloneName);
+    CHECK(p.view().cloneName == "Clean 2");
+    CHECK(p.view().cloneNameValid);
+
+    p.setCloneName("My Clean");
+    CHECK(p.view().cloneName == "My Clean");
+    p.confirmSave();
+    CHECK(backend.last.type == CommandType::ClonePreset);
+    CHECK(backend.last.text == "My Clean");
+    CHECK(p.view().saveDialog == SaveDialog::None);
+    CHECK(p.view().effectsTitle == "My Clean");  // the copy is the selected preset
+    CHECK(p.view().message == "Saved as My Clean");
+}
+
+TEST_CASE("a clone is available without edits and trims the typed name") {
+    DeviceBackend backend;
+    UiPresenter p(backend);
+    p.refresh(0);
+    p.requestClone();
+    p.setCloneName("   Spaced   ");
+    p.confirmSave();
+    CHECK(backend.last.text == "Spaced");
+}
+
+TEST_CASE("the proposed clone name skips names that exist") {
+    domain::DeviceState s = testing::makeUiDeviceState();
+    s.presets = {{"a", "Lead"}, {"b", "Lead 2"}, {"c", "Lead 3"}};
+    DeviceBackend backend(s);
+    UiPresenter p(backend);
+    p.refresh(0);
+    p.requestClone();
+    CHECK(p.view().cloneName == "Lead 4");
+}
+
+TEST_CASE("an invalid clone name cannot be saved") {
+    DeviceBackend backend;
+    UiPresenter p(backend);
+    p.refresh(0);
+    p.requestClone();
+    for (const char* bad : {"", "    ", "caf\xc3\xa9"}) {
+        p.setCloneName(bad);
+        CHECK_FALSE(p.view().cloneNameValid);
+        backend.submitted = 0;
+        p.confirmSave();
+        CHECK(backend.submitted == 0);
+        CHECK(p.view().saveDialog == SaveDialog::CloneName);  // the dialog stays open
+    }
+    p.setCloneName(std::string(65, 'a'));
+    CHECK_FALSE(p.view().cloneNameValid);
+    p.setCloneName(std::string(64, 'a'));
+    CHECK(p.view().cloneNameValid);
+}
+
+TEST_CASE("the name text is only taken while the clone dialog is open") {
+    DeviceBackend backend;
+    UiPresenter p(backend);
+    p.refresh(0);
+    p.setCloneName("Ghost");
+    CHECK(p.view().cloneName.empty());
+}
+
+TEST_CASE("saving is refused on a read-only card") {
+    domain::DeviceState s = testing::makeUiDeviceState();
+    s.presetsWritable = false;
+    DeviceBackend backend(s);
+    UiPresenter p(backend);
+    p.refresh(0);
+    CHECK_FALSE(p.view().canSave);
+    p.toggleEffect(kGate);
+    p.requestOverwrite();
+    CHECK(p.view().saveDialog == SaveDialog::None);
+    CHECK(p.view().message == "The card is read-only");
+    p.requestClone();
+    CHECK(p.view().saveDialog == SaveDialog::None);
+    CHECK(p.view().messageSeverity == Severity::Error);
+}
+
+TEST_CASE("a failed save closes the dialog and keeps the edits") {
+    DeviceBackend backend;
+    UiPresenter p(backend);
+    p.refresh(0);
+    p.toggleEffect(kGate);
+    p.requestOverwrite();
+    backend.forcedStatus = CommandStatus::Failed;
+    p.confirmSave();
+    CHECK(p.view().saveDialog == SaveDialog::None);
+    CHECK(p.view().presetModified);
+    CHECK(p.view().messageSeverity == Severity::Error);
+}
+
+TEST_CASE("a save dialog closes when its preset goes away or the screen changes") {
+    DeviceBackend backend;
+    UiPresenter p(backend);
+    p.showScreen(Screen::Effects);
+    p.toggleEffect(kGate);
+    p.requestOverwrite();
+    REQUIRE(p.view().saveDialog == SaveDialog::ConfirmOverwrite);
+    backend.device().apply(domain::Command::selectPreset(2));  // changed elsewhere
+    p.refresh(10);
+    CHECK(p.view().saveDialog == SaveDialog::None);
+
+    p.requestClone();
+    REQUIRE(p.view().saveDialog == SaveDialog::CloneName);
+    p.showScreen(Screen::Home);
+    CHECK(p.view().saveDialog == SaveDialog::None);
+}
+
+TEST_CASE("leaving the guitar mode drops the effects screen and its dialog") {
+    DeviceBackend backend;
+    UiPresenter p(backend);
+    p.showScreen(Screen::Effects);
+    p.requestClone();
+    REQUIRE(p.view().saveDialog == SaveDialog::CloneName);
+    p.changeMode(DeviceMode::Audio);
+    p.refresh(10);
+    CHECK(p.view().screen == Screen::Mix);
+    CHECK(p.view().saveDialog == SaveDialog::None);
+}
+
+TEST_CASE("activating another preset warns about unsaved edits") {
+    DeviceBackend backend;
+    UiPresenter p(backend);
+    p.showScreen(Screen::Presets);
+    p.selectPresetRow(2);
+    CHECK(p.view().confirmText == "Activate Lead?");
+    p.cancelPreset();
+    p.toggleEffect(kGate);
+    p.selectPresetRow(2);
+    CHECK(p.view().confirmText == "Activate Lead? Unsaved changes are lost.");
 }

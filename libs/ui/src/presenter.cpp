@@ -6,6 +6,8 @@
 #include <cstdio>
 #include <functional>
 
+#include "audionode/domain/preset_name.hpp"
+
 namespace audionode::ui {
 
 namespace {
@@ -47,6 +49,13 @@ std::string volumeText(float db, bool muted) { return muted ? "MUTED" : format("
 // Gain is signed so that +0 and -0 read the same way on screen
 std::string gainText(float db) { return format("%+.0f dB", static_cast<double>(db)); }
 
+// "+3 dB", "120 ms", "0.5 s": decimals follow the parameter step
+std::string paramText(const domain::EffectParamState& p) {
+    const char* sign = p.unit == "dB" ? "+" : "";
+    return p.step >= 1.0f ? format((std::string("%") + sign + ".0f %s").c_str(), static_cast<double>(p.value), p.unit.c_str())
+                          : format((std::string("%") + sign + ".1f %s").c_str(), static_cast<double>(p.value), p.unit.c_str());
+}
+
 }  // namespace
 
 UiPresenter::UiPresenter(IUiBackend& backend, uint32_t messageDurationMs) : backend_(backend), messageDurationMs_(messageDurationMs) {}
@@ -73,7 +82,13 @@ void UiPresenter::rebuild() {
     // The second tab follows the mode: a mode switch moves the screen with it
     const bool guitarChain = hasGuitarChain(state->mode);
     if (guitarChain && screen_ == Screen::Mix) screen_ = Screen::Presets;
-    if (!guitarChain && screen_ == Screen::Presets) screen_ = Screen::Mix;
+    if (!guitarChain && (screen_ == Screen::Presets || screen_ == Screen::Effects)) screen_ = Screen::Mix;
+
+    // A save dialog belongs to the preset it was opened for and to edits that still exist
+    if (saveDialog_ != SaveDialog::None &&
+        (!guitarChain || state->presetIndex != dialogPreset_ || (saveDialog_ == SaveDialog::ConfirmOverwrite && !state->presetModified))) {
+        saveDialog_ = SaveDialog::None;
+    }
 
     ViewModel v;
     v.screen = screen_;
@@ -149,7 +164,29 @@ void UiPresenter::rebuild() {
         v.presets.push_back(std::move(r));
     }
     v.confirmVisible = pendingPreset_ >= 0;
-    if (v.confirmVisible) v.confirmText = "Activate " + state->presets[static_cast<size_t>(pendingPreset_)].name + "?";
+    if (v.confirmVisible) {
+        v.confirmText = "Activate " + state->presets[static_cast<size_t>(pendingPreset_)].name + "?";
+        if (state->presetModified) v.confirmText += " Unsaved changes are lost.";
+    }
+
+    for (const domain::EffectState& e : state->effects) {
+        EffectRow r;
+        r.name = e.name;
+        r.toggleable = e.toggleable;
+        r.enabled = e.enabled;
+        for (const domain::EffectParamState& p : e.params) r.params.push_back({p.name, paramText(p), p.value, p.min, p.max, p.step});
+        v.effects.push_back(std::move(r));
+    }
+    v.effectsTitle = hasPreset ? state->presets[static_cast<size_t>(state->presetIndex)].name : "No preset";
+    if (state->presetModified) v.effectsTitle += " *";
+    v.presetModified = state->presetModified;
+    v.canSave = state->presetsWritable;
+    v.saveDialog = saveDialog_;
+    v.cloneName = cloneName_;
+    std::string cleanName;
+    v.cloneNameValid = domain::normalizePresetName(cloneName_, cleanName);
+    if (saveDialog_ == SaveDialog::ConfirmOverwrite) v.saveDialogText = "Overwrite " + v.effectsTitle.substr(0, v.effectsTitle.size() - (state->presetModified ? 2 : 0)) + "?";
+    else if (saveDialog_ == SaveDialog::CloneName) v.saveDialogText = "Name of the copy";
 
     for (size_t i = 0; i < state->rooms.size(); ++i) {
         Row r;
@@ -232,9 +269,11 @@ void UiPresenter::showScreen(Screen screen) {
     const bool guitarChain = hasGuitarChain(backend_.state()->mode);
     if (screen == Screen::Presets && !guitarChain) screen = Screen::Mix;
     if (screen == Screen::Mix && guitarChain) screen = Screen::Presets;
+    if (screen == Screen::Effects && !guitarChain) return;
     if (screen == screen_) return;
     screen_ = screen;
     pendingPreset_ = -1;  // leaving the list abandons an unconfirmed choice
+    saveDialog_ = SaveDialog::None;  // so does leaving the Effects screen with a dialog open
     rebuild();
 }
 
@@ -315,6 +354,106 @@ void UiPresenter::toggleStreamMute(int row) {
     const auto state = backend_.state();
     if (row < 0 || row >= static_cast<int>(state->streams.size())) return;
     setStreamMuted(row, !state->streams[static_cast<size_t>(row)].muted);
+}
+
+void UiPresenter::setEffectEnabled(int effect, bool enabled) {
+    const auto state = backend_.state();
+    if (effect < 0 || effect >= static_cast<int>(state->effects.size())) return;
+    const domain::EffectState& e = state->effects[static_cast<size_t>(effect)];
+    if (!e.toggleable || e.enabled == enabled) return;
+    const std::string name = e.name;
+    send(domain::Command::setEffectEnabled(effect, enabled), [&] { return name + (enabled ? " on" : " off"); });
+}
+
+void UiPresenter::toggleEffect(int effect) {
+    const auto state = backend_.state();
+    if (effect < 0 || effect >= static_cast<int>(state->effects.size())) return;
+    setEffectEnabled(effect, !state->effects[static_cast<size_t>(effect)].enabled);
+}
+
+void UiPresenter::setEffectParam(int effect, int param, float value) {
+    const auto state = backend_.state();
+    if (effect < 0 || effect >= static_cast<int>(state->effects.size())) return;
+    const domain::EffectState& e = state->effects[static_cast<size_t>(effect)];
+    if (param < 0 || param >= static_cast<int>(e.params.size())) return;
+    const domain::EffectParamState& p = e.params[static_cast<size_t>(param)];
+    if (!std::isfinite(value)) return;
+    const float snapped = p.step > 0.0f ? p.min + std::round((value - p.min) / p.step) * p.step : value;
+    const float target = std::clamp(snapped, p.min, p.max);
+    if (target == p.value) return;
+    const std::string label = e.name + " " + p.name;
+    send(domain::Command::setEffectParam(effect, param, target), [&] {
+        const auto now = backend_.state();
+        return label + " " + paramText(now->effects[static_cast<size_t>(effect)].params[static_cast<size_t>(param)]);
+    });
+}
+
+void UiPresenter::revertPreset() {
+    const auto state = backend_.state();
+    if (!state->presetModified || state->presetIndex < 0) return;
+    saveDialog_ = SaveDialog::None;
+    send(domain::Command::selectPreset(state->presetIndex), [] { return std::string("Changes dropped"); });
+}
+
+void UiPresenter::requestOverwrite() {
+    const auto state = backend_.state();
+    if (!state->presetModified || state->presetIndex < 0) return;
+    if (!state->presetsWritable) {
+        notify("The card is read-only", Severity::Error);
+        rebuild();
+        return;
+    }
+    saveDialog_ = SaveDialog::ConfirmOverwrite;
+    dialogPreset_ = state->presetIndex;
+    rebuild();
+}
+
+void UiPresenter::requestClone() {
+    const auto state = backend_.state();
+    if (state->presetIndex < 0 || state->presetIndex >= static_cast<int>(state->presets.size())) return;
+    if (!state->presetsWritable) {
+        notify("The card is read-only", Severity::Error);
+        rebuild();
+        return;
+    }
+    saveDialog_ = SaveDialog::CloneName;
+    dialogPreset_ = state->presetIndex;
+    // Proposes the next free numbered name, so a quick save needs no typing
+    cloneName_ = domain::nextNumberedName(state->presets[static_cast<size_t>(state->presetIndex)].name, [&](const std::string& candidate) {
+        for (const auto& p : state->presets) {
+            if (p.name == candidate) return true;
+        }
+        return false;
+    });
+    rebuild();
+}
+
+void UiPresenter::setCloneName(const std::string& text) {
+    if (saveDialog_ != SaveDialog::CloneName || text == cloneName_) return;
+    cloneName_ = text;
+    rebuild();
+}
+
+void UiPresenter::confirmSave() {
+    const SaveDialog dialog = saveDialog_;
+    if (dialog == SaveDialog::None) return;
+    std::string name;
+    if (dialog == SaveDialog::CloneName && !domain::normalizePresetName(cloneName_, name)) return;  // the button is disabled too
+    saveDialog_ = SaveDialog::None;
+    const auto state = backend_.state();
+    if (dialog == SaveDialog::ConfirmOverwrite) {
+        const std::string saved = state->presetIndex >= 0 && state->presetIndex < static_cast<int>(state->presets.size())
+                                      ? state->presets[static_cast<size_t>(state->presetIndex)].name
+                                      : std::string();
+        send(domain::Command::savePreset(), [&] { return "Saved " + saved; });
+    } else {
+        send(domain::Command::clonePreset(name), [&] { return "Saved as " + name; });
+    }
+}
+
+void UiPresenter::cancelSaveDialog() {
+    saveDialog_ = SaveDialog::None;
+    rebuild();
 }
 
 void UiPresenter::changeMode(DeviceMode mode) {

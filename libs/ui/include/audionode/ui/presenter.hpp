@@ -39,6 +39,20 @@ public:
     void setStreamGainDb(int row, float db);
     void setStreamMuted(int row, bool muted);
     void toggleStreamMute(int row);
+    // Effects screen: `effect` and `param` index ViewModel::effects; values are snapped to the parameter step
+    void setEffectEnabled(int effect, bool enabled);
+    void toggleEffect(int effect);
+    void setEffectParam(int effect, int param, float value);
+    // Drops the edits by loading the saved preset again
+    void revertPreset();
+    // Save bar: opens the overwrite confirmation (needs edits) or the name dialog for a copy; both need a writable card
+    void requestOverwrite();
+    void requestClone();
+    // Keyboard text of the clone name field
+    void setCloneName(const std::string& text);
+    // Writes with what the open dialog asks for (overwrite, or a copy under the typed name)
+    void confirmSave();
+    void cancelSaveDialog();
 
 private:
     void rebuild();
@@ -56,6 +70,9 @@ private:
 
     Screen screen_ = Screen::Home;
     int pendingPreset_ = -1;
+    SaveDialog saveDialog_ = SaveDialog::None;
+    int dialogPreset_ = -1;  // preset the dialog was opened for
+    std::string cloneName_;
     std::string message_;
     Severity messageSeverity_ = Severity::Neutral;
     bool dirty_ = true;

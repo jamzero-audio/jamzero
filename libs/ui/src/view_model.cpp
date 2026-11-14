@@ -6,6 +6,7 @@ const char* screenName(Screen screen) noexcept {
     switch (screen) {
         case Screen::Home: return "Home";
         case Screen::Presets: return "Presets";
+        case Screen::Effects: return "Effects";
         case Screen::Rooms: return "Rooms";
         case Screen::Volume: return "Volume";
         case Screen::Settings: return "Settings";
@@ -39,6 +40,15 @@ std::string ViewModel::describe() const {
          std::to_string(static_cast<int>(networkHealthSeverity)) + ")\n";
     addRows(s, "presets", presets);
     s += std::string("confirm: ") + (confirmVisible ? "yes " : "no ") + confirmText + "\n";
+    s += std::string("effects: ") + effectsTitle + (presetModified ? " modified" : "") + (canSave ? " writable" : " read-only") + "\n";
+    for (const EffectRow& e : effects) {
+        s += std::string("  [") + (e.toggleable ? (e.enabled ? "ON" : "off") : "--") + "] " + e.name + "\n";
+        for (const EffectParamRow& p : e.params) {
+            s += "    " + p.name + " | " + p.valueText + " | " + std::to_string(p.value) + " [" + std::to_string(p.min) + ", " + std::to_string(p.max) +
+                 " step " + std::to_string(p.step) + "]\n";
+        }
+    }
+    s += "save dialog: " + std::to_string(static_cast<int>(saveDialog)) + " " + saveDialogText + " | " + cloneName + (cloneNameValid ? " valid" : " invalid") + "\n";
     addRows(s, "rooms", rooms);
     s += "room status: " + roomStatus + "\n";
     s += "input gain: " + std::to_string(inputGainDb) + " [" + std::to_string(minGainDb) + ", " + std::to_string(maxGainDb) + "]\n";

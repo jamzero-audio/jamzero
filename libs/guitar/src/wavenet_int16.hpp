@@ -101,8 +101,27 @@ private:
         return static_cast<int16_t>(std::max(-32767.0, std::min(32767.0, q)));
     }
 
+    // Base of a power-of-two ladder (grid_l = base * 2^k_l >= need_l) that minimises the summed relative noise power of all layers
+    static double ladderBase(const std::vector<double>& need) noexcept {
+        const double lowest = *std::min_element(need.begin(), need.end());
+        double best = lowest, bestCost = 1e300;
+        for (int step = 0; step < 32; ++step) {
+            const double candidate = lowest * std::exp2(-static_cast<double>(step) / 32.0);
+            double cost = 0.0;
+            for (const double v : need) {
+                const double grid = candidate * std::ldexp(1.0, std::max(0, ceilLog2(v / candidate)));
+                cost += (grid / v) * (grid / v);
+            }
+            if (cost < bestCost) {
+                bestCost = cost;
+                best = candidate;
+            }
+        }
+        return best;
+    }
+
     void buildPlan(const WaveNetSpec& spec, const WaveNetRanges& ranges) {
-        constexpr double kHeadroom = 1.25, kQ = 32767.0, kIn = 1.0 / 32767.0;
+        constexpr double kHeadroom = 1.5, kQ = 32767.0, kIn = 1.0 / 32767.0;
         const size_t n = layers_.size();
         const float* w = spec.weights.data();
         auto maxAbs = [](const float* p, size_t count) {
@@ -117,9 +136,9 @@ private:
         for (size_t li = 0; li < n; ++li) {
             needX[li] = std::max(static_cast<double>(ranges.maxX[li]) * kHeadroom, 1e-6) / kQ;
             needZ[li] = std::max(static_cast<double>(ranges.maxZ[li]) * kHeadroom, 1e-6) / kQ;
-            sx0 = std::min(sx0, needX[li]);
-            sz0 = std::min(sz0, needZ[li]);
         }
+        sx0 = ladderBase(needX);
+        sz0 = ladderBase(needZ);
         std::vector<int> dx(n), kz(n);
         std::vector<double> sx(n), sz(n);
         for (size_t li = 0; li < n; ++li) {

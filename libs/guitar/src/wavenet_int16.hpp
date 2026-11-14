@@ -17,45 +17,59 @@ inline int64_t shiftRound(int64_t v, int s) noexcept {
     return v * (int64_t{1} << (-s));
 }
 
-// A2 WaveNet in 16-bit integers: int16 weights and activations, 64-bit accumulators (the P4 SIMD accumulators are 40 bit and the
-// bound on a sum is far below that), every rescaling is a power-of-two shift. The scales come from calibration ranges measured on
-// the float engine, and each weight tensor absorbs the ratio between its neighbours' scales (weights tolerate it, see quant-study),
-// so activations lose at most one bit to the power-of-two grid. Same network and block structure as NativeWaveNet.
+// A right shift (negative: left shift) written as the vector multiplier computes it: (a * f) >> sar with f a power of two
+struct MulShift {
+    int16_t f = 1;
+    int sar = 0;
+};
+
+inline MulShift mulShiftFor(int rightShift) noexcept {
+    if (rightShift >= 0) return {static_cast<int16_t>(1 << (14 - std::min(rightShift, 14))), 14};
+    return {static_cast<int16_t>(1 << std::min(-rightShift, 14)), 0};
+}
+
+// A2 WaveNet in 16-bit integers, written the way the ESP32-P4 vector unit computes it: every sample is a row of 8 int16 lanes
+// (channels beyond C stay zero), int16 weights and activations, wide accumulators, and every rescaling is a power-of-two
+// shift, so a SIMD kernel can reproduce this arithmetic bit for bit. Scales come from calibration ranges measured on the
+// float engine; each weight tensor absorbs the ratio between its neighbours' scales. Same network and block structure as
+// NativeWaveNet. The head sum of the layer activations is accumulated in 16 bits (saturating).
 template <int C>
 class NativeWaveNetInt16 {
 public:
     static constexpr uint32_t kChunk = 64;  // samples per internal block (also the mirrored tail length of every ring)
+    static constexpr int kLanes = 8;        // int16 lanes per row (one 128-bit vector)
+    static_assert(C >= 1 && C <= kLanes, "a row holds at most 8 channels");
 
     NativeWaveNetInt16(const WaveNetSpec& spec, const WaveNetRanges& ranges) {
         const size_t layerCount = spec.kernelSizes.size();
         layers_.resize(layerCount);
         headKernel_ = spec.headKernel;
-        slopeQ15_ = static_cast<int32_t>(std::lround(static_cast<double>(spec.leakySlope) * 32768.0));
+        slope_ = {static_cast<int16_t>(std::lround(static_cast<double>(spec.leakySlope) * 32768.0)), 15};
         buildPlan(spec, ranges);
 
-        rings_.assign(ringElements_, 0);
-        act_.assign(static_cast<size_t>(kChunk) * C, 0);
-        headSum_.assign(static_cast<size_t>(kChunk) * C, 0);
+        rings_.assign(ringElements_ + kLanes, 0);
+        act_.assign(static_cast<size_t>(kChunk) * kLanes + kLanes, 0);
+        headAcc_.assign(static_cast<size_t>(kChunk) * kLanes + kLanes, 0);
         cond_.assign(kChunk, 0);
 
         // Silence drives every history to a constant: run it once, keep one column per ring, and reset() replays that state
-        steady_.assign((layerCount + 1) * C, 0);
+        steady_.assign((layerCount + 1) * kLanes, 0);
         int rf = headKernel_;
         for (const Layer& L : layers_) rf += L.lookback;
         std::vector<float> zeros(kChunk, 0.0f), sink(kChunk, 0.0f);
         for (int done = 0; done < rf + static_cast<int>(kChunk); done += static_cast<int>(kChunk)) {
             processChunk(zeros.data(), sink.data(), kChunk);
         }
-        for (size_t li = 0; li < layerCount; ++li) captureSteady(layers_[li].ring, steady_.data() + li * C);
-        captureSteady(head_, steady_.data() + layerCount * C);
+        for (size_t li = 0; li < layerCount; ++li) captureSteady(layers_[li].ring, steady_.data() + li * kLanes);
+        captureSteady(head_, steady_.data() + layerCount * kLanes);
         reset();
         saturations_ = 0;
     }
 
     // Restores the state reached after a long silence
     void reset() noexcept {
-        for (size_t li = 0; li < layers_.size(); ++li) fillRing(layers_[li].ring, steady_.data() + li * C);
-        fillRing(head_, steady_.data() + layers_.size() * C);
+        for (size_t li = 0; li < layers_.size(); ++li) fillRing(layers_[li].ring, steady_.data() + li * kLanes);
+        fillRing(head_, steady_.data() + layers_.size() * kLanes);
     }
 
     void process(const float* in, float* out, uint32_t n) noexcept {
@@ -64,36 +78,47 @@ public:
 
     // Bytes of history and scratch memory held by one instance
     uint64_t stateBytes() const noexcept { return rings_.size() * sizeof(int16_t); }
-    uint64_t scratchBytes() const noexcept { return act_.size() * 2 + headSum_.size() * 4 + cond_.size() * 4; }
+    uint64_t scratchBytes() const noexcept { return (act_.size() + headAcc_.size()) * 2 + cond_.size() * 2; }
 
     // Times a value had to be clamped to the 16-bit range since construction (a calibration that is too tight shows up here)
     uint64_t saturations() const noexcept { return saturations_; }
 
 private:
     struct Ring {
-        int size = 0;       // logical columns
-        int pos = 0;        // next column to write
-        size_t offset = 0;  // first element inside rings_; storage holds size + kChunk columns (mirrored tail)
+        int size = 0;       // logical rows
+        int pos = 0;        // next row to write
+        size_t offset = 0;  // first element inside rings_; storage holds size + kChunk rows (mirrored tail)
     };
     struct Layer {
         int kernel = 0, dilation = 0, lookback = 0;
         Ring ring;
-        std::vector<int16_t> conv;  // [tap][out][in]
-        int16_t mixin[C] = {}, w1[C * C] = {};
-        int64_t biasAcc[C] = {}, b1Acc[C] = {};
-        int shConv = 0;   // acc -> pre-activation
-        int shMix = 0;    // mixin product -> acc units (negative: multiply)
-        int shRes = 0;    // residual stream rescale to the next layer's scale
-        int shW1 = 0;     // 1x1 accumulator -> next layer's residual scale
-        int shHead = 0;   // activation -> head sum (left shift)
+        std::vector<int16_t> conv;                  // [tap][input channel][8 outputs]
+        int16_t mix[kLanes] = {};
+        int16_t convC1[kLanes] = {}, convC2[kLanes] = {};  // accumulator offset (rounding + bias) as a product of two vectors
+        int16_t w1C1[kLanes] = {}, w1C2[kLanes] = {};      // the same for the 1x1 accumulator
+        int16_t w1[kLanes * kLanes] = {};           // [input channel][8 outputs]
+        int shConv = 0;    // conv accumulator -> pre-activation
+        int shW1 = 0;      // 1x1 accumulator -> next layer's residual scale
+        MulShift res;      // residual stream rescale to the next layer's scale
+        MulShift head;     // activation -> head sum grid
     };
 
     static int ceilLog2(double v) noexcept { return static_cast<int>(std::ceil(std::log2(v))); }
 
     int16_t sat16(int64_t v) noexcept {
         if (v > 32767) { ++saturations_; return 32767; }
-        if (v < -32767) { ++saturations_; return -32767; }
+        if (v < -32768) { ++saturations_; return -32768; }
         return static_cast<int16_t>(v);
+    }
+
+    int16_t mulShift(int16_t a, MulShift m) noexcept { return sat16((static_cast<int32_t>(a) * m.f) >> m.sar); }
+
+    // An accumulator offset written as c1 * c2 with c1 a power of two, the way the vector unit adds it (one multiply-accumulate)
+    static void splitOffset(double v, int16_t& c1, int16_t& c2) noexcept {
+        int p = 0;
+        while (p < 14 && std::fabs(v) / std::ldexp(1.0, p) > 32767.0) ++p;
+        c1 = static_cast<int16_t>(1 << p);
+        c2 = static_cast<int16_t>(std::max(-32767.0, std::min(32767.0, std::nearbyint(v / std::ldexp(1.0, p)))));
     }
 
     static int16_t quantize(double v, double scale) noexcept {
@@ -129,16 +154,15 @@ private:
             for (size_t i = 0; i < count; ++i) m = std::max(m, static_cast<double>(std::fabs(p[i])));
             return std::max(m, 1e-12);
         };
-
-        // Residual-stream scales: a power-of-two ladder over the finest requirement
+        
+        // Residual-stream and pre-activation scales: power-of-two ladders over the per-layer requirements
         std::vector<double> needX(n), needZ(n);
-        double sx0 = 1e30, sz0 = 1e30;
         for (size_t li = 0; li < n; ++li) {
             needX[li] = std::max(static_cast<double>(ranges.maxX[li]) * kHeadroom, 1e-6) / kQ;
             needZ[li] = std::max(static_cast<double>(ranges.maxZ[li]) * kHeadroom, 1e-6) / kQ;
         }
-        sx0 = ladderBase(needX);
-        sz0 = ladderBase(needZ);
+        const double sx0 = ladderBase(needX);
+        const double sz0 = ladderBase(needZ);
         std::vector<int> dx(n), kz(n);
         std::vector<double> sx(n), sz(n);
         for (size_t li = 0; li < n; ++li) {
@@ -151,7 +175,7 @@ private:
         // rechannel: x0 = (rechQ * inq) >> shRech
         {
             const double m = maxAbs(w, C);
-            shRech_ = -ceilLog2(m * kIn / (kQ * sx[0]));
+            shRech_ = std::max(0, -ceilLog2(m * kIn / (kQ * sx[0])));
             const double sw = sx[0] * std::ldexp(1.0, -shRech_) / kIn;
             for (int c = 0; c < C; ++c) rechQ_[c] = quantize(w[c], sw);
             w += C;
@@ -165,7 +189,7 @@ private:
             L.lookback = (L.kernel - 1) * L.dilation;
             L.ring.size = L.lookback + static_cast<int>(kChunk);
             L.ring.offset = ringElements;
-            ringElements += static_cast<size_t>(L.ring.size + kChunk) * C;
+            ringElements += static_cast<size_t>(L.ring.size + kChunk) * kLanes;
 
             const size_t convCount = static_cast<size_t>(L.kernel) * C * C;
             const float* convW = w;
@@ -175,74 +199,87 @@ private:
             const float* b1W = w1W + C * C;
             w = b1W + C;
 
-            // conv: acc (scale swc * sx) -> pre-activation (scale sz) by a shift
+            // conv: accumulator (scale swc * sx) -> pre-activation (scale sz) by a right shift
             const double maxConv = maxAbs(convW, convCount);
-            L.shConv = -ceilLog2(maxConv * sx[li] / (kQ * sz[li]));
+            L.shConv = std::max(0, -ceilLog2(maxConv * sx[li] / (kQ * sz[li])));
             const double swc = sz[li] * std::ldexp(1.0, -L.shConv) / sx[li];
-            L.conv.assign(convCount, 0);
-            // File order is [out][in][tap]; stored per tap as [out][in]
+            L.conv.assign(static_cast<size_t>(L.kernel) * C * kLanes, 0);
+            // File order is [out][in][tap]; stored per tap and input channel as a vector over the outputs
             for (int i = 0; i < C; ++i) {
                 for (int j = 0; j < C; ++j) {
                     for (int k = 0; k < L.kernel; ++k) {
-                        L.conv[(static_cast<size_t>(k) * C + i) * C + j] = quantize(convW[(static_cast<size_t>(i) * C + j) * L.kernel + k], swc);
+                        L.conv[(static_cast<size_t>(k) * C + j) * kLanes + i] = quantize(convW[(static_cast<size_t>(i) * C + j) * L.kernel + k], swc);
                     }
                 }
             }
-            for (int i = 0; i < C; ++i) L.biasAcc[i] = std::llround(static_cast<double>(biasW[i]) / (swc * sx[li]));
 
-            // mixin: product with the quantized input lands in acc units after a shift
-            const double maxMix = maxAbs(mixW, C);
-            const int m = ceilLog2(maxMix * kIn / (kQ * swc * sx[li]));
-            L.shMix = -m;
-            const double swm = swc * sx[li] * std::ldexp(1.0, m) / kIn;
-            for (int i = 0; i < C; ++i) L.mixin[i] = quantize(mixW[i], swm);
+            // mixin: one more multiply-accumulate on the quantized input, with the weight written directly in accumulator units
+            // (the whole contribution is a few LSBs of the pre-activation, so a 16-bit weight is plenty)
+            for (int i = 0; i < C; ++i) L.mix[i] = quantize(mixW[i], swc * sx[li] / kIn);
 
-            L.shHead = kz[li];
+            // The vector unit truncates: the conv offset carries the rounding half-LSB and the bias
+            const double convHalf = L.shConv > 0 ? std::ldexp(1.0, L.shConv - 1) : 0.0;
+            for (int i = 0; i < C; ++i) {
+                const double biasAcc = static_cast<double>(biasW[i]) / (swc * sx[li]);
+                splitOffset(biasAcc + convHalf, L.convC1[i], L.convC2[i]);
+            }
+            // lanes beyond C keep a zero offset so they stay zero
+            L.head = mulShiftFor(0);  // set below once the head grid is known
             if (li + 1 < n) {
-                // 1x1 accumulator (scale sw1 * sz) -> the next layer's residual scale by a shift
+                // 1x1 accumulator (scale sw1 * sz) -> the next layer's residual scale by a right shift
                 const double maxW1 = maxAbs(w1W, static_cast<size_t>(C) * C);
-                const int t = -ceilLog2(maxW1 * sz[li] / (kQ * sx[li + 1]));
-                L.shW1 = t;
-                L.shRes = dx[li + 1] - dx[li];
-                const double sw1 = sx[li + 1] * std::ldexp(1.0, -t) / sz[li];
-                for (int i = 0; i < C * C; ++i) L.w1[i] = quantize(w1W[i], sw1);
-                for (int i = 0; i < C; ++i) L.b1Acc[i] = std::llround(static_cast<double>(b1W[i]) / (sw1 * sz[li]));
+                L.shW1 = std::max(0, -ceilLog2(maxW1 * sz[li] / (kQ * sx[li + 1])));
+                L.res = mulShiftFor(dx[li + 1] - dx[li]);
+                const double sw1 = sx[li + 1] * std::ldexp(1.0, -L.shW1) / sz[li];
+                const double w1Half = L.shW1 > 0 ? std::ldexp(1.0, L.shW1 - 1) : 0.0;
+                for (int i = 0; i < C; ++i) {
+                    for (int j = 0; j < C; ++j) L.w1[j * kLanes + i] = quantize(w1W[i * C + j], sw1);
+                    // rounding half-LSB, the bias, and the half-LSB the truncated residual rescale loses
+                    splitOffset(static_cast<double>(b1W[i]) / (sw1 * sz[li]) + w1Half * (1.0 + (dx[li + 1] > dx[li] ? 1.0 : 0.0)), L.w1C1[i], L.w1C2[i]);
+                }
             }
         }
 
-        // head: sum of activations at scale sz0, rescaled to a 16-bit ring
+        // head: the sum of activations is kept on a grid that fits its measured range
         shHead_ = ceilLog2(std::max(static_cast<double>(ranges.maxHead) * kHeadroom, 1e-6) / (kQ * sz0));
         const double shh = sz0 * std::ldexp(1.0, shHead_);
+        for (size_t li = 0; li < n; ++li) layers_[li].head = mulShiftFor(shHead_ - kz[li]);
         head_.size = headKernel_ - 1 + static_cast<int>(kChunk);
         head_.offset = ringElements;
-        ringElements += static_cast<size_t>(head_.size + kChunk) * C;
+        ringElements += static_cast<size_t>(head_.size + kChunk) * kLanes;
         ringElements_ = ringElements;
 
         const size_t headCount = static_cast<size_t>(headKernel_) * C;
         const float* headW = w;
         const double swh = maxAbs(headW, headCount) / kQ;
-        headQ_.assign(headCount, 0);
-        // File order is [in][tap]; stored per tap as [in]
+        headQ_.assign(static_cast<size_t>(headKernel_) * kLanes, 0);
+        // File order is [in][tap]; stored per tap as a vector over the inputs
         for (int j = 0; j < C; ++j) {
-            for (int k = 0; k < headKernel_; ++k) headQ_[static_cast<size_t>(k) * C + j] = quantize(headW[static_cast<size_t>(j) * headKernel_ + k], swh);
+            for (int k = 0; k < headKernel_; ++k) headQ_[static_cast<size_t>(k) * kLanes + j] = quantize(headW[static_cast<size_t>(j) * headKernel_ + k], swh);
         }
         const double headBias = headW[headCount];
         const double headScale = headW[headCount + 1];
         outScale_ = swh * shh * headScale;
         outBias_ = headBias * headScale;
+        // Each right-shifting head term truncates and so loses half an LSB on average; the output offset takes it back
+        int truncating = 0;
+        for (const Layer& L : layers_) truncating += (L.head.sar == 14 && L.head.f < 16384) ? 1 : 0;
+        double sumQ = 0.0;
+        for (const int16_t q : headQ_) sumQ += q;
+        outBias_ += 0.5 * truncating * sumQ * outScale_;
         inputScale_ = static_cast<float>(1.0 / kIn);
     }
 
     int16_t* ringData(const Ring& r) noexcept { return rings_.data() + r.offset; }
 
-    // Appends m columns (C values each) and keeps the mirrored tail equal to the first kChunk columns
+    // Appends m rows and keeps the mirrored tail equal to the first kChunk rows
     void writeRing(Ring& r, const int16_t* src, int m) noexcept {
         int16_t* base = ringData(r);
         const int first = std::min(m, r.size - r.pos);
-        std::memcpy(base + static_cast<size_t>(r.pos) * C, src, static_cast<size_t>(first) * C * sizeof(int16_t));
+        std::memcpy(base + static_cast<size_t>(r.pos) * kLanes, src, static_cast<size_t>(first) * kLanes * sizeof(int16_t));
         mirror(base, r.size, r.pos, first);
         if (first < m) {
-            std::memcpy(base, src + static_cast<size_t>(first) * C, static_cast<size_t>(m - first) * C * sizeof(int16_t));
+            std::memcpy(base, src + static_cast<size_t>(first) * kLanes, static_cast<size_t>(m - first) * kLanes * sizeof(int16_t));
             mirror(base, r.size, 0, m - first);
         }
         r.pos += m;
@@ -252,97 +289,98 @@ private:
     static void mirror(int16_t* base, int size, int from, int count) noexcept {
         const int end = std::min(from + count, static_cast<int>(kChunk));
         if (from < end) {
-            std::memcpy(base + static_cast<size_t>(size + from) * C, base + static_cast<size_t>(from) * C,
-                        static_cast<size_t>(end - from) * C * sizeof(int16_t));
+            std::memcpy(base + static_cast<size_t>(size + from) * kLanes, base + static_cast<size_t>(from) * kLanes,
+                        static_cast<size_t>(end - from) * kLanes * sizeof(int16_t));
         }
     }
 
-    // Pointers to the first column of each tap's window for the m samples just written (tap k looks (taps-1-k)*dilation back)
+    // Pointers to the first row of each tap's window for the m samples just written (tap k looks (taps-1-k)*dilation back)
     void tapWindows(const Ring& r, int m, int taps, int dilation, const int16_t** out) noexcept {
         const int16_t* base = ringData(r);
         const int start = r.pos - m;
         for (int k = 0; k < taps; ++k) {
             int s = start - (taps - 1 - k) * dilation;
             while (s < 0) s += r.size;
-            out[k] = base + static_cast<size_t>(s) * C;
+            out[k] = base + static_cast<size_t>(s) * kLanes;
         }
     }
 
     void captureSteady(const Ring& r, int16_t* dst) noexcept {
         const int last = r.pos == 0 ? r.size - 1 : r.pos - 1;
-        std::memcpy(dst, ringData(r) + static_cast<size_t>(last) * C, C * sizeof(int16_t));
+        std::memcpy(dst, ringData(r) + static_cast<size_t>(last) * kLanes, kLanes * sizeof(int16_t));
     }
 
-    void fillRing(Ring& r, const int16_t* column) noexcept {
+    void fillRing(Ring& r, const int16_t* row) noexcept {
         int16_t* base = ringData(r);
-        const size_t columns = static_cast<size_t>(r.size) + kChunk;
-        for (size_t c = 0; c < columns; ++c) std::memcpy(base + c * C, column, C * sizeof(int16_t));
+        const size_t rows = static_cast<size_t>(r.size) + kChunk;
+        for (size_t c = 0; c < rows; ++c) std::memcpy(base + c * kLanes, row, kLanes * sizeof(int16_t));
         r.pos = 0;
     }
 
     void processChunk(const float* in, float* out, uint32_t m) noexcept {
         int16_t* const act = act_.data();
-        int32_t* const headSum = headSum_.data();
-        int32_t* const cond = cond_.data();
+        int16_t* const head = headAcc_.data();
+        int16_t* const cond = cond_.data();
         for (uint32_t f = 0; f < m; ++f) {
             const int16_t inq = sat16(std::llround(static_cast<double>(in[f]) * inputScale_));
             cond[f] = inq;
-            for (int c = 0; c < C; ++c) act[f * C + c] = sat16(shiftRound(static_cast<int64_t>(rechQ_[c]) * inq, shRech_));
+            for (int c = 0; c < kLanes; ++c) {
+                act[f * kLanes + c] = c < C ? sat16((static_cast<int64_t>(rechQ_[c]) * inq) >> shRech_) : int16_t{0};
+                head[f * kLanes + c] = 0;
+            }
         }
-        std::memset(headSum, 0, static_cast<size_t>(m) * C * sizeof(int32_t));
 
-        for (Layer& L : layers_) runLayer(L, m);
+        for (Layer& L : layers_) runLayer(L, m, &L == &layers_.back());
 
         // Head: the sum of activations goes through a 16-bit ring, then a causal convolution with kHeadKernel taps
-        int16_t* const headCols = headCols_;
-        for (uint32_t f = 0; f < m; ++f) {
-            for (int c = 0; c < C; ++c) headCols[f * C + c] = sat16(shiftRound(headSum[f * C + c], shHead_));
-        }
-        writeRing(head_, headCols, static_cast<int>(m));
+        writeRing(head_, head, static_cast<int>(m));
         const int16_t* win[kWaveNetMaxKernel];
         tapWindows(head_, static_cast<int>(m), headKernel_, 1, win);
         for (uint32_t f = 0; f < m; ++f) {
             int64_t acc = 0;
             for (int k = 0; k < headKernel_; ++k) {
-                const int16_t* h = win[k] + static_cast<size_t>(f) * C;
-                const int16_t* wk = headQ_.data() + static_cast<size_t>(k) * C;
+                const int16_t* h = win[k] + static_cast<size_t>(f) * kLanes;
+                const int16_t* wk = headQ_.data() + static_cast<size_t>(k) * kLanes;
                 for (int j = 0; j < C; ++j) acc += static_cast<int64_t>(wk[j]) * h[j];
             }
             out[f] = static_cast<float>(static_cast<double>(acc) * outScale_ + outBias_);
         }
     }
 
-    void runLayer(Layer& L, uint32_t m) noexcept {
+    // One layer over m samples; every step below is one vector operation on a row of 8 lanes
+    void runLayer(Layer& L, uint32_t m, bool last) noexcept {
         writeRing(L.ring, act_.data(), static_cast<int>(m));
         const int16_t* win[kWaveNetMaxKernel];
         tapWindows(L.ring, static_cast<int>(m), L.kernel, L.dilation, win);
-        int16_t* act = act_.data();
-        int32_t* headSum = headSum_.data();
-        const int32_t* cond = cond_.data();
-        const bool hasNext = &L != &layers_.back();
+        int16_t* const act = act_.data();
+        int16_t* const head = headAcc_.data();
+        const int16_t* const cond = cond_.data();
         for (uint32_t f = 0; f < m; ++f) {
-            int64_t acc[C];
-            for (int i = 0; i < C; ++i) acc[i] = L.biasAcc[i] + shiftRound(static_cast<int64_t>(L.mixin[i]) * cond[f], L.shMix);
+            int64_t acc[kLanes];
+            for (int o = 0; o < kLanes; ++o) acc[o] = static_cast<int64_t>(L.convC1[o]) * L.convC2[o] + static_cast<int64_t>(L.mix[o]) * cond[f];
             for (int k = 0; k < L.kernel; ++k) {
-                const int16_t* h = win[k] + static_cast<size_t>(f) * C;
-                const int16_t* wk = L.conv.data() + static_cast<size_t>(k) * C * C;
-                for (int i = 0; i < C; ++i) {
-                    int64_t s = 0;
-                    for (int j = 0; j < C; ++j) s += static_cast<int64_t>(wk[i * C + j]) * h[j];
-                    acc[i] += s;
+                const int16_t* h = win[k] + static_cast<size_t>(f) * kLanes;
+                for (int j = 0; j < C; ++j) {
+                    const int16_t* wv = L.conv.data() + (static_cast<size_t>(k) * C + j) * kLanes;
+                    for (int o = 0; o < kLanes; ++o) acc[o] += static_cast<int64_t>(wv[o]) * h[j];
                 }
             }
-            int32_t a[C];
-            for (int i = 0; i < C; ++i) {
-                const int32_t z = sat16(shiftRound(acc[i], L.shConv));
-                a[i] = z >= 0 ? z : static_cast<int32_t>((static_cast<int64_t>(z) * slopeQ15_ + 16384) >> 15);
-                headSum[f * C + i] += a[i] * (1 << L.shHead);
+            int16_t a[kLanes];
+            for (int o = 0; o < kLanes; ++o) {
+                const int16_t z = sat16(acc[o] >> L.shConv);
+                a[o] = static_cast<int16_t>(std::max<int16_t>(z, 0) + mulShift(std::min<int16_t>(z, 0), slope_));
+                head[f * kLanes + o] = sat16(static_cast<int32_t>(head[f * kLanes + o]) + mulShift(a[o], L.head));
             }
-            if (!hasNext) continue;  // the last residual output is not used
-            for (int i = 0; i < C; ++i) {
-                int64_t acc1 = L.b1Acc[i];
-                for (int j = 0; j < C; ++j) acc1 += static_cast<int64_t>(L.w1[i * C + j]) * a[j];
-                act[f * C + i] = sat16(shiftRound(act[f * C + i], L.shRes) + shiftRound(acc1, L.shW1));
+            if (last) continue;  // the last residual output is not used
+            int64_t acc1[kLanes];
+            for (int o = 0; o < kLanes; ++o) acc1[o] = static_cast<int64_t>(L.w1C1[o]) * L.w1C2[o];
+            for (int j = 0; j < C; ++j) {
+                for (int o = 0; o < kLanes; ++o) acc1[o] += static_cast<int64_t>(L.w1[j * kLanes + o]) * a[j];
+            }
+            for (int o = 0; o < kLanes; ++o) {
+                const int16_t y = sat16(acc1[o] >> L.shW1);
+                const int16_t xs = mulShift(act[f * kLanes + o], L.res);
+                act[f * kLanes + o] = sat16(static_cast<int32_t>(xs) + y);
             }
         }
     }
@@ -351,15 +389,13 @@ private:
     Ring head_;
     int headKernel_ = 16;
     int shRech_ = 0, shHead_ = 0;
-    int32_t slopeQ15_ = 328;
+    MulShift slope_{328, 15};
     int16_t rechQ_[C] = {};
-    std::vector<int16_t> headQ_;  // [tap][in]
+    std::vector<int16_t> headQ_;  // [tap][8 inputs]
     double outScale_ = 1.0, outBias_ = 0.0;
-    float inputScale_ = 32768.0f;
+    float inputScale_ = 32767.0f;
     size_t ringElements_ = 0;
-    std::vector<int16_t> rings_, steady_, act_;
-    std::vector<int32_t> headSum_, cond_;
-    int16_t headCols_[kChunk * C] = {};
+    std::vector<int16_t> rings_, steady_, act_, headAcc_, cond_;
     uint64_t saturations_ = 0;
 };
 

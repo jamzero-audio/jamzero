@@ -53,12 +53,12 @@ inline int waveNetVecW1C1(int channels) noexcept { return kVecW1 + channels; }  
 inline int waveNetVecW1C2(int channels) noexcept { return kVecW1 + channels + 1; }
 inline int waveNetVecResF(int channels) noexcept { return kVecW1 + channels + 2; }   // residual rescale multiplier, broadcast
 inline int waveNetVectorCount(int channels) noexcept { return kVecW1 + channels + 3; }
-// Conv weights hold an even number of vectors per tap so a SIMD kernel can alternate two registers
-inline int waveNetConvStride(int channels) noexcept { return (channels + 1) & ~1; }
+// Vectors per tap in the conv weights
+inline int waveNetConvStride(int channels) noexcept { return channels; }
 
 // One layer over a block of samples. Rows are 8 int16 lanes (channels beyond `channels` are zero) and 16-byte aligned.
 // Per sample and lane: z = sat16(acc >> shConv) with acc = c1*c2 + mix*cond + sum over taps and channels of conv * input;
-// a = max(z, 0) + (min(z, 0) * slope) >> 15; head = sat16(head + (a * headF) >> headSar);
+// a = max(z, 0) + (min(z, 0) * slope) >> slopeSar; head = sat16(head + (a * headF) >> headSar);
 // x = sat16((x * resF) >> resSar + sat16((c1*c2 + sum of w1 * a) >> shW1)) unless this is the last layer. Shifts truncate.
 struct WaveNetInt16Layer {
     int channels = 0;
@@ -67,7 +67,7 @@ struct WaveNetInt16Layer {
     int shW1 = 0;
     uint32_t samples = 0;
     bool last = false;
-    int slopeSar = 15, headSar = 0, resSar = 0;
+    int slopeSar = 14, headSar = 0, resSar = 0;
     const int16_t* const* windows = nullptr;  // per tap: row of sample 0 (row f of the tap is windows[k] + 8 * f)
     const int16_t* conv = nullptr;            // [tap][waveNetConvStride(channels)] vectors over the outputs (one spare vector at the end)
     const int16_t* vectors = nullptr;         // see WaveNetVector
@@ -149,6 +149,42 @@ inline void registerWaveNetInt16Kernel(int channels, WaveNetInt16LayerFn fn) { w
 inline WaveNetInt16LayerFn waveNetInt16Kernel(int channels) {
     WaveNetInt16LayerFn fn = waveNetInt16KernelSlot(channels);
     return fn ? fn : &waveNetInt16LayerPortable;
+}
+
+// Head convolution over m samples: per sample, the dot product of every tap's 8-lane row with the head weight rows
+struct WaveNetInt16Head {
+    int taps = 0;
+    uint32_t samples = 0;
+    const int16_t* const* windows = nullptr;  // taps pointers to the first row of each tap's window
+    const int16_t* weights = nullptr;         // taps rows of 8 lanes
+    int64_t* sums = nullptr;                  // one exact sum per sample (the PIE accumulator is 40 bits wide)
+};
+
+using WaveNetInt16HeadFn = void (*)(const WaveNetInt16Head& head);
+
+// Reference head kernel: plain C++
+inline void waveNetInt16HeadPortable(const WaveNetInt16Head& H) {
+    for (uint32_t f = 0; f < H.samples; ++f) {
+        int64_t acc = 0;
+        for (int k = 0; k < H.taps; ++k) {
+            const int16_t* h = H.windows[k] + static_cast<size_t>(f) * kWaveNetLanes;
+            const int16_t* wk = H.weights + static_cast<size_t>(k) * kWaveNetLanes;
+            for (int j = 0; j < kWaveNetLanes; ++j) acc += static_cast<int32_t>(wk[j]) * h[j];
+        }
+        H.sums[f] = acc;
+    }
+}
+
+inline WaveNetInt16HeadFn& waveNetInt16HeadSlot() {
+    static WaveNetInt16HeadFn slot = nullptr;
+    return slot;
+}
+
+inline void registerWaveNetInt16Head(WaveNetInt16HeadFn fn) { waveNetInt16HeadSlot() = fn; }
+
+inline WaveNetInt16HeadFn waveNetInt16HeadKernel() {
+    WaveNetInt16HeadFn fn = waveNetInt16HeadSlot();
+    return fn ? fn : &waveNetInt16HeadPortable;
 }
 
 }  // namespace audionode::guitar

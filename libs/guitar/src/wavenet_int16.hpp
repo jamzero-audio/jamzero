@@ -34,7 +34,7 @@ public:
         const size_t layerCount = spec.kernelSizes.size();
         layers_.resize(layerCount);
         headKernel_ = spec.headKernel;
-        slope_ = {static_cast<int16_t>(std::lround(static_cast<double>(spec.leakySlope) * 32768.0)), 15};
+        slope_ = {static_cast<int16_t>(std::lround(static_cast<double>(spec.leakySlope) * 16384.0)), 14};
         buildPlan(spec, ranges);
 
         rings_.assign(ringElements_ + kLanes, 0);
@@ -266,6 +266,8 @@ private:
         for (const int16_t q : headQ_) sumQ += q;
         outBias_ += 0.5 * truncating * sumQ * outScale_;
         inputScale_ = static_cast<float>(1.0 / kIn);
+        outScaleF_ = static_cast<float>(outScale_);
+        outBiasF_ = static_cast<float>(outBias_);
     }
 
     int16_t* ringData(const Ring& r) noexcept { return rings_.data() + r.offset; }
@@ -320,12 +322,18 @@ private:
         int16_t* const head = headAcc_.data();
         int16_t* const cond = cond_.data();
         for (uint32_t f = 0; f < m; ++f) {
-            const int16_t inq = sat16(std::llround(static_cast<double>(in[f]) * inputScale_));
-            cond[f] = inq;
-            for (int c = 0; c < kLanes; ++c) {
-                act[f * kLanes + c] = c < C ? sat16((static_cast<int64_t>(rechQ_[c]) * inq) >> shRech_) : int16_t{0};
-                head[f * kLanes + c] = 0;
+            // Single-precision, 32-bit integer path: the P4 has no double FPU and 64-bit math is several instructions per op
+            float scaled = in[f] * inputScale_;
+            scaled = scaled > 32767.0f ? 32767.0f : (scaled >= -32768.0f ? scaled : (scaled != scaled ? 0.0f : -32768.0f));
+            const int32_t inq = static_cast<int32_t>(scaled + (scaled >= 0.0f ? 0.5f : -0.5f));  // rounds half away from zero
+            cond[f] = static_cast<int16_t>(inq);
+            int16_t* row = act + f * kLanes;
+            for (int c = 0; c < C; ++c) {
+                const int32_t v = (static_cast<int32_t>(rechQ_[c]) * inq) >> shRech_;
+                row[c] = static_cast<int16_t>(v > 32767 ? 32767 : (v < -32768 ? -32768 : v));
             }
+            for (int c = C; c < kLanes; ++c) row[c] = 0;
+            std::memset(head + f * kLanes, 0, kLanes * sizeof(int16_t));
         }
 
         for (Layer& L : layers_) runLayer(L, m, &L == &layers_.back());
@@ -334,14 +342,19 @@ private:
         writeRing(head_, head, static_cast<int>(m));
         const int16_t* win[kWaveNetMaxKernel];
         tapWindows(head_, static_cast<int>(m), headKernel_, 1, win);
+        int64_t sums[kChunk];
+        WaveNetInt16Head hk;
+        hk.taps = headKernel_;
+        hk.samples = m;
+        hk.windows = win;
+        hk.weights = headQ_.data();
+        hk.sums = sums;
+        headFn_(hk);
         for (uint32_t f = 0; f < m; ++f) {
-            int64_t acc = 0;
-            for (int k = 0; k < headKernel_; ++k) {
-                const int16_t* h = win[k] + static_cast<size_t>(f) * kLanes;
-                const int16_t* wk = headQ_.data() + static_cast<size_t>(k) * kLanes;
-                for (int j = 0; j < C; ++j) acc += static_cast<int64_t>(wk[j]) * h[j];
-            }
-            out[f] = static_cast<float>(static_cast<double>(acc) * outScale_ + outBias_);
+            // 64-bit to float without the soft-float helper: split into a signed high part and a 20-bit low part
+            const int64_t v = sums[f];
+            const float vf = static_cast<float>(static_cast<int32_t>(v >> 20)) * 1048576.0f + static_cast<float>(static_cast<uint32_t>(v) & 0xFFFFFu);
+            out[f] = vf * outScaleF_ + outBiasF_;
         }
     }
 
@@ -373,15 +386,16 @@ private:
     Ring head_;
     int headKernel_ = 16;
     int shRech_ = 0, shHead_ = 0;
-    MulShift slope_{328, 15};
+    MulShift slope_{164, 14};
     int16_t rechQ_[C] = {};
-    std::vector<int16_t> headQ_;  // [tap][8 inputs]
+    AlignedI16 headQ_;  // [tap][8 inputs]
     double outScale_ = 1.0, outBias_ = 0.0;
-    float inputScale_ = 32767.0f;
+    float inputScale_ = 32767.0f, outScaleF_ = 1.0f, outBiasF_ = 0.0f;
     size_t ringElements_ = 0;
     AlignedI16 rings_, act_, headAcc_;
     std::vector<int16_t> steady_, cond_;
     WaveNetInt16LayerFn kernel_ = waveNetInt16Kernel(C);
+    WaveNetInt16HeadFn headFn_ = waveNetInt16HeadKernel();
     uint64_t saturations_ = 0;
 };
 

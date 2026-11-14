@@ -85,6 +85,9 @@ build-host/apps/ui_sim/ui-sim --tap nav_presets --tap preset_row_1 --screenshot 
 - Screenshot tests compare against `tests/fixtures/ui/*.png`. After an intended visual change, regenerate with
   `AUDIONODE_UPDATE_GOLDEN=1 build-host/tests/integration/test_ui_screens` and look at the images before committing them.
 - The default display is the 480x640 DSI panel in landscape (640x480); portrait is `UiConfig` width/height swapped.
+- Modes without a guitar chain (Audio, Monitor) swap the Presets tab for Mix (per-stream level and mute; `ViewModel::guitarChain`).
+- The last mode, preset and room are saved through `node::ISettingsStore` (`ControllerSettings::store`) and restored on the first import
+ after boot; the host has `FileSettingsStore`, the ESP32-P4 has no store yet (it boots from the package values).
 - LVGL is vendored in `third_party/lvgl` and configured by `libs/ui/lvgl_conf/lv_conf.h`. It is not built for the ESP32-P4 yet.
 
 ESP32-P4 (needs ESP-IDF 6.1 and `esp-emu`):

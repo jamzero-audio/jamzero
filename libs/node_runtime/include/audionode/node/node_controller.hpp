@@ -8,6 +8,7 @@
 #include "audionode/config/package.hpp"
 #include "audionode/node/mode_profile.hpp"
 #include "audionode/node/node_host.hpp"
+#include "audionode/node/settings_store.hpp"
 
 namespace audionode::node {
 
@@ -19,6 +20,8 @@ struct ControllerSettings {
     // Mode forced instead of the one in config.json (used by simulation scenarios and tests)
     bool overrideMode = false;
     domain::DeviceMode mode = domain::DeviceMode::Guitar;
+    // Remembers the last mode, preset and room across reboots; applied on the first import after boot only. May be null.
+    std::shared_ptr<ISettingsStore> store;
 };
 
 struct ControllerStats {
@@ -28,6 +31,7 @@ struct ControllerStats {
     uint64_t roomChanges = 0;
     uint64_t presetChanges = 0;
     uint64_t failedCommands = 0;
+    uint64_t settingsSaveFailures = 0;
 };
 
 // Control-side owner of the active configuration: imports packages, switches modes, rooms and presets.
@@ -60,6 +64,8 @@ private:
     void carryState(const domain::DeviceState& previous, domain::Device& next);
     domain::CommandStatus rebuild(domain::DeviceMode mode, const std::string& room);
     domain::CommandStatus selectPreset(const domain::Command& command);
+    // Writes the current mode, preset and room to the store (control thread, never the audio thread)
+    void saveSettings();
 
     NodeHost& host_;
     IAudioInput& input_;

@@ -2,12 +2,14 @@
 
 #include <atomic>
 #include <chrono>
+#include <filesystem>
 #include <cmath>
 #include <memory>
 #include <string>
 #include <thread>
 #include <vector>
 
+#include "audionode/host/file_settings_store.hpp"
 #include "audionode/host/virtual_audio.hpp"
 #include "audionode/network/aoo_runtime.hpp"
 #include "audionode/node/node_controller.hpp"
@@ -459,4 +461,102 @@ TEST_CASE("Switching modes from a control thread while audio runs is safe") {
     }
     rig.run(30);  // let the last pending graph be adopted
     CHECK(rig.host.activeSeq() == rig.host.current()->seq);
+}
+
+TEST_CASE("The last mode, preset and room come back at the next boot without a screen") {
+    PackageBuilder b = standardPackage();
+    auto store = std::make_shared<node::MemorySettingsStore>();
+    node::ControllerSettings settings;
+    settings.store = store;
+
+    {
+        Rig rig(b, settings);
+        REQUIRE_MESSAGE(rig.import(), rig.error);
+        CHECK(store->saves == 0);  // booting changes nothing to remember
+        CHECK(rig.controller.submit(Command::selectPreset(1)) == CommandStatus::Ok);
+        CHECK(rig.controller.submit(Command::changeMode(DeviceMode::Audio)) == CommandStatus::Ok);
+        CHECK(store->saves == 2);
+        node::SavedSettings saved;
+        REQUIRE(store->load(saved));
+        CHECK(saved.mode == DeviceMode::Audio);
+        CHECK(saved.presetId == "crunch");
+        CHECK(saved.room == "studio");
+    }
+    {
+        // A fresh boot of the same package starts where the player left it
+        Rig rig(b, settings);
+        REQUIRE_MESSAGE(rig.import(), rig.error);
+        const auto inst = rig.host.current();
+        CHECK(inst->mode == DeviceMode::Audio);
+        CHECK(inst->chain == nullptr);
+        const auto state = inst->node->device().snapshot();
+        CHECK(state->mode == DeviceMode::Audio);
+        CHECK(state->presetIndex == 1);
+        // Importing again while running goes back to the package: the saved values are for the first import only
+        CHECK(rig.import());
+        CHECK(rig.host.current()->mode == DeviceMode::Guitar);
+    }
+}
+
+TEST_CASE("Saved choices that no longer exist are ignored and a forced mode wins") {
+    PackageBuilder b = standardPackage();
+    auto store = std::make_shared<node::MemorySettingsStore>();
+    node::SavedSettings stale;
+    stale.hasMode = true;
+    stale.mode = DeviceMode::Monitor;
+    stale.presetId = "deleted-preset";
+    stale.hasRoom = true;
+    stale.room = "deleted-room";
+    store->save(stale);
+
+    node::ControllerSettings settings;
+    settings.store = store;
+    {
+        Rig rig(b, settings);
+        REQUIRE_MESSAGE(rig.import(), rig.error);
+        const auto inst = rig.host.current();
+        CHECK(inst->mode == DeviceMode::Monitor);  // still valid
+        const auto state = inst->node->device().snapshot();
+        CHECK(state->presetIndex == 0);            // package default instead of the missing preset
+        CHECK(state->roomIndex == 0);
+    }
+    {
+        node::ControllerSettings forced = forcedMode(DeviceMode::Jam);
+        forced.store = store;
+        Rig rig(b, forced);
+        REQUIRE_MESSAGE(rig.import(), rig.error);
+        CHECK(rig.host.current()->mode == DeviceMode::Jam);
+    }
+}
+
+TEST_CASE("The settings text form and the file store survive garbage and round trips") {
+    node::SavedSettings s;
+    s.hasMode = true;
+    s.mode = DeviceMode::Jam;
+    s.presetId = "lead";
+    s.hasRoom = true;
+    s.room = "";
+    node::SavedSettings back;
+    REQUIRE(node::decodeSettings(node::encodeSettings(s), back));
+    CHECK(back.mode == DeviceMode::Jam);
+    CHECK(back.presetId == "lead");
+    CHECK(back.hasRoom);
+    CHECK(back.room.empty());
+
+    node::SavedSettings unchanged;
+    CHECK_FALSE(node::decodeSettings("", unchanged));
+    CHECK_FALSE(node::decodeSettings("mode=banana\nnonsense\n\x01\x02", unchanged));
+    CHECK_FALSE(unchanged.hasMode);
+
+    const auto path = std::filesystem::temp_directory_path() / "audionode_settings_test.txt";
+    std::filesystem::remove(path);
+    host::FileSettingsStore file(path.string());
+    node::SavedSettings missing;
+    CHECK_FALSE(file.load(missing));
+    REQUIRE(file.save(s));
+    node::SavedSettings loaded;
+    REQUIRE(file.load(loaded));
+    CHECK(loaded.presetId == "lead");
+    CHECK_FALSE(std::filesystem::exists(path.string() + ".tmp"));
+    std::filesystem::remove(path);
 }

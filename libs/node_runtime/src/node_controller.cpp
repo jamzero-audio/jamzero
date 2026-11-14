@@ -103,14 +103,40 @@ bool NodeController::importPackage(std::shared_ptr<config::IFileSource> source, 
     report_ = report;
     if (!valid) return fail(report.message());
 
-    const domain::DeviceMode mode = settings_.overrideMode ? settings_.mode : next->config.mode;
-    const std::string room = next->config.aoo.autoJoin ? next->config.aoo.room : std::string();
+    domain::DeviceMode mode = settings_.overrideMode ? settings_.mode : next->config.mode;
+    std::string room = next->config.aoo.autoJoin ? next->config.aoo.room : std::string();
+    int32_t presetIndex = next->config.presetIndex(next->config.activePresetId);
+
+    // At boot the last choices made on the device win over the package defaults, as long as they still exist
+    bool restored = false;
+    SavedSettings saved;
+    if (settings_.store && !host_.current() && settings_.store->load(saved)) {
+        if (saved.hasMode && !settings_.overrideMode) {
+            mode = saved.mode;
+            restored = true;
+        }
+        if (saved.hasRoom && (saved.room.empty() || next->config.findRoom(saved.room))) {
+            room = saved.room;
+            restored = true;
+        }
+        const int32_t savedPreset = saved.presetId.empty() ? -1 : next->config.presetIndex(saved.presetId);
+        if (savedPreset >= 0) {
+            presetIndex = savedPreset;
+            restored = true;
+        }
+    }
 
     // build() reads preset files through source_, so the candidate source is installed first and restored on failure
     std::shared_ptr<config::IFileSource> previousSource = source_;
     source_ = source;
     std::string err;
-    auto instance = build(*next, mode, room, next->config.presetIndex(next->config.activePresetId), &err);
+    auto instance = build(*next, mode, room, presetIndex, &err);
+    if (!instance && restored) {
+        // A saved choice that no longer builds must not keep the device from starting: fall back to the package
+        mode = settings_.overrideMode ? settings_.mode : next->config.mode;
+        room = next->config.aoo.autoJoin ? next->config.aoo.room : std::string();
+        instance = build(*next, mode, room, next->config.presetIndex(next->config.activePresetId), &err);
+    }
     if (!instance) {
         source_ = previousSource;
         return fail(err);
@@ -169,6 +195,22 @@ CommandStatus NodeController::selectPreset(const Command& command) {
     return current->node->device().apply(command);
 }
 
+void NodeController::saveSettings() {
+    if (!settings_.store) return;
+    const auto current = host_.current();
+    if (!current) return;
+    const auto state = current->node->device().snapshot();
+    SavedSettings s;
+    s.hasMode = true;
+    s.mode = mode_;
+    s.hasRoom = true;
+    s.room = room_;
+    if (state->presetIndex >= 0 && static_cast<size_t>(state->presetIndex) < state->presets.size()) {
+        s.presetId = state->presets[static_cast<size_t>(state->presetIndex)].id;
+    }
+    if (!settings_.store->save(s)) ++stats_.settingsSaveFailures;
+}
+
 CommandStatus NodeController::submit(const Command& command) {
     std::lock_guard<std::mutex> lock(mutex_);
     const auto current = host_.current();
@@ -179,7 +221,10 @@ CommandStatus NodeController::submit(const Command& command) {
             if (!current->node->device().capabilities().supportsMode(command.mode)) return CommandStatus::Unsupported;
             if (command.mode == mode_) return CommandStatus::Ok;
             const CommandStatus status = rebuild(command.mode, room_);
-            if (status == CommandStatus::Ok) ++stats_.modeChanges;
+            if (status == CommandStatus::Ok) {
+                ++stats_.modeChanges;
+                saveSettings();
+            }
             return status;
         }
         case CommandType::SelectRoom: {
@@ -189,11 +234,17 @@ CommandStatus NodeController::submit(const Command& command) {
             const std::string& id = package_->config.rooms[static_cast<size_t>(command.index)].id;
             if (id == room_) return CommandStatus::Ok;
             const CommandStatus status = rebuild(mode_, id);
-            if (status == CommandStatus::Ok) ++stats_.roomChanges;
+            if (status == CommandStatus::Ok) {
+                ++stats_.roomChanges;
+                saveSettings();
+            }
             return status;
         }
-        case CommandType::SelectPreset:
-            return selectPreset(command);
+        case CommandType::SelectPreset: {
+            const CommandStatus status = selectPreset(command);
+            if (domain::isAccepted(status)) saveSettings();
+            return status;
+        }
         default:
             return current->node->device().apply(command);
     }

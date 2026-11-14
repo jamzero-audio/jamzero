@@ -32,6 +32,7 @@ struct ControllerStats {
     uint64_t presetChanges = 0;
     uint64_t failedCommands = 0;
     uint64_t settingsSaveFailures = 0;
+    uint64_t presetsSaved = 0;  // overwrite and clone
 };
 
 // Control-side owner of the active configuration: imports packages, switches modes, rooms and presets.
@@ -64,6 +65,10 @@ private:
     void carryState(const domain::DeviceState& previous, domain::Device& next);
     domain::CommandStatus rebuild(domain::DeviceMode mode, const std::string& room);
     domain::CommandStatus selectPreset(const domain::Command& command);
+    // Applies an edited effect to the running chain
+    domain::CommandStatus editEffect(const domain::Command& command, const std::shared_ptr<NodeInstance>& current);
+    // Writes the edited settings over the selected preset or as a new one
+    domain::CommandStatus savePreset(const domain::Command& command, const std::shared_ptr<NodeInstance>& current);
     // Writes the current mode, preset and room to the store (control thread, never the audio thread)
     void saveSettings();
 

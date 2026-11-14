@@ -555,3 +555,238 @@ TEST_CASE("The settings text form and the file store survive garbage and round t
     CHECK_FALSE(std::filesystem::exists(path.string() + ".tmp"));
     std::filesystem::remove(path);
 }
+
+namespace {
+
+// Package as a read-only card would show it
+class ReadOnlyView final : public config::IFileSource {
+public:
+    explicit ReadOnlyView(std::shared_ptr<config::MemoryFileSource> inner) : inner_(std::move(inner)) {}
+    bool fileSize(const std::string& path, uint64_t& size) override { return inner_->fileSize(path, size); }
+    bool read(const std::string& path, uint64_t maxBytes, std::vector<uint8_t>& out, std::string* error) override {
+        return inner_->read(path, maxBytes, out, error);
+    }
+
+private:
+    std::shared_ptr<config::MemoryFileSource> inner_;
+};
+
+constexpr int kEffectGate = 1;
+constexpr int kEffectAmp = 2;
+constexpr int kEffectOutput = 5;
+
+std::shared_ptr<const domain::DeviceState> stateOf(Rig& rig) { return rig.host.current()->node->device().snapshot(); }
+
+// Peak of the left channel over the blocks played from now on
+double playedPeak(Rig& rig, int blocks) {
+    const size_t from = rig.output.frames();
+    rig.run(blocks);
+    const auto& ch = rig.output.channel(0);
+    double peak = 0.0;
+    for (size_t i = from; i < ch.size(); ++i) peak = std::max(peak, static_cast<double>(std::fabs(ch[i])));
+    return peak;
+}
+
+}  // namespace
+
+TEST_CASE("The device exposes the effects of the active preset") {
+    PackageBuilder b = standardPackage();
+    Rig rig(b);
+    REQUIRE_MESSAGE(rig.import(), rig.error);
+    const auto state = stateOf(rig);
+    REQUIRE(state->effects.size() == 6);
+    CHECK_FALSE(state->presetModified);
+    CHECK(state->effects[kEffectGate].id == "gate");
+    CHECK(state->effects[kEffectGate].toggleable);
+    CHECK_FALSE(state->effects[kEffectGate].enabled);
+    CHECK(state->effects[kEffectAmp].toggleable);
+    CHECK(state->effects[kEffectAmp].enabled);
+    CHECK(state->effects[0].params[0].value == doctest::Approx(-2.0f));       // clean preset input trim
+    CHECK(state->effects[kEffectOutput].params[0].value == doctest::Approx(-3.0f));
+
+    // Another preset shows its own values
+    REQUIRE(rig.controller.submit(Command::selectPreset(1)) == CommandStatus::Ok);
+    const auto crunch = stateOf(rig);
+    CHECK(crunch->effects[kEffectGate].enabled);
+    CHECK(crunch->effects[kEffectGate].params[0].value == doctest::Approx(-55.0f));
+    CHECK_FALSE(crunch->presetModified);
+}
+
+TEST_CASE("Audio mode has no effects and refuses effect commands") {
+    PackageBuilder b = standardPackage();
+    Rig rig(b, forcedMode(DeviceMode::Audio));
+    REQUIRE_MESSAGE(rig.import(), rig.error);
+    CHECK(stateOf(rig)->effects.empty());
+    CHECK(rig.controller.submit(Command::setEffectEnabled(kEffectGate, true)) == CommandStatus::Unsupported);
+    CHECK(rig.controller.submit(Command::savePreset()) == CommandStatus::Unsupported);
+}
+
+TEST_CASE("Editing an effect changes the sound and marks the preset modified") {
+    PackageBuilder b = standardPackage();
+    Rig rig(b);
+    REQUIRE_MESSAGE(rig.import(), rig.error);
+    rig.run(300);
+    const double before = playedPeak(rig, 200);
+    REQUIRE(before > 0.01);
+
+    CHECK(rig.controller.submit(Command::setEffectParam(kEffectOutput, 0, -23.0f)) == CommandStatus::Ok);  // 20 dB down
+    CHECK(stateOf(rig)->presetModified);
+    rig.run(300);
+    const double after = playedPeak(rig, 200);
+    CHECK(after < before * 0.2);
+
+    // Bypassing the amp changes the sound too
+    CHECK(rig.controller.submit(Command::setEffectParam(kEffectOutput, 0, -3.0f)) == CommandStatus::Ok);
+    rig.run(300);
+    const double withAmp = playedPeak(rig, 200);
+    CHECK(rig.controller.submit(Command::setEffectEnabled(kEffectAmp, false)) == CommandStatus::Ok);
+    rig.run(300);
+    const double withoutAmp = playedPeak(rig, 200);
+    CHECK(std::fabs(withAmp - withoutAmp) > 0.001);
+    CHECK_FALSE(stateOf(rig)->effects[kEffectAmp].enabled);
+
+    CHECK(rig.controller.submit(Command::setEffectParam(kEffectOutput, 0, 99.0f)) == CommandStatus::Clamped);
+    CHECK(rig.controller.submit(Command::setEffectEnabled(0, false)) == CommandStatus::Unsupported);  // trim
+}
+
+TEST_CASE("Selecting the same preset again reverts the edits") {
+    PackageBuilder b = standardPackage();
+    Rig rig(b);
+    REQUIRE_MESSAGE(rig.import(), rig.error);
+    REQUIRE(rig.controller.submit(Command::setEffectParam(kEffectOutput, 0, -20.0f)) == CommandStatus::Ok);
+    REQUIRE(rig.controller.submit(Command::setEffectEnabled(kEffectGate, true)) == CommandStatus::Ok);
+    REQUIRE(stateOf(rig)->presetModified);
+    REQUIRE(rig.controller.submit(Command::selectPreset(0)) == CommandStatus::Ok);
+    const auto state = stateOf(rig);
+    CHECK_FALSE(state->presetModified);
+    CHECK(state->effects[kEffectOutput].params[0].value == doctest::Approx(-3.0f));
+    CHECK_FALSE(state->effects[kEffectGate].enabled);
+}
+
+TEST_CASE("Overwrite writes the edits to the preset file and they survive a restart") {
+    PackageBuilder b = standardPackage();
+    Rig rig(b);
+    REQUIRE_MESSAGE(rig.import(), rig.error);
+    REQUIRE(rig.controller.submit(Command::setEffectParam(kEffectOutput, 0, -9.0f)) == CommandStatus::Ok);
+    REQUIRE(rig.controller.submit(Command::setEffectEnabled(kEffectGate, true)) == CommandStatus::Ok);
+    REQUIRE(rig.controller.submit(Command::setEffectParam(kEffectGate, 0, -70.0f)) == CommandStatus::Ok);
+    REQUIRE(rig.controller.submit(Command::savePreset()) == CommandStatus::Ok);
+    CHECK_FALSE(stateOf(rig)->presetModified);
+    CHECK(rig.controller.stats().presetsSaved == 1);
+    CHECK(stateOf(rig)->presets.size() == 2);
+
+    // A second node over the same files, as after a reboot
+    Rig again(b);
+    again.source = rig.source;
+    REQUIRE_MESSAGE(again.import(), again.error);
+    const auto state = stateOf(again);
+    CHECK(state->effects[kEffectOutput].params[0].value == doctest::Approx(-9.0f));
+    CHECK(state->effects[kEffectGate].enabled);
+    CHECK(state->effects[kEffectGate].params[0].value == doctest::Approx(-70.0f));
+    // The other preset is untouched
+    REQUIRE(again.controller.submit(Command::selectPreset(1)) == CommandStatus::Ok);
+    CHECK(stateOf(again)->effects[kEffectGate].params[0].value == doctest::Approx(-55.0f));
+}
+
+TEST_CASE("Clone writes a new preset, selects it and leaves the original alone") {
+    PackageBuilder b = standardPackage();
+    Rig rig(b);
+    REQUIRE_MESSAGE(rig.import(), rig.error);
+    REQUIRE(rig.controller.submit(Command::setEffectParam(kEffectOutput, 0, -9.0f)) == CommandStatus::Ok);
+    REQUIRE(rig.controller.submit(Command::clonePreset("My Lead")) == CommandStatus::Ok);
+
+    auto state = stateOf(rig);
+    REQUIRE(state->presets.size() == 3);
+    CHECK(state->presets[2].id == "my-lead");
+    CHECK(state->presets[2].name == "My Lead");
+    CHECK(state->presetIndex == 2);
+    CHECK_FALSE(state->presetModified);
+    CHECK(state->effects[kEffectOutput].params[0].value == doctest::Approx(-9.0f));
+
+    // The original still has its saved value
+    REQUIRE(rig.controller.submit(Command::selectPreset(0)) == CommandStatus::Ok);
+    CHECK(stateOf(rig)->effects[kEffectOutput].params[0].value == doctest::Approx(-3.0f));
+    REQUIRE(rig.controller.submit(Command::selectPreset(2)) == CommandStatus::Ok);
+    CHECK(stateOf(rig)->effects[kEffectOutput].params[0].value == doctest::Approx(-9.0f));
+
+    // Restart: the clone is part of the package and loads with its model and cabinet
+    Rig again(b);
+    again.source = rig.source;
+    REQUIRE_MESSAGE(again.import(), again.error);
+    const auto reloaded = stateOf(again);
+    REQUIRE(reloaded->presets.size() == 3);
+    REQUIRE(again.controller.submit(Command::selectPreset(2)) == CommandStatus::Ok);
+    CHECK(stateOf(again)->effects[kEffectOutput].params[0].value == doctest::Approx(-9.0f));
+}
+
+TEST_CASE("Clone without a name picks the next free numbered name") {
+    PackageBuilder b = standardPackage();
+    Rig rig(b);
+    REQUIRE_MESSAGE(rig.import(), rig.error);
+    REQUIRE(rig.controller.submit(Command::clonePreset()) == CommandStatus::Ok);
+    CHECK(stateOf(rig)->presets[2].name == "Clean 2");
+    REQUIRE(rig.controller.submit(Command::clonePreset()) == CommandStatus::Ok);  // clones "Clean 2"
+    CHECK(stateOf(rig)->presets[3].name == "Clean 3");
+    CHECK(stateOf(rig)->presets[3].id == "clean-3");
+}
+
+TEST_CASE("Clone rejects an invalid name without touching the card") {
+    PackageBuilder b = standardPackage();
+    Rig rig(b);
+    REQUIRE_MESSAGE(rig.import(), rig.error);
+    CHECK(rig.controller.submit(Command::clonePreset(std::string(65, 'x'))) == CommandStatus::InvalidArgument);
+    CHECK(rig.controller.submit(Command::clonePreset("caf\xc3\xa9")) == CommandStatus::InvalidArgument);
+    CHECK(stateOf(rig)->presets.size() == 2);
+    uint64_t size = 0;
+    CHECK_FALSE(rig.source->fileSize("presets/xxxxxxxx.json", size));
+}
+
+TEST_CASE("A read-only package can be edited but not saved") {
+    PackageBuilder b = standardPackage();
+    Rig rig(b);
+    auto readOnly = std::make_shared<ReadOnlyView>(rig.source);
+    REQUIRE_MESSAGE(rig.controller.importPackage(readOnly, &rig.error), rig.error);
+    REQUIRE(rig.controller.submit(Command::setEffectParam(kEffectOutput, 0, -9.0f)) == CommandStatus::Ok);
+    CHECK(rig.controller.submit(Command::savePreset()) == CommandStatus::Unsupported);
+    CHECK(rig.controller.submit(Command::clonePreset("x")) == CommandStatus::Unsupported);
+    CHECK(rig.controller.lastError().find("read-only") != std::string::npos);
+    CHECK(stateOf(rig)->presetModified);  // the edits are still there, only unsaved
+    CHECK(stateOf(rig)->presets.size() == 2);
+}
+
+TEST_CASE("A failed write keeps the edits and the previous files") {
+    PackageBuilder b = standardPackage();
+    Rig rig(b);
+    REQUIRE_MESSAGE(rig.import(), rig.error);
+    REQUIRE(rig.controller.submit(Command::setEffectParam(kEffectOutput, 0, -9.0f)) == CommandStatus::Ok);
+    const std::string before = [&] {
+        const auto* bytes = rig.source->find("presets/clean.json");
+        return std::string(bytes->begin(), bytes->end());
+    }();
+
+    rig.source->failWrites(true);
+    CHECK(rig.controller.submit(Command::savePreset()) == CommandStatus::Failed);
+    CHECK(rig.controller.submit(Command::clonePreset("Nope")) == CommandStatus::Failed);
+    CHECK(rig.controller.stats().failedCommands == 2);
+    CHECK(stateOf(rig)->presetModified);
+    CHECK(stateOf(rig)->presets.size() == 2);
+    CHECK(stateOf(rig)->effects[kEffectOutput].params[0].value == doctest::Approx(-9.0f));
+    const auto* bytes = rig.source->find("presets/clean.json");
+    CHECK(std::string(bytes->begin(), bytes->end()) == before);
+
+    // The card comes back: saving works again
+    rig.source->failWrites(false);
+    CHECK(rig.controller.submit(Command::savePreset()) == CommandStatus::Ok);
+    CHECK_FALSE(stateOf(rig)->presetModified);
+}
+
+TEST_CASE("Changing the mode drops unsaved edits") {
+    PackageBuilder b = standardPackage();
+    Rig rig(b);
+    REQUIRE_MESSAGE(rig.import(), rig.error);
+    REQUIRE(rig.controller.submit(Command::setEffectParam(kEffectOutput, 0, -9.0f)) == CommandStatus::Ok);
+    REQUIRE(rig.controller.submit(Command::changeMode(DeviceMode::Jam)) == CommandStatus::Ok);
+    const auto state = stateOf(rig);
+    CHECK_FALSE(state->presetModified);
+    CHECK(state->effects[kEffectOutput].params[0].value == doctest::Approx(-3.0f));
+}

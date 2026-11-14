@@ -1,6 +1,8 @@
 #include "audionode/node/node_controller.hpp"
 
+#include "audionode/config/authoring.hpp"
 #include "audionode/config/prepared_preset.hpp"
+#include "audionode/guitar/effect_table.hpp"
 
 namespace audionode::node {
 
@@ -11,6 +13,66 @@ using domain::CommandType;
 NodeController::NodeController(NodeHost& host, IAudioInput& input, network::IPacketTransport& transport,
                                const IClock& clock, ControllerSettings settings, metrics::TraceBuffer* trace)
     : host_(host), input_(input), transport_(transport), clock_(clock), settings_(std::move(settings)), trace_(trace) {}
+
+namespace {
+
+// The effects of a preset as the device state shows them
+std::vector<domain::EffectState> makeEffectStates(const config::PresetDoc& doc) {
+    std::vector<domain::EffectState> out;
+    for (int e = 0; e < guitar::effectCount(); ++e) {
+        const guitar::EffectInfo& info = guitar::effectInfo(e);
+        domain::EffectState state;
+        state.id = info.id;
+        state.name = info.name;
+        const bool available = info.needs == guitar::EffectNeeds::Nothing ||
+                               (info.needs == guitar::EffectNeeds::Model && !doc.modelPath.empty()) ||
+                               (info.needs == guitar::EffectNeeds::Cabinet && !doc.impulsePath.empty());
+        state.toggleable = info.toggleable && available;
+        state.enabled = guitar::effectEnabled(doc.settings, e);
+        for (int i = 0; i < info.paramCount; ++i) {
+            const guitar::EffectParamInfo& p = info.params[i];
+            state.params.push_back({p.name, p.unit, p.min, p.max, p.step, guitar::effectParam(doc.settings, e, i)});
+        }
+        out.push_back(std::move(state));
+    }
+    return out;
+}
+
+// Writes the edited effect values over a preset
+void applyEffectStates(const std::vector<domain::EffectState>& effects, guitar::GuitarPreset& preset) {
+    for (size_t e = 0; e < effects.size() && static_cast<int>(e) < guitar::effectCount(); ++e) {
+        if (effects[e].toggleable) guitar::setEffectEnabled(preset, static_cast<int>(e), effects[e].enabled);
+        for (size_t i = 0; i < effects[e].params.size(); ++i) {
+            guitar::setEffectParam(preset, static_cast<int>(e), static_cast<int>(i), effects[e].params[i].value);
+        }
+    }
+}
+
+std::vector<domain::PresetInfo> makePresetList(const config::LoadedPackage& package) {
+    std::vector<domain::PresetInfo> list;
+    for (size_t i = 0; i < package.config.presets.size() && i < package.presets.size(); ++i) {
+        list.push_back({package.config.presets[i].id, package.presets[i].name});
+    }
+    return list;
+}
+
+// "Crunch" -> "Crunch 2", "Crunch 2" -> "Crunch 3": the first name no preset has
+std::string autoCloneName(const std::string& name, const config::LoadedPackage& package) {
+    std::string base = name;
+    const size_t space = base.find_last_of(' ');
+    if (space != std::string::npos && space + 1 < base.size() && base.find_first_not_of("0123456789", space + 1) == std::string::npos) {
+        base.resize(space);
+    }
+    if (base.size() > 56) base.resize(56);
+    for (int n = 2;; ++n) {
+        const std::string candidate = base + " " + std::to_string(n);
+        bool taken = false;
+        for (const auto& p : package.presets) taken = taken || p.name == candidate;
+        if (!taken) return candidate;
+    }
+}
+
+}  // namespace
 
 bool NodeController::hasConfiguration() const {
     std::lock_guard<std::mutex> lock(mutex_);
@@ -66,6 +128,7 @@ std::shared_ptr<NodeInstance> NodeController::build(const config::LoadedPackage&
         instance->chain = std::make_unique<guitar::GuitarChain>();
         instance->chain->prepare(rate, package.config.audio.blockFrames);
         if (!config::installPreset(*instance->chain, std::move(prepared), rate, &err)) return fail("preset: " + err);
+        instance->node->device().setEffects(makeEffectStates(package.presets[static_cast<size_t>(plan.config.presetIndex)]));
         if (!instance->node->bus().swapInputProcessor(kLocalInputId, instance->chain.get())) {
             return fail("cannot attach the guitar chain");
         }
@@ -192,7 +255,58 @@ CommandStatus NodeController::selectPreset(const Command& command) {
         }
     }
     ++stats_.presetChanges;
-    return current->node->device().apply(command);
+    const CommandStatus status = current->node->device().apply(command);
+    if (current->chain && domain::isAccepted(status)) {
+        current->node->device().setEffects(makeEffectStates(package_->presets[static_cast<size_t>(command.index)]));
+    }
+    return status;
+}
+
+CommandStatus NodeController::editEffect(const Command& command, const std::shared_ptr<NodeInstance>& current) {
+    if (!current->chain) return CommandStatus::Unsupported;
+    const CommandStatus status = current->node->device().apply(command);
+    if (!domain::isAccepted(status)) return status;
+    const auto state = current->node->device().snapshot();
+    if (state->presetIndex < 0 || static_cast<size_t>(state->presetIndex) >= package_->presets.size()) return status;
+    guitar::GuitarPreset working = package_->presets[static_cast<size_t>(state->presetIndex)].settings;
+    applyEffectStates(state->effects, working);
+    current->chain->applyPreset(working);
+    return status;
+}
+
+CommandStatus NodeController::savePreset(const Command& command, const std::shared_ptr<NodeInstance>& current) {
+    auto fail = [&](CommandStatus status, const std::string& why) {
+        lastError_ = why;
+        ++stats_.failedCommands;
+        return status;
+    };
+    if (!current->chain) return CommandStatus::Unsupported;
+    if (!source_->writable()) return fail(CommandStatus::Unsupported, "the package is read-only");
+    domain::Device& device = current->node->device();
+    const auto state = device.snapshot();
+    if (state->presetIndex < 0 || static_cast<size_t>(state->presetIndex) >= package_->presets.size()) return CommandStatus::InvalidArgument;
+    const size_t index = static_cast<size_t>(state->presetIndex);
+
+    config::PresetDoc doc = package_->presets[index];
+    applyEffectStates(state->effects, doc.settings);
+
+    std::string err;
+    if (command.type == CommandType::SavePreset) {
+        if (!config::savePresetOver(*source_, *package_, index, doc, &err)) return fail(CommandStatus::Failed, err);
+        device.setEffects(makeEffectStates(package_->presets[index]), false);
+    } else {
+        std::string name;
+        if (command.text.empty()) name = autoCloneName(doc.name, *package_);
+        else if (!config::normalizePresetName(command.text, name)) return fail(CommandStatus::InvalidArgument, "invalid preset name");
+        size_t created = 0;
+        if (!config::savePresetAsNew(*source_, *package_, doc, name, created, &err)) return fail(CommandStatus::Failed, err);
+        device.setPresets(makePresetList(*package_), static_cast<int32_t>(created));
+        device.setEffects(makeEffectStates(package_->presets[created]), false);
+        saveSettings();
+    }
+    lastError_.clear();
+    ++stats_.presetsSaved;
+    return CommandStatus::Ok;
 }
 
 void NodeController::saveSettings() {
@@ -245,6 +359,12 @@ CommandStatus NodeController::submit(const Command& command) {
             if (domain::isAccepted(status)) saveSettings();
             return status;
         }
+        case CommandType::SetEffectEnabled:
+        case CommandType::SetEffectParam:
+            return editEffect(command, current);
+        case CommandType::SavePreset:
+        case CommandType::ClonePreset:
+            return savePreset(command, current);
         default:
             return current->node->device().apply(command);
     }

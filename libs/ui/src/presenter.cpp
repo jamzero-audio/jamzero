@@ -82,7 +82,8 @@ void UiPresenter::rebuild() {
     // The second tab follows the mode: a mode switch moves the screen with it
     const bool guitarChain = hasGuitarChain(state->mode);
     if (guitarChain && screen_ == Screen::Mix) screen_ = Screen::Presets;
-    if (!guitarChain && (screen_ == Screen::Presets || screen_ == Screen::Effects)) screen_ = Screen::Mix;
+    if (!guitarChain && screen_ == Screen::Presets) screen_ = Screen::Mix;
+    if (state->effects.empty() && screen_ == Screen::Effects) screen_ = guitarChain ? Screen::Presets : Screen::Mix;
 
     // A save dialog belongs to the preset it was opened for and to edits that still exist
     if (saveDialog_ != SaveDialog::None &&
@@ -177,6 +178,7 @@ void UiPresenter::rebuild() {
         for (const domain::EffectParamState& p : e.params) r.params.push_back({p.name, paramText(p), p.value, p.min, p.max, p.step});
         v.effects.push_back(std::move(r));
     }
+    v.effectsTab = !state->effects.empty();
     v.effectsTitle = hasPreset ? state->presets[static_cast<size_t>(state->presetIndex)].name : "No preset";
     if (state->presetModified) v.effectsTitle += " *";
     v.presetModified = state->presetModified;
@@ -269,7 +271,7 @@ void UiPresenter::showScreen(Screen screen) {
     const bool guitarChain = hasGuitarChain(backend_.state()->mode);
     if (screen == Screen::Presets && !guitarChain) screen = Screen::Mix;
     if (screen == Screen::Mix && guitarChain) screen = Screen::Presets;
-    if (screen == Screen::Effects && !guitarChain) return;
+    if (screen == Screen::Effects && backend_.state()->effects.empty()) return;
     if (screen == screen_) return;
     screen_ = screen;
     pendingPreset_ = -1;  // leaving the list abandons an unconfirmed choice

@@ -8,7 +8,7 @@
 namespace audionode::ui {
 
 // Mix replaces Presets in the navigation bar when the mode has no guitar chain (Audio, Monitor)
-// Effects (the editable chain) only exists with a guitar chain
+// Effects (the editable chain) only exists when the device reports effects
 enum class Screen : uint8_t { Home, Presets, Effects, Rooms, Volume, Settings, Mix };
 
 inline constexpr int kScreenCount = 7;
@@ -87,7 +87,8 @@ struct ViewModel {
     bool confirmVisible = false;
     std::string confirmText;
 
-    // Effects
+    // Effects (the tab exists only when the device reports editable effects)
+    bool effectsTab = false;
     std::vector<EffectRow> effects;
     std::string effectsTitle;     // the preset being edited, with a mark when modified
     bool presetModified = false;  // Revert and Overwrite are available

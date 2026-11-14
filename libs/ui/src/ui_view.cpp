@@ -497,7 +497,7 @@ struct UiView::Impl {
         lv_obj_set_style_bg_opa(m, LV_OPA_COVER, 0);
         lv_obj_set_style_bg_color(m, color(colors.background), 0);
         lv_obj_set_style_pad_all(m, 12, 0);
-        lv_obj_add_flag(m, LV_OBJ_FLAG_CLICKABLE);
+        lv_obj_set_clickable(m, true);
         lv_obj_set_hidden(m, true);
         return m;
     }
@@ -932,7 +932,7 @@ struct UiView::Impl {
     void apply(const ViewModel& v) {
         for (int i = 0; i < kScreenCount; ++i) lv_obj_set_hidden(screens[i], i != static_cast<int>(v.screen));
         const int slot = v.screen == Screen::Mix ? static_cast<int>(Screen::Presets) : static_cast<int>(v.screen);
-        lv_obj_set_hidden(navButtons[static_cast<int>(Screen::Effects)], !v.guitarChain);
+        lv_obj_set_hidden(navButtons[static_cast<int>(Screen::Effects)], !v.effectsTab);
         for (int i = 0; i < kNavCount; ++i) {
             const bool current = i == slot;
             lv_obj_set_style_bg_color(navButtons[i], color(current ? colors.accent : colors.surfaceRaised), 0);
@@ -1090,7 +1090,7 @@ void UiView::setPointer(int x, int y, bool pressed) {
 
 bool UiView::keyboardKeyBounds(const std::string& key, int& x, int& y, int& w, int& h) const {
     lv_obj_t* kb = impl_->keyboard;
-    if (!kb || lv_obj_has_flag(impl_->cloneDialog, LV_OBJ_FLAG_HIDDEN)) return false;
+    if (!kb || lv_obj_is_hidden(impl_->cloneDialog)) return false;
     lv_obj_update_layout(kb);
     // The symbol keys have no text a test could write down
     std::string wanted = key;

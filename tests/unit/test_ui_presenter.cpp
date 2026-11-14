@@ -372,6 +372,22 @@ TEST_CASE("the effects screen is not reachable without a guitar chain") {
     CHECK(p.view().effects.empty());
 }
 
+TEST_CASE("the effects screen needs effects even in guitar mode") {
+    domain::DeviceState s = testing::makeUiDeviceState();
+    s.effects.clear();
+    DeviceBackend backend(s);
+    UiPresenter p(backend);
+    p.showScreen(Screen::Effects);
+    p.refresh(0);
+    CHECK(p.view().screen == Screen::Home);
+    CHECK_FALSE(p.view().effectsTab);
+
+    DeviceBackend withEffects;
+    UiPresenter q(withEffects);
+    q.refresh(0);
+    CHECK(q.view().effectsTab);
+}
+
 TEST_CASE("switching an effect sends a command and marks the preset modified") {
     DeviceBackend backend;
     UiPresenter p(backend);

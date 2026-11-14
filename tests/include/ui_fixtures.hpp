@@ -86,6 +86,11 @@ public:
         if (command.type == domain::CommandType::SelectPreset && domain::isAccepted(status) && !device_.snapshot()->effects.empty()) {
             device_.setEffects(makeUiEffects(), false);
         }
+        // A mode change rebuilds the graph: only the guitar modes have a chain, and the edits are gone
+        if (command.type == domain::CommandType::ChangeMode && domain::isAccepted(status)) {
+            const bool chain = command.mode == domain::DeviceMode::Guitar || command.mode == domain::DeviceMode::Jam;
+            device_.setEffects(chain ? makeUiEffects() : std::vector<domain::EffectState>{}, false);
+        }
         return status;
     }
 

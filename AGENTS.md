@@ -50,6 +50,20 @@ Hardware access goes through the interfaces in `libs/audio_core` and `libs/audio
 - With `CONFIG_SPIRAM_MALLOC_ALWAYSINTERNAL=4096` the WaveNet history (about 110 KiB) lands in PSRAM on the board; place it in
   internal RAM before judging real timing.
 
+## Editing and saving presets
+
+- The effects of the guitar chain are described once in `libs/guitar/effect_table.hpp` (id, name, switch, parameters with min/max/step);
+ `DeviceState::effects`, the effect commands and the Effects screen are driven by it. New effects (delay and reverb types, each with its own
+ parameters) are added to the table, not to the command enum.
+- Commands: `SetEffectEnabled`, `SetEffectParam` (applied to the running chain by `NodeController`), `SavePreset` (overwrite) and `ClonePreset`
+ (new preset, empty name = next numbered name). `DeviceState::presetModified` marks unsaved edits; selecting a preset again reverts, a mode
+ change drops them.
+- Files: `config/authoring.hpp` serializes a preset, adds it to `config.json` and writes through `IFileSource::write` (temp file + rename on
+ `DirectoryFileSource`). The preset file is written before `config.json`, so an interrupted save leaves at worst an unused file.
+ A read-only source (the emulator mount) refuses saves; `DeviceState::presetsWritable` tells the UI.
+- The Effects tab shows only when the device reports effects; the clone name dialog uses `lv_keyboard` (ASCII, 64 characters). Tests drive the
+ keyboard through `UiView::keyboardKeyBounds`.
+
 ## Real-time rules (SPECS 6.4)
 
 In the audio hot path: no heap allocation, no blocking mutex, no filesystem, no sockets, no logging,

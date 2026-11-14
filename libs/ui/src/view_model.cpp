@@ -40,7 +40,7 @@ std::string ViewModel::describe() const {
          std::to_string(static_cast<int>(networkHealthSeverity)) + ")\n";
     addRows(s, "presets", presets);
     s += std::string("confirm: ") + (confirmVisible ? "yes " : "no ") + confirmText + "\n";
-    s += std::string("effects: ") + effectsTitle + (presetModified ? " modified" : "") + (canSave ? " writable" : " read-only") + "\n";
+    s += std::string("effects: ") + (effectsTab ? "tab " : "no tab ") + effectsTitle + (presetModified ? " modified" : "") + (canSave ? " writable" : " read-only") + "\n";
     for (const EffectRow& e : effects) {
         s += std::string("  [") + (e.toggleable ? (e.enabled ? "ON" : "off") : "--") + "] " + e.name + "\n";
         for (const EffectParamRow& p : e.params) {

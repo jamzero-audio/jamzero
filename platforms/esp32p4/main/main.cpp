@@ -439,7 +439,7 @@ void controlTaskMain(void*) {
         std::printf("AUDIONODE_P4_RESULT FAIL\n");
         vTaskDelete(nullptr);
     }
-    std::printf("package imported in %.1f ms (validation of every file, hash and preset)\n",
+    std::printf("package imported in %.1f ms (validation of every file and preset)\n",
                 static_cast<double>(esp_timer_get_time() - importStart) / 1000.0);
     const auto& report = a.controller->report();
     for (const auto& p : report.presets) {

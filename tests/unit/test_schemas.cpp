@@ -87,8 +87,6 @@ TEST_CASE("Schemas and parsers accept exactly the same keys") {
         bool (*parse)(const std::string&);
     };
     const Case cases[] = {
-        {"schemas/manifest.schema.json",
-         [](const std::string& t) { Manifest m; return parseManifest(t, PackageLimits{}, m, nullptr); }},
         {"schemas/config.schema.json",
          [](const std::string& t) { DeviceConfig c; return parseDeviceConfig(t, PackageLimits{}, c, nullptr); }},
         {"schemas/preset.schema.json",
@@ -122,5 +120,4 @@ TEST_CASE("Schemas declare the same limits as the parser") {
     CHECK(config["properties"]["presets"]["maxItems"] == limits.maxPresets);
     CHECK(config["properties"]["rooms"]["maxItems"] == limits.maxRooms);
     CHECK(config["properties"]["rooms"]["items"]["properties"]["peers"]["maxItems"] == limits.maxPeersPerRoom);
-    CHECK(loadJson("schemas/manifest.schema.json")["properties"]["files"]["maxItems"] == limits.maxFiles);
 }

@@ -1,5 +1,4 @@
 add_library(audionode_config STATIC
-    src/sha256.cpp
     src/file_source.cpp
     src/paths.cpp
     src/wav_ir.cpp

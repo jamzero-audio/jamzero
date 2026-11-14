@@ -175,7 +175,6 @@ TEST_CASE("Each operating mode is a different audio graph built from the same pa
         PackageBuilder quiet;
         makeStandardPackage(quiet);
         quiet.source.add("config.json", replaceOnce(text(quiet, "config.json"), "\"local\": true", "\"local\": false"));
-        quiet.writeManifest();
         Rig jam(quiet, forcedMode(DeviceMode::Jam));
         REQUIRE_MESSAGE(jam.import(), jam.error);
         const auto& cfg = jam.host.current()->node->config();
@@ -236,10 +235,10 @@ TEST_CASE("A preset that cannot be prepared is rejected and the running sound is
     Rig rig(b);
     REQUIRE_MESSAGE(rig.import(), rig.error);
     rig.run(150);
-    // Damage appears after the import (card removed, file changed): the hash check catches it
-    (*rig.source->find("models/crunch-amp.json"))[300] ^= 0x04;
+    // Damage appears after the import (card removed, file changed): preparing the preset fails
+    rig.source->find("models/crunch-amp.json")->resize(300);
     CHECK(rig.controller.submit(Command::selectPreset(1)) == CommandStatus::Failed);
-    CHECK(rig.controller.lastError().find("SHA-256") != std::string::npos);
+    CHECK(rig.controller.lastError().find("crunch-amp.json") != std::string::npos);
     CHECK(rig.controller.submit(Command::selectPreset(9)) == CommandStatus::InvalidArgument);
     CHECK(rig.controller.submit(Command::selectPreset(-1)) == CommandStatus::InvalidArgument);
     rig.run(250);
@@ -290,7 +289,6 @@ TEST_CASE("Mode changes carry the user's levels over and never click") {
 TEST_CASE("A mode the package cannot support is refused and the current mode keeps running") {
     PackageBuilder noPresets;
     noPresets.add("config.json", R"({"schema_version":1,"device":{"mode":"audio"}})");
-    noPresets.writeManifest();
 
     Rig control(noPresets);
     REQUIRE_MESSAGE(control.import(), control.error);
@@ -325,10 +323,10 @@ TEST_CASE("Importing a package is all or nothing") {
 
     // Corrupted package: nothing changes
     auto bad = std::make_shared<config::MemoryFileSource>(good.source);
-    (*bad->find("models/clean-amp.json"))[200] ^= 0x40;
+    bad->find("models/clean-amp.json")->resize(200);
     std::string err;
     CHECK_FALSE(rig.controller.importPackage(bad, &err));
-    CHECK(err.find("SHA-256") != std::string::npos);
+    CHECK(err.find("clean-amp.json") != std::string::npos);
     CHECK(rig.controller.report().ok() == false);
     CHECK_FALSE(rig.controller.importPackage(nullptr, &err));
     CHECK(rig.controller.stats().importFailures == 2);
@@ -337,7 +335,6 @@ TEST_CASE("Importing a package is all or nothing") {
     // A valid package that fails to start (mode needs a preset the package does not have) also changes nothing
     PackageBuilder presetless;
     presetless.add("config.json", R"({"schema_version":1,"device":{"mode":"guitar"}})");
-    presetless.writeManifest();
     CHECK_FALSE(rig.controller.importPackage(std::make_shared<config::MemoryFileSource>(presetless.source), &err));
     rig.run(250);
     CHECK(rig.hash() == control.hash());
@@ -347,7 +344,6 @@ TEST_CASE("Importing a package is all or nothing") {
     // A different valid package replaces the configuration
     PackageBuilder next;
     next.add("config.json", R"({"schema_version":1,"device":{"name":"Second","mode":"audio"},"audio":{"output_gain_db":-3}})");
-    next.writeManifest();
     CHECK(rig.controller.importPackage(std::make_shared<config::MemoryFileSource>(next.source), &err));
     rig.run(200);
     CHECK(rig.host.current()->mode == DeviceMode::Audio);
@@ -363,7 +359,6 @@ TEST_CASE("Rooms are switched by rebuilding the network side only") {
                       "\"rooms\": [{\"id\": \"garage\", \"name\": \"Garage\", \"peers\": [{\"name\": \"solo\", "
                       "\"address\": \"10.0.1.9:9000\", \"send_sink\": 5}]},\n    {\"id\": \"studio\"");
     rooms.source.add("config.json", cfg);
-    rooms.writeManifest();
 
     Rig rig(rooms);
     REQUIRE_MESSAGE(rig.import(), rig.error);

@@ -42,7 +42,7 @@ public:
     NodeController(NodeHost& host, IAudioInput& input, network::IPacketTransport& transport, const IClock& clock,
                    ControllerSettings settings = {}, metrics::TraceBuffer* trace = nullptr);
 
-    // Validates the package (manifest, hashes, schemas, models, impulse responses, memory), builds the audio graph of
+    // Validates the package (schemas, models, impulse responses, memory), builds the audio graph of
     // its mode and activates it. On failure nothing changes and the report explains why.
     bool importPackage(std::shared_ptr<config::IFileSource> source, std::string* error = nullptr);
 

@@ -5,41 +5,17 @@
 #include <vector>
 
 #include "audionode/config/file_source.hpp"
-#include "audionode/config/sha256.hpp"
 #include "guitar_fixtures.hpp"
 
 namespace audionode::testing {
 
-// Builds an in-memory configuration package: add files, then write a manifest that lists them with real hashes
+// Builds an in-memory configuration package
 class PackageBuilder {
 public:
     config::MemoryFileSource source;
 
-    void add(const std::string& path, const std::string& text) {
-        source.add(path, text);
-        paths_.push_back(path);
-    }
-    void addBytes(const std::string& path, std::vector<uint8_t> bytes) {
-        source.add(path, std::move(bytes));
-        paths_.push_back(path);
-    }
-
-    // Lists every added file; call again after changing a file to refresh sizes and hashes
-    void writeManifest(const std::string& extraFileEntries = "") {
-        std::string files;
-        for (const auto& path : paths_) {
-            const auto* bytes = source.find(path);
-            if (!bytes) continue;
-            if (!files.empty()) files += ",";
-            files += "{\"path\":\"" + path + "\",\"size\":" + std::to_string(bytes->size()) + ",\"sha256\":\"" +
-                     config::sha256Hex(bytes->data(), bytes->size()) + "\"}";
-        }
-        if (!extraFileEntries.empty()) files += (files.empty() ? "" : ",") + extraFileEntries;
-        source.add("manifest.json", "{\"schema_version\":1,\"name\":\"test\",\"version\":\"1.0\",\"files\":[" + files + "]}");
-    }
-
-private:
-    std::vector<std::string> paths_;
+    void add(const std::string& path, const std::string& text) { source.add(path, text); }
+    void addBytes(const std::string& path, std::vector<uint8_t> bytes) { source.add(path, std::move(bytes)); }
 };
 
 inline const char* kStandardConfig = R"({
@@ -86,7 +62,6 @@ inline void makeStandardPackage(PackageBuilder& pkg) {
     pkg.add("models/crunch-amp.json", loadFixtureText("amp_lstm16.json"));
     pkg.addBytes("impulses/clean-cab.wav", loadFixtureBytes("cab_ir_short.wav"));
     pkg.addBytes("impulses/crunch-cab.wav", loadFixtureBytes("cab_ir_long.wav"));
-    pkg.writeManifest();
 }
 
 }  // namespace audionode::testing

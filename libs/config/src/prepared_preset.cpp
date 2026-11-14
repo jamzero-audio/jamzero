@@ -26,7 +26,7 @@ bool preparePreset(IFileSource& source, const LoadedPackage& package, size_t ind
     std::vector<uint8_t> bytes;
     std::string err;
     if (!doc.modelPath.empty()) {
-        if (!readVerifiedFile(source, package.manifest, doc.modelPath, package.limits.maxModelBytes, bytes, &err)) return fail(error, err);
+        if (!readPackageFile(source, package.limits, doc.modelPath, package.limits.maxModelBytes, bytes, &err)) return fail(error, err);
         p.model = guitar::loadNeuralModel(std::string_view(reinterpret_cast<const char*>(bytes.data()), bytes.size()), &err,
                                           doc.activation);
         if (!p.model) return fail(error, doc.modelPath + ": " + err);
@@ -37,7 +37,7 @@ bool preparePreset(IFileSource& source, const LoadedPackage& package, size_t ind
         }
     }
     if (!doc.impulsePath.empty()) {
-        if (!readVerifiedFile(source, package.manifest, doc.impulsePath, package.limits.maxImpulseBytes, bytes, &err)) return fail(error, err);
+        if (!readPackageFile(source, package.limits, doc.impulsePath, package.limits.maxImpulseBytes, bytes, &err)) return fail(error, err);
         if (!decodeImpulseWav(bytes.data(), bytes.size(), package.limits.maxImpulseSamples, p.impulse, &err)) {
             return fail(error, doc.impulsePath + ": " + err);
         }

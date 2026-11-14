@@ -151,14 +151,6 @@ void checkSchemaVersion(const Node& root) {
     }
 }
 
-bool isHexDigest(const std::string& s) {
-    if (s.size() != 64) return false;
-    for (const char c : s) {
-        if (!((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f'))) return false;
-    }
-    return true;
-}
-
 // Parses "a.b.c.d:port" strictly
 void parseAddress(const Node& node, const std::string& text, PeerConfig& peer) {
     unsigned parts[4] = {0, 0, 0, 0};
@@ -216,13 +208,6 @@ bool parseDocument(std::string_view text, const PackageLimits& limits, std::stri
 
 }  // namespace
 
-const ManifestFile* Manifest::find(const std::string& path) const {
-    for (const auto& f : files) {
-        if (f.path == path) return &f;
-    }
-    return nullptr;
-}
-
 int32_t DeviceConfig::presetIndex(const std::string& id) const {
     for (size_t i = 0; i < presets.size(); ++i) {
         if (presets[i].id == id) return static_cast<int32_t>(i);
@@ -235,39 +220,6 @@ const RoomConfig* DeviceConfig::findRoom(const std::string& id) const {
         if (r.id == id) return &r;
     }
     return nullptr;
-}
-
-bool parseManifest(std::string_view text, const PackageLimits& limits, Manifest& out, std::string* error) {
-    return parseDocument(text, limits, error, [&](const Node& root) {
-        root.expectObject({"schema_version", "name", "version", "files"});
-        checkSchemaVersion(root);
-        Manifest m;
-        m.schemaVersion = kSchemaVersion;
-        m.name = root.str("name", "", 64);
-        m.version = root.str("version", "", 32);
-        std::set<std::string> seen;
-        uint64_t total = 0;
-        for (const Node& f : root.array("files", limits.maxFiles)) {
-            f.expectObject({"path", "size", "sha256"});
-            ManifestFile file;
-            const std::string path = f.str("path", "", limits.maxPathLength, true);
-            std::string why;
-            if (!validatePackagePath(path, limits.maxPathLength, &why)) fail(f.path() + "/path", why);
-            if (!hasExtension(path, ".json") && !hasExtension(path, ".wav") && !hasExtension(path, ".nam")) {
-                fail(f.path() + "/path", "only .json, .nam and .wav files are allowed in a package");
-            }
-            if (path == "manifest.json") fail(f.path() + "/path", "the manifest cannot list itself");
-            if (!seen.insert(path).second) fail(f.path() + "/path", "duplicate file entry");
-            file.path = path;
-            file.size = f.u32("size", 0, 0, 0xFFFFFFFFu, true);
-            total += file.size;
-            if (total > limits.maxTotalBytes) fail(f.path() + "/size", "package larger than " + std::to_string(limits.maxTotalBytes) + " bytes");
-            file.sha256 = f.str("sha256", "", 64, true);
-            if (!isHexDigest(file.sha256)) fail(f.path() + "/sha256", "expected 64 lowercase hex digits");
-            m.files.push_back(std::move(file));
-        }
-        out = std::move(m);
-    });
 }
 
 bool parseDeviceConfig(std::string_view text, const PackageLimits& limits, DeviceConfig& out, std::string* error) {

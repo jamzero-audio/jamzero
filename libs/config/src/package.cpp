@@ -1,12 +1,10 @@
 #include "audionode/config/package.hpp"
 
 #include <algorithm>
-#include <set>
 #include <string_view>
 
 #include "audionode/config/paths.hpp"
 #include "audionode/config/prepared_preset.hpp"
-#include "audionode/config/sha256.hpp"
 
 namespace audionode::config {
 
@@ -19,21 +17,19 @@ std::string PackageReport::message() const {
     return out;
 }
 
-bool readVerifiedFile(IFileSource& source, const Manifest& manifest, const std::string& path, uint64_t maxBytes,
-                      std::vector<uint8_t>& out, std::string* error) {
+bool readPackageFile(IFileSource& source, const PackageLimits& limits, const std::string& path, uint64_t maxBytes,
+                     std::vector<uint8_t>& out, std::string* error) {
     auto fail = [&](const std::string& msg) {
         if (error) *error = path + ": " + msg;
         return false;
     };
-    const ManifestFile* entry = manifest.find(path);
-    if (entry == nullptr) return fail("not listed in the manifest");
-
-    if (entry->size > maxBytes) return fail("declared size " + std::to_string(entry->size) + " exceeds the limit of " + std::to_string(maxBytes));
-
+    std::string why;
+    if (!validatePackagePath(path, limits.maxPathLength, &why)) return fail(why);
+    if (!hasExtension(path, ".json") && !hasExtension(path, ".wav") && !hasExtension(path, ".nam")) {
+        return fail("only .json, .nam and .wav files are allowed in a package");
+    }
     std::string err;
-    if (!source.read(path, entry->size, out, &err)) return fail(err.empty() ? "cannot read file" : err);
-    if (out.size() != entry->size) return fail("size " + std::to_string(out.size()) + " differs from the manifest (" + std::to_string(entry->size) + ")");
-    if (sha256Hex(out.data(), out.size()) != entry->sha256) return fail("SHA-256 does not match the manifest");
+    if (!source.read(path, maxBytes, out, &err)) return fail(err.empty() ? "cannot read file" : err);
     return true;
 }
 
@@ -46,26 +42,8 @@ bool loadPackage(IFileSource& source, const PackageLimits& limits, LoadedPackage
 
     auto text = [&]() { return std::string_view(reinterpret_cast<const char*>(bytes.data()), bytes.size()); };
 
-    // 1-3. Manifest: discovery, schema version, paths
-    if (!source.read("manifest.json", limits.maxJsonBytes, bytes, &err)) {
-        report.errors.push_back(err.empty() ? "manifest.json: cannot read" : err);
-        return false;
-    }
-    if (!parseManifest(text(), limits, pkg.manifest, &err)) {
-        report.errors.push_back("manifest.json: " + err);
-        return false;
-    }
-
-    // 4. Hash every listed file once, so corruption is reported before anything is interpreted. The role of a
-    // file is not known yet, so the loosest limit of its type applies here and the exact one when it is used.
-    for (const ManifestFile& f : pkg.manifest.files) {
-        const uint64_t cap = hasExtension(f.path, ".wav") ? limits.maxImpulseBytes : std::max(limits.maxModelBytes, limits.maxJsonBytes);
-        if (!readVerifiedFile(source, pkg.manifest, f.path, cap, bytes, &err)) report.errors.push_back(err);
-    }
-    if (!report.ok()) return false;
-
     // Configuration and preset documents
-    if (!readVerifiedFile(source, pkg.manifest, "config.json", limits.maxJsonBytes, bytes, &err)) {
+    if (!readPackageFile(source, limits, "config.json", limits.maxJsonBytes, bytes, &err)) {
         report.errors.push_back(err);
         return false;
     }
@@ -74,11 +52,9 @@ bool loadPackage(IFileSource& source, const PackageLimits& limits, LoadedPackage
         return false;
     }
 
-    std::set<std::string> used = {"config.json"};
     for (const PresetRef& ref : pkg.config.presets) {
         PresetDoc doc;
-        used.insert(ref.path);
-        if (!readVerifiedFile(source, pkg.manifest, ref.path, limits.maxJsonBytes, bytes, &err)) {
+        if (!readPackageFile(source, limits, ref.path, limits.maxJsonBytes, bytes, &err)) {
             report.errors.push_back(err);
             continue;
         }
@@ -90,8 +66,6 @@ bool loadPackage(IFileSource& source, const PackageLimits& limits, LoadedPackage
             report.errors.push_back(ref.path + ": preset id '" + doc.id + "' does not match the id '" + ref.id + "' in config.json");
             continue;
         }
-        if (!doc.modelPath.empty()) used.insert(doc.modelPath);
-        if (!doc.impulsePath.empty()) used.insert(doc.impulsePath);
         pkg.presets.push_back(std::move(doc));
     }
     if (!report.ok()) return false;
@@ -134,10 +108,6 @@ bool loadPackage(IFileSource& source, const PackageLimits& limits, LoadedPackage
     if (report.peakBytes > limits.memoryBudgetBytes) {
         report.errors.push_back("presets need " + std::to_string(report.peakBytes) + " bytes while switching, budget is " +
                                 std::to_string(limits.memoryBudgetBytes));
-    }
-
-    for (const ManifestFile& f : pkg.manifest.files) {
-        if (used.count(f.path) == 0) report.warnings.push_back(f.path + ": listed in the manifest but never referenced");
     }
 
     if (!report.ok()) return false;

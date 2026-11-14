@@ -748,7 +748,6 @@ The user-facing configuration generator produces a ZIP:
 ```text
 audio-node-package.zip
 |
-|-- manifest.json
 |-- config.json
 |
 |-- presets/
@@ -804,15 +803,17 @@ The package must be loadable from a microSD card.
 At boot or during explicit import:
 
 1. Discover package.
-2. Read manifest.
+2. Read config.json.
 3. Verify schema version.
 4. Validate file paths.
-5. Verify hashes.
-6. Validate memory requirements.
-7. Validate referenced models and IRs.
-8. Prepare a new configuration.
-9. Activate atomically.
-10. Retain previous configuration on failure.
+5. Validate memory requirements.
+6. Validate referenced models and IRs.
+7. Prepare a new configuration.
+8. Activate atomically.
+9. Retain previous configuration on failure.
+
+There is no manifest and no hash check: the package is a plain, editable folder (a hobby device, so corruption is
+reported by the strict parsers and decoders, not by checksums).
 
 Do not extract or parse ZIP files in the audio thread.
 

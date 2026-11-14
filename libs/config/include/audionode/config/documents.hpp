@@ -15,23 +15,6 @@ namespace audionode::config {
 // Version of every JSON document this firmware understands
 constexpr uint32_t kSchemaVersion = 1;
 
-// --- manifest.json: the list of files that make up a package, with sizes and hashes ---
-
-struct ManifestFile {
-    std::string path;
-    uint64_t size = 0;
-    std::string sha256;  // 64 lowercase hex digits
-};
-
-struct Manifest {
-    uint32_t schemaVersion = 0;
-    std::string name;
-    std::string version;
-    std::vector<ManifestFile> files;
-
-    const ManifestFile* find(const std::string& path) const;
-};
-
 // --- config.json: device settings, mode, rooms, UI ---
 
 struct AudioSettings {
@@ -119,7 +102,6 @@ struct PresetDoc {
 
 // Strict parsers: unknown keys, wrong types, out-of-range values, oversized or too deeply nested text are all
 // rejected. On failure `error` holds a JSON-pointer style location such as "/audio/block_frames: ...".
-bool parseManifest(std::string_view text, const PackageLimits& limits, Manifest& out, std::string* error);
 bool parseDeviceConfig(std::string_view text, const PackageLimits& limits, DeviceConfig& out, std::string* error);
 bool parsePreset(std::string_view text, const PackageLimits& limits, PresetDoc& out, std::string* error);
 

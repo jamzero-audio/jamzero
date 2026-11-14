@@ -7,7 +7,6 @@
 #include "audionode/config/package.hpp"
 #include "audionode/config/paths.hpp"
 #include "audionode/config/prepared_preset.hpp"
-#include "audionode/config/sha256.hpp"
 #include "audionode/config/wav_ir.hpp"
 #include "audionode/guitar/offline.hpp"
 #include "audionode/testkit/analysis.hpp"
@@ -38,19 +37,13 @@ bool load(PackageBuilder& builder, PackageReport& report, LoadedPackage* pkg = n
     return loadPackage(builder.source, limits, pkg ? *pkg : local, report);
 }
 
-std::string manifestText(PackageBuilder& b) {
-    const auto* bytes = b.source.find("manifest.json");
-    return std::string(bytes->begin(), bytes->end());
-}
-
 bool errorMentions(const PackageReport& r, const std::string& text) { return r.message().find(text) != std::string::npos; }
 
-// Standard package with one file replaced and the manifest refreshed
+// Standard package with one file replaced
 PackageBuilder packageWith(const std::string& path, const std::string& content) {
     PackageBuilder b;
     makeStandardPackage(b);
     b.source.add(path, content);
-    b.writeManifest();
     return b;
 }
 
@@ -63,29 +56,6 @@ PackageBuilder packageWithPreset(const std::string& from, const std::string& to)
 }
 
 }  // namespace
-
-TEST_CASE("SHA-256 matches the standard test vectors") {
-    const auto hex = [](const std::string& s) { return sha256Hex(reinterpret_cast<const uint8_t*>(s.data()), s.size()); };
-    CHECK(hex("") == "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855");
-    CHECK(hex("abc") == "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
-    CHECK(hex("abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq") ==
-          "248d6a61d20638b8e5c026930c3e6039a33ce45964ff2167f6ecedd419db06c1");
-
-    // Chunked updates equal a single update, including across the 64 byte block boundary
-    const std::string million(1000000, 'a');
-    Sha256 h;
-    for (size_t i = 0; i < million.size(); i += 777) {
-        h.update(reinterpret_cast<const uint8_t*>(million.data()) + i, std::min<size_t>(777, million.size() - i));
-    }
-    const auto digest = h.finish();
-    std::string out;
-    for (uint8_t b : digest) {
-        char buf[3];
-        std::snprintf(buf, sizeof(buf), "%02x", b);
-        out += buf;
-    }
-    CHECK(out == "cdc76e5c9914fb9281a1c7e284d73e67f1809a48a497200e046d39ccc7112cd0");
-}
 
 TEST_CASE("Package paths must be plain relative paths") {
     for (const char* ok : {"config.json", "presets/clean.json", "impulses/a b-c_d.wav", "a/b/c/d.json"}) {
@@ -146,43 +116,26 @@ TEST_CASE("A valid package loads and reports estimates") {
     CHECK(report.peakBytes == report.presets[0].cost.totalBytes() + report.presets[1].cost.totalBytes());
 }
 
-TEST_CASE("Manifest problems are rejected") {
+TEST_CASE("Missing, damaged and oversized files are rejected") {
     PackageReport report;
     {
         PackageBuilder b;
         makeStandardPackage(b);
-        b.source.remove("manifest.json");
+        b.source.remove("config.json");
         CHECK_FALSE(load(b, report));
-        CHECK(errorMentions(report, "manifest.json"));
+        CHECK(errorMentions(report, "config.json"));
     }
     {
-        PackageBuilder b;
-        makeStandardPackage(b);
-        b.source.add("manifest.json", "{not json");
+        PackageBuilder b = packageWith("config.json", "{not json");
         CHECK_FALSE(load(b, report));
         CHECK(errorMentions(report, "invalid JSON"));
     }
     {
+        // A model that no longer parses
         PackageBuilder b;
         makeStandardPackage(b);
-        b.source.add("manifest.json", replaceOnce(manifestText(b), "\"schema_version\":1", "\"schema_version\":2"));
+        b.source.find("models/clean-amp.json")->resize(100);
         CHECK_FALSE(load(b, report));
-        CHECK(errorMentions(report, "incompatible schema version 2"));
-    }
-    {
-        PackageBuilder b;
-        makeStandardPackage(b);
-        b.source.add("manifest.json", replaceOnce(manifestText(b), "\"version\"", "\"color\":\"x\",\"version\""));
-        CHECK_FALSE(load(b, report));
-        CHECK(errorMentions(report, "unknown key"));
-    }
-    {
-        // Corrupted content: the manifest hash no longer matches
-        PackageBuilder b;
-        makeStandardPackage(b);
-        (*b.source.find("models/clean-amp.json"))[100] ^= 0x01;
-        CHECK_FALSE(load(b, report));
-        CHECK(errorMentions(report, "SHA-256"));
         CHECK(errorMentions(report, "models/clean-amp.json"));
     }
     {
@@ -194,7 +147,7 @@ TEST_CASE("Manifest problems are rejected") {
         CHECK(errorMentions(report, "impulses/clean-cab.wav"));
     }
     {
-        // Listed file that does not exist
+        // Referenced file that does not exist
         PackageBuilder b;
         makeStandardPackage(b);
         b.source.remove("presets/crunch.json");
@@ -202,62 +155,24 @@ TEST_CASE("Manifest problems are rejected") {
         CHECK(errorMentions(report, "presets/crunch.json"));
     }
     {
-        // Files outside the manifest can never be used
-        PackageBuilder fixed;
-        makeStandardPackage(fixed);
-        fixed.source.add("models/rogue.json", loadFixtureText("amp_lstm8.json"));
-        fixed.source.add("presets/clean.json", replaceOnce(testing::kCleanPreset, "models/clean-amp.json", "models/rogue.json"));
-        fixed.writeManifest();
-        CHECK_FALSE(load(fixed, report));
-        CHECK(errorMentions(report, "not listed in the manifest"));
+        // A file larger than its limit is refused
+        PackageBuilder big;
+        makeStandardPackage(big);
+        PackageLimits tight;
+        tight.maxImpulseBytes = 100;
+        CHECK_FALSE(load(big, report, nullptr, tight));
+        CHECK_MESSAGE(errorMentions(report, "impulses/clean-cab.wav"), report.message());
     }
 }
 
-TEST_CASE("Manifest entries are validated") {
+TEST_CASE("Referenced paths cannot leave the package or name other file types") {
     PackageReport report;
-    const auto withEntry = [&](const std::string& entry) {
-        PackageBuilder b;
-        makeStandardPackage(b);
-        b.source.add("manifest.json", replaceOnce(manifestText(b), "\"files\":[", "\"files\":[" + entry + ","));
-        return b;
-    };
-    const std::string hash(64, 'a');
-    struct Case {
-        const char* entry;
-        const char* expect;
-    };
-    const std::string traversal = "{\"path\":\"../evil.json\",\"size\":1,\"sha256\":\"" + hash + "\"}";
-    const std::string absolute = "{\"path\":\"/evil.json\",\"size\":1,\"sha256\":\"" + hash + "\"}";
-    const std::string exe = "{\"path\":\"run.exe\",\"size\":1,\"sha256\":\"" + hash + "\"}";
-    const std::string self = "{\"path\":\"manifest.json\",\"size\":1,\"sha256\":\"" + hash + "\"}";
-    const std::string upper = "{\"path\":\"x.json\",\"size\":1,\"sha256\":\"" + std::string(64, 'A') + "\"}";
-    const std::string shortHash = "{\"path\":\"x.json\",\"size\":1,\"sha256\":\"abcd\"}";
-    const std::string dup = "{\"path\":\"config.json\",\"size\":1,\"sha256\":\"" + hash + "\"}";
-    const std::string huge = "{\"path\":\"x.wav\",\"size\":4000000000,\"sha256\":\"" + hash + "\"}";
-    for (const auto& item : std::initializer_list<std::pair<std::string, const char*>>{
-             {traversal, "path traversal"}, {absolute, "absolute path"}, {exe, "only .json, .nam and .wav"},
-             {self, "cannot list itself"}, {upper, "64 lowercase hex"}, {shortHash, "64 lowercase hex"},
-             {dup, "duplicate file entry"}, {huge, "larger than"}}) {
-        const std::string& entry = item.first;
-        const char* expect = item.second;
-        CAPTURE(entry);
-        PackageBuilder b = withEntry(entry);
+    const char* paths[] = {"../evil.json", "/evil.json", "presets/../../evil.json", "presets/run.exe"};
+    for (const char* path : paths) {
+        CAPTURE(path);
+        PackageBuilder b = packageWithConfig("\"path\": \"presets/crunch.json\"", std::string("\"path\": \"") + path + "\"");
         CHECK_FALSE(load(b, report));
-        CHECK_MESSAGE(errorMentions(report, expect), report.message());
     }
-
-    // Oversized declared size is refused before the file is read
-    PackageBuilder big;
-    makeStandardPackage(big);
-    PackageLimits tight;
-    tight.maxImpulseBytes = 100;
-    CHECK_FALSE(load(big, report, nullptr, tight));
-    CHECK(errorMentions(report, "exceeds the limit"));
-
-    PackageLimits few;
-    few.maxFiles = 3;
-    CHECK_FALSE(load(big, report, nullptr, few));
-    CHECK(errorMentions(report, "too many entries"));
 }
 
 TEST_CASE("Configuration values are validated") {
@@ -332,7 +247,7 @@ TEST_CASE("Preset values are validated") {
         {"\"processors\": {\"gate\": false}", "\"eq\": {\"bands\": []}", "exactly 3 bands"},
         {"\"processors\": {\"gate\": false}", "\"eq\": {\"bands\": [{\"gain_db\": 40},{},{}]}", "gain_db"},
         {"\"cabinet\": {\"path\": \"impulses/clean-cab.wav\", \"normalize\": true}", "\"cabinet\": {\"path\": \"impulses/missing.wav\"}",
-         "not listed in the manifest"},
+         "impulses/missing.wav"},
     };
     for (const Case& c : cases) {
         CAPTURE(c.from);
@@ -353,8 +268,6 @@ TEST_CASE("Preset values are validated") {
     // A preset without model or cabinet is valid: it only trims and attenuates
     PackageBuilder bare = packageWith("presets/clean.json", R"({"schema_version":1,"id":"clean","output_gain_db":-3})");
     CHECK_MESSAGE(load(bare, report), report.message());
-    CHECK(errorMentions(report, "never referenced") == false);
-    CHECK_FALSE(report.warnings.empty());  // models/clean-amp.json and the cabinet are now unused
 }
 
 TEST_CASE("Models and impulse responses are validated against the device") {
@@ -380,7 +293,7 @@ TEST_CASE("Models and impulse responses are validated against the device") {
     PackageBuilder ok;
     makeStandardPackage(ok);
     CHECK_FALSE(load(ok, report, nullptr, small));
-    CHECK(errorMentions(report, "exceeds the limit"));
+    CHECK_MESSAGE(errorMentions(report, "models/clean-amp.json"), report.message());
 
     // Impulse responses
     testkit::WavData ir;
@@ -389,7 +302,6 @@ TEST_CASE("Models and impulse responses are validated against the device") {
     PackageBuilder wrongIrRate;
     makeStandardPackage(wrongIrRate);
     wrongIrRate.source.add("impulses/clean-cab.wav", testkit::serializeWav(ir, testkit::WavFormat::Pcm16));
-    wrongIrRate.writeManifest();
     CHECK_FALSE(load(wrongIrRate, report));
     CHECK(errorMentions(report, "44100 Hz"));
 
@@ -398,7 +310,6 @@ TEST_CASE("Models and impulse responses are validated against the device") {
     PackageBuilder tooLong;
     makeStandardPackage(tooLong);
     tooLong.source.add("impulses/clean-cab.wav", testkit::serializeWav(ir, testkit::WavFormat::Pcm16));
-    tooLong.writeManifest();
     CHECK_FALSE(load(tooLong, report));
     CHECK(errorMentions(report, "too long"));
 
@@ -406,14 +317,12 @@ TEST_CASE("Models and impulse responses are validated against the device") {
     PackageBuilder silent;
     makeStandardPackage(silent);
     silent.source.add("impulses/clean-cab.wav", testkit::serializeWav(ir, testkit::WavFormat::Pcm16));
-    silent.writeManifest();
     CHECK_FALSE(load(silent, report));
     CHECK(errorMentions(report, "silent"));
 
     PackageBuilder notWav;
     makeStandardPackage(notWav);
     notWav.source.add("impulses/clean-cab.wav", "this is not a wav file at all");
-    notWav.writeManifest();
     CHECK_FALSE(load(notWav, report));
     CHECK(errorMentions(report, "RIFF"));
 }
@@ -422,14 +331,12 @@ TEST_CASE("Mode and memory requirements are enforced") {
     PackageReport report;
     PackageBuilder noPreset;
     noPreset.add("config.json", R"({"schema_version":1,"device":{"mode":"guitar"}})");
-    noPreset.writeManifest();
     CHECK_FALSE(load(noPreset, report));
     CHECK(errorMentions(report, "needs at least one preset"));
 
     // The same package is fine in audio mode, which needs no neural processing
     PackageBuilder audioOnly;
     audioOnly.add("config.json", R"({"schema_version":1,"device":{"mode":"audio"}})");
-    audioOnly.writeManifest();
     CHECK_MESSAGE(load(audioOnly, report), report.message());
     CHECK(report.presets.empty());
 
@@ -492,7 +399,6 @@ TEST_CASE("Random corruption never crashes the loader and is never accepted sile
             PackageBuilder b;
             makeStandardPackage(b);
             b.source.add(target, mutated);
-            b.writeManifest();  // valid hashes, so the document parsers and decoders see the damage
             PackageReport report;
             LoadedPackage pkg;
             if (load(b, report, &pkg)) {
@@ -554,11 +460,11 @@ TEST_CASE("A prepared preset reproduces the reference chain and installs atomica
     CHECK_FALSE(installPreset(chain, std::move(longIr), rate, &err));
     CHECK(err.find("length") != std::string::npos);
 
-    // Hashes are checked again when files are read later: damage after the import is caught
-    (*b.source.find("models/crunch-amp.json"))[200] ^= 0x10;
+    // Files are read again when a preset is prepared: damage after the import is caught
+    b.source.find("models/crunch-amp.json")->resize(200);
     PreparedPreset damaged;
     CHECK_FALSE(preparePreset(b.source, pkg, 1, damaged, &err));
-    CHECK(err.find("SHA-256") != std::string::npos);
+    CHECK(err.find("models/crunch-amp.json") != std::string::npos);
     CHECK_FALSE(preparePreset(b.source, pkg, 7, damaged, &err));
 }
 

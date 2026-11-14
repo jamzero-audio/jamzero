@@ -3,6 +3,7 @@ add_library(audionode_config STATIC
     src/paths.cpp
     src/wav_ir.cpp
     src/documents.cpp
+    src/authoring.cpp
     src/package.cpp
     src/prepared_preset.cpp
 )

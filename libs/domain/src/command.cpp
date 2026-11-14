@@ -37,6 +37,10 @@ const char* commandTypeName(CommandType type) noexcept {
         case CommandType::SetMute: return "SetMute";
         case CommandType::SetStreamGain: return "SetStreamGain";
         case CommandType::SetStreamMute: return "SetStreamMute";
+        case CommandType::SetEffectEnabled: return "SetEffectEnabled";
+        case CommandType::SetEffectParam: return "SetEffectParam";
+        case CommandType::SavePreset: return "SavePreset";
+        case CommandType::ClonePreset: return "ClonePreset";
     }
     return "Unknown";
 }
@@ -96,6 +100,36 @@ Command Command::setStreamMute(StreamId stream, bool muted) {
     c.type = CommandType::SetStreamMute;
     c.streamId = stream;
     c.flag = muted;
+    return c;
+}
+
+Command Command::setEffectEnabled(int32_t effect, bool enabled) {
+    Command c;
+    c.type = CommandType::SetEffectEnabled;
+    c.index = effect;
+    c.flag = enabled;
+    return c;
+}
+
+Command Command::setEffectParam(int32_t effect, int32_t param, float value) {
+    Command c;
+    c.type = CommandType::SetEffectParam;
+    c.index = effect;
+    c.param = param;
+    c.value = value;
+    return c;
+}
+
+Command Command::savePreset() {
+    Command c;
+    c.type = CommandType::SavePreset;
+    return c;
+}
+
+Command Command::clonePreset(std::string name) {
+    Command c;
+    c.type = CommandType::ClonePreset;
+    c.text = std::move(name);
     return c;
 }
 

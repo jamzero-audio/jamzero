@@ -23,4 +23,13 @@ bool MemoryFileSource::read(const std::string& path, uint64_t maxBytes, std::vec
     return true;
 }
 
+bool MemoryFileSource::write(const std::string& path, const std::vector<uint8_t>& data, std::string* error) {
+    if (failWrites_) {
+        if (error) *error = path + ": write failed";
+        return false;
+    }
+    files_[path] = data;
+    return true;
+}
+
 }  // namespace audionode::config

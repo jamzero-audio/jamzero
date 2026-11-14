@@ -2,6 +2,7 @@
 
 #include <cmath>
 
+#include "audionode/guitar/effect_table.hpp"
 #include "audionode/guitar/guitar_chain.hpp"
 #include "audionode/guitar/neural_model.hpp"
 #include "audionode/guitar/offline.hpp"
@@ -150,4 +151,32 @@ TEST_CASE("Cycle model turns operation counts into a budget share") {
     CHECK(frac == doctest::Approx(m.cyclesPerSample(c) * kRate / m.cpuHz));
     m.memoryStallFactor = 2.0;
     CHECK(m.budgetFraction(c, 64, kRate) == doctest::Approx(2.0 * frac));
+}
+
+TEST_CASE("the effect table reads and writes the preset") {
+    using namespace audionode::guitar;
+    GuitarPreset p;
+    REQUIRE(effectCount() == 6);
+    for (int e = 0; e < effectCount(); ++e) {
+        const EffectInfo& info = effectInfo(e);
+        CHECK(info.paramCount <= kMaxEffectParams);
+        for (int i = 0; i < info.paramCount; ++i) {
+            const EffectParamInfo& pi = info.params[i];
+            CHECK(pi.min < pi.max);
+            CHECK(pi.step > 0.0f);
+            // Each parameter keeps what is written, at both ends of its range
+            setEffectParam(p, e, i, pi.min);
+            CHECK(effectParam(p, e, i) == pi.min);
+            setEffectParam(p, e, i, pi.max);
+            CHECK(effectParam(p, e, i) == pi.max);
+        }
+    }
+    setEffectEnabled(p, 1, true);
+    CHECK(p.gateEnabled);
+    setEffectEnabled(p, 4, true);
+    CHECK(p.eqEnabled);
+    setEffectEnabled(p, 0, false);  // trim cannot be switched
+    CHECK(effectEnabled(p, 0));
+    CHECK(effectParam(p, 99, 0) == 0.0f);
+    CHECK(effectParam(p, 1, 9) == 0.0f);
 }

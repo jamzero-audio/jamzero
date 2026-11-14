@@ -3,6 +3,7 @@ add_library(audionode_guitar STATIC
     src/nam_model.cpp
     src/neural_amp.cpp
     src/guitar_chain.cpp
+    src/effect_table.cpp
     src/offline.cpp
 )
 add_library(audionode::guitar ALIAS audionode_guitar)

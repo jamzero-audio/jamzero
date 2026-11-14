@@ -1,0 +1,159 @@
+#include "audionode/config/authoring.hpp"
+
+#include <cmath>
+#include <cstdio>
+#include <cstdlib>
+
+#include <nlohmann/json.hpp>
+
+#include "audionode/config/paths.hpp"
+
+namespace audionode::config {
+
+using ordered = nlohmann::ordered_json;
+
+namespace {
+
+// A float as a short decimal (6 significant digits) so files stay readable
+double shortNumber(float value) {
+    char text[32];
+    std::snprintf(text, sizeof text, "%.6g", static_cast<double>(value));
+    return std::strtod(text, nullptr);
+}
+
+std::vector<uint8_t> toBytes(const std::string& text) { return std::vector<uint8_t>(text.begin(), text.end()); }
+
+}  // namespace
+
+std::string serializePreset(const PresetDoc& doc) {
+    const guitar::GuitarPreset& s = doc.settings;
+    ordered j;
+    j["schema_version"] = kSchemaVersion;
+    j["id"] = doc.id;
+    j["name"] = doc.name;
+    if (!doc.modelPath.empty()) {
+        j["model"]["path"] = doc.modelPath;
+        j["model"]["activation"] = doc.activation == guitar::ActivationMode::Accurate ? "accurate" : "fast";
+    }
+    if (!doc.impulsePath.empty()) {
+        j["cabinet"]["path"] = doc.impulsePath;
+        j["cabinet"]["normalize"] = doc.impulseNormalize;
+    }
+    j["input_trim_db"] = shortNumber(s.inputTrimDb);
+    j["output_gain_db"] = shortNumber(s.outputGainDb);
+    j["gate"] = {{"threshold_db", shortNumber(s.gate.thresholdDb)}, {"hysteresis_db", shortNumber(s.gate.hysteresisDb)},
+                 {"attack_ms", shortNumber(s.gate.attackMs)},       {"hold_ms", shortNumber(s.gate.holdMs)},
+                 {"release_ms", shortNumber(s.gate.releaseMs)},     {"floor_db", shortNumber(s.gate.floorDb)}};
+    ordered bands = ordered::array();
+    for (const auto& b : s.eq) {
+        bands.push_back({{"freq_hz", shortNumber(b.freqHz)}, {"gain_db", shortNumber(b.gainDb)}, {"q", shortNumber(b.q)}});
+    }
+    j["eq"]["bands"] = bands;
+    j["processors"] = {{"gate", s.gateEnabled}, {"amp", s.ampEnabled}, {"cabinet", s.cabEnabled}, {"eq", s.eqEnabled}};
+    return j.dump(2) + "\n";
+}
+
+bool normalizePresetName(std::string_view in, std::string& out) {
+    size_t b = 0;
+    size_t e = in.size();
+    while (b < e && in[b] == ' ') ++b;
+    while (e > b && in[e - 1] == ' ') --e;
+    const std::string_view name = in.substr(b, e - b);
+    if (name.empty() || name.size() > 64) return false;
+    for (const char c : name) {
+        if (c < 0x20 || c > 0x7e) return false;
+    }
+    out = std::string(name);
+    return true;
+}
+
+std::string makePresetId(std::string_view name, const LoadedPackage& package, IFileSource& source) {
+    std::string base;
+    for (const char c : name) {
+        const bool alnum = (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9');
+        if (alnum) base += c;
+        else if (c >= 'A' && c <= 'Z') base += static_cast<char>(c - 'A' + 'a');
+        else if (!base.empty() && base.back() != '-') base += '-';
+    }
+    while (!base.empty() && base.back() == '-') base.pop_back();
+    if (base.empty()) base = "preset";
+    if (base.size() > 56) base.resize(56);
+    while (!base.empty() && base.back() == '-') base.pop_back();
+
+    auto taken = [&](const std::string& id) {
+        if (package.config.presetIndex(id) >= 0) return true;
+        uint64_t size = 0;
+        return source.fileSize("presets/" + id + ".json", size);
+    };
+    std::string id = base;
+    for (int n = 2; taken(id); ++n) id = base + "-" + std::to_string(n);
+    return id;
+}
+
+bool addPresetToConfig(std::string_view configText, const PresetRef& ref, std::string& out, std::string* error) {
+    ordered root = ordered::parse(configText.begin(), configText.end(), nullptr, false);
+    if (!root.is_object()) {
+        if (error) *error = "config.json is not an object";
+        return false;
+    }
+    if (!root.contains("presets")) {
+        root["presets"] = ordered::array();
+        // The active preset joins the list first so that it keeps its position
+        if (root.contains("preset") && root["preset"].is_object()) root["presets"].push_back(root["preset"]);
+    }
+    if (!root["presets"].is_array()) {
+        if (error) *error = "config.json: presets is not a list";
+        return false;
+    }
+    root["presets"].push_back({{"id", ref.id}, {"path", ref.path}});
+    out = root.dump(2) + "\n";
+    return true;
+}
+
+bool savePresetOver(IFileSource& source, LoadedPackage& package, size_t index, const PresetDoc& edited, std::string* error) {
+    if (index >= package.config.presets.size() || index >= package.presets.size()) {
+        if (error) *error = "no such preset";
+        return false;
+    }
+    PresetDoc doc = edited;
+    doc.id = package.config.presets[index].id;
+    if (!source.write(package.config.presets[index].path, toBytes(serializePreset(doc)), error)) return false;
+    package.presets[index] = std::move(doc);
+    return true;
+}
+
+bool savePresetAsNew(IFileSource& source, LoadedPackage& package, const PresetDoc& base, std::string_view name, size_t& newIndex,
+                     std::string* error) {
+    std::string clean;
+    if (!normalizePresetName(name, clean)) {
+        if (error) *error = "the name must be 1 to 64 printable characters";
+        return false;
+    }
+    if (package.config.presets.size() >= package.limits.maxPresets) {
+        if (error) *error = "too many presets";
+        return false;
+    }
+    PresetDoc doc = base;
+    doc.id = makePresetId(clean, package, source);
+    doc.name = clean;
+    PresetRef ref{doc.id, "presets/" + doc.id + ".json"};
+
+    std::vector<uint8_t> configBytes;
+    if (!readPackageFile(source, package.limits, "config.json", package.limits.maxJsonBytes, configBytes, error)) return false;
+    std::string configText;
+    try {
+        if (!addPresetToConfig(std::string_view(reinterpret_cast<const char*>(configBytes.data()), configBytes.size()), ref, configText, error)) return false;
+    } catch (const std::exception& e) {
+        if (error) *error = std::string("config.json: ") + e.what();
+        return false;
+    }
+    if (!source.write(ref.path, toBytes(serializePreset(doc)), error)) return false;
+    if (!source.write("config.json", toBytes(configText), error)) return false;
+
+    package.config.presets.push_back(ref);
+    package.presets.push_back(std::move(doc));
+    newIndex = package.presets.size() - 1;
+    return true;
+}
+
+}  // namespace audionode::config

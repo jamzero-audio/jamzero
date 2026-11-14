@@ -4,6 +4,7 @@
 #include <fstream>
 #include <string>
 
+#include "audionode/config/authoring.hpp"
 #include "audionode/config/package.hpp"
 #include "audionode/host/directory_file_source.hpp"
 #include "audionode/network/aoo_runtime.hpp"
@@ -147,5 +148,69 @@ TEST_CASE("DirectoryFileSource only reads regular files inside its root") {
         CHECK_FALSE(source.fileSize("link.json", size));
         CHECK_FALSE(source.read("dirlink/secret.json", 1024, bytes, &err));
     }
+    fs::remove_all(base);
+}
+
+TEST_CASE("DirectoryFileSource writes atomically and stays inside its root") {
+    const fs::path base = fs::temp_directory_path() / "audionode-dirwrite-test";
+    const fs::path root = base / "pkg";
+    fs::remove_all(base);
+    fs::create_directories(root);
+    { std::ofstream(root / "a.json") << "old"; }
+    { std::ofstream(base / "secret.json") << "outside"; }
+    std::error_code ec;
+    fs::create_directory_symlink(base, root / "dirlink", ec);
+    const bool haveSymlinks = !ec;
+
+    host::DirectoryFileSource source(root.string());
+    CHECK(source.writable());
+    std::string err;
+    std::vector<uint8_t> bytes;
+    const std::vector<uint8_t> data{'n', 'e', 'w', '!'};
+
+    CHECK(source.write("a.json", data, &err));  // replaces
+    CHECK(source.read("a.json", 1024, bytes, &err));
+    CHECK(bytes == data);
+    CHECK(source.write("presets/new.json", data, &err));  // creates the folder
+    CHECK(source.read("presets/new.json", 1024, bytes, &err));
+    CHECK(bytes == data);
+    CHECK_FALSE(fs::exists(root / "a.json.tmp"));  // no temporary file left behind
+
+    CHECK_FALSE(source.write("../escape.json", data, &err));
+    CHECK_FALSE(source.write("/tmp/escape.json", data, &err));
+    CHECK_FALSE(source.write("a.json/inner.json", data, &err));  // a file in the way of a folder
+    CHECK_FALSE(fs::exists(base / "escape.json"));
+    if (haveSymlinks) {
+        CHECK_FALSE(source.write("dirlink/secret.json", data, &err));
+        std::ifstream secret(base / "secret.json");
+        std::string text;
+        secret >> text;
+        CHECK(text == "outside");
+    }
+    fs::remove_all(base);
+}
+
+TEST_CASE("A preset saved on a host directory loads back") {
+    const fs::path base = fs::temp_directory_path() / "audionode-dirsave-test";
+    fs::remove_all(base);
+    fs::copy("tests/fixtures/packages/guitarist", base, fs::copy_options::recursive);
+
+    host::DirectoryFileSource source(base.string());
+    config::LoadedPackage package;
+    config::PackageReport report;
+    REQUIRE_MESSAGE(config::loadPackage(source, config::PackageLimits{}, package, report), report.message());
+    const size_t before = package.presets.size();
+
+    size_t index = 0;
+    std::string err;
+    config::PresetDoc edited = package.presets[0];
+    edited.settings.outputGainDb = -4.0f;
+    REQUIRE_MESSAGE(config::savePresetAsNew(source, package, edited, "Saved Copy", index, &err), err);
+
+    config::LoadedPackage again;
+    REQUIRE_MESSAGE(config::loadPackage(source, config::PackageLimits{}, again, report), report.message());
+    REQUIRE(again.presets.size() == before + 1);
+    CHECK(again.presets[index].name == "Saved Copy");
+    CHECK(again.presets[index].settings.outputGainDb == -4.0f);
     fs::remove_all(base);
 }

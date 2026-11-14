@@ -18,6 +18,16 @@ public:
 
     // Reads a whole file; fails without reading it when it is larger than maxBytes
     virtual bool read(const std::string& path, uint64_t maxBytes, std::vector<uint8_t>& out, std::string* error) = 0;
+
+    // Replaces a whole file, creating folders on the way; all or nothing (a failed write leaves the old file).
+    // Read-only sources keep this default and refuse.
+    virtual bool write(const std::string& path, const std::vector<uint8_t>& data, std::string* error) {
+        (void)path;
+        (void)data;
+        if (error) *error = "this package is read-only";
+        return false;
+    }
+    virtual bool writable() const { return false; }
 };
 
 // In-memory package used by tests and by hosts that already hold the files
@@ -33,8 +43,14 @@ public:
 
     bool fileSize(const std::string& path, uint64_t& size) override;
     bool read(const std::string& path, uint64_t maxBytes, std::vector<uint8_t>& out, std::string* error) override;
+    bool write(const std::string& path, const std::vector<uint8_t>& data, std::string* error) override;
+    bool writable() const override { return true; }
+
+    // Test hook: makes every write fail, as a full or pulled card would
+    void failWrites(bool fail) { failWrites_ = fail; }
 
 private:
+    bool failWrites_ = false;
     std::map<std::string, std::vector<uint8_t>> files_;
 };
 

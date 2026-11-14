@@ -47,6 +47,25 @@ struct DeviceCapabilities {
     bool supportsMode(DeviceMode m) const noexcept { return (supportedModes >> static_cast<unsigned>(m)) & 1u; }
 };
 
+// One adjustable value of an effect
+struct EffectParamState {
+    std::string name;
+    std::string unit;
+    float min = 0.0f;
+    float max = 1.0f;
+    float step = 1.0f;
+    float value = 0.0f;
+};
+
+// One effect of the active preset (a stage of the guitar chain)
+struct EffectState {
+    std::string id;
+    std::string name;
+    bool toggleable = false;
+    bool enabled = true;
+    std::vector<EffectParamState> params;
+};
+
 // Value type describing everything the UI and the audio side need to know
 struct DeviceState {
     std::string name;
@@ -60,6 +79,8 @@ struct DeviceState {
     bool muted = false;
     float inputGainDb = 0.0f;
     std::vector<StreamState> streams;
+    std::vector<EffectState> effects;  // empty without a guitar chain
+    bool presetModified = false;       // effects were edited and not saved yet
     uint64_t revision = 0;
 
     const StreamState* findStream(StreamId id) const noexcept;
@@ -85,6 +106,11 @@ public:
 
     // Thread-safe; updates state owned by the network layer
     void setConnectionState(ConnectionState state);
+
+    // Thread-safe; replaces the effects of the active preset (a preset was loaded or saved: nothing is modified)
+    void setEffects(std::vector<EffectState> effects, bool modified = false);
+    // Thread-safe; replaces the preset list after one was added, and the selected index
+    void setPresets(std::vector<PresetInfo> presets, int32_t presetIndex);
 
     // Thread-safe immutable snapshot of the current state
     std::shared_ptr<const DeviceState> snapshot() const;

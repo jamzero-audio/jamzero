@@ -72,6 +72,22 @@ void Device::setConnectionState(ConnectionState connection) {
     publish(std::move(next));
 }
 
+void Device::setEffects(std::vector<EffectState> effects, bool modified) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    DeviceState next = *state_;
+    next.effects = std::move(effects);
+    next.presetModified = modified;
+    publish(std::move(next));
+}
+
+void Device::setPresets(std::vector<PresetInfo> presets, int32_t presetIndex) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    DeviceState next = *state_;
+    next.presets = std::move(presets);
+    next.presetIndex = presetIndex;
+    publish(std::move(next));
+}
+
 CommandStatus Device::apply(const Command& command) {
     std::lock_guard<std::mutex> lock(mutex_);
     DeviceState next = *state_;
@@ -121,6 +137,26 @@ CommandStatus Device::apply(const Command& command) {
             }
             break;
         }
+        case CommandType::SetEffectEnabled: {
+            if (command.index < 0 || static_cast<size_t>(command.index) >= next.effects.size()) return CommandStatus::InvalidArgument;
+            EffectState& e = next.effects[static_cast<size_t>(command.index)];
+            if (!e.toggleable) return CommandStatus::Unsupported;
+            e.enabled = command.flag;
+            next.presetModified = true;
+            break;
+        }
+        case CommandType::SetEffectParam: {
+            if (command.index < 0 || static_cast<size_t>(command.index) >= next.effects.size()) return CommandStatus::InvalidArgument;
+            EffectState& e = next.effects[static_cast<size_t>(command.index)];
+            if (command.param < 0 || static_cast<size_t>(command.param) >= e.params.size()) return CommandStatus::InvalidArgument;
+            EffectParamState& p = e.params[static_cast<size_t>(command.param)];
+            if (!clampDb(command.value, p.min, p.max, p.value, clamped)) return CommandStatus::InvalidArgument;
+            next.presetModified = true;
+            break;
+        }
+        case CommandType::SavePreset:
+        case CommandType::ClonePreset:
+            return CommandStatus::Unsupported;  // writing files belongs to the node controller, not to the state container
     }
 
     publish(std::move(next));

@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstdint>
+#include <string>
 
 namespace audionode::domain {
 
@@ -20,7 +21,11 @@ enum class CommandType : uint8_t {
     SetGain,
     SetMute,
     SetStreamGain,
-    SetStreamMute
+    SetStreamMute,
+    SetEffectEnabled,
+    SetEffectParam,
+    SavePreset,
+    ClonePreset
 };
 
 const char* commandTypeName(CommandType type) noexcept;
@@ -29,10 +34,12 @@ const char* commandTypeName(CommandType type) noexcept;
 struct Command {
     CommandType type = CommandType::SetMute;
     DeviceMode mode = DeviceMode::Guitar;  // ChangeMode
-    int32_t index = 0;                     // SelectPreset / SelectRoom
+    int32_t index = 0;                     // SelectPreset / SelectRoom / effect index
+    int32_t param = 0;                     // SetEffectParam: parameter of the effect
+    std::string text;                      // ClonePreset: name of the new preset (empty = automatic)
     StreamId streamId = 0;                 // SetStreamGain / SetStreamMute
-    float value = 0.0f;                    // dB for SetVolume / SetGain / SetStreamGain
-    bool flag = false;                     // SetMute / SetStreamMute
+    float value = 0.0f;                    // dB for SetVolume / SetGain / SetStreamGain, parameter value for SetEffectParam
+    bool flag = false;                     // SetMute / SetStreamMute / SetEffectEnabled
 
     static Command changeMode(DeviceMode m);
     static Command selectPreset(int32_t presetIndex);
@@ -42,6 +49,12 @@ struct Command {
     static Command setMute(bool muted);
     static Command setStreamGain(StreamId stream, float db);
     static Command setStreamMute(StreamId stream, bool muted);
+    static Command setEffectEnabled(int32_t effect, bool enabled);
+    static Command setEffectParam(int32_t effect, int32_t param, float value);
+    // Writes the edited settings over the current preset
+    static Command savePreset();
+    // Writes the edited settings as a new preset and selects it
+    static Command clonePreset(std::string name = {});
 };
 
 }  // namespace audionode::domain

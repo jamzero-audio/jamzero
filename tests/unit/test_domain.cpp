@@ -120,3 +120,58 @@ TEST_CASE("connection state changes publish snapshots only when different") {
     CHECK(d.snapshot()->connection == ConnectionState::Connected);
     CHECK(d.snapshot()->revision == rev + 1);
 }
+
+namespace {
+
+std::vector<EffectState> makeEffects() {
+    EffectState gate{"gate", "Noise gate", true, false, {{"Threshold", "dB", -100.0f, 0.0f, 1.0f, -50.0f}}};
+    EffectState trim{"trim", "Input trim", false, true, {{"Level", "dB", -24.0f, 24.0f, 1.0f, 0.0f}}};
+    return {gate, trim};
+}
+
+}  // namespace
+
+TEST_CASE("effect commands edit the effects and mark the preset modified") {
+    Device d(makeState());
+    d.setEffects(makeEffects());
+    CHECK_FALSE(d.snapshot()->presetModified);
+
+    CHECK(d.apply(Command::setEffectEnabled(0, true)) == CommandStatus::Ok);
+    CHECK(d.snapshot()->effects[0].enabled);
+    CHECK(d.snapshot()->presetModified);
+
+    d.setEffects(makeEffects());  // loading a preset clears the flag
+    CHECK_FALSE(d.snapshot()->presetModified);
+    CHECK(d.apply(Command::setEffectParam(0, 0, -62.0f)) == CommandStatus::Ok);
+    CHECK(d.snapshot()->effects[0].params[0].value == -62.0f);
+    CHECK(d.snapshot()->presetModified);
+}
+
+TEST_CASE("effect commands clamp and reject bad arguments") {
+    Device d(makeState());
+    d.setEffects(makeEffects());
+    CHECK(d.apply(Command::setEffectParam(0, 0, 5.0f)) == CommandStatus::Clamped);
+    CHECK(d.snapshot()->effects[0].params[0].value == 0.0f);
+    CHECK(d.apply(Command::setEffectParam(0, 0, std::numeric_limits<float>::quiet_NaN())) == CommandStatus::InvalidArgument);
+    CHECK(d.apply(Command::setEffectParam(0, 3, 0.0f)) == CommandStatus::InvalidArgument);
+    CHECK(d.apply(Command::setEffectParam(5, 0, 0.0f)) == CommandStatus::InvalidArgument);
+    CHECK(d.apply(Command::setEffectParam(-1, 0, 0.0f)) == CommandStatus::InvalidArgument);
+    CHECK(d.apply(Command::setEffectEnabled(7, true)) == CommandStatus::InvalidArgument);
+    CHECK(d.apply(Command::setEffectEnabled(1, false)) == CommandStatus::Unsupported);  // trim is always in the chain
+    CHECK(d.snapshot()->effects[1].enabled);
+}
+
+TEST_CASE("effect commands fail without effects and save commands need the controller") {
+    Device d(makeState());
+    CHECK(d.apply(Command::setEffectEnabled(0, true)) == CommandStatus::InvalidArgument);
+    CHECK(d.apply(Command::savePreset()) == CommandStatus::Unsupported);
+    CHECK(d.apply(Command::clonePreset("x")) == CommandStatus::Unsupported);
+    CHECK_FALSE(d.snapshot()->presetModified);
+}
+
+TEST_CASE("setPresets replaces the preset list") {
+    Device d(makeState());
+    d.setPresets({{"clean", "Clean"}, {"crunch", "Crunch"}, {"lead", "Lead"}}, 2);
+    CHECK(d.snapshot()->presets.size() == 3);
+    CHECK(d.snapshot()->presetIndex == 2);
+}

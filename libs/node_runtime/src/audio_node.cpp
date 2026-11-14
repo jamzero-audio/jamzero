@@ -150,6 +150,11 @@ void AudioNode::applyCommand(const domain::Command& command, const domain::Devic
                                static_cast<uint32_t>(command.index));
             }
             break;
+        case CommandType::SetEffectEnabled:
+        case CommandType::SetEffectParam:
+        case CommandType::SavePreset:
+        case CommandType::ClonePreset:
+            break;  // the node controller applies these to the guitar chain
         case CommandType::ChangeMode:
             break;  // mode specific graphs are introduced with the configuration milestone
     }

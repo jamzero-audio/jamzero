@@ -81,7 +81,12 @@ public:
             device_.setEffects(state->effects, false);
             return domain::CommandStatus::Ok;
         }
-        return device_.apply(command);
+        const domain::CommandStatus status = device_.apply(command);
+        // Selecting a preset loads its saved effects, which drops any edits
+        if (command.type == domain::CommandType::SelectPreset && domain::isAccepted(status) && !device_.snapshot()->effects.empty()) {
+            device_.setEffects(makeUiEffects(), false);
+        }
+        return status;
     }
 
     domain::Device& device() { return device_; }

@@ -297,3 +297,239 @@ TEST_CASE("the audio mode shows the mix tab and its controls work by touch") {
     CHECK(state->streams[0].gainDb < -30.0f);
     CHECK(state->streams[1].gainDb == 0.0f);
 }
+
+namespace {
+
+// Drags the finger from one point to another like a swipe
+void drag(Harness& h, int x, int y0, int y1) {
+    h.view.setPointer(x, y0, true);
+    h.step(60);
+    const int dir = y1 < y0 ? -1 : 1;
+    for (int y = y0; (y1 - y) * dir > 0; y += 15 * dir) {
+        h.view.setPointer(x, y, true);
+        h.step(20);
+    }
+    h.view.setPointer(x, y1, false);
+    h.step(300);
+}
+
+// Taps a key of the on-screen keyboard
+void key(Harness& h, const std::string& label) {
+    int x = 0, y = 0, w = 0, hh = 0;
+    REQUIRE_MESSAGE(h.view.keyboardKeyBounds(label, x, y, w, hh), "no key " << label);
+    h.tapAt(x + w / 2, y + hh / 2);
+}
+
+void typeText(Harness& h, const std::string& text) {
+    for (const char c : text) key(h, std::string(1, c));
+}
+
+constexpr int kGateRow = 1;
+
+}  // namespace
+
+TEST_CASE("the effects screen matches the references") {
+    Harness h;
+    h.tap("nav_effects");
+    REQUIRE(h.presenter.view().screen == Screen::Effects);
+    checkScreenshot(h.view, "effects");
+
+    h.tap("effect_switch_1");
+    h.tap("effect_switch_4");
+    int x = 0, y = 0, w = 0, hh = 0;
+    REQUIRE(h.view.widgetBounds("effect_slider_1_0", x, y, w, hh));
+    h.tapAt(x + w / 4, y + hh / 2);
+    checkScreenshot(h.view, "effects_modified");
+
+    h.tap("effects_overwrite");
+    REQUIRE(h.presenter.view().saveDialog == SaveDialog::ConfirmOverwrite);
+    checkScreenshot(h.view, "effects_overwrite");
+    h.tap("overwrite_cancel");
+
+    h.tap("effects_clone");
+    REQUIRE(h.presenter.view().saveDialog == SaveDialog::CloneName);
+    checkScreenshot(h.view, "effects_clone");
+}
+
+TEST_CASE("an effect switch and a slider work by touch") {
+    Harness h;
+    h.tap("nav_effects");
+    h.tap("effect_switch_1");
+    CHECK(h.backend.last.type == domain::CommandType::SetEffectEnabled);
+    CHECK(h.backend.last.index == kGateRow);
+    CHECK(h.backend.last.flag);
+    CHECK(h.backend.device().snapshot()->effects[kGateRow].enabled);
+
+    h.tap("effect_switch_1");
+    CHECK_FALSE(h.backend.device().snapshot()->effects[kGateRow].enabled);
+
+    // A tap a quarter along the noise gate threshold (-100..0 dB) lands near -75 dB
+    int x = 0, y = 0, w = 0, hh = 0;
+    REQUIRE(h.view.widgetBounds("effect_slider_1_0", x, y, w, hh));
+    h.tapAt(x + w / 4, y + hh / 2);
+    const float threshold = h.backend.device().snapshot()->effects[kGateRow].params[0].value;
+    CHECK(threshold < -65.0f);
+    CHECK(threshold > -85.0f);
+    CHECK(h.backend.device().snapshot()->presetModified);
+    CHECK(h.presenter.view().effectsTitle == "Clean *");
+}
+
+TEST_CASE("the effect list scrolls and the last slider can still be set") {
+    Harness h;
+    h.tap("nav_effects");
+    int x = 0, y = 0, w = 0, hh = 0;
+    REQUIRE(h.view.widgetBounds("effects_list", x, y, w, hh));
+    drag(h, x + w / 2, y + hh - 20, y + 20);
+    drag(h, x + w / 2, y + hh - 20, y + 20);
+    CHECK(h.backend.submitted == 0);  // scrolling is not a tap
+
+    int sx = 0, sy = 0, sw = 0, sh = 0;
+    REQUIRE(h.view.widgetBounds("effect_slider_5_0", sx, sy, sw, sh));
+    REQUIRE(sy > y);
+    REQUIRE(sy + sh < y + hh);
+    h.tapAt(sx + sw - 4, sy + sh / 2);  // the right end is the loudest setting
+    CHECK(h.backend.device().snapshot()->effects[5].params[0].value > 10.0f);
+}
+
+TEST_CASE("revert and overwrite stay disabled until something is edited") {
+    Harness h;
+    h.tap("nav_effects");
+    h.tap("effects_revert");
+    h.tap("effects_overwrite");
+    CHECK(h.backend.submitted == 0);
+    CHECK(h.presenter.view().saveDialog == SaveDialog::None);
+
+    h.tap("effect_switch_1");
+    h.backend.submitted = 0;
+    h.tap("effects_revert");
+    CHECK(h.backend.last.type == domain::CommandType::SelectPreset);
+    CHECK_FALSE(h.backend.device().snapshot()->presetModified);
+}
+
+TEST_CASE("overwrite needs a confirmation by touch") {
+    Harness h;
+    h.tap("nav_effects");
+    h.tap("effect_switch_1");
+    h.backend.submitted = 0;
+    h.tap("effects_overwrite");
+    CHECK(h.presenter.view().saveDialog == SaveDialog::ConfirmOverwrite);
+    CHECK(h.backend.submitted == 0);
+
+    // The dialog covers the screen: a tap outside its buttons reaches nothing underneath
+    h.tapAt(20, 100);
+    CHECK(h.backend.submitted == 0);
+    CHECK(h.presenter.view().saveDialog == SaveDialog::ConfirmOverwrite);
+
+    h.tap("overwrite_cancel");
+    CHECK(h.presenter.view().saveDialog == SaveDialog::None);
+    CHECK(h.backend.submitted == 0);
+
+    h.tap("effects_overwrite");
+    h.tap("overwrite_confirm");
+    CHECK(h.backend.last.type == domain::CommandType::SavePreset);
+    CHECK(h.presenter.view().saveDialog == SaveDialog::None);
+    CHECK_FALSE(h.backend.device().snapshot()->presetModified);
+    CHECK(h.presenter.view().message == "Saved Clean");
+}
+
+TEST_CASE("a copy is named on the on-screen keyboard") {
+    Harness h;
+    h.tap("nav_effects");
+    h.tap("effect_switch_1");
+    h.tap("effects_clone");
+    REQUIRE(h.presenter.view().saveDialog == SaveDialog::CloneName);
+    CHECK(h.presenter.view().cloneName == "Clean 2");
+
+    // Empty the field: the name is invalid and the save button does nothing
+    for (int i = 0; i < 7; ++i) key(h, "<backspace>");
+    CHECK(h.presenter.view().cloneName.empty());
+    CHECK_FALSE(h.presenter.view().cloneNameValid);
+    h.backend.submitted = 0;
+    h.tap("clone_save");
+    CHECK(h.backend.submitted == 0);
+    CHECK(h.presenter.view().saveDialog == SaveDialog::CloneName);
+
+    // Shift for a capital, back to lower case, a space, then the rest
+    key(h, "ABC");
+    key(h, "M");
+    key(h, "abc");
+    typeText(h, "y lead");
+    CHECK(h.presenter.view().cloneName == "My lead");
+    CHECK(h.presenter.view().cloneNameValid);
+    checkScreenshot(h.view, "effects_clone_typed");
+
+    h.tap("clone_save");
+    CHECK(h.backend.last.type == domain::CommandType::ClonePreset);
+    CHECK(h.backend.last.text == "My lead");
+    CHECK(h.presenter.view().saveDialog == SaveDialog::None);
+    CHECK(h.presenter.view().effectsTitle == "My lead");
+    CHECK(h.presenter.view().message == "Saved as My lead");
+}
+
+TEST_CASE("the keyboard's OK key saves and its close key cancels") {
+    {
+        Harness h;
+        h.tap("nav_effects");
+        h.tap("effects_clone");
+        key(h, "<ok>");
+        CHECK(h.backend.last.type == domain::CommandType::ClonePreset);
+        CHECK(h.backend.last.text == "Clean 2");
+    }
+    {
+        Harness h;
+        h.tap("nav_effects");
+        h.tap("effects_clone");
+        key(h, "<close>");
+        CHECK(h.presenter.view().saveDialog == SaveDialog::None);
+        CHECK(h.backend.submitted == 0);
+    }
+}
+
+TEST_CASE("the keyboard offers digits and symbols and stops at the name limit") {
+    domain::DeviceState s = testing::makeUiDeviceState();
+    s.presets[0].name = std::string(64, 'x');
+    Harness h({}, s);
+    h.tap("nav_effects");
+    h.tap("effects_clone");
+    const std::string proposed = h.presenter.view().cloneName;
+    CHECK(proposed.size() == 58);  // 56 characters kept, " 2" added
+
+    // More letters than the 64 characters a preset name can hold: the field refuses the rest
+    for (int i = 0; i < 10; ++i) key(h, "a");
+    CHECK(h.presenter.view().cloneName.size() == 64);
+    CHECK(h.presenter.view().cloneNameValid);
+
+    for (int i = 0; i < 64; ++i) key(h, "<backspace>");
+    key(h, "1#");
+    typeText(h, "12");
+    key(h, "abc");
+    typeText(h, "x");
+    CHECK(h.presenter.view().cloneName == "12x");
+}
+
+TEST_CASE("a read-only card refuses saving with a message") {
+    domain::DeviceState s = testing::makeUiDeviceState();
+    s.presetsWritable = false;
+    Harness h({}, s);
+    h.tap("nav_effects");
+    h.tap("effects_clone");
+    CHECK(h.presenter.view().saveDialog == SaveDialog::None);
+    CHECK(h.presenter.view().message == "The card is read-only");
+    CHECK(h.backend.submitted == 0);
+}
+
+TEST_CASE("the effects tab only exists with a guitar chain") {
+    int guitarWidth = 0, audioWidth = 0, x = 0, y = 0, h2 = 0;
+    {
+        Harness h;
+        REQUIRE(h.view.widgetBounds("nav_rooms", x, y, guitarWidth, h2));
+    }
+    {
+        Harness h({}, testing::makeUiAudioState());
+        REQUIRE(h.view.widgetBounds("nav_rooms", x, y, audioWidth, h2));
+        h.presenter.showScreen(Screen::Effects);  // refused: the screen stays where it was
+        h.step(20);
+        CHECK(h.presenter.view().screen != Screen::Effects);
+    }
+    CHECK(audioWidth > guitarWidth);  // five buttons share the bar instead of six
+}

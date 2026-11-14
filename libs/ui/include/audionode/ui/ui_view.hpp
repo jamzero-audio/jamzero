@@ -41,6 +41,9 @@ public:
     // Screen position of a named widget (test and automation hook, e.g. "nav_presets", "preset_row_1", "volume_slider")
     bool widgetBounds(const std::string& name, int& x, int& y, int& w, int& h) const;
 
+    // Screen position of a key of the on-screen keyboard as it is labeled now ("a", "ABC", "1#", or "<backspace>", "<ok>", "<close>"); false when no keyboard is shown
+    bool keyboardKeyBounds(const std::string& key, int& x, int& y, int& w, int& h) const;
+
 private:
     struct Impl;
     std::unique_ptr<Impl> impl_;

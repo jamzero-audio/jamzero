@@ -7,6 +7,7 @@
 #include <vector>
 
 #include "lvgl.h"
+#include "src/widgets/buttonmatrix/lv_buttonmatrix_private.h"
 
 namespace audionode::ui {
 
@@ -19,13 +20,18 @@ struct Palette {
 constexpr Palette kDark = {0x0E1116, 0x1A1F27, 0x2A323E, 0xE8ECF1, 0x8A94A3, 0x3DA5FF, 0x06121F, 0x39C26A, 0xF2B233, 0xE5534B};
 constexpr Palette kLight = {0xF2F4F7, 0xFFFFFF, 0xDDE3EA, 0x14181F, 0x5C6675, 0x1F7AE0, 0xFFFFFF, 0x1E9E52, 0xC98A00, 0xCC3B33};
 
-enum class IntentType : uint8_t { Screen, PresetRow, PresetConfirm, PresetCancel, Room, Volume, Gain, Mute, Mode, StreamGain, StreamMute };
+enum class IntentType : uint8_t {
+    Screen, PresetRow, PresetConfirm, PresetCancel, Room, Volume, Gain, Mute, Mode, StreamGain, StreamMute,
+    EffectToggle, EffectParam, PresetRevert, SaveOverwriteAsk, SaveCloneAsk, SaveConfirm, SaveCancel, CloneText
+};
 
-// `value` is the row or screen it applies to, `arg` the level or state for the stream controls
+// `value` is the row or screen it applies to (effect * 16 + parameter for EffectParam), `arg` the level or state for the
+// sliders and switches, `text` what was typed on the keyboard
 struct Intent {
     IntentType type;
     int value;
     int arg = 0;
+    std::string text;
 };
 
 }  // namespace
@@ -118,6 +124,30 @@ struct UiView::Impl {
     lv_obj_t* mixStatusLabel = nullptr;
     std::string mixSignature;
     std::vector<StreamWidgets> streamWidgets;
+    // Effects
+    struct ParamWidgets {
+        lv_obj_t* value = nullptr;
+        lv_obj_t* slider = nullptr;
+    };
+    struct EffectWidgets {
+        lv_obj_t* title = nullptr;
+        lv_obj_t* toggle = nullptr;
+        std::vector<ParamWidgets> params;
+    };
+    List effectList;
+    lv_obj_t* effectsTitleLabel = nullptr;
+    lv_obj_t* revertButton = nullptr;
+    lv_obj_t* cloneButton = nullptr;
+    lv_obj_t* overwriteButton = nullptr;
+    std::string effectsSignature;
+    std::vector<EffectWidgets> effectWidgets;
+    // Save dialogs
+    lv_obj_t* overwriteDialog = nullptr;
+    lv_obj_t* overwriteLabel = nullptr;
+    lv_obj_t* cloneDialog = nullptr;
+    lv_obj_t* cloneTextArea = nullptr;
+    lv_obj_t* cloneSaveButton = nullptr;
+    lv_obj_t* keyboard = nullptr;
     // Settings
     List modeList;
     lv_obj_t* infoBox = nullptr;
@@ -160,13 +190,42 @@ struct UiView::Impl {
         hook->impl->queue(hook->type, hook->value, static_cast<int>(lv_slider_get_value(lv_event_get_target_obj(e))));
     }
 
+    static void effectSliderCallback(lv_event_t* e) {
+        auto* hook = static_cast<Hook*>(lv_event_get_user_data(e));
+        hook->impl->queue(hook->type, hook->value, static_cast<int>(lv_slider_get_value(lv_event_get_target_obj(e))));
+    }
+
+    static void effectSwitchCallback(lv_event_t* e) {
+        auto* hook = static_cast<Hook*>(lv_event_get_user_data(e));
+        hook->impl->queue(hook->type, hook->value, lv_obj_has_state(lv_event_get_target_obj(e), LV_STATE_CHECKED) ? 1 : 0);
+    }
+
+    static void textCallback(lv_event_t* e) {
+        auto* hook = static_cast<Hook*>(lv_event_get_user_data(e));
+        hook->impl->queue(hook->type, 0, 0, lv_textarea_get_text(lv_event_get_target_obj(e)));
+    }
+
+    // The keyboard's own OK and close keys
+    static void keyCallback(lv_event_t* e) {
+        auto* hook = static_cast<Hook*>(lv_event_get_user_data(e));
+        hook->impl->queue(hook->type, hook->value);
+    }
+
     static void switchCallback(lv_event_t* e) {
         auto* hook = static_cast<Hook*>(lv_event_get_user_data(e));
         hook->impl->queue(IntentType::Mute, lv_obj_has_state(lv_event_get_target_obj(e), LV_STATE_CHECKED) ? 1 : 0);
     }
 
     // Callbacks only record what happened; the presenter is called after LVGL returned, so widgets can be rebuilt safely
-    void queue(IntentType type, int value, int arg = 0) {
+    void queue(IntentType type, int value, int arg = 0, const char* text = nullptr) {
+        if (type == IntentType::CloneText) {
+            for (Intent& i : intents) {
+                if (i.type == type) {
+                    i.text = text ? text : "";
+                    return;
+                }
+            }
+        }
         if (type == IntentType::Volume || type == IntentType::Gain || type == IntentType::Mute) {
             for (Intent& i : intents) {
                 if (i.type == type) {
@@ -175,7 +234,7 @@ struct UiView::Impl {
                 }
             }
         }
-        if (type == IntentType::StreamGain) {
+        if (type == IntentType::StreamGain || type == IntentType::EffectParam) {
             for (Intent& i : intents) {
                 if (i.type == type && i.value == value) {
                     i.arg = arg;
@@ -183,7 +242,7 @@ struct UiView::Impl {
                 }
             }
         }
-        intents.push_back({type, value, arg});
+        intents.push_back({type, value, arg, text ? text : ""});
     }
 
     Hook* makeStaticHook(IntentType type, int value) {
@@ -264,6 +323,7 @@ struct UiView::Impl {
         lv_obj_set_style_bg_opa(b, LV_OPA_COVER, 0);
         lv_obj_set_style_bg_color(b, color(primary ? colors.accent : colors.surfaceRaised), 0);
         lv_obj_set_style_bg_opa(b, LV_OPA_70, LV_STATE_PRESSED);
+        lv_obj_set_style_opa(b, LV_OPA_40, LV_STATE_DISABLED);
         lv_obj_set_style_radius(b, 10, 0);
         lv_obj_set_style_pad_hor(b, 18, 0);
         lv_obj_set_style_pad_ver(b, 12, 0);
@@ -300,11 +360,13 @@ struct UiView::Impl {
         }
         buildHome(screens[static_cast<int>(Screen::Home)]);
         buildPresets(screens[static_cast<int>(Screen::Presets)]);
+        buildEffects(screens[static_cast<int>(Screen::Effects)]);
         buildRooms(screens[static_cast<int>(Screen::Rooms)]);
         buildVolume(screens[static_cast<int>(Screen::Volume)]);
         buildSettings(screens[static_cast<int>(Screen::Settings)]);
         buildMix(screens[static_cast<int>(Screen::Mix)]);
         buildNav(root, w, h - navH, navH);
+        buildDialogs(root, w, h);
         buildToast(root);
     }
 
@@ -406,6 +468,108 @@ struct UiView::Impl {
         name("preset_confirm", button(confirmBar, "Activate", true, makeStaticHook(IntentType::PresetConfirm, 0)));
     }
 
+    // Preset name and the save bar on top, the chain under it
+    void buildEffects(lv_obj_t* s) {
+        lv_obj_set_style_pad_all(s, 12, 0);
+        lv_obj_t* bar = box(s, LV_FLEX_FLOW_ROW, 8);
+        lv_obj_set_size(bar, lv_pct(100), LV_SIZE_CONTENT);
+        lv_obj_set_flex_align(bar, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+        effectsTitleLabel = label(bar, &lv_font_montserrat_20, colors.text);
+        lv_obj_set_flex_grow(effectsTitleLabel, 1);
+        lv_label_set_long_mode(effectsTitleLabel, LV_LABEL_LONG_MODE_DOTS);
+        revertButton = button(bar, "Revert", false, makeStaticHook(IntentType::PresetRevert, 0));
+        cloneButton = button(bar, "Clone", false, makeStaticHook(IntentType::SaveCloneAsk, 0));
+        overwriteButton = button(bar, "Overwrite", true, makeStaticHook(IntentType::SaveOverwriteAsk, 0));
+        for (lv_obj_t* b : {revertButton, cloneButton, overwriteButton}) lv_obj_set_style_pad_hor(b, 12, 0);
+        name("effects_title", effectsTitleLabel);
+        name("effects_revert", revertButton);
+        name("effects_clone", cloneButton);
+        name("effects_overwrite", overwriteButton);
+        buildListScreen(s, effectList, "effects_list");
+        lv_obj_set_style_pad_all(s, 12, 0);
+    }
+
+    // Full-screen modal: a dimmed backdrop that swallows touches, with the dialog content on top
+    lv_obj_t* modal(lv_obj_t* root, int32_t w, int32_t h) {
+        lv_obj_t* m = box(root, LV_FLEX_FLOW_COLUMN, 12);
+        lv_obj_set_pos(m, 0, 0);
+        lv_obj_set_size(m, w, h);
+        lv_obj_set_style_bg_opa(m, LV_OPA_COVER, 0);
+        lv_obj_set_style_bg_color(m, color(colors.background), 0);
+        lv_obj_set_style_pad_all(m, 12, 0);
+        lv_obj_add_flag(m, LV_OBJ_FLAG_CLICKABLE);
+        lv_obj_set_hidden(m, true);
+        return m;
+    }
+
+    void buildDialogs(lv_obj_t* root, int32_t w, int32_t h) {
+        // Overwrite: a question and two buttons
+        overwriteDialog = modal(root, w, h);
+        lv_obj_set_flex_align(overwriteDialog, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+        lv_obj_t* ask = card(overwriteDialog);
+        lv_obj_set_flex_flow(ask, LV_FLEX_FLOW_COLUMN);
+        lv_obj_set_size(ask, lv_pct(80), LV_SIZE_CONTENT);
+        lv_obj_set_style_pad_gap(ask, 16, 0);
+        lv_obj_set_flex_align(ask, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_START);
+        overwriteLabel = label(ask, &lv_font_montserrat_28, colors.text);
+        label(ask, &lv_font_montserrat_14, colors.textDim, "The saved settings of this preset are replaced.");
+        lv_obj_t* row = box(ask, LV_FLEX_FLOW_ROW, 10);
+        lv_obj_set_size(row, lv_pct(100), LV_SIZE_CONTENT);
+        lv_obj_set_flex_align(row, LV_FLEX_ALIGN_END, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+        name("overwrite_cancel", button(row, "Cancel", false, makeStaticHook(IntentType::SaveCancel, 0)));
+        name("overwrite_confirm", button(row, "Overwrite", true, makeStaticHook(IntentType::SaveConfirm, 0)));
+        name("overwrite_text", overwriteLabel);
+        name("overwrite_dialog", overwriteDialog);
+
+        // Clone: the name field, its buttons and the keyboard
+        cloneDialog = modal(root, w, h);
+        label(cloneDialog, &lv_font_montserrat_12, colors.textDim, "NAME OF THE COPY");
+        cloneTextArea = lv_textarea_create(cloneDialog);
+        lv_textarea_set_one_line(cloneTextArea, true);
+        lv_textarea_set_max_length(cloneTextArea, 64);
+        lv_obj_set_width(cloneTextArea, lv_pct(100));
+        lv_obj_set_style_text_font(cloneTextArea, &lv_font_montserrat_20, 0);
+        lv_obj_set_style_text_color(cloneTextArea, color(colors.text), 0);
+        lv_obj_set_style_bg_color(cloneTextArea, color(colors.surface), 0);
+        lv_obj_set_style_border_color(cloneTextArea, color(colors.accent), 0);
+        lv_obj_set_style_border_width(cloneTextArea, 2, 0);
+        lv_obj_set_style_pad_all(cloneTextArea, 10, 0);
+        lv_obj_set_style_anim_duration(cloneTextArea, 0, LV_PART_CURSOR);  // a steady cursor keeps screenshots stable
+        lv_obj_set_style_border_color(cloneTextArea, color(colors.accent), LV_PART_CURSOR);
+        lv_obj_add_state(cloneTextArea, LV_STATE_FOCUSED);
+        lv_obj_add_event_cb(cloneTextArea, textCallback, LV_EVENT_VALUE_CHANGED, makeStaticHook(IntentType::CloneText, 0));
+        name("clone_text", cloneTextArea);
+
+        lv_obj_t* buttons = box(cloneDialog, LV_FLEX_FLOW_ROW, 10);
+        lv_obj_set_size(buttons, lv_pct(100), LV_SIZE_CONTENT);
+        lv_obj_set_flex_align(buttons, LV_FLEX_ALIGN_END, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+        name("clone_cancel", button(buttons, "Cancel", false, makeStaticHook(IntentType::SaveCancel, 0)));
+        cloneSaveButton = button(buttons, "Save copy", true, makeStaticHook(IntentType::SaveConfirm, 0));
+        name("clone_save", cloneSaveButton);
+
+        lv_obj_t* spacer = box(cloneDialog, LV_FLEX_FLOW_ROW);
+        lv_obj_set_size(spacer, 1, 1);
+        lv_obj_set_flex_grow(spacer, 1);
+
+        keyboard = lv_keyboard_create(cloneDialog);
+        lv_obj_set_size(keyboard, lv_pct(100), 230);
+        lv_keyboard_set_textarea(keyboard, cloneTextArea);
+        lv_obj_set_style_bg_color(keyboard, color(colors.surface), 0);
+        lv_obj_set_style_pad_all(keyboard, 4, 0);
+        lv_obj_set_style_pad_gap(keyboard, 4, 0);
+        lv_obj_set_style_bg_color(keyboard, color(colors.surfaceRaised), LV_PART_ITEMS);
+        lv_obj_set_style_text_color(keyboard, color(colors.text), LV_PART_ITEMS);
+        lv_obj_set_style_bg_color(keyboard, color(colors.accent), LV_PART_ITEMS | LV_STATE_CHECKED);
+        lv_obj_set_style_bg_opa(keyboard, LV_OPA_COVER, LV_PART_ITEMS);
+        lv_obj_set_style_shadow_width(keyboard, 0, LV_PART_ITEMS);
+        lv_obj_set_style_border_width(keyboard, 0, LV_PART_ITEMS);
+        lv_obj_set_style_text_font(keyboard, &lv_font_montserrat_20, LV_PART_ITEMS);
+        lv_obj_add_event_cb(keyboard, keyCallback, LV_EVENT_READY, makeStaticHook(IntentType::SaveConfirm, 0));
+        lv_obj_add_event_cb(keyboard, keyCallback, LV_EVENT_CANCEL, makeStaticHook(IntentType::SaveCancel, 0));
+        name("clone_keyboard", keyboard);
+        name("clone_dialog", cloneDialog);
+    }
+
     void buildRooms(lv_obj_t* s) {
         buildListScreen(s, roomList, "room_list");
         lv_obj_t* status = card(s);
@@ -496,13 +660,16 @@ struct UiView::Impl {
         lv_obj_set_style_bg_opa(bar, LV_OPA_COVER, 0);
         lv_obj_set_style_bg_color(bar, color(colors.surface), 0);
         lv_obj_set_style_pad_all(bar, 8, 0);
-        const char* labels[kNavCount] = {"Home", "Presets", "Rooms", "Volume", "Settings"};
+        // One button per screen except Mix, which takes the place of Presets; the slot is the screen number
+        const char* labels[kNavCount] = {"Home", "Presets", "Effects", "Rooms", "Volume", "Settings"};
+        const char* names[kNavCount] = {"home", "presets", "effects", "rooms", "volume", "settings"};
         for (int i = 0; i < kNavCount; ++i) {
             lv_obj_t* b = button(bar, labels[i], false, makeStaticHook(IntentType::Screen, i), &navLabels[i]);
+            lv_obj_set_style_pad_hor(b, 4, 0);
             lv_obj_set_flex_grow(b, 1);
             lv_obj_set_height(b, lv_pct(100));
             navButtons[i] = b;
-            name(std::string("nav_") + (i == 0 ? "home" : i == 1 ? "presets" : i == 2 ? "rooms" : i == 3 ? "volume" : "settings"), b);
+            name(std::string("nav_") + names[i], b);
             if (i == 1) name("nav_mix", b);  // the second tab shows Mix when there is no guitar chain
         }
     }
@@ -640,6 +807,113 @@ struct UiView::Impl {
         setText(mixStatusLabel, v.mixStatus);
     }
 
+    static int sliderSteps(const EffectParamRow& p) { return std::max(1, static_cast<int>(std::lround((p.max - p.min) / p.step))); }
+
+    // One card per effect: name, switch and one slider per parameter; rebuilt only when the chain's shape changes
+    void applyEffects(const ViewModel& v) {
+        std::string signature;
+        for (const EffectRow& e : v.effects) {
+            signature += e.name + (e.toggleable ? "|t" : "|-") + "\n";
+            for (const EffectParamRow& p : e.params) {
+                signature += p.name + "|" + std::to_string(p.min) + "|" + std::to_string(p.max) + "|" + std::to_string(p.step) + "\n";
+            }
+        }
+        if (signature != effectsSignature || effectWidgets.size() != v.effects.size()) {
+            for (auto it = named.begin(); it != named.end();) it = it->first.compare(0, 7, "effect_") == 0 ? named.erase(it) : std::next(it);
+            lv_obj_clean(effectList.container);
+            effectWidgets.clear();
+            effectList.hooks.clear();
+            for (size_t i = 0; i < v.effects.size(); ++i) {
+                const EffectRow& e = v.effects[i];
+                const int idx = static_cast<int>(i);
+                EffectWidgets w;
+                lv_obj_t* c = box(effectList.container, LV_FLEX_FLOW_COLUMN, 8);
+                lv_obj_set_size(c, lv_pct(100), LV_SIZE_CONTENT);
+                lv_obj_set_style_bg_opa(c, LV_OPA_COVER, 0);
+                lv_obj_set_style_bg_color(c, color(colors.surface), 0);
+                lv_obj_set_style_radius(c, 12, 0);
+                lv_obj_set_style_pad_all(c, 14, 0);
+
+                lv_obj_t* head = box(c, LV_FLEX_FLOW_ROW, 10);
+                lv_obj_set_size(head, lv_pct(100), LV_SIZE_CONTENT);
+                lv_obj_set_flex_align(head, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+                w.title = label(head, &lv_font_montserrat_20, colors.text, e.name.c_str());
+                lv_obj_set_flex_grow(w.title, 1);
+                if (e.toggleable) {
+                    effectList.hooks.push_back(std::make_unique<Hook>(Hook{this, IntentType::EffectToggle, idx}));
+                    w.toggle = lv_switch_create(head);
+                    lv_obj_set_style_anim_duration(w.toggle, 0, 0);
+                    lv_obj_set_style_bg_color(w.toggle, color(colors.surfaceRaised), LV_PART_MAIN);
+                    lv_obj_set_style_bg_color(w.toggle, color(colors.accent), LV_PART_INDICATOR | LV_STATE_CHECKED);
+                    lv_obj_set_style_bg_color(w.toggle, color(colors.text), LV_PART_KNOB);
+                    lv_obj_add_event_cb(w.toggle, effectSwitchCallback, LV_EVENT_VALUE_CHANGED, effectList.hooks.back().get());
+                    named["effect_switch_" + std::to_string(i)] = w.toggle;
+                }
+                for (size_t p = 0; p < e.params.size(); ++p) {
+                    ParamWidgets pw;
+                    lv_obj_t* line = box(c, LV_FLEX_FLOW_ROW);
+                    lv_obj_set_size(line, lv_pct(100), LV_SIZE_CONTENT);
+                    lv_obj_set_flex_align(line, LV_FLEX_ALIGN_SPACE_BETWEEN, LV_FLEX_ALIGN_END, LV_FLEX_ALIGN_CENTER);
+                    label(line, &lv_font_montserrat_14, colors.textDim, e.params[p].name.c_str());
+                    pw.value = label(line, &lv_font_montserrat_16, colors.text);
+
+                    effectList.hooks.push_back(std::make_unique<Hook>(Hook{this, IntentType::EffectParam, idx * 16 + static_cast<int>(p)}));
+                    pw.slider = lv_slider_create(c);
+                    lv_obj_set_size(pw.slider, lv_pct(100), 18);
+                    lv_obj_set_style_bg_color(pw.slider, color(colors.surfaceRaised), LV_PART_MAIN);
+                    lv_obj_set_style_bg_color(pw.slider, color(colors.accent), LV_PART_INDICATOR);
+                    lv_obj_set_style_bg_color(pw.slider, color(colors.text), LV_PART_KNOB);
+                    lv_obj_set_style_pad_all(pw.slider, 8, LV_PART_KNOB);
+                    lv_slider_set_range(pw.slider, 0, sliderSteps(e.params[p]));
+                    lv_obj_add_event_cb(pw.slider, effectSliderCallback, LV_EVENT_VALUE_CHANGED, effectList.hooks.back().get());
+                    named["effect_slider_" + std::to_string(i) + "_" + std::to_string(p)] = pw.slider;
+                    w.params.push_back(pw);
+                }
+                effectWidgets.push_back(w);
+            }
+            effectsSignature = signature;
+        }
+        for (size_t i = 0; i < v.effects.size(); ++i) {
+            const EffectRow& e = v.effects[i];
+            EffectWidgets& w = effectWidgets[i];
+            const bool off = e.toggleable && !e.enabled;
+            lv_obj_set_style_text_color(w.title, color(off ? colors.textDim : colors.text), 0);
+            if (w.toggle) {
+                if (e.enabled) lv_obj_add_state(w.toggle, LV_STATE_CHECKED);
+                else lv_obj_remove_state(w.toggle, LV_STATE_CHECKED);
+            }
+            for (size_t p = 0; p < e.params.size(); ++p) {
+                const EffectParamRow& r = e.params[p];
+                setText(w.params[p].value, r.valueText);
+                lv_obj_set_style_text_color(w.params[p].value, color(off ? colors.textDim : colors.text), 0);
+                if (!lv_slider_is_dragged(w.params[p].slider)) {
+                    lv_slider_set_value(w.params[p].slider, static_cast<int32_t>(std::lround((r.value - r.min) / r.step)), LV_ANIM_OFF);
+                }
+            }
+        }
+        setText(effectsTitleLabel, v.effectsTitle);
+        lv_obj_set_style_text_color(effectsTitleLabel, color(v.presetModified ? colors.warning : colors.text), 0);
+        auto enable = [](lv_obj_t* b, bool on) {
+            if (on) lv_obj_remove_state(b, LV_STATE_DISABLED);
+            else lv_obj_add_state(b, LV_STATE_DISABLED);
+        };
+        enable(revertButton, v.presetModified);
+        enable(overwriteButton, v.presetModified);
+        enable(cloneButton, true);
+    }
+
+    void applyDialogs(const ViewModel& v) {
+        lv_obj_set_hidden(overwriteDialog, v.saveDialog != SaveDialog::ConfirmOverwrite);
+        setText(overwriteLabel, v.saveDialogText);
+        const bool cloning = v.saveDialog == SaveDialog::CloneName;
+        lv_obj_set_hidden(cloneDialog, !cloning);
+        if (cloning) {
+            if (v.cloneName != lv_textarea_get_text(cloneTextArea)) lv_textarea_set_text(cloneTextArea, v.cloneName.c_str());
+            if (v.cloneNameValid) lv_obj_remove_state(cloneSaveButton, LV_STATE_DISABLED);
+            else lv_obj_add_state(cloneSaveButton, LV_STATE_DISABLED);
+        }
+    }
+
     void applyInfo(const ViewModel& v) {
         std::string signature;
         for (const auto& kv : v.info) signature += kv.first + "\n" + kv.second + "\n";
@@ -658,6 +932,7 @@ struct UiView::Impl {
     void apply(const ViewModel& v) {
         for (int i = 0; i < kScreenCount; ++i) lv_obj_set_hidden(screens[i], i != static_cast<int>(v.screen));
         const int slot = v.screen == Screen::Mix ? static_cast<int>(Screen::Presets) : static_cast<int>(v.screen);
+        lv_obj_set_hidden(navButtons[static_cast<int>(Screen::Effects)], !v.guitarChain);
         for (int i = 0; i < kNavCount; ++i) {
             const bool current = i == slot;
             lv_obj_set_style_bg_color(navButtons[i], color(current ? colors.accent : colors.surfaceRaised), 0);
@@ -687,6 +962,8 @@ struct UiView::Impl {
         setText(confirmLabel, v.confirmText);
 
         applyMix(v);
+        applyEffects(v);
+        applyDialogs(v);
         applyList(roomList, v.rooms, IntentType::Room, "room_row_", false);
         setText(roomStatusLabel, v.roomStatus);
 
@@ -707,7 +984,8 @@ struct UiView::Impl {
         applyList(modeList, v.modes, IntentType::Mode, "mode_", true);
         applyInfo(v);
 
-        if (v.message.empty()) {
+        // A dialog covers the screen: its feedback comes after it closes
+        if (v.message.empty() || v.saveDialog != SaveDialog::None) {
             lv_obj_set_hidden(toast, true);
         } else {
             lv_obj_set_style_bg_color(toast, color(severityColor(v.messageSeverity == Severity::Neutral ? Severity::Ok : v.messageSeverity)), 0);
@@ -730,6 +1008,23 @@ struct UiView::Impl {
             case IntentType::Mute: presenter.setMuted(i.value != 0); break;
             case IntentType::StreamGain: presenter.setStreamGainDb(i.value, static_cast<float>(i.arg)); break;
             case IntentType::StreamMute: presenter.toggleStreamMute(i.value); break;
+            case IntentType::EffectToggle: presenter.setEffectEnabled(i.value, i.arg != 0); break;
+            case IntentType::EffectParam: {
+                const int effect = i.value / 16;
+                const int param = i.value % 16;
+                const auto& effects = presenter.view().effects;
+                if (effect < static_cast<int>(effects.size()) && param < static_cast<int>(effects[static_cast<size_t>(effect)].params.size())) {
+                    const EffectParamRow& p = effects[static_cast<size_t>(effect)].params[static_cast<size_t>(param)];
+                    presenter.setEffectParam(effect, param, p.min + static_cast<float>(i.arg) * p.step);
+                }
+                break;
+            }
+            case IntentType::PresetRevert: presenter.revertPreset(); break;
+            case IntentType::SaveOverwriteAsk: presenter.requestOverwrite(); break;
+            case IntentType::SaveCloneAsk: presenter.requestClone(); break;
+            case IntentType::SaveConfirm: presenter.confirmSave(); break;
+            case IntentType::SaveCancel: presenter.cancelSaveDialog(); break;
+            case IntentType::CloneText: presenter.setCloneName(i.text); break;
             case IntentType::Mode: {
                 constexpr domain::DeviceMode modes[] = {domain::DeviceMode::Guitar, domain::DeviceMode::Audio,
                                                         domain::DeviceMode::Monitor, domain::DeviceMode::Jam};
@@ -791,6 +1086,31 @@ void UiView::setPointer(int x, int y, bool pressed) {
     impl_->pointerX = x;
     impl_->pointerY = y;
     impl_->pointerDown = pressed;
+}
+
+bool UiView::keyboardKeyBounds(const std::string& key, int& x, int& y, int& w, int& h) const {
+    lv_obj_t* kb = impl_->keyboard;
+    if (!kb || lv_obj_has_flag(impl_->cloneDialog, LV_OBJ_FLAG_HIDDEN)) return false;
+    lv_obj_update_layout(kb);
+    // The symbol keys have no text a test could write down
+    std::string wanted = key;
+    if (key == "<backspace>") wanted = LV_SYMBOL_BACKSPACE;
+    else if (key == "<ok>") wanted = LV_SYMBOL_OK;
+    else if (key == "<close>") wanted = LV_SYMBOL_KEYBOARD;
+    const auto* matrix = reinterpret_cast<const lv_buttonmatrix_t*>(kb);
+    lv_area_t origin;
+    lv_obj_get_coords(kb, &origin);
+    for (uint32_t i = 0; i < matrix->btn_cnt; ++i) {
+        const char* text = lv_buttonmatrix_get_button_text(kb, i);
+        if (text == nullptr || wanted != text) continue;
+        const lv_area_t& a = matrix->button_areas[i];
+        x = origin.x1 + a.x1;
+        y = origin.y1 + a.y1;
+        w = a.x2 - a.x1 + 1;
+        h = a.y2 - a.y1 + 1;
+        return true;
+    }
+    return false;
 }
 
 bool UiView::update(uint32_t elapsedMs) { return impl_->update(elapsedMs); }

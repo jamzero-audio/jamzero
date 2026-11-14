@@ -6,12 +6,39 @@
 namespace audionode::guitar {
 namespace {
 
-// One sample of one layer. PIE address operands only accept a0-a5, s1, s8-s11 and t3-t6, so the registers are pinned.
-// Steps: taps (broadcast input x weight vector into the QACC), mixin and offset, truncating shift, leaky ReLU, head sum,
-// 1x1 convolution, residual update. Constant vectors are read in memory order through `vp`.
-#define PIE_TAPS                                                                     \
+static_assert(sizeof(void*) == 4, "the kernel parameter block assumes 32-bit pointers");
+
+// Parameter block read by the assembly (16-byte aligned: the first 16 bytes hold the activation of the current sample)
+struct alignas(16) Block {
+    int16_t activation[8];
+    const int16_t* conv;                // +16
+    const int16_t* const* tapsBegin;    // +20
+    const int16_t* vectors;             // +24
+    const int16_t* const* tapsEnd;      // +28
+    int shConv;                         // +32
+    int shW1;                           // +36
+    uint32_t endOffset;                 // +40  samples * 16 bytes
+    int sarHead;                        // +44
+    int sarRes;                         // +48
+};
+
+// One layer in a single assembly block, looping over the samples. PIE address operands only accept a0-a5, s1, s8-s11 and
+// t3-t6, so the registers are pinned. Per sample: taps (broadcast input x weight vector into the QACC), mixin and offset,
+// truncating shift, leaky ReLU, head sum, 1x1 convolution, residual update. The constant vectors are read in memory order
+// through `vp`; q5 stays zero.
+#define PIE_PROLOGUE                                                                 \
+    "esp.zero.q q5\n"                                                                \
+    "li %[fo], 0\n"                                                                  \
+    "10:\n"                                                                          \
+    "lw %[w], 16(%[scr])\n"                                                          \
+    "lw %[tab], 20(%[scr])\n"                                                        \
+    "lw %[vp], 24(%[scr])\n"                                                         \
+    "lw %[end], 28(%[scr])\n"                                                        \
     "esp.zero.qacc\n"                                                                \
-    "esp.vld.128.ip q0, %[w], 16\n"                                                  \
+    "esp.vld.128.ip q0, %[w], 16\n"
+
+// Taps with an even channel count: one register pair is enough because every tap uses an even number of weight vectors
+#define PIE_TAPS_EVEN                                                                \
     "1:\n"                                                                           \
     "lw %[ph], 0(%[tab])\n"                                                          \
     "addi %[tab], %[tab], 4\n"                                                       \
@@ -22,90 +49,214 @@ namespace {
     "esp.vldbc.16.ip q1, %[ph], 2\n"                                                 \
     "esp.vmulas.s16.qacc.ld.ip q0, %[w], 16, q2, q1\n"                               \
     ".endr\n"                                                                        \
-    "addi %[n], %[n], -1\n"                                                          \
-    "bnez %[n], 1b\n"                                                                \
-    /* mixin and the accumulator offset */                                           \
+    "bne %[tab], %[end], 1b\n"
+
+// Taps with an odd channel count: the register holding the prefetched weights alternates from one tap to the next
+#define PIE_TAP_A(n)                                                                 \
+    "lw %[ph], 0(%[tab])\n"                                                          \
+    "addi %[tab], %[tab], 4\n"                                                       \
+    "add %[ph], %[ph], %[fo]\n"                                                      \
+    ".rept %[half]\n"                                                                \
+    "esp.vldbc.16.ip q1, %[ph], 2\n"                                                 \
+    "esp.vmulas.s16.qacc.ld.ip q2, %[w], 16, q0, q1\n"                               \
+    "esp.vldbc.16.ip q1, %[ph], 2\n"                                                 \
+    "esp.vmulas.s16.qacc.ld.ip q0, %[w], 16, q2, q1\n"                               \
+    ".endr\n"                                                                        \
+    "esp.vldbc.16.ip q1, %[ph], 2\n"                                                 \
+    "esp.vmulas.s16.qacc.ld.ip q2, %[w], 16, q0, q1\n"
+#define PIE_TAP_B                                                                    \
+    "lw %[ph], 0(%[tab])\n"                                                          \
+    "addi %[tab], %[tab], 4\n"                                                       \
+    "add %[ph], %[ph], %[fo]\n"                                                      \
+    ".rept %[half]\n"                                                                \
+    "esp.vldbc.16.ip q1, %[ph], 2\n"                                                 \
+    "esp.vmulas.s16.qacc.ld.ip q0, %[w], 16, q2, q1\n"                               \
+    "esp.vldbc.16.ip q1, %[ph], 2\n"                                                 \
+    "esp.vmulas.s16.qacc.ld.ip q2, %[w], 16, q0, q1\n"                               \
+    ".endr\n"                                                                        \
+    "esp.vldbc.16.ip q1, %[ph], 2\n"                                                 \
+    "esp.vmulas.s16.qacc.ld.ip q0, %[w], 16, q2, q1\n"
+#define PIE_TAPS_ODD                                                                 \
+    "1:\n" PIE_TAP_A(0)                                                              \
+    "beq %[tab], %[end], 2f\n" PIE_TAP_B                                             \
+    "bne %[tab], %[end], 1b\n"                                                       \
+    "2:\n"
+
+// Mixin, accumulator offset, shift, leaky ReLU and head sum; leaves the activation in q3
+#define PIE_ACTIVATION(SAR_SLOPE, SAR_HEAD)                                                     \
     "esp.vldbc.16.ip q1, %[cd], 0\n"                                                 \
-    "esp.vld.128.ip q0, %[vp], 16\n"                                                 \
-    "esp.vmulas.s16.qacc q0, q1\n"                                                   \
-    "esp.vld.128.ip q0, %[vp], 16\n"                                                 \
-    "esp.vld.128.ip q1, %[vp], 16\n"                                                 \
-    "esp.vmulas.s16.qacc q0, q1\n"                                                   \
-    "esp.srcmb.s16.qacc q2, %[shc], 0\n"                                             \
-    /* leaky ReLU: max(z, 0) + (min(z, 0) * slope) >> 15 */                          \
-    "esp.zero.q q5\n"                                                                \
+    "esp.vld.128.ip q3, %[vp], 16\n"                                                 \
+    "esp.vmulas.s16.qacc.ld.ip q4, %[vp], 16, q3, q1\n"                              \
+    "esp.vld.128.ip q3, %[vp], 16\n"                                                 \
+    "esp.vmulas.s16.qacc q4, q3\n"                                                   \
+    "lw %[ph], 32(%[scr])\n"                                                         \
+    "esp.srcmb.s16.qacc q2, %[ph], 0\n"                                              \
     "esp.vmax.s16 q3, q2, q5\n"                                                      \
     "esp.vmin.s16 q4, q2, q5\n"                                                      \
-    "li %[ph], 15\n"                                                                 \
-    "esp.movx.w.sar %[ph]\n"                                                         \
+    SAR_SLOPE                                                                        \
     "esp.vld.128.ip q6, %[vp], 16\n"                                                 \
     "esp.vmul.s16 q4, q4, q6\n"                                                      \
     "esp.vadd.s16 q3, q3, q4\n"                                                      \
-    /* head sum */                                                                   \
-    "esp.movx.w.sar %[sarh]\n"                                                       \
+    SAR_HEAD                                                                         \
     "esp.vld.128.ip q6, %[vp], 16\n"                                                 \
     "esp.vmul.s16 q6, q3, q6\n"                                                      \
     "esp.vld.128.ip q7, %[hd], 0\n"                                                  \
     "esp.vadd.s16 q7, q7, q6\n"                                                      \
     "esp.vst.128.ip q7, %[hd], 0\n"
 
-#define PIE_TAIL                                                                     \
-    /* 1x1 convolution of the activation, then the residual update */                \
+// 1x1 convolution of the activation (weights prefetched while multiplying), then the residual update
+#define PIE_ONE_BY_ONE_EVEN                                                          \
     "esp.vst.128.ip q3, %[scr], 0\n"                                                 \
     "esp.zero.qacc\n"                                                                \
-    ".rept %[c]\n"                                                                   \
     "esp.vld.128.ip q0, %[vp], 16\n"                                                 \
+    ".rept %[half]\n"                                                                \
     "esp.vldbc.16.ip q1, %[scr], 2\n"                                                \
-    "esp.vmulas.s16.qacc q0, q1\n"                                                   \
+    "esp.vmulas.s16.qacc.ld.ip q2, %[vp], 16, q0, q1\n"                              \
+    "esp.vldbc.16.ip q1, %[scr], 2\n"                                                \
+    "esp.vmulas.s16.qacc.ld.ip q0, %[vp], 16, q2, q1\n"                              \
     ".endr\n"                                                                        \
+    "addi %[scr], %[scr], %[back]\n"                                                 \
+    "esp.vld.128.ip q3, %[vp], 16\n"                                                 \
+    "esp.vmulas.s16.qacc q0, q3\n"
+#define PIE_ONE_BY_ONE_ODD                                                           \
+    "esp.vst.128.ip q3, %[scr], 0\n"                                                 \
+    "esp.zero.qacc\n"                                                                \
     "esp.vld.128.ip q0, %[vp], 16\n"                                                 \
-    "esp.vld.128.ip q1, %[vp], 16\n"                                                 \
-    "esp.vmulas.s16.qacc q0, q1\n"                                                   \
-    "esp.srcmb.s16.qacc q2, %[shw], 0\n"                                             \
-    "esp.movx.w.sar %[sarr]\n"                                                       \
+    ".rept %[half]\n"                                                                \
+    "esp.vldbc.16.ip q1, %[scr], 2\n"                                                \
+    "esp.vmulas.s16.qacc.ld.ip q2, %[vp], 16, q0, q1\n"                              \
+    "esp.vldbc.16.ip q1, %[scr], 2\n"                                                \
+    "esp.vmulas.s16.qacc.ld.ip q0, %[vp], 16, q2, q1\n"                              \
+    ".endr\n"                                                                        \
+    "esp.vldbc.16.ip q1, %[scr], 2\n"                                                \
+    "esp.vmulas.s16.qacc.ld.ip q2, %[vp], 16, q0, q1\n"                              \
+    "addi %[scr], %[scr], %[back]\n"                                                 \
+    "esp.vld.128.ip q3, %[vp], 16\n"                                                 \
+    "esp.vmulas.s16.qacc q2, q3\n"
+#define PIE_RESIDUAL(SAR_RES)                                                        \
+    "lw %[ph], 36(%[scr])\n"                                                         \
+    "esp.srcmb.s16.qacc q4, %[ph], 0\n"                                              \
+    SAR_RES                                                                          \
     "esp.vld.128.ip q6, %[vp], 16\n"                                                 \
-    "esp.vld.128.ip q5, %[x], 0\n"                                                   \
-    "esp.vmul.s16 q5, q5, q6\n"                                                      \
-    "esp.vadd.s16 q5, q5, q2\n"                                                      \
-    "esp.vst.128.ip q5, %[x], 0\n"
+    "esp.vld.128.ip q7, %[x], 0\n"                                                   \
+    "esp.vmul.s16 q7, q7, q6\n"                                                      \
+    "esp.vadd.s16 q7, q7, q4\n"                                                      \
+    "esp.vst.128.ip q7, %[x], 0\n"
+
+#define PIE_EPILOGUE                                                                 \
+    "addi %[cd], %[cd], 2\n"                                                         \
+    "addi %[x], %[x], 16\n"                                                          \
+    "addi %[hd], %[hd], 16\n"                                                        \
+    "addi %[fo], %[fo], 16\n"                                                        \
+    "lw %[ph], 40(%[scr])\n"                                                         \
+    "bne %[fo], %[ph], 10b\n"
+
+#define PIE_SET_SAR_14 "li %[ph], 14\nesp.movx.w.sar %[ph]\n"
+#define PIE_SET_SAR_HEAD "lw %[ph], 44(%[scr])\nesp.movx.w.sar %[ph]\n"
+#define PIE_SET_SAR_RES "lw %[ph], 48(%[scr])\nesp.movx.w.sar %[ph]\n"
+
+#define PIE_OPERANDS                                                                                                              \
+    : [w] "=&r"(w), [tab] "=&r"(tab), [ph] "=&r"(ph), [end] "=&r"(end), [fo] "=&r"(fo), [vp] "=&r"(vp), [cd] "+r"(cd), [x] "+r"(x), \
+      [hd] "+r"(hd), [scr] "+r"(scr)
 
 template <int C, bool Last>
 void pieLayer(const WaveNetInt16Layer& L, uint64_t*) {
-    alignas(16) int16_t scratch[8];
-    const int16_t* const* tabBase = L.windows;
-    for (uint32_t f = 0; f < L.samples; ++f) {
-        register const int16_t* w asm("a0") = L.conv;
-        register const int16_t* const* tab asm("a1") = tabBase;
-        register int n asm("a2") = L.taps;
-        register const char* ph asm("a3");
-        register int fo asm("a4") = static_cast<int>(f) * 16;
-        register const int16_t* vp asm("a5") = L.vectors;
-        register const int16_t* cd asm("t3") = L.cond + f;
-        register int16_t* x asm("t4") = L.act + static_cast<size_t>(f) * 8;
-        register int16_t* hd asm("t5") = L.head + static_cast<size_t>(f) * 8;
-        register int16_t* scr asm("t6") = scratch;
-        register int shc asm("s8") = L.shConv;
-        register int shw asm("s9") = L.shW1;
-        register int sarh asm("s10") = L.headSar;
-        register int sarr asm("s11") = L.resSar;
+    if (L.samples == 0) return;
+    Block block;
+    block.conv = L.conv;
+    block.tapsBegin = L.windows;
+    block.vectors = L.vectors;
+    block.tapsEnd = L.windows + L.taps;
+    block.shConv = L.shConv;
+    block.shW1 = L.shW1;
+    block.endOffset = L.samples * 16u;
+    block.sarHead = L.headSar;
+    block.sarRes = L.resSar;
+    // The same shift (14) serves the leaky ReLU, the head term and the residual in almost every layer
+    const bool uniform = L.headSar == 14 && (Last || L.resSar == 14);
+
+    register const int16_t* w asm("a0");
+    register const int16_t* const* tab asm("a1");
+    register const char* ph asm("a2");
+    register const int16_t* const* end asm("a3");
+    register uint32_t fo asm("a4");
+    register const int16_t* vp asm("a5");
+    register const int16_t* cd asm("t3") = L.cond;
+    register int16_t* x asm("t4") = L.act;
+    register int16_t* hd asm("t5") = L.head;
+    register Block* scr asm("t6") = &block;
+    constexpr int half = C / 2;
+    (void)block.activation;
+
+#define PIE_INPUTS : [half] "i"(half), [back] "i"(-2 * C) : "memory"
+#define PIE_TAPS_FOR_C (C % 2 == 0 ? 0 : 1)
+    if constexpr (C % 2 == 0) {
         if constexpr (Last) {
-            asm volatile(PIE_TAPS
-                         : [w] "+r"(w), [tab] "+r"(tab), [n] "+r"(n), [ph] "=&r"(ph), [vp] "+r"(vp)
-                         : [fo] "r"(fo), [cd] "r"(cd), [hd] "r"(hd), [shc] "r"(shc), [sarh] "r"(sarh), [half] "i"(waveNetConvStride(C) / 2)
-                         : "memory");
+            if (uniform) asm volatile(PIE_SET_SAR_14 PIE_PROLOGUE PIE_TAPS_EVEN PIE_ACTIVATION("", "") PIE_EPILOGUE PIE_OPERANDS PIE_INPUTS);
+            else asm volatile(PIE_PROLOGUE PIE_TAPS_EVEN PIE_ACTIVATION(PIE_SET_SAR_14, PIE_SET_SAR_HEAD) PIE_EPILOGUE PIE_OPERANDS PIE_INPUTS);
         } else {
-            asm volatile(PIE_TAPS PIE_TAIL
-                         : [w] "+r"(w), [tab] "+r"(tab), [n] "+r"(n), [ph] "=&r"(ph), [vp] "+r"(vp), [scr] "+r"(scr)
-                         : [fo] "r"(fo), [cd] "r"(cd), [x] "r"(x), [hd] "r"(hd), [shc] "r"(shc), [shw] "r"(shw), [sarh] "r"(sarh),
-                           [sarr] "r"(sarr), [half] "i"(waveNetConvStride(C) / 2), [c] "i"(C)
-                         : "memory");
+            if (uniform) asm volatile(PIE_SET_SAR_14 PIE_PROLOGUE PIE_TAPS_EVEN PIE_ACTIVATION("", "") PIE_ONE_BY_ONE_EVEN PIE_RESIDUAL("") PIE_EPILOGUE PIE_OPERANDS PIE_INPUTS);
+            else asm volatile(PIE_PROLOGUE PIE_TAPS_EVEN PIE_ACTIVATION(PIE_SET_SAR_14, PIE_SET_SAR_HEAD) PIE_ONE_BY_ONE_EVEN PIE_RESIDUAL(PIE_SET_SAR_RES) PIE_EPILOGUE PIE_OPERANDS PIE_INPUTS);
+        }
+    } else {
+        if constexpr (Last) {
+            if (uniform) asm volatile(PIE_SET_SAR_14 PIE_PROLOGUE PIE_TAPS_ODD PIE_ACTIVATION("", "") PIE_EPILOGUE PIE_OPERANDS PIE_INPUTS);
+            else asm volatile(PIE_PROLOGUE PIE_TAPS_ODD PIE_ACTIVATION(PIE_SET_SAR_14, PIE_SET_SAR_HEAD) PIE_EPILOGUE PIE_OPERANDS PIE_INPUTS);
+        } else {
+            if (uniform) asm volatile(PIE_SET_SAR_14 PIE_PROLOGUE PIE_TAPS_ODD PIE_ACTIVATION("", "") PIE_ONE_BY_ONE_ODD PIE_RESIDUAL("") PIE_EPILOGUE PIE_OPERANDS PIE_INPUTS);
+            else asm volatile(PIE_PROLOGUE PIE_TAPS_ODD PIE_ACTIVATION(PIE_SET_SAR_14, PIE_SET_SAR_HEAD) PIE_ONE_BY_ONE_ODD PIE_RESIDUAL(PIE_SET_SAR_RES) PIE_EPILOGUE PIE_OPERANDS PIE_INPUTS);
         }
     }
 }
 
+// Head convolution: one 8-lane dot product per tap into the 40-bit XACC, tap windows read through a pointer table
+void pieHead(const WaveNetInt16Head& H) {
+    if (H.samples == 0) return;
+    register const int16_t* const* tab asm("a1");
+    register const int16_t* const* tabEnd asm("a3") = H.windows + H.taps;
+    register const int16_t* w asm("a0");
+    register const int16_t* ph asm("a2");
+    register uint32_t fo asm("a4") = 0;
+    register int64_t* out asm("a5") = H.sums;
+    register uint32_t lo asm("t3");
+    register uint32_t hi asm("t4");
+    register const uint32_t end asm("t5") = H.samples * 16u;
+    const int16_t* const* const begin = H.windows;
+    const int16_t* const weights = H.weights;
+    asm volatile(
+        "10:\n"
+        "mv %[tab], %[begin]\n"
+        "mv %[w], %[weights]\n"
+        "esp.zero.xacc\n"
+        "1:\n"
+        "lw %[ph], 0(%[tab])\n"
+        "addi %[tab], %[tab], 4\n"
+        "add %[ph], %[ph], %[fo]\n"
+        "esp.vld.128.ip q0, %[ph], 0\n"
+        "esp.vld.128.ip q1, %[w], 16\n"
+        "esp.vmulas.s16.xacc q0, q1\n"
+        "bne %[tab], %[tabEnd], 1b\n"
+        "esp.movx.r.xacc.l %[lo]\n"
+        "esp.movx.r.xacc.h %[hi]\n"
+        "slli %[hi], %[hi], 24\n"
+        "srai %[hi], %[hi], 24\n"
+        "sw %[lo], 0(%[out])\n"
+        "sw %[hi], 4(%[out])\n"
+        "addi %[out], %[out], 8\n"
+        "addi %[fo], %[fo], 16\n"
+        "bne %[fo], %[end], 10b\n"
+        : [tab] "=&r"(tab), [w] "=&r"(w), [ph] "=&r"(ph), [fo] "+r"(fo), [out] "+r"(out), [lo] "=&r"(lo), [hi] "=&r"(hi)
+        : [begin] "r"(begin), [weights] "r"(weights), [tabEnd] "r"(tabEnd), [end] "r"(end)
+        : "memory");
+}
+
 }  // namespace
+}  // namespace audionode::guitar
+
+namespace audionode::guitar {
 
 void registerWaveNetInt16Pie() {
+    registerWaveNetInt16Head(&pieHead);
     registerWaveNetInt16Kernel(3, [](const WaveNetInt16Layer& L, uint64_t* s) { L.last ? pieLayer<3, true>(L, s) : pieLayer<3, false>(L, s); });
     registerWaveNetInt16Kernel(8, [](const WaveNetInt16Layer& L, uint64_t* s) { L.last ? pieLayer<8, true>(L, s) : pieLayer<8, false>(L, s); });
 }

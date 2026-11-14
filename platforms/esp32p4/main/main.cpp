@@ -25,6 +25,7 @@
 #include "esp_shield.hpp"
 #include "esp_system.h"
 #include "esp_timer.h"
+#include "wavenet_int16_pie.hpp"
 #include "esp_vfs_fat.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
@@ -533,6 +534,7 @@ void controlTaskMain(void*) {
 }  // namespace
 
 extern "C" void app_main(void) {
+    audionode::guitar::registerWaveNetInt16Pie();  // before any model is built
     app = new App();
     app->burstDone = xSemaphoreCreateBinary();
     const esp_timer_create_args_t args = {.callback = pacerCallback, .arg = nullptr, .dispatch_method = ESP_TIMER_TASK,

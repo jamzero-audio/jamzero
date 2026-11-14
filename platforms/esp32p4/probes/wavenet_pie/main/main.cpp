@@ -48,6 +48,7 @@ void run(const char* name, const std::vector<int>& kernels, const std::vector<in
     { NativeWaveNet<C> f(spec); f.measureRanges(cal.data(), static_cast<uint32_t>(cal.size()), ranges); }
 
     registerWaveNetInt16Kernel(C, nullptr);
+    registerWaveNetInt16Head(nullptr);
     NativeWaveNetInt16<C> portable(spec, ranges);       // portable kernel
     registerWaveNetInt16Pie();
     NativeWaveNetInt16<C> pie(spec, ranges);

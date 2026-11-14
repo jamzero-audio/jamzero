@@ -3,8 +3,8 @@ if(NOT CMAKE_BUILD_EARLY_EXPANSION)
     get_filename_component(AUDIONODE_ROOT ${CMAKE_CURRENT_LIST_DIR}/../../.. ABSOLUTE)
     set(CMAKE_CXX_STANDARD 17)
     set(AUDIONODE_WITH_RTNEURAL OFF CACHE BOOL "" FORCE)
-    # The portable int16 WaveNet needs the PIE kernel to pay off (emulator: about 5x slower than float32 without it); enable it with that kernel
-    set(AUDIONODE_WAVENET_INT16 OFF CACHE BOOL "" FORCE)
+    # int16 WaveNet models run on the PIE kernels of wavenet_int16_pie.cpp (the portable int16 kernel is about 5x slower than float32 here)
+    set(AUDIONODE_WAVENET_INT16 ON CACHE BOOL "" FORCE)
 
     # IDF only optimizes its own components; the portable libraries need the same release flags as the host build
     add_compile_options(-O3 -DNDEBUG)
@@ -16,7 +16,7 @@ if(NOT CMAKE_BUILD_EARLY_EXPANSION)
     endforeach()
 endif()
 
-idf_component_register(SRCS "main.cpp" "esp_platform.cpp" "esp_shield.cpp" INCLUDE_DIRS "." REQUIRES lwip esp_eth esp_netif esp_event pthread esp_timer esp_hw_support esp_system fatfs heap esp_driver_i2c esp_driver_i2s esp_driver_gpio)
+idf_component_register(SRCS "main.cpp" "esp_platform.cpp" "esp_shield.cpp" "wavenet_int16_pie.cpp" INCLUDE_DIRS "." "${CMAKE_CURRENT_LIST_DIR}/../../../libs/guitar/src" REQUIRES lwip esp_eth esp_netif esp_event pthread esp_timer esp_hw_support esp_system fatfs heap esp_driver_i2c esp_driver_i2s esp_driver_gpio)
 
 if(NOT CMAKE_BUILD_EARLY_EXPANSION)
     # AoO includes the BSD socket headers (for address types); lwIP provides them on the target

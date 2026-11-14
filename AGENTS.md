@@ -35,6 +35,14 @@ Hardware access goes through the interfaces in `libs/audio_core` and `libs/audio
   WaveNet (`.nam`, 3 channels; a SlimmableContainer selects its smallest submodel). Every supported shape is validated explicitly.
 - The NAM engine (`native_wavenet.hpp`) is checked against NeuralAmpModelerCore via `tests/fixtures/guitar/golden_nam_a2_lite.f32`
   (input then output, float32; generated with NAMCore commit 0b3d3c97, generic path).
+- NAM models run on the portable int16 engine (`wavenet_int16.hpp`, power-of-two requantization, scales calibrated at load from the
+ float engine on a built-in signal) when `AUDIONODE_WAVENET_INT16` is ON (default; host). `loadNeuralModel(..., WaveNetPrecision::Float32)`
+ gives the float reference (golden tests use it). The layer and head loops run through a kernel registry
+ (`wavenet_int16_kernel.hpp`: portable reference kernel, platform kernels must be bit-exact). On the ESP32-P4 the PIE kernels
+ (`platforms/esp32p4/main/wavenet_int16_pie.cpp`, 3 and 8 channels, registered in `app_main`) measure on the emulator: Lite (3ch)
+ about 40% and Standard-shape (8ch) about 61% of the budget in the engine probe, against about 59% / about 375% for float.
+ `platforms/esp32p4/probes/wavenet_pie/run.sh` checks the PIE kernels against the portable ones (must print 0 samples differ) and prints cycles.
+ PIE load/store need 16-byte aligned buffers (`AlignedI16`); avoid double and int64 per sample (no double FPU; 64-bit ops are soft).
 - `apps/quant_study` (`build-host/apps/quant_study/quant-study [--model f.nam] [--config wBits:aBits]... [--peaks 0.1,1] [--wav-dir d]`)
  compares a simulated integer WaveNet with the float engine (SNR, hiss, DC). It is a study tool, not firmware.
 - The ESP32-P4 emulator charges about one cycle per instruction and its timing moves by several percent with code layout, so

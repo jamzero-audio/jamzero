@@ -5,6 +5,7 @@
 #include "audionode/config/authoring.hpp"
 #include "audionode/config/package.hpp"
 #include "audionode/config/paths.hpp"
+#include "audionode/domain/preset_name.hpp"
 #include "package_fixtures.hpp"
 
 using namespace audionode;
@@ -122,14 +123,14 @@ TEST_CASE("serializePreset omits the amp and cabinet blocks of a bare preset") {
 
 TEST_CASE("normalizePresetName trims and rejects bad names") {
     std::string out;
-    CHECK(normalizePresetName("  Big Crunch ", out));
+    CHECK(domain::normalizePresetName("  Big Crunch ", out));
     CHECK(out == "Big Crunch");
-    CHECK_FALSE(normalizePresetName("", out));
-    CHECK_FALSE(normalizePresetName("    ", out));
-    CHECK_FALSE(normalizePresetName(std::string(65, 'a'), out));
-    CHECK(normalizePresetName(std::string(64, 'a'), out));
-    CHECK_FALSE(normalizePresetName("caf\xc3\xa9", out));
-    CHECK_FALSE(normalizePresetName("tab\there", out));
+    CHECK_FALSE(domain::normalizePresetName("", out));
+    CHECK_FALSE(domain::normalizePresetName("    ", out));
+    CHECK_FALSE(domain::normalizePresetName(std::string(65, 'a'), out));
+    CHECK(domain::normalizePresetName(std::string(64, 'a'), out));
+    CHECK_FALSE(domain::normalizePresetName("caf\xc3\xa9", out));
+    CHECK_FALSE(domain::normalizePresetName("tab\there", out));
 }
 
 TEST_CASE("makePresetId derives a unique identifier") {

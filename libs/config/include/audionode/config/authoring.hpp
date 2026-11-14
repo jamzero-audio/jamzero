@@ -13,9 +13,6 @@ namespace audionode::config {
 // Serializes a preset document to the JSON that parsePreset reads back (all processors written explicitly)
 std::string serializePreset(const PresetDoc& doc);
 
-// Trims a user supplied preset name and checks it: printable ASCII, 1 to 64 characters
-bool normalizePresetName(std::string_view in, std::string& out);
-
 // Identifier derived from a name ("Big Crunch!" -> "big-crunch"), made unique among the package presets and files
 std::string makePresetId(std::string_view name, const LoadedPackage& package, IFileSource& source);
 

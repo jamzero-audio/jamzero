@@ -596,6 +596,7 @@ TEST_CASE("The device exposes the effects of the active preset") {
     const auto state = stateOf(rig);
     REQUIRE(state->effects.size() == 6);
     CHECK_FALSE(state->presetModified);
+    CHECK(state->presetsWritable);
     CHECK(state->effects[kEffectGate].id == "gate");
     CHECK(state->effects[kEffectGate].toggleable);
     CHECK_FALSE(state->effects[kEffectGate].enabled);
@@ -747,6 +748,7 @@ TEST_CASE("A read-only package can be edited but not saved") {
     auto readOnly = std::make_shared<ReadOnlyView>(rig.source);
     REQUIRE_MESSAGE(rig.controller.importPackage(readOnly, &rig.error), rig.error);
     REQUIRE(rig.controller.submit(Command::setEffectParam(kEffectOutput, 0, -9.0f)) == CommandStatus::Ok);
+    CHECK_FALSE(stateOf(rig)->presetsWritable);
     CHECK(rig.controller.submit(Command::savePreset()) == CommandStatus::Unsupported);
     CHECK(rig.controller.submit(Command::clonePreset("x")) == CommandStatus::Unsupported);
     CHECK(rig.controller.lastError().find("read-only") != std::string::npos);

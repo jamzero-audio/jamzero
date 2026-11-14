@@ -80,6 +80,14 @@ void Device::setEffects(std::vector<EffectState> effects, bool modified) {
     publish(std::move(next));
 }
 
+void Device::setPresetsWritable(bool writable) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (state_->presetsWritable == writable) return;
+    DeviceState next = *state_;
+    next.presetsWritable = writable;
+    publish(std::move(next));
+}
+
 void Device::setPresets(std::vector<PresetInfo> presets, int32_t presetIndex) {
     std::lock_guard<std::mutex> lock(mutex_);
     DeviceState next = *state_;

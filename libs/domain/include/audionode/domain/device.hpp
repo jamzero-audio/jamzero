@@ -81,6 +81,7 @@ struct DeviceState {
     std::vector<StreamState> streams;
     std::vector<EffectState> effects;  // empty without a guitar chain
     bool presetModified = false;       // effects were edited and not saved yet
+    bool presetsWritable = false;      // saving and cloning presets is possible (the package is on a writable card)
     uint64_t revision = 0;
 
     const StreamState* findStream(StreamId id) const noexcept;
@@ -109,6 +110,8 @@ public:
 
     // Thread-safe; replaces the effects of the active preset (a preset was loaded or saved: nothing is modified)
     void setEffects(std::vector<EffectState> effects, bool modified = false);
+    // Thread-safe; tells whether presets can be saved
+    void setPresetsWritable(bool writable);
     // Thread-safe; replaces the preset list after one was added, and the selected index
     void setPresets(std::vector<PresetInfo> presets, int32_t presetIndex);
 

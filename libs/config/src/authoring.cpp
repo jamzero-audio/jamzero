@@ -7,6 +7,7 @@
 #include <nlohmann/json.hpp>
 
 #include "audionode/config/paths.hpp"
+#include "audionode/domain/preset_name.hpp"
 
 namespace audionode::config {
 
@@ -51,20 +52,6 @@ std::string serializePreset(const PresetDoc& doc) {
     j["eq"]["bands"] = bands;
     j["processors"] = {{"gate", s.gateEnabled}, {"amp", s.ampEnabled}, {"cabinet", s.cabEnabled}, {"eq", s.eqEnabled}};
     return j.dump(2) + "\n";
-}
-
-bool normalizePresetName(std::string_view in, std::string& out) {
-    size_t b = 0;
-    size_t e = in.size();
-    while (b < e && in[b] == ' ') ++b;
-    while (e > b && in[e - 1] == ' ') --e;
-    const std::string_view name = in.substr(b, e - b);
-    if (name.empty() || name.size() > 64) return false;
-    for (const char c : name) {
-        if (c < 0x20 || c > 0x7e) return false;
-    }
-    out = std::string(name);
-    return true;
 }
 
 std::string makePresetId(std::string_view name, const LoadedPackage& package, IFileSource& source) {
@@ -125,7 +112,7 @@ bool savePresetOver(IFileSource& source, LoadedPackage& package, size_t index, c
 bool savePresetAsNew(IFileSource& source, LoadedPackage& package, const PresetDoc& base, std::string_view name, size_t& newIndex,
                      std::string* error) {
     std::string clean;
-    if (!normalizePresetName(name, clean)) {
+    if (!domain::normalizePresetName(name, clean)) {
         if (error) *error = "the name must be 1 to 64 printable characters";
         return false;
     }

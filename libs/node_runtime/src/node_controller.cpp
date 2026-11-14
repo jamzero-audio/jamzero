@@ -2,6 +2,7 @@
 
 #include "audionode/config/authoring.hpp"
 #include "audionode/config/prepared_preset.hpp"
+#include "audionode/domain/preset_name.hpp"
 #include "audionode/guitar/effect_table.hpp"
 
 namespace audionode::node {
@@ -56,20 +57,13 @@ std::vector<domain::PresetInfo> makePresetList(const config::LoadedPackage& pack
     return list;
 }
 
-// "Crunch" -> "Crunch 2", "Crunch 2" -> "Crunch 3": the first name no preset has
 std::string autoCloneName(const std::string& name, const config::LoadedPackage& package) {
-    std::string base = name;
-    const size_t space = base.find_last_of(' ');
-    if (space != std::string::npos && space + 1 < base.size() && base.find_first_not_of("0123456789", space + 1) == std::string::npos) {
-        base.resize(space);
-    }
-    if (base.size() > 56) base.resize(56);
-    for (int n = 2;; ++n) {
-        const std::string candidate = base + " " + std::to_string(n);
-        bool taken = false;
-        for (const auto& p : package.presets) taken = taken || p.name == candidate;
-        if (!taken) return candidate;
-    }
+    return domain::nextNumberedName(name, [&](const std::string& candidate) {
+        for (const auto& p : package.presets) {
+            if (p.name == candidate) return true;
+        }
+        return false;
+    });
 }
 
 }  // namespace
@@ -129,6 +123,7 @@ std::shared_ptr<NodeInstance> NodeController::build(const config::LoadedPackage&
         instance->chain->prepare(rate, package.config.audio.blockFrames);
         if (!config::installPreset(*instance->chain, std::move(prepared), rate, &err)) return fail("preset: " + err);
         instance->node->device().setEffects(makeEffectStates(package.presets[static_cast<size_t>(plan.config.presetIndex)]));
+        instance->node->device().setPresetsWritable(source_->writable());
         if (!instance->node->bus().swapInputProcessor(kLocalInputId, instance->chain.get())) {
             return fail("cannot attach the guitar chain");
         }
@@ -297,7 +292,7 @@ CommandStatus NodeController::savePreset(const Command& command, const std::shar
     } else {
         std::string name;
         if (command.text.empty()) name = autoCloneName(doc.name, *package_);
-        else if (!config::normalizePresetName(command.text, name)) return fail(CommandStatus::InvalidArgument, "invalid preset name");
+        else if (!domain::normalizePresetName(command.text, name)) return fail(CommandStatus::InvalidArgument, "invalid preset name");
         size_t created = 0;
         if (!config::savePresetAsNew(*source_, *package_, doc, name, created, &err)) return fail(CommandStatus::Failed, err);
         device.setPresets(makePresetList(*package_), static_cast<int32_t>(created));

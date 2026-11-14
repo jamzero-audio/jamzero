@@ -27,6 +27,10 @@ add_subdirectory(${AUDIONODE_ROOT}/third_party/aoo ${CMAKE_BINARY_DIR}/third_par
 add_library(audionode_doctest INTERFACE)
 target_include_directories(audionode_doctest SYSTEM INTERFACE ${AUDIONODE_ROOT}/third_party/doctest)
 
+# minimp3 (CC0 MP3 decoder, single header; the implementation is compiled once in libs/player)
+add_library(audionode_minimp3 INTERFACE)
+target_include_directories(audionode_minimp3 SYSTEM INTERFACE ${AUDIONODE_ROOT}/third_party/minimp3)
+
 add_library(audionode_json INTERFACE)
 target_include_directories(audionode_json SYSTEM INTERFACE ${AUDIONODE_ROOT}/third_party)
 

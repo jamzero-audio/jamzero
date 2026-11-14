@@ -1,5 +1,6 @@
 #include "audionode/host/directory_file_source.hpp"
 
+#include <algorithm>
 #include <filesystem>
 #include <fstream>
 
@@ -66,6 +67,55 @@ bool DirectoryFileSource::read(const std::string& path, uint64_t maxBytes, std::
         if (error) *error = path + ": read error";
         return false;
     }
+    return true;
+}
+
+bool DirectoryFileSource::readRange(const std::string& path, uint64_t offset, uint32_t size, std::vector<uint8_t>& out, std::string* error) {
+    std::string full;
+    if (!resolve(path, full, error)) return false;
+    std::ifstream file(full, std::ios::binary);
+    if (!file) {
+        if (error) *error = path + ": cannot open";
+        return false;
+    }
+    file.seekg(static_cast<std::streamoff>(offset));
+    out.resize(size);
+    file.read(reinterpret_cast<char*>(out.data()), static_cast<std::streamsize>(size));
+    out.resize(static_cast<size_t>(std::max<std::streamsize>(file.gcount(), 0)));
+    return true;
+}
+
+bool DirectoryFileSource::list(const std::string& dir, std::vector<std::string>& names, std::string* error) {
+    names.clear();
+    std::string why;
+    if (!dir.empty() && !config::validatePackagePath(dir, 256, &why)) {
+        if (error) *error = dir + ": " + why;
+        return false;
+    }
+    std::error_code ec;
+    // The folder and every folder on the way must be plain directories
+    fs::path current = root_;
+    size_t start = 0;
+    while (!dir.empty() && start <= dir.size()) {
+        size_t end = dir.find('/', start);
+        if (end == std::string::npos) end = dir.size();
+        current /= dir.substr(start, end - start);
+        const fs::file_status st = fs::symlink_status(current, ec);
+        if (ec || !fs::is_directory(st) || fs::is_symlink(st)) {
+            if (error) *error = dir + ": folder not found";
+            return false;
+        }
+        start = end + 1;
+    }
+    for (const auto& entry : fs::directory_iterator(current, ec)) {
+        std::error_code entryEc;
+        const fs::file_status st = entry.symlink_status(entryEc);
+        if (entryEc || !fs::is_regular_file(st)) continue;
+        const std::string name = entry.path().filename().string();
+        const std::string full = dir.empty() ? name : dir + "/" + name;
+        if (config::validatePackagePath(full, 256)) names.push_back(name);
+    }
+    std::sort(names.begin(), names.end());
     return true;
 }
 

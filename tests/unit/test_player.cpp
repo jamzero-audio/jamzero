@@ -1,0 +1,515 @@
+#include <doctest.h>
+
+#include <algorithm>
+#include <cmath>
+#include <cstdint>
+#include <fstream>
+#include <iterator>
+#include <string>
+#include <vector>
+
+#include "audionode/config/file_source.hpp"
+#include "audionode/player/mp3_stream.hpp"
+#include "audionode/player/resampler.hpp"
+#include "audionode/player/track_player.hpp"
+
+using namespace audionode;
+using namespace audionode::player;
+
+namespace {
+
+std::vector<uint8_t> loadBytes(const std::string& name) {
+    std::ifstream f(std::string(AUDIONODE_PLAYER_FIXTURE_DIR) + "/" + name, std::ios::binary);
+    REQUIRE_MESSAGE(f.good(), "missing fixture " << name);
+    return std::vector<uint8_t>(std::istreambuf_iterator<char>(f), std::istreambuf_iterator<char>());
+}
+
+std::vector<int16_t> loadPcm(const std::string& name) {
+    const std::vector<uint8_t> bytes = loadBytes(name);
+    std::vector<int16_t> pcm(bytes.size() / 2);
+    std::copy(bytes.begin(), bytes.begin() + static_cast<std::ptrdiff_t>(pcm.size() * 2), reinterpret_cast<uint8_t*>(pcm.data()));
+    return pcm;
+}
+
+config::MemoryFileSource makeSource() {
+    config::MemoryFileSource src;
+    for (const char* name : {"stereo_44k.mp3", "mono_48k.mp3", "mono_22k_tagged.mp3"}) {
+        const std::vector<uint8_t> bytes = loadBytes(name);
+        src.add(std::string("tracks/") + name, std::string(bytes.begin(), bytes.end()));
+    }
+    src.add("tracks/garbage.mp3", std::string(5000, 'x'));
+    // A longer track: the same untagged file six times
+    const std::vector<uint8_t> plain = loadBytes("stereo_44k.mp3");
+    std::string six;
+    for (int i = 0; i < 6; ++i) six.append(plain.begin(), plain.end());
+    src.add("tracks/long.mp3", six);
+    return src;
+}
+
+// Decodes a whole stream to interleaved int16
+std::vector<int16_t> decodeAll(Mp3Stream& stream) {
+    std::vector<int16_t> all;
+    std::vector<int16_t> pcm(kMp3MaxFrameSamples * 2);
+    for (;;) {
+        const uint32_t n = stream.decode(pcm.data());
+        if (n == 0) break;
+        all.insert(all.end(), pcm.begin(), pcm.begin() + n * stream.info().channels);
+    }
+    return all;
+}
+
+// Best alignment of `ours` on `ref` (ffmpeg drops the encoder delay of tagged files) and the largest difference there
+struct Match {
+    int lag = 0;
+    int maxDiff = 0;
+    size_t compared = 0;
+};
+
+Match matchReference(const std::vector<int16_t>& ours, const std::vector<int16_t>& ref, uint32_t channels) {
+    Match best;
+    int64_t bestErr = INT64_MAX;
+    const int64_t window = 4000 * channels;
+    const int64_t start = static_cast<int64_t>(ours.size() / 2);
+    for (int lag = -3000; lag <= 3000; ++lag) {
+        const int64_t shift = static_cast<int64_t>(lag) * channels;
+        if (start + shift < 0 || start + shift + window > static_cast<int64_t>(ref.size())) continue;
+        int64_t err = 0;
+        for (int64_t i = 0; i < window; ++i) err += std::abs(ours[static_cast<size_t>(start + i)] - ref[static_cast<size_t>(start + shift + i)]);
+        if (err < bestErr) {
+            bestErr = err;
+            best.lag = lag;
+        }
+    }
+    const int64_t shift = static_cast<int64_t>(best.lag) * channels;
+    for (int64_t i = 0; i < static_cast<int64_t>(ours.size()); ++i) {
+        const int64_t j = i + shift;
+        if (j < 0 || j >= static_cast<int64_t>(ref.size())) continue;
+        best.maxDiff = std::max(best.maxDiff, std::abs(ours[static_cast<size_t>(i)] - ref[static_cast<size_t>(j)]));
+        ++best.compared;
+    }
+    return best;
+}
+
+}  // namespace
+
+TEST_CASE("MemoryFileSource streams ranges and lists folders") {
+    config::MemoryFileSource src;
+    src.add("tracks/a.mp3", "0123456789");
+    src.add("tracks/b.mp3", "xy");
+    src.add("tracks/sub/c.mp3", "z");
+    src.add("config.json", "{}");
+    std::vector<uint8_t> out;
+    CHECK(src.readRange("tracks/a.mp3", 3, 4, out, nullptr));
+    CHECK(std::string(out.begin(), out.end()) == "3456");
+    CHECK(src.readRange("tracks/a.mp3", 8, 100, out, nullptr));  // short read at the end
+    CHECK(out.size() == 2);
+    CHECK(src.readRange("tracks/a.mp3", 50, 4, out, nullptr));  // past the end
+    CHECK(out.empty());
+    CHECK_FALSE(src.readRange("tracks/none.mp3", 0, 4, out, nullptr));
+
+    std::vector<std::string> names;
+    CHECK(src.list("tracks", names, nullptr));
+    CHECK(names == std::vector<std::string>{"a.mp3", "b.mp3"});  // no recursion
+    CHECK_FALSE(src.list("missing", names, nullptr));
+}
+
+TEST_CASE("Mp3Stream decodes the fixtures like ffmpeg") {
+    struct Case {
+        const char* file;
+        uint32_t rate;
+        uint32_t channels;
+        bool exact;
+    };
+    for (const Case& c : {Case{"stereo_44k", 44100, 2, false}, Case{"mono_48k", 48000, 1, false}, Case{"mono_22k_tagged", 22050, 1, true}}) {
+        CAPTURE(c.file);
+        config::MemoryFileSource src = makeSource();
+        Mp3Stream stream;
+        std::string err;
+        REQUIRE_MESSAGE(stream.open(src, std::string("tracks/") + c.file + ".mp3", &err), err);
+        CHECK(stream.info().sampleRate == c.rate);
+        CHECK(stream.info().channels == c.channels);
+        CHECK(stream.info().totalExact == c.exact);
+
+        const std::vector<int16_t> ours = decodeAll(stream);
+        const std::vector<int16_t> ref = loadPcm(std::string(c.file) + ".ref.s16");
+        const size_t frames = ours.size() / c.channels;
+        // The duration is within a frame or two of what really decodes (the Xing count includes the codec padding)
+        CHECK(std::abs(static_cast<double>(stream.info().totalSamples) - static_cast<double>(frames)) < 0.05 * static_cast<double>(frames));
+
+        const Match m = matchReference(ours, ref, c.channels);
+        CAPTURE(m.lag);
+        CHECK(m.compared > ref.size() / 2);
+        CHECK(m.maxDiff <= 12);  // two float decoders differ by rounding only
+        if (!c.exact) CHECK(m.lag == 0);  // untagged files decode from the first sample
+    }
+}
+
+TEST_CASE("Mp3Stream skips an ID3v2 tag whose payload looks like frames") {
+    config::MemoryFileSource src = makeSource();
+    std::vector<uint8_t>* plain = src.find("tracks/stereo_44k.mp3");
+    REQUIRE(plain);
+    std::vector<uint8_t> tagged = {'I', 'D', '3', 3, 0, 0, 0, 0, 0x08, 0x00};  // 1024 bytes of tag
+    tagged.insert(tagged.end(), 1024, 0xFF);
+    tagged.insert(tagged.end(), plain->begin(), plain->end());
+    src.add("tracks/tagged.mp3", std::string(tagged.begin(), tagged.end()));
+
+    Mp3Stream a, b;
+    REQUIRE(a.open(src, "tracks/stereo_44k.mp3", nullptr));
+    REQUIRE(b.open(src, "tracks/tagged.mp3", nullptr));
+    CHECK(decodeAll(a) == decodeAll(b));
+}
+
+TEST_CASE("Mp3Stream refuses files that are not MP3 and survives truncation") {
+    config::MemoryFileSource src = makeSource();
+    Mp3Stream stream;
+    std::string err;
+    CHECK_FALSE(stream.open(src, "tracks/garbage.mp3", &err));
+    CHECK_FALSE(err.empty());
+    CHECK_FALSE(stream.open(src, "tracks/none.mp3", &err));
+    CHECK(stream.decode(nullptr) == 0);
+
+    std::vector<uint8_t>* plain = src.find("tracks/stereo_44k.mp3");
+    src.add("tracks/cut.mp3", std::string(plain->begin(), plain->begin() + 5000));
+    Mp3Stream cut;
+    REQUIRE(cut.open(src, "tracks/cut.mp3", nullptr));
+    const size_t cutFrames = decodeAll(cut).size() / 2;
+    Mp3Stream whole;
+    REQUIRE(whole.open(src, "tracks/stereo_44k.mp3", nullptr));
+    const size_t wholeFrames = decodeAll(whole).size() / 2;
+    CHECK(cutFrames > 0);
+    CHECK(cutFrames < wholeFrames);
+}
+
+TEST_CASE("Mp3Stream reads a big file in chunks without reading it whole") {
+    // A file much larger than the buffer, made of the same frames, must decode to the same samples repeated
+    config::MemoryFileSource src = makeSource();
+    const std::vector<uint8_t>& plain = *src.find("tracks/stereo_44k.mp3");
+    std::vector<uint8_t> big;
+    for (int i = 0; i < 6; ++i) big.insert(big.end(), plain.begin(), plain.end());
+    src.add("tracks/big.mp3", std::string(big.begin(), big.end()));
+    Mp3Stream stream;
+    REQUIRE(stream.open(src, "tracks/big.mp3", nullptr));
+    CHECK(decodeAll(stream).size() >= 6 * 20000 * 2 / 2);
+}
+
+namespace {
+
+// Sine of `freq` at `rate`, amplitude 0.5 full scale, interleaved by `channels`
+std::vector<int16_t> sine(uint32_t rate, double freq, size_t frames, uint32_t channels) {
+    std::vector<int16_t> pcm(frames * channels);
+    for (size_t i = 0; i < frames; ++i) {
+        const auto v = static_cast<int16_t>(std::lround(16384.0 * std::sin(2.0 * M_PI * freq * static_cast<double>(i) / rate)));
+        for (uint32_t c = 0; c < channels; ++c) pcm[i * channels + c] = v;
+    }
+    return pcm;
+}
+
+std::vector<int16_t> resampleAll(Resampler& r, const std::vector<int16_t>& in, size_t chunk) {
+    std::vector<int16_t> out;
+    std::vector<int16_t> tmp((r.maxOutFrames(std::max<size_t>(chunk, 32)) + 32) * r.channels());
+    for (size_t pos = 0; pos < in.size() / r.channels(); pos += chunk) {
+        const size_t n = std::min(chunk, in.size() / r.channels() - pos);
+        const size_t produced = r.process(in.data() + pos * r.channels(), n, tmp.data());
+        out.insert(out.end(), tmp.begin(), tmp.begin() + static_cast<std::ptrdiff_t>(produced * r.channels()));
+    }
+    const size_t tail = r.flush(tmp.data());
+    out.insert(out.end(), tmp.begin(), tmp.begin() + static_cast<std::ptrdiff_t>(tail * r.channels()));
+    return out;
+}
+
+}  // namespace
+
+TEST_CASE("Resampler follows the ideal sine for the MP3 sample rates") {
+    struct Case {
+        uint32_t rate;
+        double freq;
+    };
+    for (const Case& c : {Case{44100, 1000.0}, Case{32000, 1000.0}, Case{22050, 4000.0}, Case{24000, 3000.0}, Case{16000, 2000.0}, Case{11025, 1000.0}}) {
+        CAPTURE(c.rate);
+        Resampler r;
+        REQUIRE(r.configure(c.rate, 48000, 1, 1152));
+        const size_t inFrames = c.rate;  // one second
+        const std::vector<int16_t> out = resampleAll(r, sine(c.rate, c.freq, inFrames, 1), 1152);
+        CHECK(std::abs(static_cast<double>(out.size()) - 48000.0) <= 2.0);
+        int maxErr = 0;
+        for (size_t n = 64; n + 64 < out.size(); ++n) {
+            const double ideal = 16384.0 * std::sin(2.0 * M_PI * c.freq * static_cast<double>(n) / 48000.0);
+            maxErr = std::max(maxErr, static_cast<int>(std::lround(std::fabs(out[n] - ideal))));
+        }
+        CHECK_MESSAGE(maxErr <= 60, "max error " << maxErr << " LSB");  // -48 dB of a 0.5 FS sine at the very worst
+    }
+}
+
+TEST_CASE("Resampler keeps stereo channels apart and ignores the chunk size") {
+    std::vector<int16_t> in(44100 * 2);
+    const std::vector<int16_t> l = sine(44100, 700.0, 44100, 1);
+    const std::vector<int16_t> rr = sine(44100, 1900.0, 44100, 1);
+    for (size_t i = 0; i < 44100; ++i) {
+        in[i * 2] = l[i];
+        in[i * 2 + 1] = rr[i];
+    }
+    Resampler a, b, mono;
+    REQUIRE(a.configure(44100, 48000, 2, 1152));
+    REQUIRE(b.configure(44100, 48000, 2, 1152));
+    REQUIRE(mono.configure(44100, 48000, 1, 1152));
+    const std::vector<int16_t> big = resampleAll(a, in, 1152);
+    const std::vector<int16_t> small = resampleAll(b, in, 37);
+    CHECK(big == small);
+    const std::vector<int16_t> left = resampleAll(mono, l, 1152);
+    REQUIRE(left.size() * 2 == big.size());
+    for (size_t i = 0; i < left.size(); ++i) REQUIRE(big[i * 2] == left[i]);
+}
+
+TEST_CASE("Resampler at equal rates copies and bad ratios are refused") {
+    Resampler r;
+    REQUIRE(r.configure(48000, 48000, 2, 1152));
+    CHECK(r.bypass());
+    const std::vector<int16_t> in = sine(48000, 440.0, 500, 2);
+    CHECK(resampleAll(r, in, 100) == in);
+    CHECK_FALSE(r.configure(0, 48000, 2, 1152));
+    CHECK_FALSE(r.configure(44100, 48000, 3, 1152));
+    CHECK_FALSE(r.configure(44100, 48000, 2, 0));
+    CHECK_FALSE(r.configure(48000, 44101, 1, 1152));  // coprime rates need too many phases
+}
+
+TEST_CASE("Resampler flush pushes the filter tail and a replaced kernel is used") {
+    Resampler r;
+    REQUIRE(r.configure(44100, 48000, 1, 1152));
+    std::vector<int16_t> tmp(r.maxOutFrames(1152) + 40);
+    const std::vector<int16_t> dc(1000, 10000);
+    const size_t body = r.process(dc.data(), dc.size(), tmp.data());
+    const size_t tail = r.flush(tmp.data());
+    CHECK(body + tail > 1000 * 48000 / 44100 - 4);
+    CHECK(tail > 0);
+
+    static int calls = 0;
+    setResampleKernel([](const int16_t* x, const int16_t* taps) {
+        ++calls;
+        return resampleDotPortable(x, taps);
+    });
+    r.reset();
+    r.process(dc.data(), 100, tmp.data());
+    CHECK(calls > 0);
+    setResampleKernel(nullptr);
+    CHECK(resampleKernel() == &resampleDotPortable);
+}
+
+namespace {
+
+// Reference path: decoder then resampler, as the player does it (no ring, no fades)
+std::vector<float> referenceTrack(config::MemoryFileSource& src, const std::string& path) {
+    Mp3Stream stream;
+    REQUIRE(stream.open(src, path, nullptr));
+    Resampler r;
+    REQUIRE(r.configure(stream.info().sampleRate, 48000, stream.info().channels, kMp3MaxFrameSamples));
+    std::vector<int16_t> pcm(kMp3MaxFrameSamples * 2);
+    std::vector<int16_t> out((r.maxOutFrames(kMp3MaxFrameSamples) + 40) * 2);
+    std::vector<float> stereo;
+    auto push = [&](size_t frames) {
+        for (size_t i = 0; i < frames; ++i) {
+            const int16_t l = out[i * stream.info().channels];
+            const int16_t rr = out[i * stream.info().channels + (stream.info().channels - 1)];
+            stereo.push_back(static_cast<float>(l) * (1.0f / 32768.0f));
+            stereo.push_back(static_cast<float>(rr) * (1.0f / 32768.0f));
+        }
+    };
+    for (;;) {
+        const uint32_t n = stream.decode(pcm.data());
+        if (n == 0) break;
+        push(r.process(pcm.data(), n, out.data()));
+    }
+    push(r.flush(out.data()));
+    return stereo;
+}
+
+constexpr uint32_t kBlock = 64;
+
+// Runs the audio thread's job and the service thread's job one block at a time
+struct Rig {
+    TrackPlayer player;
+    std::vector<float> left = std::vector<float>(kBlock);
+    std::vector<float> right = std::vector<float>(kBlock);
+    std::vector<float> heard;  // interleaved stereo
+    std::vector<uint64_t> posBefore;  // frames of the track consumed before each block
+    std::vector<uint64_t> posAfter;
+
+    Rig() {
+        TrackPlayerConfig cfg;
+        REQUIRE(player.configure(cfg));
+    }
+    void block() {
+        player.service();
+        posBefore.push_back(player.status().positionFrames);
+        float* ch[2] = {left.data(), right.data()};
+        AudioBlock b;
+        b.channels = ch;
+        b.channelCount = 2;
+        b.frames = kBlock;
+        player.read(b);
+        posAfter.push_back(player.status().positionFrames);
+        for (uint32_t i = 0; i < kBlock; ++i) {
+            heard.push_back(left[i]);
+            heard.push_back(right[i]);
+        }
+    }
+    void blocks(int n) {
+        for (int i = 0; i < n; ++i) block();
+    }
+    bool runUntil(TrackState s, int maxBlocks) {
+        for (int i = 0; i < maxBlocks; ++i) {
+            if (player.status().state == s) return true;
+            block();
+        }
+        return player.status().state == s;
+    }
+};
+
+// Checks every block that came out whole (after the fade-in) against the offline reference, from block `first` on
+void expectExact(const Rig& rig, const std::vector<float>& ref, size_t first) {
+    size_t checkedBlocks = 0;
+    for (size_t b = first; b < rig.posBefore.size(); ++b) {
+        const uint64_t pos = rig.posBefore[b];
+        if (pos < 480 + kBlock || rig.posAfter[b] != pos + kBlock) continue;  // fade-in, or a block held back
+        for (uint32_t i = 0; i < kBlock; ++i) {
+            const size_t k = static_cast<size_t>(pos + i) * 2;
+            if (k + 1 >= ref.size()) break;
+            const float l = rig.heard[(b * kBlock + i) * 2];
+            const float r = rig.heard[(b * kBlock + i) * 2 + 1];
+            if (l != ref[k] || r != ref[k + 1]) FAIL("block " << b << " sample " << i << ": " << l << "/" << r << " vs " << ref[k] << "/" << ref[k + 1]);
+        }
+        ++checkedBlocks;
+    }
+    CHECK(checkedBlocks > 100);
+}
+
+float maxStep(const std::vector<float>& heard, size_t from) {
+    float m = 0.0f;
+    for (size_t i = from + 2; i < heard.size(); ++i) m = std::max(m, std::fabs(heard[i] - heard[i - 2]));
+    return m;
+}
+
+}  // namespace
+
+TEST_CASE("TrackPlayer plays one track to the end, bit-exact with the offline path") {
+    config::MemoryFileSource src = makeSource();
+    Rig rig;
+    rig.blocks(10);
+    CHECK(rig.player.status().state == TrackState::Idle);
+    for (float v : rig.heard) REQUIRE(v == 0.0f);
+
+    std::string err;
+    REQUIRE_MESSAGE(rig.player.play(src, "tracks/stereo_44k.mp3", &err), err);
+    CHECK(rig.player.status().state == TrackState::Playing);
+    CHECK(rig.player.status().durationFrames > 25000);
+    rig.heard.clear();
+    rig.posBefore.clear();
+    rig.posAfter.clear();
+    REQUIRE(rig.runUntil(TrackState::Finished, 2000));
+    CHECK(rig.player.status().underruns == 0);
+    CHECK(rig.player.status().positionFrames == rig.player.status().durationFrames);
+
+    expectExact(rig, referenceTrack(src, "tracks/stereo_44k.mp3"), 0);
+    // After the end the output is silent
+    rig.heard.clear();
+    rig.blocks(20);
+    for (float v : rig.heard) REQUIRE(v == 0.0f);
+}
+
+TEST_CASE("TrackPlayer plays mono and tagged files and resamples them") {
+    config::MemoryFileSource src = makeSource();
+    for (const char* file : {"tracks/mono_48k.mp3", "tracks/mono_22k_tagged.mp3"}) {
+        CAPTURE(file);
+        Rig rig;
+        REQUIRE(rig.player.play(src, file, nullptr));
+        REQUIRE(rig.runUntil(TrackState::Finished, 2000));
+        float peak = 0.0f;
+        for (float v : rig.heard) peak = std::max(peak, std::fabs(v));
+        CHECK(peak > 0.3f);
+        CHECK(peak < 0.5f);
+        // Mono is played on both sides
+        for (size_t i = 0; i + 1 < rig.heard.size(); i += 2) REQUIRE(rig.heard[i] == rig.heard[i + 1]);
+    }
+}
+
+TEST_CASE("TrackPlayer stops with a fade and can be started again") {
+    config::MemoryFileSource src = makeSource();
+    Rig rig;
+    REQUIRE(rig.player.play(src, "tracks/stereo_44k.mp3", nullptr));
+    rig.blocks(150);
+    CHECK(rig.player.status().state == TrackState::Playing);
+    rig.player.stop();
+    CHECK(rig.player.status().state == TrackState::Idle);
+    CHECK(rig.player.status().path.empty());
+    const size_t stopAt = rig.heard.size();
+    rig.blocks(20);
+    // Silent within the fade length (10 ms = 480 frames) and smooth
+    for (size_t i = stopAt + 480 * 2 + 2 * kBlock * 2; i < rig.heard.size(); ++i) REQUIRE(rig.heard[i] == 0.0f);
+    CHECK(maxStep(rig.heard, 0) < 0.05f);
+
+    REQUIRE(rig.player.play(src, "tracks/mono_48k.mp3", nullptr));
+    REQUIRE(rig.runUntil(TrackState::Finished, 2000));
+    CHECK(maxStep(rig.heard, 0) < 0.05f);
+}
+
+TEST_CASE("TrackPlayer changes track without a click") {
+    config::MemoryFileSource src = makeSource();
+    Rig rig;
+    REQUIRE(rig.player.play(src, "tracks/stereo_44k.mp3", nullptr));
+    rig.blocks(150);
+    REQUIRE(rig.player.play(src, "tracks/mono_48k.mp3", nullptr));
+    CHECK(rig.player.status().state == TrackState::Starting);
+    CHECK(rig.player.status().path == "tracks/mono_48k.mp3");
+    REQUIRE(rig.runUntil(TrackState::Playing, 200));
+    const size_t secondStart = rig.posBefore.size();
+    REQUIRE(rig.runUntil(TrackState::Finished, 2000));
+    CHECK(maxStep(rig.heard, 0) < 0.05f);
+
+    // The second track plays exactly, with nothing of the first one left in the ring
+    expectExact(rig, referenceTrack(src, "tracks/mono_48k.mp3"), secondStart);
+}
+
+TEST_CASE("TrackPlayer reports a failed open and keeps playing") {
+    config::MemoryFileSource src = makeSource();
+    Rig rig;
+    REQUIRE(rig.player.play(src, "tracks/stereo_44k.mp3", nullptr));
+    rig.blocks(100);
+    std::string err;
+    CHECK_FALSE(rig.player.play(src, "tracks/garbage.mp3", &err));
+    CHECK_FALSE(err.empty());
+    CHECK_FALSE(rig.player.play(src, "tracks/absent.mp3", &err));
+    CHECK(rig.player.status().state == TrackState::Playing);
+    CHECK(rig.player.status().path == "tracks/stereo_44k.mp3");
+    CHECK_FALSE(rig.player.status().error.empty());
+    REQUIRE(rig.runUntil(TrackState::Finished, 2000));
+}
+
+TEST_CASE("TrackPlayer counts an underrun when the service falls behind") {
+    config::MemoryFileSource src = makeSource();
+    Rig rig;
+    REQUIRE(rig.player.play(src, "tracks/long.mp3", nullptr));
+    for (int i = 0; i < 100; ++i) rig.block();
+    CHECK(rig.player.status().underruns == 0);
+    // No service for longer than the ring holds
+    float* ch[2] = {rig.left.data(), rig.right.data()};
+    AudioBlock b;
+    b.channels = ch;
+    b.channelCount = 2;
+    b.frames = kBlock;
+    for (int i = 0; i < 1200; ++i) rig.player.read(b);
+    CHECK(rig.player.status().underruns > 0);
+    // And it recovers when the service comes back
+    REQUIRE(rig.runUntil(TrackState::Finished, 6000));
+}
+
+TEST_CASE("TrackPlayer configuration is validated") {
+    TrackPlayer p;
+    TrackPlayerConfig cfg;
+    cfg.ringFrames = 5000;  // not a power of two
+    CHECK_FALSE(p.configure(cfg));
+    cfg.ringFrames = 32768;
+    cfg.primeFrames = 20000;
+    CHECK_FALSE(p.configure(cfg));
+    config::MemoryFileSource src = makeSource();
+    std::string err;
+    CHECK_FALSE(p.play(src, "tracks/stereo_44k.mp3", &err));  // not configured
+}

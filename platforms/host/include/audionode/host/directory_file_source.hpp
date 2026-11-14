@@ -14,6 +14,8 @@ public:
 
     bool fileSize(const std::string& path, uint64_t& size) override;
     bool read(const std::string& path, uint64_t maxBytes, std::vector<uint8_t>& out, std::string* error) override;
+    bool readRange(const std::string& path, uint64_t offset, uint32_t size, std::vector<uint8_t>& out, std::string* error) override;
+    bool list(const std::string& dir, std::vector<std::string>& names, std::string* error) override;
     // Writes a temporary file next to the target, then renames it over the target
     bool write(const std::string& path, const std::vector<uint8_t>& data, std::string* error) override;
     bool writable() const override { return true; }

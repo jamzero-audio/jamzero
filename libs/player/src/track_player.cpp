@@ -1,0 +1,200 @@
+#include "audionode/player/track_player.hpp"
+
+#include <algorithm>
+
+namespace audionode::player {
+
+bool TrackPlayer::configure(const TrackPlayerConfig& config) {
+    if (config.sampleRate == 0 || config.ringFrames < 4096 || (config.ringFrames & (config.ringFrames - 1)) != 0) return false;
+    if (config.fadeFrames == 0 || config.primeFrames >= config.ringFrames / 2) return false;
+    std::lock_guard<std::mutex> lock(mutex_);
+    cfg_ = config;
+    ring_.assign(static_cast<size_t>(config.ringFrames) * 2, 0);
+    mask_ = config.ringFrames - 1;
+    pcm_.assign(kMp3MaxFrameSamples * 2, 0);
+    return true;
+}
+
+bool TrackPlayer::play(config::IFileSource& source, const std::string& path, std::string* error) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    auto fail = [&](const std::string& why) {
+        error_ = why;
+        if (error) *error = why;
+        return false;
+    };
+    if (ring_.empty()) return fail("player not configured");
+    auto stream = std::make_unique<Mp3Stream>();
+    std::string why;
+    if (!stream->open(source, path, &why)) return fail(why);
+    Resampler probe;
+    if (!probe.configure(stream->info().sampleRate, cfg_.sampleRate, stream->info().channels, kMp3MaxFrameSamples)) {
+        return fail(path + ": unsupported sample rate " + std::to_string(stream->info().sampleRate));
+    }
+    error_.clear();
+    next_ = std::move(stream);
+    nextPath_ = path;
+    if (silent_.load(std::memory_order_acquire) && state_ != TrackState::Starting) {
+        startNextLocked();
+    } else {
+        // Fade the running track out; service() starts the staged one when the audio thread is silent
+        state_ = TrackState::Starting;
+        ctrl_.store(epoch_ << 1, std::memory_order_release);
+    }
+    return true;
+}
+
+void TrackPlayer::stop() {
+    std::lock_guard<std::mutex> lock(mutex_);
+    next_.reset();
+    cur_.reset();
+    state_ = TrackState::Idle;
+    ctrl_.store(epoch_ << 1, std::memory_order_release);
+}
+
+void TrackPlayer::startNextLocked() {
+    cur_ = std::move(next_);
+    curPath_ = nextPath_;
+    const Mp3Info& info = cur_->info();
+    srcChannels_ = info.channels;
+    resampler_.configure(info.sampleRate, cfg_.sampleRate, info.channels, kMp3MaxFrameSamples);
+    out_.assign((resampler_.maxOutFrames(kMp3MaxFrameSamples) + 1) * 2, 0);
+    durationFrames_ = info.totalSamples * cfg_.sampleRate / info.sampleRate;
+    durationExact_ = info.totalExact;
+    eofSent_ = false;
+    eof_.store(false, std::memory_order_relaxed);
+    finished_.store(false, std::memory_order_relaxed);
+    state_ = TrackState::Playing;
+    ++epoch_;
+    ctrl_.store((epoch_ << 1) | 1u, std::memory_order_release);
+}
+
+void TrackPlayer::pushFramesLocked(const int16_t* pcm, size_t frames) {
+    uint64_t head = head_.load(std::memory_order_relaxed);
+    for (size_t i = 0; i < frames; ++i, ++head) {
+        const size_t slot = static_cast<size_t>(head & mask_) * 2;
+        const int16_t l = pcm[i * srcChannels_];
+        ring_[slot] = l;
+        ring_[slot + 1] = srcChannels_ == 2 ? pcm[i * 2 + 1] : l;
+    }
+    head_.store(head, std::memory_order_release);
+}
+
+bool TrackPlayer::pumpOneFrameLocked() {
+    const uint32_t samples = cur_->decode(pcm_.data());
+    if (samples == 0) {
+        const size_t tail = resampler_.flush(out_.data());
+        pushFramesLocked(out_.data(), tail);
+        return false;
+    }
+    const size_t produced = resampler_.process(pcm_.data(), samples, out_.data());
+    pushFramesLocked(out_.data(), produced);
+    return true;
+}
+
+void TrackPlayer::service() {
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (state_ == TrackState::Starting) {
+        if (next_ && silent_.load(std::memory_order_acquire)) startNextLocked();
+        return;
+    }
+    if (state_ != TrackState::Playing) return;
+    if (finished_.load(std::memory_order_acquire)) {
+        state_ = TrackState::Finished;
+        cur_.reset();
+        ctrl_.store(epoch_ << 1, std::memory_order_release);
+        return;
+    }
+    // The audio thread must have dropped the previous track's audio before new frames go in
+    if (eofSent_ || ack_.load(std::memory_order_acquire) != epoch_) return;
+    const uint64_t maxOut = resampler_.maxOutFrames(kMp3MaxFrameSamples) + kResampleTaps;
+    for (uint32_t pass = 0; pass < cfg_.servicePasses; ++pass) {
+        const uint64_t used = head_.load(std::memory_order_relaxed) - tail_.load(std::memory_order_acquire);
+        if (cfg_.ringFrames - used < maxOut) break;
+        if (!pumpOneFrameLocked()) {
+            eofSent_ = true;
+            eof_.store(true, std::memory_order_release);
+            break;
+        }
+    }
+}
+
+TrackStatus TrackPlayer::status() const {
+    std::lock_guard<std::mutex> lock(mutex_);
+    TrackStatus s;
+    s.state = state_;
+    s.path = state_ == TrackState::Starting ? nextPath_ : curPath_;
+    if (state_ == TrackState::Idle) s.path.clear();
+    s.durationFrames = state_ == TrackState::Idle ? 0 : durationFrames_;
+    s.durationExact = durationExact_;
+    s.positionFrames = state_ == TrackState::Starting || state_ == TrackState::Idle ? 0 : played_.load(std::memory_order_relaxed);
+    if (state_ == TrackState::Finished) s.positionFrames = durationFrames_;
+    s.underruns = underruns_.load(std::memory_order_relaxed);
+    s.error = error_;
+    return s;
+}
+
+void TrackPlayer::read(AudioBlock& out) noexcept {
+    const uint32_t ctrl = ctrl_.load(std::memory_order_acquire);
+    const uint32_t epoch = ctrl >> 1;
+    const bool want = (ctrl & 1u) != 0;
+    if (epoch != seen_) {
+        // New track: forget whatever the previous one left in the ring
+        tail_.store(head_.load(std::memory_order_acquire), std::memory_order_release);
+        seen_ = epoch;
+        played_.store(0, std::memory_order_relaxed);
+        gain_ = 0.0f;
+        primed_ = false;
+        ack_.store(epoch, std::memory_order_release);
+    }
+    const uint32_t frames = out.frames;
+    float* left = out.channelCount > 0 ? out.channels[0] : nullptr;
+    float* right = out.channelCount > 1 ? out.channels[1] : nullptr;
+    auto silence = [&]() {
+        for (uint32_t c = 0; c < out.channelCount; ++c) std::fill_n(out.channels[c], frames, 0.0f);
+    };
+    if (!want && gain_ <= 0.0f) {
+        silence();
+        silent_.store(true, std::memory_order_release);
+        return;
+    }
+    silent_.store(false, std::memory_order_relaxed);
+
+    const bool eof = eof_.load(std::memory_order_acquire);
+    const uint64_t head = head_.load(std::memory_order_acquire);
+    uint64_t tail = tail_.load(std::memory_order_relaxed);
+    const uint64_t avail = head - tail;
+    if (!primed_ && (avail >= cfg_.primeFrames || eof)) primed_ = true;
+    // A block is consumed whole, except the last one of a track
+    const uint32_t n = primed_ && (avail >= frames || (eof && avail > 0)) ? static_cast<uint32_t>(std::min<uint64_t>(avail, frames)) : 0;
+
+    const float step = 1.0f / static_cast<float>(cfg_.fadeFrames);
+    constexpr float kScale = 1.0f / 32768.0f;
+    float g = gain_;
+    for (uint32_t i = 0; i < frames; ++i) {
+        g = want ? std::min(1.0f, g + step) : std::max(0.0f, g - step);
+        float l = 0.0f;
+        float r = 0.0f;
+        if (i < n) {
+            const size_t slot = static_cast<size_t>((tail + i) & mask_) * 2;
+            l = ring_[slot] * kScale * g;
+            r = ring_[slot + 1] * kScale * g;
+        }
+        if (left) left[i] = l;
+        if (right) right[i] = r;
+    }
+    for (uint32_t c = 2; c < out.channelCount; ++c) std::fill_n(out.channels[c], frames, 0.0f);
+    gain_ = g;
+
+    tail += n;
+    tail_.store(tail, std::memory_order_release);
+    played_.fetch_add(n, std::memory_order_relaxed);
+    if (want && primed_ && n < frames) {
+        if (eof && avail == n) {
+            finished_.store(true, std::memory_order_release);
+        } else if (!eof) {
+            underruns_.fetch_add(1, std::memory_order_relaxed);
+        }
+    }
+}
+
+}  // namespace audionode::player

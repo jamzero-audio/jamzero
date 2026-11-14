@@ -1,0 +1,150 @@
+#include "audionode/player/mp3_stream.hpp"
+
+#include <algorithm>
+#include <cstring>
+#include <vector>
+
+#define MINIMP3_IMPLEMENTATION
+#define MINIMP3_ONLY_MP3
+#include "minimp3.h"
+
+namespace audionode::player {
+
+namespace {
+
+// Bytes kept in memory; minimp3 wants several frames after the current one to confirm a sync
+constexpr size_t kBufferBytes = 16 * 1024;
+constexpr size_t kReadBytes = 8 * 1024;
+constexpr uint32_t kMaxFrameBytes = 1441;
+
+uint32_t beU32(const uint8_t* p) { return (uint32_t{p[0]} << 24) | (uint32_t{p[1]} << 16) | (uint32_t{p[2]} << 8) | p[3]; }
+
+}  // namespace
+
+struct Mp3Stream::Impl {
+    mp3dec_t dec;
+    config::IFileSource* source = nullptr;
+    std::string path;
+    std::vector<uint8_t> buf;
+    size_t pos = 0;
+    size_t have = 0;
+    uint64_t fileOffset = 0;  // offset of the next byte to read from the file
+    bool eof = false;
+
+    // Moves the unread bytes to the front and tops the buffer up from the file
+    void refill() {
+        if (pos > 0) {
+            std::memmove(buf.data(), buf.data() + pos, have - pos);
+            have -= pos;
+            pos = 0;
+        }
+        std::vector<uint8_t> chunk;
+        while (!eof && have + kReadBytes <= buf.size()) {
+            if (!source->readRange(path, fileOffset, static_cast<uint32_t>(kReadBytes), chunk, nullptr) || chunk.empty()) {
+                eof = true;
+                break;
+            }
+            std::memcpy(buf.data() + have, chunk.data(), chunk.size());
+            have += chunk.size();
+            fileOffset += chunk.size();
+            if (chunk.size() < kReadBytes) eof = true;
+        }
+    }
+};
+
+Mp3Stream::Mp3Stream() : impl_(new Impl) { impl_->buf.resize(kBufferBytes); }
+
+Mp3Stream::~Mp3Stream() = default;
+
+bool Mp3Stream::open(config::IFileSource& source, const std::string& path, std::string* error) {
+    open_ = false;
+    info_ = Mp3Info{};
+    Impl& s = *impl_;
+    s.source = &source;
+    s.path = path;
+    s.pos = s.have = 0;
+    s.fileOffset = 0;
+    s.eof = false;
+    s.refill();
+    auto fail = [&](const char* why) {
+        if (error) *error = path + ": " + why;
+        return false;
+    };
+    if (s.have == 0) return fail("empty or unreadable file");
+
+    // ID3v2 tag: skip it so that binary data inside (cover art) cannot look like a frame
+    uint64_t audioStart = 0;
+    if (s.have >= 10 && std::memcmp(s.buf.data(), "ID3", 3) == 0) {
+        const uint8_t* b = s.buf.data();
+        const uint64_t size = (uint64_t{b[6] & 0x7Fu} << 21) | (uint64_t{b[7] & 0x7Fu} << 14) | (uint64_t{b[8] & 0x7Fu} << 7) | (b[9] & 0x7Fu);
+        audioStart = 10 + size + ((b[5] & 0x10) ? 10 : 0);
+        s.pos = s.have = 0;
+        s.fileOffset = audioStart;
+        s.eof = false;
+        s.refill();
+        if (s.have == 0) return fail("no audio after the tag");
+    }
+
+    // Probe with a scratch decoder so the real one starts on the first audio frame
+    mp3dec_t probe;
+    mp3dec_init(&probe);
+    mp3dec_frame_info_t fi;
+    std::vector<int16_t> scratch(kMp3MaxFrameSamples * 2);
+    const int samples = mp3dec_decode_frame(&probe, s.buf.data(), static_cast<int>(s.have), scratch.data(), &fi);
+    if (fi.frame_bytes == 0 || fi.hz == 0 || (fi.channels != 1 && fi.channels != 2)) return fail("not an MP3 file");
+    if (samples == 0 && fi.frame_bytes == 0) return fail("not an MP3 file");
+    info_.sampleRate = static_cast<uint32_t>(fi.hz);
+    info_.channels = static_cast<uint32_t>(fi.channels);
+    const uint32_t spf = fi.hz < 32000 ? 576 : 1152;
+
+    // Xing/Info frame (VBR or LAME tag): holds the exact frame count and is not audio
+    const uint8_t* frame = s.buf.data() + fi.frame_offset;
+    const bool mpeg1 = ((frame[1] >> 3) & 3) == 3;
+    const bool mono = (frame[3] >> 6) == 3;
+    const size_t sideInfo = mpeg1 ? (mono ? 17 : 32) : (mono ? 9 : 17);
+    const size_t tag = fi.frame_offset + 4 + ((frame[1] & 1) ? 0 : 2) + sideInfo;
+    bool skipFirst = false;
+    if (tag + 12 <= s.have && (std::memcmp(frame + (tag - fi.frame_offset), "Xing", 4) == 0 || std::memcmp(frame + (tag - fi.frame_offset), "Info", 4) == 0)) {
+        const uint8_t* x = s.buf.data() + tag;
+        if (beU32(x + 4) & 1u) {
+            info_.totalSamples = uint64_t{beU32(x + 8)} * spf;
+            info_.totalExact = true;
+        }
+        skipFirst = true;
+    }
+    if (!info_.totalExact) {
+        // Constant bitrate estimate: audio bytes over bytes per second
+        uint64_t fileSize = 0;
+        if (!source.fileSize(path, fileSize)) fileSize = audioStart + s.have;
+        const uint64_t audioBytes = fileSize > audioStart ? fileSize - audioStart : 0;
+        if (fi.bitrate_kbps > 0) info_.totalSamples = audioBytes * 8 * fi.hz / (uint64_t{static_cast<uint32_t>(fi.bitrate_kbps)} * 1000);
+    }
+
+    mp3dec_init(&s.dec);
+    s.pos = fi.frame_offset + (skipFirst ? fi.frame_bytes : 0);
+    open_ = true;
+    return true;
+}
+
+uint32_t Mp3Stream::decode(int16_t* pcm) {
+    if (!open_) return 0;
+    Impl& s = *impl_;
+    mp3dec_frame_info_t fi;
+    for (;;) {
+        if (s.have - s.pos < kMaxFrameBytes * 4 && !s.eof) s.refill();
+        const size_t avail = s.have - s.pos;
+        if (avail == 0) return 0;
+        const int samples = mp3dec_decode_frame(&s.dec, s.buf.data() + s.pos, static_cast<int>(avail), pcm, &fi);
+        if (fi.frame_bytes > 0) {
+            s.pos += static_cast<size_t>(fi.frame_bytes);
+        } else if (s.eof) {
+            return 0;  // trailing bytes that are not a frame (ID3v1 tag, padding)
+        } else {
+            s.pos = s.have;  // no frame in a full buffer: skip it all
+            continue;
+        }
+        if (samples > 0 && static_cast<uint32_t>(fi.channels) == info_.channels) return static_cast<uint32_t>(samples);
+    }
+}
+
+}  // namespace audionode::player

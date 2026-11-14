@@ -151,6 +151,42 @@ TEST_CASE("DirectoryFileSource only reads regular files inside its root") {
     fs::remove_all(base);
 }
 
+TEST_CASE("DirectoryFileSource streams ranges and lists a folder") {
+    const fs::path base = fs::temp_directory_path() / "audionode-dirlist-test";
+    const fs::path root = base / "pkg";
+    fs::remove_all(base);
+    fs::create_directories(root / "tracks" / "deep");
+    { std::ofstream(root / "tracks" / "b.mp3") << "0123456789"; }
+    { std::ofstream(root / "tracks" / "a.mp3") << "xy"; }
+    { std::ofstream(root / "tracks" / "bad name?.mp3") << "q"; }
+    { std::ofstream(root / "tracks" / "deep" / "c.mp3") << "z"; }
+    { std::ofstream(base / "secret.mp3") << "outside"; }
+    std::error_code ec;
+    fs::create_symlink(base / "secret.mp3", root / "tracks" / "link.mp3", ec);
+    const bool haveSymlinks = !ec;
+    fs::create_directory_symlink(base, root / "dirlink", ec);
+
+    host::DirectoryFileSource source(root.string());
+    std::vector<uint8_t> bytes;
+    CHECK(source.readRange("tracks/b.mp3", 3, 4, bytes, nullptr));
+    CHECK(std::string(bytes.begin(), bytes.end()) == "3456");
+    CHECK(source.readRange("tracks/b.mp3", 8, 100, bytes, nullptr));
+    CHECK(bytes.size() == 2);
+    CHECK(source.readRange("tracks/b.mp3", 99, 4, bytes, nullptr));
+    CHECK(bytes.empty());
+    CHECK_FALSE(source.readRange("tracks/none.mp3", 0, 4, bytes, nullptr));
+    CHECK_FALSE(source.readRange("../secret.mp3", 0, 4, bytes, nullptr));
+
+    std::vector<std::string> names;
+    CHECK(source.list("tracks", names, nullptr));
+    CHECK(names == std::vector<std::string>{"a.mp3", "b.mp3"});  // sorted; no folders, links or unsafe names
+    CHECK_FALSE(source.list("missing", names, nullptr));
+    CHECK_FALSE(source.list("../", names, nullptr));
+    CHECK_FALSE(source.list("tracks/b.mp3", names, nullptr));  // a file, not a folder
+    if (haveSymlinks) CHECK_FALSE(source.list("dirlink", names, nullptr));
+    fs::remove_all(base);
+}
+
 TEST_CASE("DirectoryFileSource writes atomically and stays inside its root") {
     const fs::path base = fs::temp_directory_path() / "audionode-dirwrite-test";
     const fs::path root = base / "pkg";

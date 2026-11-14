@@ -381,7 +381,7 @@ int runStudy(const Args& args, const NeuralModelInfo& info) {
         Signal r(c.in.size());
         for (size_t i = 0; i < c.in.size(); ++i) r[i] = static_cast<float>(ref.step(c.in[i]));
         refs.push_back(std::move(r));
-        auto engine = loadNeuralModel(text, &engineErr);
+        auto engine = loadNeuralModel(text, &engineErr, ActivationMode::Fast, NeuralEngine::Native, WaveNetPrecision::Float32);
         if (!engine) {
             std::fprintf(stderr, "engine: %s\n", engineErr.c_str());
             return 1;

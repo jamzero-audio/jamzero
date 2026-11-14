@@ -14,6 +14,7 @@
 #include "nam_model.hpp"
 #include "native_lstm.hpp"
 #include "native_wavenet.hpp"
+#include "wavenet_int16.hpp"
 
 namespace audionode::guitar {
 
@@ -41,6 +42,44 @@ private:
     NativeWaveNet<C> net_;
     NeuralModelInfo info_;
 };
+
+// Neural Amp Modeler WaveNet on the int16 engine; scales come from the float engine run on a built-in calibration signal
+template <int C>
+class WaveNetInt16Model final : public NeuralModel {
+public:
+    WaveNetInt16Model(const WaveNetSpec& spec, NeuralModelInfo info)
+        : net_(spec, calibrateWaveNet<C>(spec, kCalibrationRate)), info_(std::move(info)) {
+        info_.engineCost.name = "native_wavenet" + std::to_string(C) + "_int16";
+        info_.engineCost.stateBytes = net_.stateBytes();
+        info_.engineCost.scratchBytes = net_.scratchBytes();
+        info_.engineCost.modelBytes = info_.parameterCount * sizeof(int16_t);
+    }
+
+    const NeuralModelInfo& info() const noexcept override { return info_; }
+
+    void reset() noexcept override { net_.reset(); }
+
+    void process(const float* in, float* out, uint32_t n) noexcept override { net_.process(in, out, n); }
+
+private:
+    static constexpr uint32_t kCalibrationRate = 48000;
+    NativeWaveNetInt16<C> net_;
+    NeuralModelInfo info_;
+};
+
+// Builds the NAM engine selected at build time (AUDIONODE_WAVENET_INT16) unless float32 is requested
+template <int C>
+std::unique_ptr<NeuralModel> makeWaveNet(const WaveNetSpec& spec, NeuralModelInfo info, WaveNetPrecision precision) {
+#if AUDIONODE_WAVENET_INT16
+    if (precision == WaveNetPrecision::BuildDefault) {
+        info.quantized = true;
+        return std::make_unique<WaveNetInt16Model<C>>(spec, info);
+    }
+#else
+    (void)precision;
+#endif
+    return std::make_unique<WaveNetModel<C>>(spec, info);
+}
 
 // Native engine: weights are repacked from the validated JSON into the fused layout
 template <int H, typename Maths>
@@ -256,7 +295,7 @@ const std::vector<uint32_t>& supportedHiddenUnits() {
 bool rtneuralEngineAvailable() noexcept { return AUDIONODE_WITH_RTNEURAL != 0; }
 
 std::unique_ptr<NeuralModel> loadNeuralModel(std::string_view text, std::string* error, ActivationMode activation,
-                                             NeuralEngine engine) {
+                                             NeuralEngine engine, WaveNetPrecision precision) {
     if (text.size() > kMaxModelJsonBytes) {
         fail(error, "model file is larger than " + std::to_string(kMaxModelJsonBytes) + " bytes");
         return nullptr;
@@ -282,8 +321,8 @@ std::unique_ptr<NeuralModel> loadNeuralModel(std::string_view text, std::string*
             if (!parseNamModel(text, spec, info, error)) return nullptr;
             info.activation = activation;
             info.engine = engine;
-            if (spec.channels == 3) return std::make_unique<WaveNetModel<3>>(spec, info);
-            if (spec.channels == 8) return std::make_unique<WaveNetModel<8>>(spec, info);
+            if (spec.channels == 3) return makeWaveNet<3>(spec, info, precision);
+            if (spec.channels == 8) return makeWaveNet<8>(spec, info, precision);
             fail(error, "unsupported NAM channel count");
             return nullptr;
         }

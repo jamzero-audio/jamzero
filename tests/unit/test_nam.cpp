@@ -25,7 +25,7 @@ constexpr size_t kGoldenSamples = 16384;
 
 std::unique_ptr<NeuralModel> loadLite(std::string* err = nullptr) {
     std::string local;
-    auto m = loadNeuralModel(loadFixtureText("nam_a2_lite.nam"), &local);
+    auto m = loadNeuralModel(loadFixtureText("nam_a2_lite.nam"), &local, ActivationMode::Fast, NeuralEngine::Native, WaveNetPrecision::Float32);
     if (err) *err = local;
     REQUIRE_MESSAGE(m != nullptr, local);
     return m;
@@ -67,11 +67,25 @@ json liteDocument() { return json::parse(loadFixtureText("nam_a2_lite.nam")); }
 // Error message when the document is rejected, empty when it loads
 std::string rejection(const json& doc) {
     std::string err;
-    auto m = loadNeuralModel(doc.dump(), &err);
+    auto m = loadNeuralModel(doc.dump(), &err, ActivationMode::Fast, NeuralEngine::Native, WaveNetPrecision::Float32);
     return m ? std::string() : (err.empty() ? std::string("<no message>") : err);
 }
 
 }  // namespace
+
+// The build-default engine (int16 unless AUDIONODE_WAVENET_INT16 is off) stays close to the reference
+TEST_CASE("A2-Lite default engine follows NeuralAmpModelerCore") {
+    std::string err;
+    auto m = loadNeuralModel(loadFixtureText("nam_a2_lite.nam"), &err);
+    REQUIRE_MESSAGE(m != nullptr, err);
+    const Golden g = loadGolden();
+    std::vector<float> out(g.in.size());
+    for (size_t pos = 0; pos < g.in.size(); pos += 64) {
+        m->process(g.in.data() + pos, out.data() + pos, static_cast<uint32_t>(std::min<size_t>(64, g.in.size() - pos)));
+    }
+    INFO("quantized " << m->info().quantized);
+    CHECK(snrDb(g.out, out) > (m->info().quantized ? 35.0 : 100.0));
+}
 
 TEST_CASE("A2-Lite loads and describes itself") {
     auto m = loadLite();
@@ -167,6 +181,18 @@ TEST_CASE("A2-Lite process never allocates") {
     CHECK(guard.allocations() == 0);
 }
 
+TEST_CASE("A2-Lite default engine process never allocates") {
+    std::string err;
+    auto m = loadNeuralModel(loadFixtureText("nam_a2_lite.nam"), &err);
+    REQUIRE_MESSAGE(m != nullptr, err);
+    const Golden g = loadGolden();
+    Signal out(64);
+    AllocGuard guard;
+    for (size_t pos = 0; pos + 64 <= g.in.size(); pos += 64) m->process(g.in.data() + pos, out.data(), 64);
+    m->reset();
+    CHECK(guard.allocations() == 0);
+}
+
 TEST_CASE("A container selects its smallest submodel") {
     const json lite = liteDocument();
     json big = lite;
@@ -176,7 +202,7 @@ TEST_CASE("A container selects its smallest submodel") {
                       {"sample_rate", 48000.0},
                       {"config", {{"submodels", json::array({{{"max_value", 1.0}, {"model", big}}, {{"max_value", 0.5}, {"model", lite}}})}}}};
     std::string err;
-    auto m = loadNeuralModel(container.dump(), &err);
+    auto m = loadNeuralModel(container.dump(), &err, ActivationMode::Fast, NeuralEngine::Native, WaveNetPrecision::Float32);
     REQUIRE_MESSAGE(m != nullptr, err);
     CHECK(m->info().hiddenUnits == 3);
     const Golden g = loadGolden();

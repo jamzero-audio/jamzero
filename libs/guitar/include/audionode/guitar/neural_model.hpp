@@ -16,6 +16,9 @@ enum class ActivationMode { Accurate, Fast };
 // Inference engine: our fused LSTM (default, runs everywhere) or RTNeural (host reference, optional at build time)
 enum class NeuralEngine { Native, RTNeural };
 
+// Arithmetic of the native WaveNet engine: the build default (int16 with AUDIONODE_WAVENET_INT16, else float32) or float32 as reference
+enum class WaveNetPrecision { BuildDefault, Float32 };
+
 // Describes a loaded network; every supported shape is listed explicitly
 struct NeuralModelInfo {
     std::string name;
@@ -31,6 +34,7 @@ struct NeuralModelInfo {
     CostEstimate engineCost;         // filled by architectures without a closed formula in estimateNeuralModelCost
     ActivationMode activation = ActivationMode::Fast;
     NeuralEngine engine = NeuralEngine::Native;
+    bool quantized = false;          // WaveNet running on the int16 engine
 };
 
 // Streaming mono neural amplifier; one instance holds the recurrent state of one signal path.
@@ -58,11 +62,13 @@ constexpr size_t kMaxModelJsonBytes = 1u << 20;
 //   - an RTNeural (Keras export) LSTM: in_shape [.., 1], layers = [lstm (8|12|16|32 units), dense (1 output)], optional
 //     "audionode" metadata {"name": str, "residual": bool, "sample_rate": int};
 //   - a Neural Amp Modeler (.nam) A2 WaveNet with 3 channels ("A2-Lite"), plain or inside a SlimmableContainer (the smallest
-//     submodel is used); native engine only.
+//     submodel is used); native engine only, int16 arithmetic unless the build option AUDIONODE_WAVENET_INT16 is off or
+//     `precision` asks for float32.
 // Every dimension and weight is checked before the network is built; returns nullptr and sets `error` otherwise.
 std::unique_ptr<NeuralModel> loadNeuralModel(std::string_view json, std::string* error = nullptr,
                                              ActivationMode activation = ActivationMode::Fast,
-                                             NeuralEngine engine = NeuralEngine::Native);
+                                             NeuralEngine engine = NeuralEngine::Native,
+                                             WaveNetPrecision precision = WaveNetPrecision::BuildDefault);
 
 // True when the RTNeural engine was compiled in (AUDIONODE_WITH_RTNEURAL)
 bool rtneuralEngineAvailable() noexcept;

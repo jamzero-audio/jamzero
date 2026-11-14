@@ -3,6 +3,8 @@ if(NOT CMAKE_BUILD_EARLY_EXPANSION)
     get_filename_component(AUDIONODE_ROOT ${CMAKE_CURRENT_LIST_DIR}/../../.. ABSOLUTE)
     set(CMAKE_CXX_STANDARD 17)
     set(AUDIONODE_WITH_RTNEURAL OFF CACHE BOOL "" FORCE)
+    # The portable int16 WaveNet needs the PIE kernel to pay off (emulator: about 5x slower than float32 without it); enable it with that kernel
+    set(AUDIONODE_WAVENET_INT16 OFF CACHE BOOL "" FORCE)
 
     # IDF only optimizes its own components; the portable libraries need the same release flags as the host build
     add_compile_options(-O3 -DNDEBUG)

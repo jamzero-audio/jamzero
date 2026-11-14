@@ -33,6 +33,12 @@ inline size_t waveNetWeightCount(const WaveNetSpec& s) {
     return n + c * static_cast<size_t>(s.headKernel) + 1 + 1;
 }
 
+// Largest magnitudes seen per layer while a calibration signal runs: the input of the layer, its pre-activation and the head sum
+struct WaveNetRanges {
+    std::vector<float> maxX, maxZ;
+    float maxHead = 0.0f;
+};
+
 // A2 WaveNet inference for C channels (the model input, the condition and the output are single-channel):
 //   x = rechannel(in); for each layer: a = leaky(conv(x) + mixin * in + bias); head += a; x += 1x1(a) + bias
 //   out = headScale * (headConv(head) + headBias)
@@ -122,6 +128,17 @@ public:
         for (uint32_t pos = 0; pos < n; pos += kChunk) processChunk(in + pos, out + pos, std::min(kChunk, n - pos));
     }
 
+    // Runs a calibration signal and records the activation ranges (load time only; the audio path never calls it)
+    void measureRanges(const float* in, uint32_t n, WaveNetRanges& r) {
+        r.maxX.assign(layers_.size(), 0.0f);
+        r.maxZ.assign(layers_.size(), 0.0f);
+        r.maxHead = 0.0f;
+        std::vector<float> sink(kChunk);
+        ranges_ = &r;
+        for (uint32_t pos = 0; pos < n; pos += kChunk) processChunk(in + pos, sink.data(), std::min(kChunk, n - pos));
+        ranges_ = nullptr;
+    }
+
     // Bytes of history and scratch memory held by one instance
     uint64_t stateBytes() const noexcept { return rings_.size() * sizeof(float); }
     uint64_t scratchBytes() const noexcept { return (act_.size() + headSum_.size() + cond_.size()) * sizeof(float); }
@@ -200,7 +217,10 @@ private:
         }
         std::memset(headSum, 0, static_cast<size_t>(m) * C * sizeof(float));
 
-        for (Layer& L : layers_) runLayer(L, m);
+        for (size_t li = 0; li < layers_.size(); ++li) runLayer(layers_[li], li, m);
+        if (ranges_) {
+            for (uint32_t i = 0; i < m * C; ++i) ranges_->maxHead = std::max(ranges_->maxHead, std::fabs(headSum[i]));
+        }
 
         writeRing(head_, headSum, static_cast<int>(m));
         const float* win[kWaveNetMaxKernel];
@@ -216,7 +236,10 @@ private:
         }
     }
 
-    void runLayer(Layer& L, uint32_t m) noexcept {
+    void runLayer(Layer& L, size_t li, uint32_t m) noexcept {
+        if (ranges_) {
+            for (uint32_t i = 0; i < m * C; ++i) ranges_->maxX[li] = std::max(ranges_->maxX[li], std::fabs(act_[i]));
+        }
         writeRing(L.ring, act_.data(), static_cast<int>(m));
         const float* win[kWaveNetMaxKernel];
         tapWindows(L.ring, static_cast<int>(m), L.kernel, L.dilation, win);
@@ -225,27 +248,32 @@ private:
         const float* cond = cond_.data();
         uint32_t f = 0;
         // Windows, activations and conditions advance with the tile, so the kernel addresses them with constant offsets
+        float zMax = 0.0f;
+        float* const zOut = ranges_ ? &zMax : nullptr;
         for (; f + kTile <= m; f += kTile) {
-            layerTile<kTile>(L, win, cond, act, headSum);
+            if (zOut) layerTile<kTile, true>(L, win, cond, act, headSum, zOut);
+            else layerTile<kTile, false>(L, win, cond, act, headSum, nullptr);
             for (int k = 0; k < L.kernel; ++k) win[k] += kTile * C;
             cond += kTile;
             act += kTile * C;
             headSum += kTile * C;
         }
         for (; f < m; ++f) {
-            layerTile<1>(L, win, cond, act, headSum);
+            if (zOut) layerTile<1, true>(L, win, cond, act, headSum, zOut);
+            else layerTile<1, false>(L, win, cond, act, headSum, nullptr);
             for (int k = 0; k < L.kernel; ++k) win[k] += C;
             cond += 1;
             act += C;
             headSum += C;
         }
+        if (ranges_) ranges_->maxZ[li] = std::max(ranges_->maxZ[li], zMax);
     }
 
     // One layer over T consecutive samples. The T x C pre-activations stay in registers across all taps, so each weight is
     // loaded once per T samples and each history value once per tap, and the T x C independent chains hide the FMA latency.
-    template <int T>
+    template <int T, bool Measure>
     void layerTile(const Layer& L, const float* const* win, const float* __restrict cond, float* __restrict act,
-                   float* __restrict headSum) noexcept {
+                   float* __restrict headSum, float* zMax) noexcept {
         const float* __restrict conv = weights_.data() + L.convOffset;
         const float* __restrict bias = weights_.data() + L.biasOffset;
         const float* __restrict mixin = bias + C;
@@ -268,6 +296,11 @@ private:
             }
         }
 
+        if constexpr (Measure) {
+            for (int t = 0; t < T; ++t) {
+                for (int i = 0; i < C; ++i) *zMax = std::max(*zMax, std::fabs(z[t][i]));
+            }
+        }
         for (int t = 0; t < T; ++t) {
             for (int i = 0; i < C; ++i) {
                 z[t][i] = std::fmax(z[t][i], slope_ * z[t][i]);
@@ -296,6 +329,7 @@ private:
     std::vector<float> act_;
     std::vector<float> headSum_;
     std::vector<float> cond_;
+    WaveNetRanges* ranges_ = nullptr;  // set only while a calibration signal runs
 };
 
 }  // namespace audionode::guitar

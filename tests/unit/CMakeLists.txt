@@ -14,11 +14,13 @@ set(AUDIONODE_FIXTURE_DEF "AUDIONODE_FIXTURE_DIR=\"${CMAKE_SOURCE_DIR}/tests/fix
 audionode_add_test(test_convolver SOURCES test_convolver.cpp LIBS audionode::dsp audionode::testkit)
 audionode_add_test(test_neural SOURCES test_neural.cpp LIBS audionode::guitar audionode::testkit)
 audionode_add_test(test_nam SOURCES test_nam.cpp LIBS audionode::guitar audionode::testkit audionode::alloc_guard audionode_json)
+audionode_add_test(test_wavenet_int16 SOURCES test_wavenet_int16.cpp LIBS audionode::guitar audionode::testkit)
+target_include_directories(test_wavenet_int16 PRIVATE ${CMAKE_SOURCE_DIR}/libs/guitar/src)
 audionode_add_test(test_guitar_chain SOURCES test_guitar_chain.cpp LIBS audionode::guitar audionode::testkit)
 audionode_add_test(test_guitar_realtime SOURCES test_guitar_realtime.cpp
     LIBS audionode::guitar audionode::testkit audionode::alloc_guard)
 audionode_add_test(test_config SOURCES test_config.cpp LIBS audionode::config audionode::testkit)
-foreach(t test_neural test_nam test_guitar_chain test_guitar_realtime test_config)
+foreach(t test_neural test_nam test_wavenet_int16 test_guitar_chain test_guitar_realtime test_config)
     target_compile_definitions(${t} PRIVATE ${AUDIONODE_FIXTURE_DEF})
 endforeach()
 audionode_add_test(test_schemas SOURCES test_schemas.cpp LIBS audionode::config audionode_json

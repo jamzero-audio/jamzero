@@ -21,6 +21,7 @@
 #include "common.hpp"
 #include "nam_model.hpp"
 #include "native_wavenet.hpp"
+#include "wavenet_int16.hpp"
 
 using namespace audionode;
 using namespace audionode::guitar;
@@ -422,6 +423,24 @@ int runStudy(const Args& args, const NeuralModelInfo& info) {
                 writeWav(file, w, WavFormat::Float32);
             }
         }
+    }
+
+    // The firmware integer engine (power-of-two scales, calibration signal built in)
+    std::printf("\n== firmware int16 engine (NativeWaveNetInt16)\n");
+    std::printf("  %-18s %8s | %9s | %9s %12s %10s | %8s %8s %8s | %s\n", "case", "ref dBFS", "f32 SNR", "int SNR", "worst 100ms", "@level", "f32 hiss",
+                "int hiss", "int DC", "saturations");
+    for (size_t ci = 0; ci < cases.size(); ++ci) {
+        const Case& c = cases[ci];
+        NativeWaveNetInt16<C> engine(spec, calibrateWaveNet<C>(spec, kRate));
+        Signal q(c.in.size());
+        for (size_t pos = 0; pos < c.in.size(); pos += 64) {
+            engine.process(c.in.data() + pos, q.data() + pos, static_cast<uint32_t>(std::min<size_t>(64, c.in.size() - pos)));
+        }
+        const Quality qf = measure(refs[ci], f32s[ci], c.idleFrom);
+        const Quality qi = measure(refs[ci], q, c.idleFrom);
+        std::printf("  %-18s %8.1f | %7.1f dB | %7.1f dB %9.1f dB %7.1f dB | %5.0f dB %5.0f dB %5.0f dB | %llu\n", c.name.c_str(), db(rms(refs[ci], 0, c.idleFrom)),
+                    qf.snr, qi.snr, qi.worstWindowSnr, qi.worstWindowLevelDb, qf.idleDb, qi.idleDb, qi.dcDb,
+                    static_cast<unsigned long long>(engine.saturations()));
     }
     return 0;
 }

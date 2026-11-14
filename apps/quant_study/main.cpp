@@ -436,6 +436,14 @@ int runStudy(const Args& args, const NeuralModelInfo& info) {
         for (size_t pos = 0; pos < c.in.size(); pos += 64) {
             engine.process(c.in.data() + pos, q.data() + pos, static_cast<uint32_t>(std::min<size_t>(64, c.in.size() - pos)));
         }
+        if (!wavDir.empty() && c.name.rfind("pluck", 0) == 0) {
+            WavData w;
+            w.sampleRate = kRate;
+            w.channels = {q};
+            std::string file = wavDir + "/" + c.name + "_firmware.wav";
+            for (char& ch : file) if (ch == ' ') ch = '_';
+            writeWav(file, w, WavFormat::Float32);
+        }
         const Quality qf = measure(refs[ci], f32s[ci], c.idleFrom);
         const Quality qi = measure(refs[ci], q, c.idleFrom);
         std::printf("  %-18s %8.1f | %7.1f dB | %7.1f dB %9.1f dB %7.1f dB | %5.0f dB %5.0f dB %5.0f dB | %llu\n", c.name.c_str(), db(rms(refs[ci], 0, c.idleFrom)),

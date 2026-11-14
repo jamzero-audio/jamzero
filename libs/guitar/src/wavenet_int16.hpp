@@ -8,6 +8,7 @@
 #include <vector>
 
 #include "native_wavenet.hpp"
+#include "wavenet_int16_kernel.hpp"
 
 namespace audionode::guitar {
 
@@ -15,17 +16,6 @@ namespace audionode::guitar {
 inline int64_t shiftRound(int64_t v, int s) noexcept {
     if (s > 0) return (v + (int64_t{1} << (s - 1))) >> s;
     return v * (int64_t{1} << (-s));
-}
-
-// A right shift (negative: left shift) written as the vector multiplier computes it: (a * f) >> sar with f a power of two
-struct MulShift {
-    int16_t f = 1;
-    int sar = 0;
-};
-
-inline MulShift mulShiftFor(int rightShift) noexcept {
-    if (rightShift >= 0) return {static_cast<int16_t>(1 << (14 - std::min(rightShift, 14))), 14};
-    return {static_cast<int16_t>(1 << std::min(-rightShift, 14)), 0};
 }
 
 // A2 WaveNet in 16-bit integers, written the way the ESP32-P4 vector unit computes it: every sample is a row of 8 int16 lanes
@@ -37,7 +27,7 @@ template <int C>
 class NativeWaveNetInt16 {
 public:
     static constexpr uint32_t kChunk = 64;  // samples per internal block (also the mirrored tail length of every ring)
-    static constexpr int kLanes = 8;        // int16 lanes per row (one 128-bit vector)
+    static constexpr int kLanes = kWaveNetLanes;  // int16 lanes per row (one 128-bit vector)
     static_assert(C >= 1 && C <= kLanes, "a row holds at most 8 channels");
 
     NativeWaveNetInt16(const WaveNetSpec& spec, const WaveNetRanges& ranges) {
@@ -92,15 +82,13 @@ private:
     struct Layer {
         int kernel = 0, dilation = 0, lookback = 0;
         Ring ring;
-        std::vector<int16_t> conv;                  // [tap][input channel][8 outputs]
-        int16_t mix[kLanes] = {};
-        int16_t convC1[kLanes] = {}, convC2[kLanes] = {};  // accumulator offset (rounding + bias) as a product of two vectors
-        int16_t w1C1[kLanes] = {}, w1C2[kLanes] = {};      // the same for the 1x1 accumulator
-        int16_t w1[kLanes * kLanes] = {};           // [input channel][8 outputs]
+        AlignedI16 conv;                            // [tap][input channel][8 outputs]
+        AlignedI16 vec;                             // constant vectors, see WaveNetVector
         int shConv = 0;    // conv accumulator -> pre-activation
         int shW1 = 0;      // 1x1 accumulator -> next layer's residual scale
         MulShift res;      // residual stream rescale to the next layer's scale
         MulShift head;     // activation -> head sum grid
+        int16_t* v(int index) noexcept { return vec.data() + static_cast<size_t>(index) * kLanes; }
     };
 
     static int ceilLog2(double v) noexcept { return static_cast<int>(std::ceil(std::log2(v))); }
@@ -203,25 +191,27 @@ private:
             const double maxConv = maxAbs(convW, convCount);
             L.shConv = std::max(0, -ceilLog2(maxConv * sx[li] / (kQ * sz[li])));
             const double swc = sz[li] * std::ldexp(1.0, -L.shConv) / sx[li];
-            L.conv.assign(static_cast<size_t>(L.kernel) * C * kLanes, 0);
+            const int stride = waveNetConvStride(C);
+            L.conv.assign((static_cast<size_t>(L.kernel) * stride + 1) * kLanes, 0);
+            L.vec.assign(static_cast<size_t>(waveNetVectorCount(C)) * kLanes, 0);
             // File order is [out][in][tap]; stored per tap and input channel as a vector over the outputs
             for (int i = 0; i < C; ++i) {
                 for (int j = 0; j < C; ++j) {
                     for (int k = 0; k < L.kernel; ++k) {
-                        L.conv[(static_cast<size_t>(k) * C + j) * kLanes + i] = quantize(convW[(static_cast<size_t>(i) * C + j) * L.kernel + k], swc);
+                        L.conv[(static_cast<size_t>(k) * stride + j) * kLanes + i] = quantize(convW[(static_cast<size_t>(i) * C + j) * L.kernel + k], swc);
                     }
                 }
             }
 
             // mixin: one more multiply-accumulate on the quantized input, with the weight written directly in accumulator units
             // (the whole contribution is a few LSBs of the pre-activation, so a 16-bit weight is plenty)
-            for (int i = 0; i < C; ++i) L.mix[i] = quantize(mixW[i], swc * sx[li] / kIn);
+            for (int i = 0; i < C; ++i) L.v(kVecMix)[i] = quantize(mixW[i], swc * sx[li] / kIn);
 
             // The vector unit truncates: the conv offset carries the rounding half-LSB and the bias
             const double convHalf = L.shConv > 0 ? std::ldexp(1.0, L.shConv - 1) : 0.0;
             for (int i = 0; i < C; ++i) {
                 const double biasAcc = static_cast<double>(biasW[i]) / (swc * sx[li]);
-                splitOffset(biasAcc + convHalf, L.convC1[i], L.convC2[i]);
+                splitOffset(biasAcc + convHalf, L.v(kVecConvC1)[i], L.v(kVecConvC2)[i]);
             }
             // lanes beyond C keep a zero offset so they stay zero
             L.head = mulShiftFor(0);  // set below once the head grid is known
@@ -230,12 +220,13 @@ private:
                 const double maxW1 = maxAbs(w1W, static_cast<size_t>(C) * C);
                 L.shW1 = std::max(0, -ceilLog2(maxW1 * sz[li] / (kQ * sx[li + 1])));
                 L.res = mulShiftFor(dx[li + 1] - dx[li]);
+                for (int o = 0; o < kLanes; ++o) L.v(waveNetVecResF(C))[o] = L.res.f;
                 const double sw1 = sx[li + 1] * std::ldexp(1.0, -L.shW1) / sz[li];
                 const double w1Half = L.shW1 > 0 ? std::ldexp(1.0, L.shW1 - 1) : 0.0;
                 for (int i = 0; i < C; ++i) {
-                    for (int j = 0; j < C; ++j) L.w1[j * kLanes + i] = quantize(w1W[i * C + j], sw1);
+                    for (int j = 0; j < C; ++j) L.v(kVecW1 + j)[i] = quantize(w1W[i * C + j], sw1);
                     // rounding half-LSB, the bias, and the half-LSB the truncated residual rescale loses
-                    splitOffset(static_cast<double>(b1W[i]) / (sw1 * sz[li]) + w1Half * (1.0 + (dx[li + 1] > dx[li] ? 1.0 : 0.0)), L.w1C1[i], L.w1C2[i]);
+                    splitOffset(static_cast<double>(b1W[i]) / (sw1 * sz[li]) + w1Half * (1.0 + (dx[li + 1] > dx[li] ? 1.0 : 0.0)), L.v(waveNetVecW1C1(C))[i], L.v(waveNetVecW1C2(C))[i]);
                 }
             }
         }
@@ -243,7 +234,14 @@ private:
         // head: the sum of activations is kept on a grid that fits its measured range
         shHead_ = ceilLog2(std::max(static_cast<double>(ranges.maxHead) * kHeadroom, 1e-6) / (kQ * sz0));
         const double shh = sz0 * std::ldexp(1.0, shHead_);
-        for (size_t li = 0; li < n; ++li) layers_[li].head = mulShiftFor(shHead_ - kz[li]);
+        for (size_t li = 0; li < n; ++li) {
+            Layer& L = layers_[li];
+            L.head = mulShiftFor(shHead_ - kz[li]);
+            for (int o = 0; o < kLanes; ++o) {
+                L.v(kVecHeadF)[o] = L.head.f;
+                L.v(kVecSlope)[o] = slope_.f;
+            }
+        }
         head_.size = headKernel_ - 1 + static_cast<int>(kChunk);
         head_.offset = ringElements;
         ringElements += static_cast<size_t>(head_.size + kChunk) * kLanes;
@@ -347,42 +345,28 @@ private:
         }
     }
 
-    // One layer over m samples; every step below is one vector operation on a row of 8 lanes
+    // One layer over m samples, by the portable or the platform's kernel
     void runLayer(Layer& L, uint32_t m, bool last) noexcept {
         writeRing(L.ring, act_.data(), static_cast<int>(m));
         const int16_t* win[kWaveNetMaxKernel];
         tapWindows(L.ring, static_cast<int>(m), L.kernel, L.dilation, win);
-        int16_t* const act = act_.data();
-        int16_t* const head = headAcc_.data();
-        const int16_t* const cond = cond_.data();
-        for (uint32_t f = 0; f < m; ++f) {
-            int64_t acc[kLanes];
-            for (int o = 0; o < kLanes; ++o) acc[o] = static_cast<int64_t>(L.convC1[o]) * L.convC2[o] + static_cast<int64_t>(L.mix[o]) * cond[f];
-            for (int k = 0; k < L.kernel; ++k) {
-                const int16_t* h = win[k] + static_cast<size_t>(f) * kLanes;
-                for (int j = 0; j < C; ++j) {
-                    const int16_t* wv = L.conv.data() + (static_cast<size_t>(k) * C + j) * kLanes;
-                    for (int o = 0; o < kLanes; ++o) acc[o] += static_cast<int64_t>(wv[o]) * h[j];
-                }
-            }
-            int16_t a[kLanes];
-            for (int o = 0; o < kLanes; ++o) {
-                const int16_t z = sat16(acc[o] >> L.shConv);
-                a[o] = static_cast<int16_t>(std::max<int16_t>(z, 0) + mulShift(std::min<int16_t>(z, 0), slope_));
-                head[f * kLanes + o] = sat16(static_cast<int32_t>(head[f * kLanes + o]) + mulShift(a[o], L.head));
-            }
-            if (last) continue;  // the last residual output is not used
-            int64_t acc1[kLanes];
-            for (int o = 0; o < kLanes; ++o) acc1[o] = static_cast<int64_t>(L.w1C1[o]) * L.w1C2[o];
-            for (int j = 0; j < C; ++j) {
-                for (int o = 0; o < kLanes; ++o) acc1[o] += static_cast<int64_t>(L.w1[j * kLanes + o]) * a[j];
-            }
-            for (int o = 0; o < kLanes; ++o) {
-                const int16_t y = sat16(acc1[o] >> L.shW1);
-                const int16_t xs = mulShift(act[f * kLanes + o], L.res);
-                act[f * kLanes + o] = sat16(static_cast<int32_t>(xs) + y);
-            }
-        }
+        WaveNetInt16Layer args;
+        args.channels = C;
+        args.taps = L.kernel;
+        args.shConv = L.shConv;
+        args.shW1 = L.shW1;
+        args.samples = m;
+        args.last = last;
+        args.slopeSar = slope_.sar;
+        args.headSar = L.head.sar;
+        args.resSar = L.res.sar;
+        args.windows = win;
+        args.conv = L.conv.data();
+        args.vectors = L.vec.data();
+        args.cond = cond_.data();
+        args.act = act_.data();
+        args.head = headAcc_.data();
+        kernel_(args, &saturations_);
     }
 
     std::vector<Layer> layers_;
@@ -395,7 +379,9 @@ private:
     double outScale_ = 1.0, outBias_ = 0.0;
     float inputScale_ = 32767.0f;
     size_t ringElements_ = 0;
-    std::vector<int16_t> rings_, steady_, act_, headAcc_, cond_;
+    AlignedI16 rings_, act_, headAcc_;
+    std::vector<int16_t> steady_, cond_;
+    WaveNetInt16LayerFn kernel_ = waveNetInt16Kernel(C);
     uint64_t saturations_ = 0;
 };
 

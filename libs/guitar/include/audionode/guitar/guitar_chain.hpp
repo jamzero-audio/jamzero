@@ -11,6 +11,7 @@
 #include "audionode/dsp/eq.hpp"
 #include "audionode/dsp/gain.hpp"
 #include "audionode/dsp/noise_gate.hpp"
+#include "audionode/dsp/whammy.hpp"
 #include "audionode/guitar/neural_amp.hpp"
 
 namespace audionode::guitar {
@@ -20,6 +21,8 @@ struct GuitarPreset {
     float inputTrimDb = 0.0f;
     bool gateEnabled = false;
     dsp::NoiseGateParams gate;
+    bool whammyEnabled = false;
+    dsp::WhammyParams whammy;
     bool ampEnabled = true;
     bool cabEnabled = true;
     bool eqEnabled = false;
@@ -27,7 +30,7 @@ struct GuitarPreset {
     float outputGainDb = 0.0f;
 };
 
-// Instrument input -> trim -> noise gate -> neural amp -> cabinet IR -> post EQ -> output gain.
+// Instrument input -> trim -> noise gate -> whammy -> neural amp -> cabinet IR -> post EQ -> output gain.
 // Every stage can be bypassed click-free. Presets, models and IRs change while audio runs.
 class GuitarChain final : public AudioProcessor {
 public:
@@ -76,6 +79,8 @@ private:
     dsp::Gain trim_{0.0f};
     dsp::NoiseGate gate_;
     dsp::Bypass gateBypass_{gate_, true};
+    dsp::Whammy whammy_;
+    dsp::Bypass whammyBypass_{whammy_, true};
     NeuralAmp amp_;
     dsp::Bypass ampBypass_{amp_, false};
     dsp::Convolver cab_;

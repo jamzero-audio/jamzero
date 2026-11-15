@@ -495,6 +495,7 @@ Initial processors:
 - Bypass.
 - Soft clipping.
 - Noise gate.
+- Pitch shifter (whammy, guitar chain only, before the amp).
 - Biquad filters.
 - Basic EQ.
 - Channel mixing.

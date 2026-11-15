@@ -41,6 +41,8 @@ void usage() {
                  "  --trim-db <dB>       input trim (default 0)\n"
                  "  --out-gain-db <dB>   output gain (default 0)\n"
                  "  --gate-db <dB>       enable the noise gate with this threshold\n"
+                 "  --whammy <semitones> pitch shift before the amp (-24..24)\n"
+                 "  --whammy-mix <0..1>  share of the shifted signal (default 1)\n"
                  "  --block <frames>     processing block size (default 64)\n"
                  "  --cpu-mhz <MHz>      core clock for the cycle budget estimate (default 360)\n"
                  "  --accurate           use libm activations instead of the fast approximation\n"
@@ -65,6 +67,8 @@ struct Options {
     float trimDb = 0.0f, outGainDb = 0.0f;
     bool gate = false;
     float gateDb = -60.0f;
+    bool whammy = false;
+    float whammySemitones = 0.0f, whammyMix = 1.0f;
     double cpuMhz = 360.0;
 };
 
@@ -93,6 +97,8 @@ bool parseArgs(int argc, char** argv, Options& o) {
         else if (a == "--trim-db") o.trimDb = std::strtof(v, nullptr);
         else if (a == "--out-gain-db") o.outGainDb = std::strtof(v, nullptr);
         else if (a == "--gate-db") { o.gate = true; o.gateDb = std::strtof(v, nullptr); }
+        else if (a == "--whammy") { o.whammy = true; o.whammySemitones = std::strtof(v, nullptr); }
+        else if (a == "--whammy-mix") o.whammyMix = std::strtof(v, nullptr);
         else if (a == "--cpu-mhz") o.cpuMhz = std::strtod(v, nullptr);
         else { std::fprintf(stderr, "unknown argument %s\n", a.c_str()); return false; }
     }
@@ -109,6 +115,9 @@ bool buildChain(const Options& o, uint32_t sampleRate, guitar::GuitarChain& chai
     preset.outputGainDb = o.outGainDb;
     preset.gateEnabled = o.gate;
     preset.gate.thresholdDb = o.gateDb;
+    preset.whammyEnabled = o.whammy;
+    preset.whammy.semitones = o.whammySemitones;
+    preset.whammy.mix = o.whammyMix;
     preset.cabEnabled = !o.ir.empty();
     chain.applyPreset(preset);
 

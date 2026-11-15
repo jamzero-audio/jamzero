@@ -96,6 +96,29 @@ TEST_CASE("Preset gains scale the output") {
     CHECK(snrDb(expected, half) > 60.0);
 }
 
+TEST_CASE("The whammy stage shifts a tone ahead of the amp and is transparent when off") {
+    const Signal tone = makeSine(220.0, 0.3, kRate, kRate);
+    GuitarPreset off;
+    off.ampEnabled = false;
+    off.cabEnabled = false;
+    auto plain = makeChain(64, off, false, false);
+    const Signal dry = renderOffline(*plain, kRate, tone, 64);
+    CHECK(snrDb(tone, dry) > 90.0);
+
+    GuitarPreset on = off;
+    on.whammyEnabled = true;
+    on.whammy.semitones = 12.0f;
+    auto shifted = makeChain(64, on, false, false);
+    const Signal out = renderOffline(*shifted, kRate, tone, 64);
+    // An octave up crosses zero twice as often as the input in the settled second half
+    auto crossings = [](const Signal& x) {
+        int n = 0;
+        for (size_t i = x.size() / 2 + 1; i < x.size(); ++i) n += (x[i - 1] < 0.0f) != (x[i] < 0.0f);
+        return n;
+    };
+    CHECK(crossings(out) == doctest::Approx(2.0 * crossings(tone)).epsilon(0.05));
+}
+
 TEST_CASE("Preset changes at runtime keep the audio finite and continuous") {
     const Signal di = loadFixtureWav("di_pluck.wav");
     GuitarPreset preset;
@@ -156,7 +179,7 @@ TEST_CASE("Cycle model turns operation counts into a budget share") {
 TEST_CASE("the effect table reads and writes the preset") {
     using namespace audionode::guitar;
     GuitarPreset p;
-    REQUIRE(effectCount() == 6);
+    REQUIRE(effectCount() == 7);
     for (int e = 0; e < effectCount(); ++e) {
         const EffectInfo& info = effectInfo(e);
         CHECK(info.paramCount <= kMaxEffectParams);
@@ -173,8 +196,14 @@ TEST_CASE("the effect table reads and writes the preset") {
     }
     setEffectEnabled(p, 1, true);
     CHECK(p.gateEnabled);
-    setEffectEnabled(p, 4, true);
+    setEffectEnabled(p, 2, true);
+    CHECK(p.whammyEnabled);
+    setEffectEnabled(p, 5, true);
     CHECK(p.eqEnabled);
+    setEffectParam(p, 2, 0, -7.0f);
+    setEffectParam(p, 2, 1, 40.0f);
+    CHECK(p.whammy.semitones == -7.0f);
+    CHECK(p.whammy.mix == doctest::Approx(0.4f));
     setEffectEnabled(p, 0, false);  // trim cannot be switched
     CHECK(effectEnabled(p, 0));
     CHECK(effectParam(p, 99, 0) == 0.0f);

@@ -89,6 +89,22 @@ Hardware access goes through the interfaces in `libs/audio_core` and `libs/audio
 - Cost: about 37 us per analysis on the host (Apple silicon, vectorized; 0.09% of one core at 23 analyses/s); silence skips the search. Not measured on the ESP32-P4: about 330k multiply-adds per analysis, ASSUMED 2-3 cycles each when scalar, so 5-6% of one 400 MHz core.
   The P4 `main.cpp` has no tuner task yet: only the library is linked there.
 
+## Whammy
+
+- `dsp::Whammy` (`libs/dsp`, ported from the motp project without its sequencer) sits between the noise gate and the amp: `PitchShifter` is a variable-speed
+  delay line whose read head jumps by whole periods (raised-cosine crossfade, jump picked as the first strong peak of a waveform correlation, so it needs no
+  pitch detector), cubic Hermite read, a Q32.32 delay, and a 4th-order lowpass that tracks the upward ratio. Single precision only (the P4 has no double FPU).
+- Parameters (effect table, preset `whammy` object, `processors.whammy`): Interval -24..24 semitones (fractional allowed), Mix 0..100%. No glide: a new interval
+  is reached within one block. Unison and mix 0 pass the input through bit-exact (the shifted path is faded out, so its latency is not heard).
+- Latency of the shifted path (measured, host, 64-frame blocks, harmonic test notes): E2 up an octave mean 12 ms / max 18 ms, other intervals on E2 9 / 15 ms,
+  G3 4-5 / 6-8 ms. It grows with the period of the note. The dry path has none.
+- Cost (host, Apple silicon, 64-frame blocks): up an octave mean 6.5 us, p99 47 us, worst 62 us per 1333 us block (the splice search runs about every 6-12 ms and
+  is the burst). Not measured on the ESP32-P4: the search is about 40k multiply-adds, ASSUMED a few hundred microseconds scalar, inside one block. `estimateCost`
+  uses ASSUMED numbers.
+- Monophonic: a chord is shifted as one signal and sounds rough. A recording whose energy is stronger at three periods than at one (`di_pluck.wav` after 0.4 s)
+  makes any shifter follow the longer period; the tests check only its clean first part.
+- `guitar-tool process ... --whammy <semitones> [--whammy-mix 0..1]` renders offline. Not on the P4 build yet: the library is linked through `dsp`, untested there.
+
 ## Editing and saving presets
 
 - The effects of the guitar chain are described once in `libs/guitar/effect_table.hpp` (id, name, switch, parameters with min/max/step);

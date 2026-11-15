@@ -363,7 +363,7 @@ bool parseDeviceConfig(std::string_view text, const PackageLimits& limits, Devic
 bool parsePreset(std::string_view text, const PackageLimits& limits, PresetDoc& out, std::string* error) {
     return parseDocument(text, limits, error, [&](const Node& root) {
         root.expectObject({"schema_version", "id", "name", "model", "input_trim_db", "output_gain_db", "gate", "cabinet",
-                           "processors", "eq"});
+                           "processors", "eq", "whammy"});
         checkSchemaVersion(root);
         PresetDoc p;
         p.schemaVersion = kSchemaVersion;
@@ -400,6 +400,12 @@ bool parsePreset(std::string_view text, const PackageLimits& limits, PresetDoc& 
             s.gate.releaseMs = gate.f32("release_ms", s.gate.releaseMs, 1.0, 2000.0);
             s.gate.floorDb = gate.f32("floor_db", s.gate.floorDb, -120.0, 0.0);
         }
+        if (root.has("whammy")) {
+            const Node whammy = root.child("whammy");
+            whammy.expectObject({"semitones", "mix"});
+            s.whammy.semitones = whammy.f32("semitones", s.whammy.semitones, -24.0, 24.0);
+            s.whammy.mix = whammy.f32("mix", s.whammy.mix, 0.0, 1.0);
+        }
         if (root.has("eq")) {
             const Node eq = root.child("eq");
             eq.expectObject({"bands"});
@@ -415,13 +421,15 @@ bool parsePreset(std::string_view text, const PackageLimits& limits, PresetDoc& 
 
         // Enabled processors default to "on when configured"
         s.gateEnabled = false;
+        s.whammyEnabled = false;
         s.ampEnabled = !p.modelPath.empty();
         s.cabEnabled = !p.impulsePath.empty();
         s.eqEnabled = false;
         if (root.has("processors")) {
             const Node proc = root.child("processors");
-            proc.expectObject({"gate", "amp", "cabinet", "eq"});
+            proc.expectObject({"gate", "whammy", "amp", "cabinet", "eq"});
             s.gateEnabled = proc.boolean("gate", s.gateEnabled);
+            s.whammyEnabled = proc.boolean("whammy", s.whammyEnabled);
             s.ampEnabled = proc.boolean("amp", s.ampEnabled);
             s.cabEnabled = proc.boolean("cabinet", s.cabEnabled);
             s.eqEnabled = proc.boolean("eq", s.eqEnabled);

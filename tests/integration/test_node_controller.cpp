@@ -583,8 +583,8 @@ private:
 };
 
 constexpr int kEffectGate = 1;
-constexpr int kEffectAmp = 2;
-constexpr int kEffectOutput = 5;
+constexpr int kEffectAmp = 3;
+constexpr int kEffectOutput = 6;
 
 std::shared_ptr<const domain::DeviceState> stateOf(Rig& rig) { return rig.host.current()->node->device().snapshot(); }
 
@@ -605,7 +605,7 @@ TEST_CASE("The device exposes the effects of the active preset") {
     Rig rig(b);
     REQUIRE_MESSAGE(rig.import(), rig.error);
     const auto state = stateOf(rig);
-    REQUIRE(state->effects.size() == 6);
+    REQUIRE(state->effects.size() == 7);
     CHECK_FALSE(state->presetModified);
     CHECK(state->presetsWritable);
     CHECK(state->effects[kEffectGate].id == "gate");

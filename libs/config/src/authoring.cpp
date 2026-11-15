@@ -45,12 +45,13 @@ std::string serializePreset(const PresetDoc& doc) {
     j["gate"] = {{"threshold_db", shortNumber(s.gate.thresholdDb)}, {"hysteresis_db", shortNumber(s.gate.hysteresisDb)},
                  {"attack_ms", shortNumber(s.gate.attackMs)},       {"hold_ms", shortNumber(s.gate.holdMs)},
                  {"release_ms", shortNumber(s.gate.releaseMs)},     {"floor_db", shortNumber(s.gate.floorDb)}};
+    j["whammy"] = {{"semitones", shortNumber(s.whammy.semitones)}, {"mix", shortNumber(s.whammy.mix)}};
     ordered bands = ordered::array();
     for (const auto& b : s.eq) {
         bands.push_back({{"freq_hz", shortNumber(b.freqHz)}, {"gain_db", shortNumber(b.gainDb)}, {"q", shortNumber(b.q)}});
     }
     j["eq"]["bands"] = bands;
-    j["processors"] = {{"gate", s.gateEnabled}, {"amp", s.ampEnabled}, {"cabinet", s.cabEnabled}, {"eq", s.eqEnabled}};
+    j["processors"] = {{"gate", s.gateEnabled}, {"whammy", s.whammyEnabled}, {"amp", s.ampEnabled}, {"cabinet", s.cabEnabled}, {"eq", s.eqEnabled}};
     return j.dump(2) + "\n";
 }
 

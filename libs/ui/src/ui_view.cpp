@@ -98,6 +98,17 @@ struct UiView::Impl {
     lv_obj_t* audioLabel = nullptr;
     lv_obj_t* networkDot = nullptr;
     lv_obj_t* networkLabel = nullptr;
+    lv_obj_t* tunerButton = nullptr;
+    // Tuner
+    int32_t tunerRingSize = 0;
+    lv_obj_t* tunerRing = nullptr;
+    lv_obj_t* tunerBubble = nullptr;
+    lv_obj_t* tunerNoteLabel = nullptr;
+    lv_obj_t* tunerOctaveLabel = nullptr;
+    lv_obj_t* tunerHintLabel = nullptr;
+    lv_obj_t* tunerCentsLabel = nullptr;
+    lv_obj_t* tunerFrequencyLabel = nullptr;
+    lv_obj_t* tunerReferenceLabel = nullptr;
     // Presets / Rooms
     List presetList;
     lv_obj_t* confirmBar = nullptr;
@@ -393,6 +404,7 @@ struct UiView::Impl {
         buildVolume(screens[static_cast<int>(Screen::Volume)]);
         buildSettings(screens[static_cast<int>(Screen::Settings)]);
         buildMix(screens[static_cast<int>(Screen::Mix)]);
+        buildTuner(screens[static_cast<int>(Screen::Tuner)], w - 32, contentH - 32);
         buildNav(root, w, h - navH, navH);
         buildDialogs(root, w, h);
         buildToast(root);
@@ -449,6 +461,10 @@ struct UiView::Impl {
         lv_obj_set_style_bg_color(volumeBar, color(colors.accent), LV_PART_INDICATOR);
         lv_obj_set_style_radius(volumeBar, 7, LV_PART_MAIN);
         lv_obj_set_style_radius(volumeBar, 7, LV_PART_INDICATOR);
+
+        tunerButton = button(s, "Tuner", false, makeStaticHook(IntentType::Screen, static_cast<int>(Screen::Tuner)));
+        lv_obj_set_size(tunerButton, lv_pct(100), 56);
+        name("home_tuner", tunerButton);
 
         // Pushes the health cards to the bottom of the screen
         lv_obj_t* spacer = box(s, LV_FLEX_FLOW_ROW);
@@ -736,6 +752,82 @@ struct UiView::Impl {
         lv_obj_set_size(status, lv_pct(100), LV_SIZE_CONTENT);
         mixStatusLabel = label(status, &lv_font_montserrat_16, colors.text);
         name("mix_status", mixStatusLabel);
+    }
+
+    // A transparent circle centered in the tuner stage
+    lv_obj_t* tunerCircle(lv_obj_t* stage, int32_t size) {
+        lv_obj_t* c = lv_obj_create(stage);
+        lv_obj_remove_style_all(c);
+        lv_obj_set_scrollable(c, false);
+        lv_obj_set_clickable(c, false);
+        lv_obj_set_size(c, size, size);
+        lv_obj_set_style_radius(c, LV_RADIUS_CIRCLE, 0);
+        lv_obj_align(c, LV_ALIGN_CENTER, 0, 0);
+        return c;
+    }
+
+    // One small caption over a value, for the readouts on both sides of the bubble
+    lv_obj_t* tunerReadout(lv_obj_t* stage, lv_align_t where, const char* caption, lv_obj_t** value) {
+        lv_obj_t* col = box(stage, LV_FLEX_FLOW_COLUMN, 2);
+        lv_obj_set_size(col, LV_SIZE_CONTENT, LV_SIZE_CONTENT);
+        lv_obj_set_flex_align(col, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+        label(col, &lv_font_montserrat_12, colors.textDim, caption);
+        *value = label(col, &lv_font_montserrat_28, colors.text);
+        lv_obj_align(col, where, 0, 0);
+        return col;
+    }
+
+    // The bubble: a ring marks the pitch, the bubble swells past it when the string is sharp and shrinks inside it when flat
+    void buildTuner(lv_obj_t* s, int32_t stageW, int32_t stageH) {
+        lv_obj_t* stage = lv_obj_create(s);
+        lv_obj_remove_style_all(stage);
+        lv_obj_set_scrollable(stage, false);
+        lv_obj_set_size(stage, stageW, stageH);
+
+        // Leaves room for the two readouts on a narrow panel
+        tunerRingSize = std::min(stageH * 52 / 100, stageW * 40 / 100);
+        tunerBubble = tunerCircle(stage, tunerRingSize);
+        lv_obj_set_style_bg_opa(tunerBubble, LV_OPA_60, 0);
+        lv_obj_set_style_bg_color(tunerBubble, color(colors.textDim), 0);
+        tunerRing = tunerCircle(stage, tunerRingSize);
+        lv_obj_set_style_border_width(tunerRing, 4, 0);
+        lv_obj_set_style_border_color(tunerRing, color(colors.textDim), 0);
+
+        lv_obj_t* noteRow = box(stage, LV_FLEX_FLOW_ROW, 4);
+        lv_obj_set_size(noteRow, LV_SIZE_CONTENT, LV_SIZE_CONTENT);
+        lv_obj_set_flex_align(noteRow, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_END, LV_FLEX_ALIGN_END);
+        tunerNoteLabel = label(noteRow, &lv_font_montserrat_40, colors.text);
+        tunerOctaveLabel = label(noteRow, &lv_font_montserrat_20, colors.textDim);
+        lv_obj_align(noteRow, LV_ALIGN_CENTER, 0, 0);
+
+        tunerHintLabel = label(stage, &lv_font_montserrat_20, colors.text);
+        lv_obj_align(tunerHintLabel, LV_ALIGN_TOP_MID, 0, 0);
+        tunerReferenceLabel = label(stage, &lv_font_montserrat_14, colors.textDim);
+        lv_obj_align(tunerReferenceLabel, LV_ALIGN_BOTTOM_MID, 0, 0);
+        tunerReadout(stage, LV_ALIGN_LEFT_MID, "FREQUENCY", &tunerFrequencyLabel);
+        tunerReadout(stage, LV_ALIGN_RIGHT_MID, "CENTS", &tunerCentsLabel);
+
+        name("tuner_bubble", tunerBubble);
+        name("tuner_ring", tunerRing);
+        name("tuner_note", tunerNoteLabel);
+    }
+
+    void applyTuner(const ViewModel& v) {
+        lv_obj_set_hidden(tunerButton, !v.tunerAvailable);
+        const int32_t size = std::max<int32_t>(24, tunerRingSize * v.tunerBubblePermille / 1000);
+        lv_obj_set_size(tunerBubble, size, size);
+        lv_obj_align(tunerBubble, LV_ALIGN_CENTER, 0, 0);
+        lv_obj_set_style_bg_color(tunerBubble, color(v.tunerVoiced ? severityColor(v.tunerSeverity) : colors.textDim), 0);
+        lv_obj_set_style_bg_opa(tunerBubble, v.tunerVoiced ? LV_OPA_60 : LV_OPA_20, 0);
+        lv_obj_set_style_border_color(tunerRing, color(v.tunerInTune ? colors.ok : colors.textDim), 0);
+        setText(tunerNoteLabel, v.tunerNote);
+        lv_obj_set_style_text_color(tunerNoteLabel, color(v.tunerVoiced ? colors.text : colors.textDim), 0);
+        setText(tunerOctaveLabel, v.tunerOctave);
+        setText(tunerHintLabel, v.tunerHint);
+        lv_obj_set_style_text_color(tunerHintLabel, color(v.tunerVoiced ? severityColor(v.tunerSeverity) : colors.textDim), 0);
+        setText(tunerCentsLabel, v.tunerVoiced ? v.tunerCentsText : "--");
+        setText(tunerFrequencyLabel, v.tunerVoiced ? v.tunerFrequencyText : "--");
+        setText(tunerReferenceLabel, v.tunerReferenceText);
     }
 
     void buildSettings(lv_obj_t* s) {
@@ -1081,7 +1173,9 @@ struct UiView::Impl {
 
     void apply(const ViewModel& v) {
         for (int i = 0; i < kScreenCount; ++i) lv_obj_set_hidden(screens[i], i != static_cast<int>(v.screen));
-        const int slot = v.screen == Screen::Mix ? static_cast<int>(Screen::Presets) : static_cast<int>(v.screen);
+        // Mix shares the Presets tab; the tuner opens from Home, which keeps its highlight
+        const int slot = v.screen == Screen::Mix ? static_cast<int>(Screen::Presets)
+                         : v.screen == Screen::Tuner ? static_cast<int>(Screen::Home) : static_cast<int>(v.screen);
         lv_obj_set_hidden(navButtons[static_cast<int>(Screen::Effects)], !v.effectsTab);
         lv_obj_set_hidden(navButtons[static_cast<int>(Screen::Player)], !v.playerTab);
         for (int i = 0; i < kNavCount; ++i) {
@@ -1127,6 +1221,7 @@ struct UiView::Impl {
         lv_slider_set_range(trackSlider, static_cast<int32_t>(v.minStreamGainDb), static_cast<int32_t>(v.maxStreamGainDb));
         if (!lv_slider_is_dragged(trackSlider)) lv_slider_set_value(trackSlider, static_cast<int32_t>(v.trackGainDb), LV_ANIM_OFF);
 
+        applyTuner(v);
         applyMix(v);
         applyPeers(v);
         applyEffects(v);

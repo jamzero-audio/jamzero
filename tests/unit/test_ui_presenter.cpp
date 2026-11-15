@@ -826,3 +826,130 @@ TEST_CASE("the player screen is left when the tracks go away") {
     CHECK(p.view().screen == Screen::Home);
     CHECK_FALSE(p.view().playerTab);
 }
+
+namespace {
+
+// What the node's service thread publishes while the tuner hears a string
+domain::TunerState heard(int note, int octave, float cents, float hz) {
+    domain::TunerState t;
+    t.voiced = true;
+    t.note = note;
+    t.octave = octave;
+    t.cents = cents;
+    t.frequencyHz = hz;
+    return t;
+}
+
+}  // namespace
+
+TEST_CASE("the tuner opens from the home screen, starts the device tuner and stops it when left") {
+    DeviceBackend backend;
+    UiPresenter p(backend);
+    p.refresh(0);
+    CHECK(p.view().tunerAvailable);
+    CHECK(p.view().tunerHint == "Play a string");
+    CHECK(p.view().tunerNote == "--");
+    CHECK(p.view().tunerReferenceText == "A4 = 440 Hz");
+
+    p.showScreen(Screen::Tuner);
+    CHECK(p.view().screen == Screen::Tuner);
+    CHECK(backend.last.type == CommandType::SetTuner);
+    CHECK(backend.last.flag);
+    CHECK(backend.device().snapshot()->tuner.active);
+
+    p.showScreen(Screen::Presets);
+    CHECK(p.view().screen == Screen::Presets);
+    CHECK(backend.last.type == CommandType::SetTuner);
+    CHECK_FALSE(backend.last.flag);
+    CHECK_FALSE(backend.device().snapshot()->tuner.active);
+
+    // Opening it twice sends one command
+    p.showScreen(Screen::Tuner);
+    const int submitted = backend.submitted;
+    p.openTuner();
+    CHECK(backend.submitted == submitted);
+}
+
+TEST_CASE("the tuner view grows the bubble when the string is sharp and shrinks it when flat") {
+    DeviceBackend backend;
+    UiPresenter p(backend);
+    p.showScreen(Screen::Tuner);
+
+    backend.device().setTunerReading(heard(4, 2, 0.4f, 82.4f));
+    p.refresh(10);
+    CHECK(p.view().tunerVoiced);
+    CHECK(p.view().tunerNote == "E");
+    CHECK(p.view().tunerOctave == "2");
+    CHECK(p.view().tunerCentsText == "0");
+    CHECK(p.view().tunerFrequencyText == "82.4 Hz");
+    CHECK(p.view().tunerInTune);
+    CHECK(p.view().tunerHint == "In tune");
+    CHECK(p.view().tunerBubblePermille == 1005);
+    CHECK(p.view().tunerSeverity == Severity::Ok);
+
+    backend.device().setTunerReading(heard(4, 2, -20.0f, 81.5f));
+    p.refresh(20);
+    CHECK_FALSE(p.view().tunerInTune);
+    CHECK(p.view().tunerCentsText == "-20");
+    CHECK(p.view().tunerHint == "Tune up");
+    CHECK(p.view().tunerBubblePermille == 760);
+    CHECK(p.view().tunerSeverity == Severity::Error);
+
+    backend.device().setTunerReading(heard(9, 2, 10.0f, 110.6f));
+    p.refresh(30);
+    CHECK(p.view().tunerNote == "A");
+    CHECK(p.view().tunerCentsText == "+10");
+    CHECK(p.view().tunerHint == "Tune down");
+    CHECK(p.view().tunerBubblePermille == 1120);
+    CHECK(p.view().tunerSeverity == Severity::Warning);
+
+    backend.device().setTunerReading(heard(6, 3, -50.0f, 175.0f));
+    p.refresh(40);
+    CHECK(p.view().tunerNote == "F#");
+    CHECK(p.view().tunerBubblePermille == 400);
+
+    // Silence: the bubble rests at the ring and the screen asks for a note
+    backend.device().setTunerReading(domain::TunerState{});
+    p.refresh(50);
+    CHECK_FALSE(p.view().tunerVoiced);
+    CHECK(p.view().tunerNote == "--");
+    CHECK(p.view().tunerHint == "Play a string");
+    CHECK(p.view().tunerBubblePermille == 1000);
+}
+
+TEST_CASE("a mode without a guitar input has no tuner") {
+    DeviceBackend backend(testing::makeUiAudioState());
+    UiPresenter p(backend);
+    p.refresh(0);
+    CHECK_FALSE(p.view().tunerAvailable);
+    p.showScreen(Screen::Tuner);
+    CHECK(p.view().screen == Screen::Home);
+    CHECK(backend.submitted == 0);
+}
+
+TEST_CASE("a refused tuner stays on the screen it came from and says so") {
+    DeviceBackend backend;
+    UiPresenter p(backend);
+    backend.forcedStatus = CommandStatus::Failed;
+    p.showScreen(Screen::Tuner);
+    CHECK(p.view().screen == Screen::Home);
+    CHECK(p.view().message == "Tuner not available");
+    CHECK(p.view().messageSeverity == Severity::Error);
+}
+
+TEST_CASE("the tuner screen is left when the device stops listening or loses its guitar input") {
+    DeviceBackend backend;
+    UiPresenter p(backend);
+    p.showScreen(Screen::Tuner);
+    REQUIRE(p.view().screen == Screen::Tuner);
+    backend.device().apply(domain::Command::setTuner(false));  // e.g. the graph was rebuilt without it
+    p.refresh(10);
+    CHECK(p.view().screen == Screen::Home);
+
+    p.showScreen(Screen::Tuner);
+    REQUIRE(p.view().screen == Screen::Tuner);
+    backend.device().setTunerAvailable(false, 440.0f);
+    p.refresh(20);
+    CHECK(p.view().screen == Screen::Home);
+    CHECK_FALSE(p.view().tunerAvailable);
+}

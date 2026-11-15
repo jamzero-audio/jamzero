@@ -46,6 +46,8 @@ public:
     // Seek bar: jumps to a thousandth of the loaded track (a finished track restarts there)
     void seekTrackPermille(int permille);
     void setTrackGainDb(float db);
+    // Tuner screen: opening it starts the tuner (the output and the stream to the room go silent), any other screen stops it
+    void openTuner();
     // Effects screen: `effect` and `param` index ViewModel::effects; values are snapped to the parameter step
     void setEffectEnabled(int effect, bool enabled);
     void toggleEffect(int effect);
@@ -63,6 +65,7 @@ public:
 
 private:
     void rebuild();
+    void closeTuner();
     // Submits the command; the success text is built only if the device accepted it
     // `failureText` replaces the generic message of a Failed command when given
     void send(const domain::Command& command, const std::function<std::string()>& successText,

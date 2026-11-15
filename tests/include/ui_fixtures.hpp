@@ -38,6 +38,7 @@ inline domain::DeviceState makeUiDeviceState() {
     s.volumeDb = -12.0f;
     s.effects = makeUiEffects();
     s.presetsWritable = true;
+    s.tuner.available = true;
     return s;
 }
 
@@ -50,6 +51,7 @@ inline domain::DeviceState makeUiAudioState() {
     s.presetIndex = -1;
     s.effects.clear();
     s.presetsWritable = false;
+    s.tuner = domain::TunerState{};
     s.streams = {{1, "Drums", -6.0f, false, true}, {2, "Bass", 0.0f, false, true}};
     return s;
 }

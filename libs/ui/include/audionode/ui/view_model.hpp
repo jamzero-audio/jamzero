@@ -9,9 +9,10 @@ namespace audionode::ui {
 
 // Mix replaces Presets in the navigation bar when the mode has no guitar chain (Audio, Monitor)
 // Effects (the editable chain) only exists when the device reports effects, Player when the card has tracks
-enum class Screen : uint8_t { Home, Presets, Effects, Player, Rooms, Volume, Settings, Mix };
+// Tuner has no tab: it opens from a button on Home (guitar modes) and any tab leaves it
+enum class Screen : uint8_t { Home, Presets, Effects, Player, Rooms, Volume, Settings, Mix, Tuner };
 
-inline constexpr int kScreenCount = 8;
+inline constexpr int kScreenCount = 9;
 inline constexpr int kNavCount = 7;  // buttons of the navigation bar; Mix shares the Presets button
 
 const char* screenName(Screen screen) noexcept;
@@ -131,6 +132,21 @@ struct ViewModel {
     std::string mixStatus;
     float minStreamGainDb = -60.0f;
     float maxStreamGainDb = 6.0f;
+
+    // Tuner: the button on Home exists when the node has a guitar input to listen to
+    bool tunerAvailable = false;
+    bool tunerVoiced = false;           // a note is being heard
+    std::string tunerNote;              // "E", "F#"; "--" when nothing is heard
+    std::string tunerOctave;            // "2"
+    std::string tunerCentsText;         // "+7", "-12", "0"
+    std::string tunerFrequencyText;     // "82.4 Hz"
+    std::string tunerReferenceText;     // "A4 = 440 Hz"
+    std::string tunerHint;              // "Tune up" (flat), "Tune down" (sharp), "In tune", "Play a string"
+    float tunerCents = 0.0f;
+    bool tunerInTune = false;
+    // Diameter of the bubble relative to its ring: smaller when the string is flat, larger when it is sharp, 1000 on pitch
+    int tunerBubblePermille = 1000;
+    Severity tunerSeverity = Severity::Neutral;
 
     // Settings
     std::vector<Row> modes;

@@ -886,6 +886,14 @@ Display:
 - Firmware version.
 - Device information.
 
+### Tuner
+
+- Opens from a button on Home in the guitar modes (Guitar, Jam); it is not a tab. Any tab leaves it.
+- A ring marks the pitch and a centered bubble shows the detune: smaller than the ring when the string is flat, larger when it is sharp,
+  equal and green when it is tuned (within 3 cents). The nearest note (E2) is in the middle; the frequency and the cents are on the sides.
+- While it listens the output and the stream sent to the room are silent. The pitch is read from the capture before any gain or effect.
+- The analysis runs on the service thread (`libs/tuner`); the audio thread only copies the captured samples into a ring.
+
 Do not attempt to implement a complete guitar effect editor on the embedded screen.
 
 Advanced configuration belongs to the web application.
@@ -1377,7 +1385,7 @@ A real node on a computer, without the virtual scheduler or the simulator:
 
 - Audio: one duplex device (miniaudio: CoreAudio on macOS) whose callback is the audio thread; capture and playback share one clock.
 - Network: a real UDP socket driven by its own network thread, with a real monotonic clock.
-- Control: the UI thread submits commands; a service thread runs the card player's decoder and collects retired objects.
+- Control: the UI thread submits commands; a service thread runs the card player's decoder and the tuner analysis, and collects retired objects.
 - UI: the same LVGL screens in an SDL2 window (touch = mouse), or headless.
 - Package, presets, settings and metrics are the same as on the device; `ui-sim` stays the multi-node simulator and uses the same audio backend.
 

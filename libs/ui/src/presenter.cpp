@@ -58,6 +58,13 @@ std::string clockText(uint32_t ms) {
     return format("%u:%02u", s / 60, s % 60);
 }
 
+// Within this many cents of the note the string counts as tuned (a UX choice, ASSUMED: clip-on tuners use 2 to 5)
+constexpr float kInTuneCents = 3.0f;
+// The bubble grows 1.2 percent of the ring per cent of detune: 40% smaller at 50 cents flat, 60% larger at 50 cents sharp
+constexpr float kBubblePermillePerCent = 12.0f;
+
+constexpr const char* kNoteNames[12] = {"C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"};
+
 bool hasGuitarChain(DeviceMode m) { return m == DeviceMode::Guitar || m == DeviceMode::Jam; }
 
 std::string volumeText(float db, bool muted) { return muted ? "MUTED" : format("%.0f dB", static_cast<double>(db)); }
@@ -101,6 +108,8 @@ void UiPresenter::rebuild() {
     if (!guitarChain && screen_ == Screen::Presets) screen_ = Screen::Mix;
     if (state->effects.empty() && screen_ == Screen::Effects) screen_ = guitarChain ? Screen::Presets : Screen::Mix;
     if (state->tracks.empty() && screen_ == Screen::Player) screen_ = Screen::Home;
+    // The tuner screen needs a listening tuner: a mode without a guitar input, or a stopped tuner, sends it home
+    if (screen_ == Screen::Tuner && !(state->tuner.available && state->tuner.active)) screen_ = Screen::Home;
 
     // A save dialog belongs to the preset it was opened for and to edits that still exist
     if (saveDialog_ != SaveDialog::None &&
@@ -286,6 +295,29 @@ void UiPresenter::rebuild() {
     v.maxVolumeDb = caps.maxVolumeDb;
     v.muted = state->muted;
 
+    {
+        const domain::TunerState& t = state->tuner;
+        v.tunerAvailable = t.available;
+        v.tunerVoiced = t.active && t.voiced;
+        v.tunerReferenceText = format("A4 = %.0f Hz", static_cast<double>(t.referenceHz));
+        if (v.tunerVoiced) {
+            const long rounded = std::lround(t.cents);
+            v.tunerNote = kNoteNames[std::clamp(t.note, 0, 11)];
+            v.tunerOctave = std::to_string(t.octave);
+            v.tunerCentsText = rounded == 0 ? std::string("0") : format("%+ld", rounded);
+            v.tunerFrequencyText = format("%.1f Hz", static_cast<double>(t.frequencyHz));
+            v.tunerCents = t.cents;
+            v.tunerInTune = std::fabs(t.cents) <= kInTuneCents;
+            v.tunerHint = v.tunerInTune ? "In tune" : t.cents < 0.0f ? "Tune up" : "Tune down";
+            v.tunerBubblePermille = static_cast<int>(std::lround(1000.0f + t.cents * kBubblePermillePerCent));
+            const float off = std::fabs(t.cents);
+            v.tunerSeverity = off <= kInTuneCents ? Severity::Ok : off <= 15.0f ? Severity::Warning : Severity::Error;
+        } else {
+            v.tunerNote = "--";
+            v.tunerHint = "Play a string";
+        }
+    }
+
     for (const DeviceMode m : kModes) {
         Row r;
         r.text = capitalized(domain::deviceModeName(m));
@@ -333,7 +365,31 @@ void UiPresenter::send(const domain::Command& command, const std::function<std::
     rebuild();
 }
 
+void UiPresenter::openTuner() {
+    const auto state = backend_.state();
+    if (!state->tuner.available) return;
+    if (screen_ == Screen::Tuner) return;
+    const CommandStatus status = backend_.submit(domain::Command::setTuner(true));
+    if (!isAccepted(status)) {
+        notify("Tuner not available", Severity::Error);
+        rebuild();
+        return;
+    }
+    screen_ = Screen::Tuner;
+    pendingPreset_ = -1;
+    saveDialog_ = SaveDialog::None;
+    rebuild();
+}
+
+void UiPresenter::closeTuner() {
+    if (backend_.state()->tuner.active) backend_.submit(domain::Command::setTuner(false));
+}
+
 void UiPresenter::showScreen(Screen screen) {
+    if (screen == Screen::Tuner) {
+        openTuner();
+        return;
+    }
     // Presets and Mix share the second tab; the mode decides which one exists
     const bool guitarChain = hasGuitarChain(backend_.state()->mode);
     if (screen == Screen::Presets && !guitarChain) screen = Screen::Mix;
@@ -341,6 +397,7 @@ void UiPresenter::showScreen(Screen screen) {
     if (screen == Screen::Effects && backend_.state()->effects.empty()) return;
     if (screen == Screen::Player && backend_.state()->tracks.empty()) return;
     if (screen == screen_) return;
+    if (screen_ == Screen::Tuner) closeTuner();
     screen_ = screen;
     pendingPreset_ = -1;  // leaving the list abandons an unconfirmed choice
     saveDialog_ = SaveDialog::None;  // so does leaving the Effects screen with a dialog open

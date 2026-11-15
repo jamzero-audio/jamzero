@@ -18,7 +18,7 @@ Audio Node firmware: a low-latency guitar/audio node (ESP32-P4 + custom ES8388 s
 ## Layout
 
 - `libs/`: portable libraries (no platform includes). `audio_core` (audio interfaces), `audio_device` (ES8388 driver, shield, I2S adapter),
-  `audiobus`, `dsp`, `guitar`, `player` (MP3 backing track), `domain`, `config`, `metrics`, `network_aoo`, `node_runtime`, `testkit`,
+  `audiobus`, `dsp`, `guitar`, `player` (MP3 backing track), `tuner` (pitch detector and note logic), `domain`, `config`, `metrics`, `network_aoo`, `node_runtime`, `testkit`,
   `ui` (`ui_core`: presenter and view model without LVGL; `ui`: LVGL 9 screens rendered into a framebuffer).
 - `platforms/sim/`: simulation only, no real I/O (virtual audio devices, virtual time, simulated network, ES8388 + analog board model in `board/`); namespace `audionode::sim`, target `audionode::sim_platform`.
 - `platforms/desktop/`: a real computer. `audionode::desktop_io` = files, settings file, PNG and live audio rings (shared by the simulators and the node);
@@ -59,7 +59,7 @@ Hardware access goes through the interfaces in `libs/audio_core` and `libs/audio
 - `libs/player`: `Mp3Stream` (minimp3 in `third_party/minimp3`, streams through `IFileSource::readRange`, ID3v2 skip, exact duration from a Xing/Info frame else a CBR
  estimate shown with "~"), `Resampler` (exact rational polyphase, 32 taps, int16, kernel registry `setResampleKernel`), `TrackPlayer` (decodes into a stereo int16 ring; the audio
  thread only reads it).
-- The decoder runs on a control/service thread: the owner must call `NodeController::servicePlayer()` every few ms (the simulator does it per block; on the P4 it is
+- The decoder runs on a control/service thread: the owner must call `NodeController::service()` (player and tuner; `servicePlayer()` alone still works) every few ms (the simulator does it per block; on the P4 it is
  `playerTaskMain` in `main.cpp`: its own task on core 0, priority 8, 5 ms period, 24 KiB stack, 17.5 KiB measured). If it is late the player counts an underrun and outputs silence.
  A read error mid-track ends the track.
 - Seek: `Mp3Stream::seek` uses the Xing table, else bytes proportional to time (accurate to a few frames, worse for VBR without a table), restarts 2 frames earlier and drops them
@@ -71,6 +71,23 @@ Hardware access goes through the interfaces in `libs/audio_core` and `libs/audio
 - ESP32-P4 emulator (`run_emu.sh`, "Track player" phase), 400 MHz as modelled: decode about 2.7-3.3% of one core (scalar minimp3, no SIMD), 44.1 -> 48 kHz resampling
  1.3% with the PIE kernel (`platforms/esp32p4/main/resample_pie.cpp`, 6.2% portable) and about 0% at 48 kHz (bypass). The kernel must stay bit-exact:
  `platforms/esp32p4/probes/resample_pie/run.sh` must print 0 samples differ. Emulator numbers, not silicon timing.
+
+## Tuner
+
+- `libs/tuner`: `PitchDetector` (std only, ported from the motp project: YIN on a 12 kHz decimated copy finds the period, a difference search at the full
+  rate refines it; analysis every 42.7 ms over an 85 ms window; 40 Hz to 1 kHz; silence below -54 dBFS, ASSUMED) and `TunerEngine` (sample ring written by the audio
+  thread, analysis on the service thread, median of 3, note hysteresis, 0.4 s hold, A4 = 440 Hz).
+- The node taps the capture channel of `NodeConfig::tunerInputId` (the guitar input of Guitar and Jam) before any gain or effect. `SetTuner` (`Command::setTuner`)
+  turns it on: the master output and the stream sent to the room go silent (`AudioNode::tuning_`), `DeviceState::tuner` carries the reading
+  (`available`, `active`, `voiced`, note 0-11, octave, cents, Hz). `Device::setTunerReading` ignores a reading when the tuner is off.
+  `carryState` keeps the tuner on across a preset or room change; a mode without a guitar input refuses it (`Unsupported`).
+- UI: `Screen::Tuner` has no tab, the Home screen has a Tuner button (`home_tuner`). `ViewModel::tuner*` holds the note text, the cents, a hint and
+  `tunerBubblePermille` (1000 = the ring; 1.2% per cent). In tune = within 3 cents (a UX choice). Opening sends `SetTuner(true)`, every other screen sends `SetTuner(false)`.
+- `guitar-tool pitch --in f.wav [--channel n] [--ref 440] [--csv trace.csv]` prints one line per analysis (level, Hz, clarity, note, cents).
+- Monophonic only: a chord gives the common period (a power chord reads two octaves low). Pluck one string and let it ring; the first 100 ms after the attack
+  are less stable (the pitch of a plucked string glides).
+- Cost: the analysis is about 0.8 ms per 42.7 ms on the host (Apple silicon, with the compiler's vectorization); not measured on the ESP32-P4 (ASSUMED a few percent of one core, scalar).
+  The P4 `main.cpp` has no tuner task yet: only the library is linked there.
 
 ## Editing and saving presets
 

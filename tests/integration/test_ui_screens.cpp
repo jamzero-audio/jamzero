@@ -651,3 +651,79 @@ TEST_CASE("the seven tabs fit the portrait panel") {
         CHECK(w >= 55);
     }
 }
+
+namespace {
+
+domain::TunerState heardNote(int note, int octave, float cents, float hz) {
+    domain::TunerState t;
+    t.voiced = true;
+    t.note = note;
+    t.octave = octave;
+    t.cents = cents;
+    t.frequencyHz = hz;
+    return t;
+}
+
+}  // namespace
+
+TEST_CASE("the tuner screen matches the references and its bubble follows the pitch") {
+    Harness h;
+    checkScreenshot(h.view, "home");  // the Tuner button is part of the home screen
+    h.tap("home_tuner");
+    REQUIRE(h.presenter.view().screen == Screen::Tuner);
+    CHECK(h.backend.device().snapshot()->tuner.active);
+    checkScreenshot(h.view, "tuner_idle");
+
+    auto bubbleSize = [&] {
+        int x = 0, y = 0, w = 0, hgt = 0;
+        REQUIRE(h.view.widgetBounds("tuner_bubble", x, y, w, hgt));
+        return w;
+    };
+    int ringW = 0;
+    {
+        int x = 0, y = 0, hgt = 0;
+        REQUIRE(h.view.widgetBounds("tuner_ring", x, y, ringW, hgt));
+    }
+    CHECK(bubbleSize() == ringW);
+
+    h.backend.device().setTunerReading(heardNote(4, 2, -30.0f, 80.9f));
+    h.step(50);
+    const int flat = bubbleSize();
+    CHECK(flat < ringW);
+    checkScreenshot(h.view, "tuner_flat");
+
+    h.backend.device().setTunerReading(heardNote(4, 2, 0.0f, 82.41f));
+    h.step(50);
+    CHECK(bubbleSize() == ringW);
+    checkScreenshot(h.view, "tuner_in_tune");
+
+    h.backend.device().setTunerReading(heardNote(4, 2, 30.0f, 83.9f));
+    h.step(50);
+    CHECK(bubbleSize() > ringW);
+    checkScreenshot(h.view, "tuner_sharp");
+
+    // Any tab leaves the tuner and stops it
+    h.tap("nav_volume");
+    CHECK(h.presenter.view().screen == Screen::Volume);
+    CHECK_FALSE(h.backend.device().snapshot()->tuner.active);
+}
+
+TEST_CASE("the tuner fits the portrait panel and has no button in the audio mode") {
+    UiConfig portrait;
+    portrait.width = 480;
+    portrait.height = 640;
+    {
+        Harness h(portrait);
+        h.tap("home_tuner");
+        h.backend.device().setTunerReading(heardNote(11, 3, 12.0f, 249.0f));
+        h.step(50);
+        checkScreenshot(h.view, "tuner_portrait");
+    }
+    // A hidden button keeps its position; touching that spot must not open the tuner
+    Harness audio({}, testing::makeUiAudioState());
+    CHECK_FALSE(audio.presenter.view().tunerAvailable);
+    int x = 0, y = 0, w = 0, hgt = 0;
+    if (audio.view.widgetBounds("home_tuner", x, y, w, hgt)) audio.tapAt(x + w / 2, y + hgt / 2);
+    CHECK(audio.presenter.view().screen == Screen::Home);
+    CHECK(audio.backend.submitted == 0);
+}

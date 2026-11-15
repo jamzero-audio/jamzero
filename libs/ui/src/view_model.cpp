@@ -12,6 +12,7 @@ const char* screenName(Screen screen) noexcept {
         case Screen::Volume: return "Volume";
         case Screen::Settings: return "Settings";
         case Screen::Mix: return "Mix";
+        case Screen::Tuner: return "Tuner";
     }
     return "?";
 }
@@ -62,6 +63,9 @@ std::string ViewModel::describe() const {
     s += std::string("nav: ") + secondTabText + (guitarChain ? " (guitar chain)" : " (no guitar chain)") + "\n";
     s += "mix: " + mixStatus + " [" + std::to_string(minStreamGainDb) + ", " + std::to_string(maxStreamGainDb) + "]\n";
     for (const StreamRow& r : streams) s += "  " + r.name + " | " + r.gainText + " | " + std::to_string(r.gainDb) + (r.muted ? " muted" : " on") + (r.remote ? " remote" : " local") + "\n";
+    s += std::string("tuner: ") + (tunerAvailable ? "available " : "none ") + (tunerVoiced ? "voiced " : "silent ") + tunerNote + tunerOctave + " | " +
+         tunerCentsText + " | " + tunerFrequencyText + " | " + tunerReferenceText + " | " + tunerHint + " | " + std::to_string(tunerCents) +
+         (tunerInTune ? " in tune " : " off ") + std::to_string(tunerBubblePermille) + " (" + std::to_string(static_cast<int>(tunerSeverity)) + ")\n";
     addRows(s, "modes", modes);
     s += "info:\n";
     for (const auto& kv : info) s += "  " + kv.first + ": " + kv.second + "\n";

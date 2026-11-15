@@ -9,6 +9,8 @@ add_library(audionode_dsp STATIC
     src/limiter.cpp
     src/fft.cpp
     src/convolver.cpp
+    src/pitch_shifter.cpp
+    src/whammy.cpp
 )
 add_library(audionode::dsp ALIAS audionode_dsp)
 target_include_directories(audionode_dsp PUBLIC include)

@@ -1,0 +1,166 @@
+#include "audionode/desktop/desktop_node.hpp"
+
+#include <algorithm>
+#include <chrono>
+#include <cmath>
+
+#include "audionode/clock.hpp"
+#include "audionode/config/documents.hpp"
+#include "audionode/config/package.hpp"
+#include "audionode/host/directory_file_source.hpp"
+#include "audionode/host/file_settings_store.hpp"
+#include "audionode/network/aoo_runtime.hpp"
+
+namespace audionode::desktop {
+
+using SteadyNow = std::chrono::steady_clock;
+
+namespace {
+
+constexpr uint32_t kMaxBlockFrames = 1024;  // the bridge feeds silence from a 1024-frame table
+constexpr auto kServicePeriod = std::chrono::milliseconds(5);
+
+// Seconds on the monotonic clock
+double steadySeconds() { return std::chrono::duration<double>(SteadyNow::now().time_since_epoch()).count(); }
+
+void updatePeak(std::atomic<float>& peak, float value) {
+    float seen = peak.load(std::memory_order_relaxed);
+    while (value > seen && !peak.compare_exchange_weak(seen, value, std::memory_order_relaxed)) {
+    }
+}
+
+}  // namespace
+
+// Monotonic time; "cycles" of the host runtime are nanoseconds
+class DesktopNode::SteadyClock final : public IClock {
+public:
+    uint64_t nowNs() const noexcept override { return cycles(); }
+    uint64_t cycles() const noexcept override {
+        return static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(SteadyNow::now().time_since_epoch()).count());
+    }
+};
+
+DesktopNode::DesktopNode(DesktopNodeConfig config) : config_(std::move(config)) {}
+
+DesktopNode::~DesktopNode() { stop(); }
+
+bool DesktopNode::start(std::string* error) {
+    const auto fail = [&](const std::string& message) {
+        if (error) *error = message;
+        return false;
+    };
+    if (running_.load()) return true;
+
+    // The package decides the sample rate and the block size
+    auto source = std::make_shared<host::DirectoryFileSource>(config_.packageDir);
+    {
+        config::PackageLimits limits;
+        std::vector<uint8_t> text;
+        std::string err;
+        config::DeviceConfig device;
+        if (!config::readPackageFile(*source, limits, "config.json", limits.maxJsonBytes, text, &err) ||
+            !config::parseDeviceConfig(std::string_view(reinterpret_cast<const char*>(text.data()), text.size()), limits, device, &err)) {
+            return fail("package " + config_.packageDir + ": " + err);
+        }
+        sampleRate_ = device.audio.sampleRate;
+        blockFrames_ = device.audio.blockFrames;
+    }
+    if (blockFrames_ == 0 || blockFrames_ > kMaxBlockFrames) return fail("block_frames must be between 1 and " + std::to_string(kMaxBlockFrames));
+
+    network::initAooRuntime(64u << 20);
+    std::string err;
+    if (!socket_.open(config_.port, &err)) return fail(err);
+
+    clock_ = std::make_unique<SteadyClock>();
+    bridge_ = std::make_unique<DuplexBridge>(config_.inputChannels, blockFrames_, config_.marginFrames);
+    host_ = std::make_unique<node::NodeHost>(bridge_->output(), blockFrames_);
+
+    node::ControllerSettings settings;
+    settings.nodeId = config_.nodeId;
+    settings.costUnit = "host_ns";
+    settings.deadlineTicks = static_cast<uint64_t>(blockFrames_ * 1e9 / sampleRate_);
+    if (!config_.settingsFile.empty()) settings.store = std::make_shared<host::FileSettingsStore>(config_.settingsFile);
+    controller_ = std::make_unique<node::NodeController>(*host_, bridge_->input(), socket_, *clock_, settings);
+    if (!controller_->importPackage(source, &err)) {
+        socket_.close();
+        return fail("package " + config_.packageDir + ": " + (err.empty() ? controller_->lastError() : err));
+    }
+
+    running_ = true;
+    network_ = std::thread([this] { networkMain(); });
+    service_ = std::thread([this] { serviceMain(); });
+    return true;
+}
+
+void DesktopNode::stop() {
+    if (!running_.exchange(false)) return;
+    if (network_.joinable()) network_.join();
+    if (service_.joinable()) service_.join();
+    socket_.close();
+}
+
+void DesktopNode::process(const float* in, uint32_t deviceChannels, uint32_t firstChannel, float* out, uint32_t frames) noexcept {
+    const auto begin = SteadyNow::now();
+    if (!running_.load(std::memory_order_relaxed)) {
+        std::fill(out, out + static_cast<size_t>(frames) * 2, 0.0f);
+        return;
+    }
+    if (in) {
+        float peak = 0.0f;
+        for (uint32_t i = 0; i < frames; ++i) peak = std::max(peak, std::fabs(in[static_cast<size_t>(i) * deviceChannels + std::min(firstChannel, deviceChannels - 1)]));
+        updatePeak(inputPeak_, peak);
+    }
+    bridge_->process(in, deviceChannels, firstChannel, out, frames, [this] { host_->processAudioBlock(); });
+
+    float peak = 0.0f;
+    for (uint32_t i = 0; i < frames * 2; ++i) peak = std::max(peak, std::fabs(out[i]));
+    updatePeak(outputPeak_, peak);
+
+    const uint64_t ns = static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(SteadyNow::now() - begin).count());
+    callbacks_.fetch_add(1, std::memory_order_relaxed);
+    totalNs_.fetch_add(ns, std::memory_order_relaxed);
+    if (ns > static_cast<uint64_t>(static_cast<double>(frames) * 1e9 / sampleRate_)) late_.fetch_add(1, std::memory_order_relaxed);
+    uint64_t worst = worstNs_.load(std::memory_order_relaxed);
+    while (ns > worst && !worstNs_.compare_exchange_weak(worst, ns, std::memory_order_relaxed)) {
+    }
+}
+
+DesktopAudioStats DesktopNode::audioStats() const {
+    DesktopAudioStats s;
+    s.callbacks = callbacks_.load(std::memory_order_relaxed);
+    s.lateCallbacks = late_.load(std::memory_order_relaxed);
+    if (s.callbacks > 0) s.meanMicros = static_cast<double>(totalNs_.load(std::memory_order_relaxed)) * 1e-3 / static_cast<double>(s.callbacks);
+    s.worstMicros = static_cast<double>(worstNs_.load(std::memory_order_relaxed)) * 1e-3;
+    if (bridge_) {
+        s.starvedFrames = bridge_->starvedFrames();
+        s.input = bridge_->inputStats();
+    }
+    return s;
+}
+
+// Receives datagrams, then pumps and sends the AoO session; the wait for a datagram paces the loop (as on the ESP32-P4)
+void DesktopNode::networkMain() {
+    uint8_t packet[1536];
+    while (running_.load(std::memory_order_relaxed)) {
+        network::Endpoint from;
+        uint32_t n = socket_.receive(packet, sizeof(packet), from, 1);
+        for (int drained = 0; n > 0 && drained < 16; ++drained) {
+            host_->onPacket(packet, n, from);
+            n = socket_.receive(packet, sizeof(packet), from, 0);
+        }
+        host_->networkPump(network::AooSession::ntpFromSeconds(3.9e9 + steadySeconds()));
+        host_->networkSend();
+    }
+}
+
+// Decodes ahead for the card player and releases graphs the audio thread has left
+void DesktopNode::serviceMain() {
+    uint32_t tick = 0;
+    while (running_.load(std::memory_order_relaxed)) {
+        controller_->servicePlayer();
+        if (++tick % 20 == 0) host_->collectRetired();
+        std::this_thread::sleep_for(kServicePeriod);
+    }
+}
+
+}  // namespace audionode::desktop

@@ -1,0 +1,101 @@
+#pragma once
+
+#include <atomic>
+#include <cstdint>
+#include <memory>
+#include <string>
+#include <thread>
+
+#include "audionode/desktop/duplex_bridge.hpp"
+#include "audionode/network/udp_socket.hpp"
+#include "audionode/node/node_controller.hpp"
+#include "audionode/node/node_host.hpp"
+
+namespace audionode::desktop {
+
+struct DesktopNodeConfig {
+    std::string packageDir;        // the node's package (config.json, presets, models, tracks); edited in place
+    std::string settingsFile;      // last mode, preset and room; empty = not remembered
+    uint16_t port = 9000;          // UDP port of the AoO socket, the one the peers' configuration points at
+    uint16_t nodeId = 1;
+    uint32_t inputChannels = 1;    // channels of the local capture the node reads
+    uint32_t marginFrames = 0;     // extra capture frames kept against device jitter (0 = none)
+};
+
+// Timing of the audio callbacks on the wall clock
+struct DesktopAudioStats {
+    uint64_t callbacks = 0;
+    uint64_t lateCallbacks = 0;  // callbacks that took longer than the audio they produced
+    double meanMicros = 0.0;
+    double worstMicros = 0.0;
+    uint64_t starvedFrames = 0;
+    host::LiveInputStats input;
+};
+
+// A real node on a desktop OS: the same NodeHost, NodeController and AoO session as the firmware, on a real UDP socket and a real clock.
+// Threads: the audio device calls process(); a network thread receives, pumps and sends; a service thread decodes the card player and
+// frees retired graphs; the owner (the UI) is the control thread.
+class DesktopNode {
+public:
+    explicit DesktopNode(DesktopNodeConfig config);
+    ~DesktopNode();
+
+    DesktopNode(const DesktopNode&) = delete;
+    DesktopNode& operator=(const DesktopNode&) = delete;
+
+    // Opens the socket, imports the package and starts the network and service threads; false with a reason on failure
+    bool start(std::string* error);
+    // Stops the threads (the audio device must already be stopped)
+    void stop();
+
+    // Audio thread, once per device callback: `in` has `deviceChannels` interleaved channels (null = silence), `out` gets `frames` stereo frames
+    void process(const float* in, uint32_t deviceChannels, uint32_t firstChannel, float* out, uint32_t frames) noexcept;
+
+    // The device callback shape of DuplexAudio
+    static void deviceCallback(void* self, const float* in, uint32_t deviceChannels, float* out, uint32_t frames) {
+        static_cast<DesktopNode*>(self)->process(in, deviceChannels, 0, out, frames);
+    }
+
+    node::NodeController& controller() { return *controller_; }
+    node::NodeHost& host() { return *host_; }
+    uint32_t sampleRate() const { return sampleRate_; }
+    uint32_t blockFrames() const { return blockFrames_; }
+    uint16_t port() const { return socket_.port(); }
+    // The first channel of the capture device the node listens to
+    void setInputChannel(uint32_t channel) { firstChannel_ = channel; }
+
+    DesktopAudioStats audioStats() const;
+    // Peaks (linear) since the last call
+    float takeInputPeak() { return inputPeak_.exchange(0.0f, std::memory_order_relaxed); }
+    float takeOutputPeak() { return outputPeak_.exchange(0.0f, std::memory_order_relaxed); }
+
+private:
+    class SteadyClock;
+
+    void networkMain();
+    void serviceMain();
+
+    DesktopNodeConfig config_;
+    uint32_t sampleRate_ = 48000;
+    uint32_t blockFrames_ = 64;
+    uint32_t firstChannel_ = 0;
+
+    std::unique_ptr<SteadyClock> clock_;
+    network::UdpSocket socket_;
+    std::unique_ptr<DuplexBridge> bridge_;
+    std::unique_ptr<node::NodeHost> host_;
+    std::unique_ptr<node::NodeController> controller_;
+
+    std::atomic<bool> running_{false};
+    std::thread network_;
+    std::thread service_;
+
+    std::atomic<uint64_t> callbacks_{0};
+    std::atomic<uint64_t> late_{0};
+    std::atomic<uint64_t> totalNs_{0};
+    std::atomic<uint64_t> worstNs_{0};
+    std::atomic<float> inputPeak_{0.0f};
+    std::atomic<float> outputPeak_{0.0f};
+};
+
+}  // namespace audionode::desktop

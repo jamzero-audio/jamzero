@@ -31,6 +31,10 @@ target_include_directories(audionode_doctest SYSTEM INTERFACE ${AUDIONODE_ROOT}/
 add_library(audionode_minimp3 INTERFACE)
 target_include_directories(audionode_minimp3 SYSTEM INTERFACE ${AUDIONODE_ROOT}/third_party/minimp3)
 
+# miniaudio (public domain / MIT-0, single header; the implementation is compiled once in platforms/desktop)
+add_library(audionode_miniaudio INTERFACE)
+target_include_directories(audionode_miniaudio SYSTEM INTERFACE ${AUDIONODE_ROOT}/third_party/miniaudio)
+
 add_library(audionode_json INTERFACE)
 target_include_directories(audionode_json SYSTEM INTERFACE ${AUDIONODE_ROOT}/third_party)
 

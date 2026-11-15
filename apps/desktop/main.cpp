@@ -1,0 +1,225 @@
+// Standalone desktop node: the firmware's node runtime on a real audio device, a real UDP socket and a real clock.
+#include <atomic>
+#include <chrono>
+#include <cmath>
+#include <csignal>
+#include <cstdio>
+#include <cstdlib>
+#include <filesystem>
+#include <memory>
+#include <string>
+#include <thread>
+
+#include "audionode/desktop/desktop_node.hpp"
+#include "audionode/desktop/duplex_audio.hpp"
+
+#ifdef AUDIONODE_DESKTOP_WINDOW
+#include "audionode/desktop/sdl_window.hpp"
+#include "audionode/ui/ui_view.hpp"
+#include "desktop_backend.hpp"
+#endif
+
+using namespace audionode;
+
+namespace {
+
+std::atomic<bool> gStop{false};
+
+void printUsage() {
+    std::fprintf(stderr,
+                 "usage: audio-node --package <dir> [options]\n"
+                 "  --package <dir>        the node's package (config.json, presets, models, tracks); presets are saved in it\n"
+                 "  --port <n>             UDP port of the AoO socket (default 9000; the peers' configuration points at it)\n"
+                 "  --settings <file>      last mode, preset and room (default: ~/.config/audio-node/<package folder>.settings)\n"
+                 "  --list-devices         list the audio devices and exit\n"
+                 "  --input-device <name>  capture device, name or part of it (default: system default)\n"
+                 "  --output-device <name> playback device (default: system default)\n"
+                 "  --input-channel <n>    first device channel used as the capture (default 0)\n"
+                 "  --input-channels <n>   channels the node reads (default 1)\n"
+                 "  --no-input             playback only: the capture is silence\n"
+                 "  --no-audio             no audio device at all (network and UI only)\n"
+                 "  --buffer <frames>      device buffer (default: the package's block size)\n"
+                 "  --margin <frames>      extra capture frames kept against device jitter (default 0)\n"
+                 "  --headless             no window: run until Ctrl-C (or --exit-after-ms)\n"
+                 "  --portrait --light --scale <f>   window layout\n"
+                 "  --exit-after-ms <n>    stop by itself (smoke tests)\n"
+                 "window keys: S saves a screenshot, Esc quits\n");
+}
+
+// ~/.config/audio-node/<package folder>.settings
+std::string defaultSettingsPath(const std::string& packageDir) {
+    const char* home = std::getenv("HOME");
+    if (!home) return {};
+    namespace fs = std::filesystem;
+    const fs::path dir = fs::path(home) / ".config" / "audio-node";
+    std::error_code ec;
+    fs::create_directories(dir, ec);
+    std::string name = fs::path(packageDir).lexically_normal().filename().string();
+    if (name.empty() || name == ".") name = fs::path(packageDir).parent_path().filename().string();
+    return (dir / (name + ".settings")).string();
+}
+
+#ifdef AUDIONODE_DESKTOP_WINDOW
+const char* hardwareName() {
+#if defined(__APPLE__)
+    return "Desktop (macOS)";
+#elif defined(_WIN32)
+    return "Desktop (Windows)";
+#else
+    return "Desktop (Linux)";
+#endif
+}
+#endif
+
+float toDb(float peak) { return peak > 1e-6f ? 20.0f * std::log10(peak) : -120.0f; }
+
+// One line with the peaks since the last call: tells whether the capture and the output carry a signal
+void printLevels(desktop::DesktopNode& node, bool hasInput) {
+    if (hasInput) std::printf("levels: input %.1f dBFS, ", static_cast<double>(toDb(node.takeInputPeak())));
+    else std::printf("levels: ");
+    std::printf("output %.1f dBFS\n", static_cast<double>(toDb(node.takeOutputPeak())));
+    std::fflush(stdout);
+}
+
+}  // namespace
+
+int main(int argc, char** argv) {
+    desktop::DesktopNodeConfig config;
+    desktop::DuplexConfig audio;
+    bool listDevices = false, noAudio = false, headless = false, portrait = false, light = false;
+    float scale = 1.0f;
+    uint32_t exitAfterMs = 0;
+    uint32_t buffer = 0;
+
+    for (int i = 1; i < argc; ++i) {
+        const std::string arg = argv[i];
+        const auto next = [&]() -> const char* {
+            if (i + 1 >= argc) {
+                std::fprintf(stderr, "missing value for %s\n", arg.c_str());
+                std::exit(2);
+            }
+            return argv[++i];
+        };
+        const auto number = [&]() { return static_cast<uint32_t>(std::strtoul(next(), nullptr, 10)); };
+        if (arg == "--package") config.packageDir = next();
+        else if (arg == "--port") config.port = static_cast<uint16_t>(number());
+        else if (arg == "--settings") config.settingsFile = next();
+        else if (arg == "--list-devices") listDevices = true;
+        else if (arg == "--input-device") audio.inputDevice = next();
+        else if (arg == "--output-device") audio.outputDevice = next();
+        else if (arg == "--input-channel") audio.inputChannel = number();
+        else if (arg == "--input-channels") config.inputChannels = number();
+        else if (arg == "--no-input") audio.capture = false;
+        else if (arg == "--no-audio") noAudio = true;
+        else if (arg == "--buffer") buffer = number();
+        else if (arg == "--margin") config.marginFrames = number();
+        else if (arg == "--headless") headless = true;
+        else if (arg == "--portrait") portrait = true;
+        else if (arg == "--light") light = true;
+        else if (arg == "--scale") scale = std::strtof(next(), nullptr);
+        else if (arg == "--exit-after-ms") exitAfterMs = number();
+        else if (arg == "--help" || arg == "-h") { printUsage(); return 0; }
+        else { std::fprintf(stderr, "unknown option %s\n", arg.c_str()); printUsage(); return 2; }
+    }
+
+    if (listDevices) {
+        std::vector<desktop::AudioDeviceInfo> inputs, outputs;
+        std::string error;
+        if (!desktop::DuplexAudio::list(inputs, outputs, &error)) {
+            std::fprintf(stderr, "%s\n", error.c_str());
+            return 1;
+        }
+        std::printf("input devices:\n");
+        for (const auto& d : inputs) std::printf("  %s%s\n", d.name.c_str(), d.isDefault ? "  (default)" : "");
+        std::printf("output devices:\n");
+        for (const auto& d : outputs) std::printf("  %s%s\n", d.name.c_str(), d.isDefault ? "  (default)" : "");
+        return 0;
+    }
+    if (config.packageDir.empty()) {
+        printUsage();
+        return 2;
+    }
+    if (config.settingsFile.empty()) config.settingsFile = defaultSettingsPath(config.packageDir);
+    std::signal(SIGINT, [](int) { gStop = true; });
+    std::signal(SIGTERM, [](int) { gStop = true; });
+
+    desktop::DesktopNode node(config);
+    std::string error;
+    if (!node.start(&error)) {
+        std::fprintf(stderr, "%s\n", error.c_str());
+        return 1;
+    }
+    std::printf("node: package %s, UDP port %u, %u Hz, block %u frames\n", config.packageDir.c_str(), static_cast<unsigned>(node.port()),
+                node.sampleRate(), node.blockFrames());
+
+    // The device runs the node from its callback; stop it before the node
+    desktop::DuplexAudio device;
+    bool deviceRunning = false;
+    if (!noAudio) {
+        audio.sampleRate = node.sampleRate();
+        audio.periodFrames = buffer ? buffer : node.blockFrames();
+        if (!device.open(audio, &desktop::DesktopNode::deviceCallback, &node, &error) || !device.start(&error)) {
+            std::fprintf(stderr, "%s\n", error.c_str());
+            node.stop();
+            return 1;
+        }
+        node.setInputChannel(audio.inputChannel);
+        deviceRunning = true;
+        std::fputs(device.describe().c_str(), stdout);
+    } else {
+        std::printf("no audio device\n");
+    }
+    const bool hasInput = deviceRunning && audio.capture;
+
+    int rc = 0;
+    using Clock = std::chrono::steady_clock;
+    const auto started = Clock::now();
+    auto lastLevels = started;
+    const auto expired = [&] { return exitAfterMs > 0 && Clock::now() - started >= std::chrono::milliseconds(exitAfterMs); };
+
+#ifdef AUDIONODE_DESKTOP_WINDOW
+    if (!headless) {
+        desktop::DesktopBackend backend(node, "UDP port " + std::to_string(node.port()), hardwareName());
+        ui::UiPresenter presenter(backend);
+        ui::UiConfig uiConfig;
+        if (portrait) uiConfig.width = 480, uiConfig.height = 640;
+        if (light) uiConfig.theme = ui::Theme::Light;
+        ui::UiView view(presenter, uiConfig);
+        desktop::SdlWindowOptions options;
+        options.title = "Audio Node";
+        options.scale = scale;
+        options.exitAfterMs = exitAfterMs;
+        rc = desktop::runSdlWindow(view, options, [&](uint32_t dt) {
+            view.update(dt);
+            if (Clock::now() - lastLevels >= std::chrono::seconds(2)) {
+                lastLevels = Clock::now();
+                printLevels(node, hasInput);
+            }
+        });
+    } else
+#else
+    (void)portrait;
+    (void)light;
+    (void)scale;
+    (void)headless;
+#endif
+    {
+        std::printf("headless: running until Ctrl-C\n");
+        while (!gStop.load() && !expired()) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(100));
+            if (Clock::now() - lastLevels >= std::chrono::seconds(2)) {
+                lastLevels = Clock::now();
+                printLevels(node, hasInput);
+            }
+        }
+    }
+
+    device.stop();
+    node.stop();
+    const desktop::DesktopAudioStats stats = node.audioStats();
+    std::printf("audio: %llu callbacks, %llu late (mean %.0f us, worst %.0f us), %llu frames starved, input: %llu underruns, %llu frames dropped\n",
+                static_cast<unsigned long long>(stats.callbacks), static_cast<unsigned long long>(stats.lateCallbacks), stats.meanMicros,
+                stats.worstMicros, static_cast<unsigned long long>(stats.starvedFrames), static_cast<unsigned long long>(stats.input.underruns),
+                static_cast<unsigned long long>(stats.input.droppedFrames));
+    return rc;
+}

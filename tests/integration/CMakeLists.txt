@@ -6,6 +6,12 @@ audionode_add_test(test_live_simulation SOURCES test_live_simulation.cpp
     LIBS audionode::sim audionode::host
     WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
 
+if(TARGET audionode::desktop)
+    audionode_add_test(test_desktop_node SOURCES test_desktop_node.cpp
+        LIBS audionode::desktop audionode_json
+        WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
+endif()
+
 audionode_add_test(test_guitar_simulation SOURCES test_guitar_simulation.cpp
     LIBS audionode::sim audionode::guitar audionode::testkit
     WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})

@@ -402,6 +402,41 @@ CommandStatus NodeController::playTrack(const Command& command) {
     return CommandStatus::Ok;
 }
 
+CommandStatus NodeController::seekTrack(const Command& command) {
+    const auto current = host_.current();
+    std::shared_ptr<player::TrackPlayer> track;
+    int32_t index = -1;
+    {
+        std::lock_guard<std::mutex> lock(playerMutex_);
+        track = player_;
+        index = trackIndex_;
+    }
+    if (!current || !track || !package_) return CommandStatus::Unsupported;
+    if (command.index < 0) return CommandStatus::InvalidArgument;
+    const uint64_t frames = static_cast<uint64_t>(command.index) * track->sampleRate() / 1000;
+    const player::TrackStatus before = track->status();
+    CommandStatus result = CommandStatus::Ok;
+    if (before.durationFrames > 0 && frames > before.durationFrames) result = CommandStatus::Clamped;
+    if (before.state == player::TrackState::Finished && index >= 0 && static_cast<size_t>(index) < package_->tracks.size()) {
+        // A finished track has no stream left: open it again, then jump
+        std::string err;
+        if (!track->play(*source_, package_->tracks[static_cast<size_t>(index)].path, &err)) {
+            lastError_ = err;
+            ++stats_.failedCommands;
+            publishPlayer(current->node->device(), track);
+            return CommandStatus::Failed;
+        }
+    }
+    if (!track->seek(frames)) {
+        lastError_ = "no track to seek in";
+        ++stats_.failedCommands;
+        return CommandStatus::Failed;
+    }
+    lastError_.clear();
+    publishPlayer(current->node->device(), track);
+    return result;
+}
+
 CommandStatus NodeController::stopTrack() {
     const auto current = host_.current();
     std::shared_ptr<player::TrackPlayer> track;
@@ -475,6 +510,8 @@ CommandStatus NodeController::submit(const Command& command) {
             return playTrack(command);
         case CommandType::StopTrack:
             return stopTrack();
+        case CommandType::SeekTrack:
+            return seekTrack(command);
         default:
             return current->node->device().apply(command);
     }

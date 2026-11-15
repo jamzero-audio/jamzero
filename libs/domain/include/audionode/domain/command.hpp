@@ -30,7 +30,8 @@ enum class CommandType : uint8_t {
     SavePreset,
     ClonePreset,
     PlayTrack,
-    StopTrack
+    StopTrack,
+    SeekTrack
 };
 
 const char* commandTypeName(CommandType type) noexcept;
@@ -39,7 +40,7 @@ const char* commandTypeName(CommandType type) noexcept;
 struct Command {
     CommandType type = CommandType::SetMute;
     DeviceMode mode = DeviceMode::Guitar;  // ChangeMode
-    int32_t index = 0;                     // SelectPreset / SelectRoom / PlayTrack / effect index
+    int32_t index = 0;                     // SelectPreset / SelectRoom / PlayTrack / effect index / SeekTrack position in ms
     int32_t param = 0;                     // SetEffectParam: parameter of the effect
     std::string text;                      // ClonePreset: name of the new preset (empty = automatic)
     StreamId streamId = 0;                 // SetStreamGain / SetStreamMute
@@ -63,6 +64,8 @@ struct Command {
     // Plays the track at `index` of the track list from its start (a running track fades out first)
     static Command playTrack(int32_t trackIndex);
     static Command stopTrack();
+    // Jumps the playing track to a position in milliseconds (a finished track restarts there); clamped to the duration
+    static Command seekTrack(int32_t positionMs);
 };
 
 }  // namespace audionode::domain

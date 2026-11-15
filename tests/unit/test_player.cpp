@@ -37,6 +37,10 @@ config::MemoryFileSource makeSource() {
         const std::vector<uint8_t> bytes = loadBytes(name);
         src.add(std::string("tracks/") + name, std::string(bytes.begin(), bytes.end()));
     }
+    for (const char* name : {"sweep_cbr.mp3", "sweep_vbr.mp3"}) {
+        const std::vector<uint8_t> bytes = loadBytes(name);
+        src.add(std::string("tracks/") + name, std::string(bytes.begin(), bytes.end()));
+    }
     src.add("tracks/garbage.mp3", std::string(5000, 'x'));
     // A longer track: the same untagged file six times
     const std::vector<uint8_t> plain = loadBytes("stereo_44k.mp3");
@@ -512,4 +516,111 @@ TEST_CASE("TrackPlayer configuration is validated") {
     config::MemoryFileSource src = makeSource();
     std::string err;
     CHECK_FALSE(p.play(src, "tracks/stereo_44k.mp3", &err));  // not configured
+}
+
+namespace {
+
+// The sweep fixtures glide exponentially from 200 Hz at 0 s to 4000 Hz at 4 s, so the pitch tells where the audio comes from
+double sweepSeconds(double hz) { return 4.0 * std::log(hz / 200.0) / std::log(20.0); }
+
+// Pitch of the left channel from its zero crossings (interleaved stereo input)
+double crossingHz(const float* stereo, size_t frames, double rate) {
+    size_t crossings = 0;
+    for (size_t i = 1; i < frames; ++i) crossings += (stereo[(i - 1) * 2] < 0.0f) != (stereo[i * 2] < 0.0f);
+    return static_cast<double>(crossings) / 2.0 / (static_cast<double>(frames) / rate);
+}
+
+}  // namespace
+
+TEST_CASE("Mp3Stream seeks to the right place in CBR and VBR files") {
+    config::MemoryFileSource src = makeSource();
+    for (const char* file : {"tracks/sweep_cbr.mp3", "tracks/sweep_vbr.mp3"}) {
+        CAPTURE(file);
+        Mp3Stream stream;
+        REQUIRE(stream.open(src, file, nullptr));
+        const Mp3Info info = stream.info();
+        REQUIRE(info.totalExact);
+        for (double fraction : {0.0, 0.1, 0.25, 0.4, 0.5, 0.65, 0.8, 0.9}) {
+            CAPTURE(fraction);
+            REQUIRE(stream.seek(static_cast<uint64_t>(static_cast<double>(info.totalSamples) * fraction)));
+            std::vector<int16_t> pcm;
+            std::vector<int16_t> frame(kMp3MaxFrameSamples * 2);
+            for (int i = 0; i < 3; ++i) {
+                const uint32_t n = stream.decode(frame.data());
+                REQUIRE(n > 0);
+                pcm.insert(pcm.end(), frame.begin(), frame.begin() + n * 2);
+            }
+            std::vector<float> f(pcm.size());
+            for (size_t i = 0; i < pcm.size(); ++i) f[i] = static_cast<float>(pcm[i]);
+            const double seconds = static_cast<double>(info.totalSamples) * fraction / info.sampleRate + 1.5 * kMp3MaxFrameSamples / info.sampleRate;
+            const double heard = crossingHz(f.data(), pcm.size() / 2, info.sampleRate);
+            // The start is the encoder delay and a fade-in, which has no pitch; elsewhere the jump lands within 0.15 s of the target
+            if (fraction > 0.0) CHECK(std::fabs(sweepSeconds(heard) - seconds) < 0.15);
+        }
+        // Seeking back to the start decodes the whole file again
+        REQUIRE(stream.seek(0));
+        CHECK(decodeAll(stream).size() / 2 > info.totalSamples * 9 / 10);
+        // Past the end there is nothing left
+        REQUIRE(stream.seek(info.totalSamples * 2));
+        std::vector<int16_t> frame(kMp3MaxFrameSamples * 2);
+        CHECK(stream.decode(frame.data()) == 0);
+    }
+}
+
+TEST_CASE("TrackPlayer jumps inside the track without a click and keeps its position") {
+    config::MemoryFileSource src = makeSource();
+    Rig rig;
+    CHECK_FALSE(rig.player.seek(1000));  // nothing is playing
+    REQUIRE(rig.player.play(src, "tracks/sweep_cbr.mp3", nullptr));
+    rig.blocks(100);
+    const uint64_t duration = rig.player.status().durationFrames;
+    REQUIRE(duration > 4 * 48000);
+
+    REQUIRE(rig.player.seek(2 * 48000));
+    CHECK(rig.player.status().state == TrackState::Starting);
+    CHECK(rig.player.status().positionFrames == 2 * 48000);  // the bar does not fall back to 0 while the audio fades
+    REQUIRE(rig.runUntil(TrackState::Playing, 200));
+    rig.blocks(200);
+    const TrackStatus st = rig.player.status();
+    CHECK(st.state == TrackState::Playing);
+    CHECK(st.underruns == 0);
+    CHECK(st.positionFrames > 2 * 48000);
+    CHECK(st.positionFrames < 2 * 48000 + 20000);
+    // The audio comes from 2 s on: pitch of the last 2000 frames against the sweep
+    const size_t frames = 2000;
+    const size_t startFrame = rig.heard.size() / 2 - frames;
+    const double at = static_cast<double>(st.positionFrames - frames / 2) / 48000.0;
+    CHECK(std::fabs(sweepSeconds(crossingHz(rig.heard.data() + startFrame * 2, frames, 48000.0)) - at) < 0.15);
+
+    // Jump back and then to the very end: the track finishes
+    REQUIRE(rig.player.seek(0));
+    rig.blocks(300);
+    CHECK(rig.player.status().positionFrames < 48000);
+    REQUIRE(rig.player.seek(duration * 10));  // clamped to the end
+    REQUIRE(rig.runUntil(TrackState::Finished, 400));
+    CHECK(rig.player.status().positionFrames == duration);
+    CHECK_FALSE(rig.player.seek(1000));  // finished: the controller reopens the track instead
+}
+
+TEST_CASE("TrackPlayer seek is smooth on music and a new track cancels a pending jump") {
+    config::MemoryFileSource src = makeSource();
+    Rig rig;
+    REQUIRE(rig.player.play(src, "tracks/long.mp3", nullptr));
+    rig.blocks(300);
+    REQUIRE(rig.player.seek(2 * 48000));
+    rig.blocks(40);
+    REQUIRE(rig.player.seek(48000));  // a second jump before the first one landed
+    REQUIRE(rig.runUntil(TrackState::Playing, 200));
+    rig.blocks(100);
+    CHECK(maxStep(rig.heard, 0) < 0.05f);
+    CHECK(rig.player.status().positionFrames > 48000);
+    CHECK(rig.player.status().positionFrames < 48000 + 12000);
+
+    // Starting another track while a jump is pending plays that track from its start
+    REQUIRE(rig.player.seek(2 * 48000));
+    REQUIRE(rig.player.play(src, "tracks/mono_48k.mp3", nullptr));
+    REQUIRE(rig.runUntil(TrackState::Playing, 200));
+    rig.blocks(20);
+    CHECK(rig.player.status().path == "tracks/mono_48k.mp3");
+    CHECK(rig.player.status().positionFrames < 4000);
 }

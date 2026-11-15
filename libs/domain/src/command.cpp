@@ -43,6 +43,7 @@ const char* commandTypeName(CommandType type) noexcept {
         case CommandType::ClonePreset: return "ClonePreset";
         case CommandType::PlayTrack: return "PlayTrack";
         case CommandType::StopTrack: return "StopTrack";
+        case CommandType::SeekTrack: return "SeekTrack";
     }
     return "Unknown";
 }
@@ -139,6 +140,13 @@ Command Command::playTrack(int32_t trackIndex) {
     Command c;
     c.type = CommandType::PlayTrack;
     c.index = trackIndex;
+    return c;
+}
+
+Command Command::seekTrack(int32_t positionMs) {
+    Command c;
+    c.type = CommandType::SeekTrack;
+    c.index = positionMs;
     return c;
 }
 

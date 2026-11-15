@@ -26,12 +26,16 @@ bool TrackPlayer::play(config::IFileSource& source, const std::string& path, std
     auto stream = std::make_unique<Mp3Stream>();
     std::string why;
     if (!stream->open(source, path, &why)) return fail(why);
-    Resampler probe;
-    if (!probe.configure(stream->info().sampleRate, cfg_.sampleRate, stream->info().channels, kMp3MaxFrameSamples)) {
+    // The filter bank is built here, on the caller's thread, and handed to the player when the track starts
+    auto resampler = std::make_unique<Resampler>();
+    if (!resampler->configure(stream->info().sampleRate, cfg_.sampleRate, stream->info().channels, kMp3MaxFrameSamples)) {
         return fail(path + ": unsupported sample rate " + std::to_string(stream->info().sampleRate));
     }
     error_.clear();
+    pendingSeek_ = false;
+    reuse_ = false;
     next_ = std::move(stream);
+    nextResampler_ = std::move(resampler);
     nextPath_ = path;
     if (silent_.load(std::memory_order_acquire) && state_ != TrackState::Starting) {
         startNextLocked();
@@ -46,9 +50,29 @@ bool TrackPlayer::play(config::IFileSource& source, const std::string& path, std
 void TrackPlayer::stop() {
     std::lock_guard<std::mutex> lock(mutex_);
     next_.reset();
+    nextResampler_.reset();
     cur_.reset();
+    pendingSeek_ = false;
+    reuse_ = false;
     state_ = TrackState::Idle;
     ctrl_.store(epoch_ << 1, std::memory_order_release);
+}
+
+bool TrackPlayer::seek(uint64_t positionFrames) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (state_ == TrackState::Playing && cur_) {
+        // Same stream, moved when the audio thread is silent
+        next_ = std::move(cur_);
+        nextPath_ = curPath_;
+        reuse_ = true;
+        state_ = TrackState::Starting;
+        ctrl_.store(epoch_ << 1, std::memory_order_release);
+    } else if (state_ != TrackState::Starting || !next_) {
+        return false;
+    }
+    pendingSeek_ = true;
+    seekFrames_ = reuse_ && durationFrames_ > 0 ? std::min(positionFrames, durationFrames_) : positionFrames;
+    return true;
 }
 
 void TrackPlayer::startNextLocked() {
@@ -56,9 +80,20 @@ void TrackPlayer::startNextLocked() {
     curPath_ = nextPath_;
     const Mp3Info& info = cur_->info();
     srcChannels_ = info.channels;
-    resampler_.configure(info.sampleRate, cfg_.sampleRate, info.channels, kMp3MaxFrameSamples);
-    out_.assign((resampler_.maxOutFrames(kMp3MaxFrameSamples) + 1) * 2, 0);
     durationFrames_ = info.totalSamples * cfg_.sampleRate / info.sampleRate;
+    if (reuse_) {
+        resampler_.reset();  // same stream as before: the filter bank stays, only its history is cleared
+    } else {
+        resampler_ = std::move(*nextResampler_);
+        out_.assign((resampler_.maxOutFrames(kMp3MaxFrameSamples) + 1) * 2, 0);
+    }
+    baseFrames_ = 0;
+    if (pendingSeek_) {
+        baseFrames_ = durationFrames_ > 0 ? std::min(seekFrames_, durationFrames_) : seekFrames_;
+        cur_->seek(baseFrames_ * info.sampleRate / cfg_.sampleRate);
+    }
+    pendingSeek_ = false;
+    reuse_ = false;
     durationExact_ = info.totalExact;
     eofSent_ = false;
     eof_.store(false, std::memory_order_relaxed);
@@ -126,7 +161,13 @@ TrackStatus TrackPlayer::status() const {
     if (state_ == TrackState::Idle) s.path.clear();
     s.durationFrames = state_ == TrackState::Idle ? 0 : durationFrames_;
     s.durationExact = durationExact_;
-    s.positionFrames = state_ == TrackState::Starting || state_ == TrackState::Idle ? 0 : played_.load(std::memory_order_relaxed);
+    if (state_ == TrackState::Starting) {
+        s.positionFrames = pendingSeek_ ? seekFrames_ : 0;
+    } else if (state_ == TrackState::Playing) {
+        // Until the audio thread has switched to this epoch, its counter still belongs to the previous one
+        const bool switched = ack_.load(std::memory_order_acquire) == epoch_;
+        s.positionFrames = baseFrames_ + (switched ? played_.load(std::memory_order_relaxed) : 0);
+    }
     if (state_ == TrackState::Finished) s.positionFrames = durationFrames_;
     s.underruns = underruns_.load(std::memory_order_relaxed);
     s.error = error_;

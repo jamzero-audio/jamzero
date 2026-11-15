@@ -192,6 +192,7 @@ CommandStatus Device::apply(const Command& command) {
             return CommandStatus::Unsupported;  // writing files belongs to the node controller, not to the state container
         case CommandType::PlayTrack:
         case CommandType::StopTrack:
+        case CommandType::SeekTrack:
             return CommandStatus::Unsupported;  // reading files belongs to the node controller too
     }
 

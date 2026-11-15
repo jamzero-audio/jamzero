@@ -16,6 +16,8 @@ namespace {
 constexpr size_t kBufferBytes = 16 * 1024;
 constexpr size_t kReadBytes = 8 * 1024;
 constexpr uint32_t kMaxFrameBytes = 1441;
+// Frames decoded and dropped after a jump (bit reservoir and overlap warm-up)
+constexpr uint32_t kSeekWarmFrames = 2;
 
 uint32_t beU32(const uint8_t* p) { return (uint32_t{p[0]} << 24) | (uint32_t{p[1]} << 16) | (uint32_t{p[2]} << 8) | p[3]; }
 
@@ -30,6 +32,13 @@ struct Mp3Stream::Impl {
     size_t have = 0;
     uint64_t fileOffset = 0;  // offset of the next byte to read from the file
     bool eof = false;
+    uint64_t streamStart = 0; // file offset of the first frame, the Xing frame when there is one (its table starts there)
+    uint64_t firstFrame = 0;  // file offset of the first audio frame
+    uint64_t audioBytes = 0;  // bytes from the first audio frame to the end of the file
+    bool hasToc = false;      // Xing seek table present
+    uint8_t toc[100] = {};    // position in 1/256 of the stream for each percent of the duration
+    uint64_t tocBytes = 0;    // stream size the table is relative to
+    uint32_t spf = 1152;
 
     // Moves the unread bytes to the front and tops the buffer up from the file
     void refill() {
@@ -106,23 +115,74 @@ bool Mp3Stream::open(config::IFileSource& source, const std::string& path, std::
     bool skipFirst = false;
     if (tag + 12 <= s.have && (std::memcmp(frame + (tag - fi.frame_offset), "Xing", 4) == 0 || std::memcmp(frame + (tag - fi.frame_offset), "Info", 4) == 0)) {
         const uint8_t* x = s.buf.data() + tag;
-        if (beU32(x + 4) & 1u) {
-            info_.totalSamples = uint64_t{beU32(x + 8)} * spf;
+        const uint32_t flags = beU32(x + 4);
+        size_t field = 8;
+        if (flags & 1u) {
+            info_.totalSamples = uint64_t{beU32(x + field)} * spf;
             info_.totalExact = true;
+            field += 4;
+        }
+        if (flags & 2u) {
+            s.tocBytes = beU32(x + field);
+            field += 4;
+        }
+        if ((flags & 4u) && tag + field + 100 <= s.have) {
+            std::memcpy(s.toc, x + field, 100);
+            s.hasToc = s.tocBytes > 0;
         }
         skipFirst = true;
     }
+    uint64_t fileSize = 0;
+    if (!source.fileSize(path, fileSize)) fileSize = audioStart + s.have;
+    const uint64_t audioBytes = fileSize > audioStart ? fileSize - audioStart : 0;
     if (!info_.totalExact) {
         // Constant bitrate estimate: audio bytes over bytes per second
-        uint64_t fileSize = 0;
-        if (!source.fileSize(path, fileSize)) fileSize = audioStart + s.have;
-        const uint64_t audioBytes = fileSize > audioStart ? fileSize - audioStart : 0;
         if (fi.bitrate_kbps > 0) info_.totalSamples = audioBytes * 8 * fi.hz / (uint64_t{static_cast<uint32_t>(fi.bitrate_kbps)} * 1000);
     }
+    s.spf = spf;
+    s.streamStart = audioStart + fi.frame_offset;
+    s.firstFrame = audioStart + fi.frame_offset + (skipFirst ? static_cast<uint64_t>(fi.frame_bytes) : 0);
+    s.audioBytes = fileSize > s.firstFrame ? fileSize - s.firstFrame : 0;
 
     mp3dec_init(&s.dec);
     s.pos = fi.frame_offset + (skipFirst ? fi.frame_bytes : 0);
     open_ = true;
+    return true;
+}
+
+bool Mp3Stream::seek(uint64_t sampleFrame) {
+    if (!open_) return false;
+    Impl& s = *impl_;
+    const uint64_t total = info_.totalSamples;
+    if (total > 0 && sampleFrame > total) sampleFrame = total;
+    uint64_t offset = s.firstFrame;
+    if (sampleFrame > 0 && total > 0) {
+        if (s.hasToc) {
+            // Xing table: 1/256 of the stream per entry, interpolated between percent steps (integer math, no double on the P4)
+            const uint64_t q = sampleFrame * 25600 / total;  // 1/256 of a percent
+            const uint32_t i = static_cast<uint32_t>(std::min<uint64_t>(q >> 8, 99));
+            const uint32_t a = s.toc[i];
+            const uint32_t b = i < 99 ? s.toc[i + 1] : 256;
+            const uint64_t t = (uint64_t{a} << 8) + (static_cast<int64_t>(b) - a) * static_cast<int64_t>(q - (uint64_t{i} << 8));
+            offset = s.streamStart + s.tocBytes * t / 65536;
+        } else {
+            offset = s.firstFrame + s.audioBytes * sampleFrame / total;  // constant bitrate: proportional
+        }
+        // The first frames after a jump only rebuild the bit reservoir: start earlier and drop them
+        const uint64_t back = total > 0 ? uint64_t{kSeekWarmFrames} * s.spf * s.audioBytes / total : 0;
+        offset = offset > s.firstFrame + back ? offset - back : s.firstFrame;
+    }
+    if (offset > s.firstFrame + s.audioBytes) offset = s.firstFrame + s.audioBytes;
+    s.pos = s.have = 0;
+    s.fileOffset = offset;
+    s.eof = false;
+    mp3dec_init(&s.dec);
+    if (offset > s.firstFrame) {
+        std::vector<int16_t> scratch(kMp3MaxFrameSamples * 2);
+        for (uint32_t i = 0; i < kSeekWarmFrames; ++i) {
+            if (decode(scratch.data()) == 0) break;
+        }
+    }
     return true;
 }
 

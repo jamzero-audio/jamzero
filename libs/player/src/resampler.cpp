@@ -11,25 +11,26 @@ namespace {
 ResampleDotFn g_kernel = resampleDotPortable;
 
 constexpr uint32_t kMaxPhases = 2048;
-constexpr double kKaiserBeta = 6.0;  // about 63 dB stopband with 32 taps
-constexpr double kPassEdge = 0.438;  // cutoff in cycles per input sample (transition band centred below Nyquist)
+constexpr float kKaiserBeta = 6.0f;  // about 63 dB stopband with 32 taps
+constexpr float kPassEdge = 0.438f;  // cutoff in cycles per input sample (transition band centred below Nyquist)
 constexpr int kCenter = kResampleTaps / 2 - 1;
 
-// Zeroth-order modified Bessel function of the first kind
-double besselI0(double x) {
-    double sum = 1.0;
-    double term = 1.0;
-    for (int k = 1; k < 40; ++k) {
-        const double half = x / (2.0 * k);
+// The filter bank is designed in single precision: the ESP32-P4 has a float FPU but no double one (double design took over a second there)
+// Zeroth-order modified Bessel function of the first kind (the series converges well before 24 terms for the Kaiser argument range)
+float besselI0(float x) {
+    float sum = 1.0f;
+    float term = 1.0f;
+    for (int k = 1; k < 24; ++k) {
+        const float half = x / (2.0f * static_cast<float>(k));
         term *= half * half;
         sum += term;
     }
     return sum;
 }
 
-double sinc(double x) {
-    if (std::fabs(x) < 1e-12) return 1.0;
-    const double a = M_PI * x;
+float sinc(float x) {
+    if (std::fabs(x) < 1e-9f) return 1.0f;
+    const float a = static_cast<float>(M_PI) * x;
     return std::sin(a) / a;
 }
 
@@ -61,16 +62,17 @@ bool Resampler::configure(uint32_t inRate, uint32_t outRate, uint32_t channels, 
     if (!bypass_) {
         taps_.assign(static_cast<size_t>(phases_) * kResampleTaps + 8, 0);  // 8 spare samples to align the first row
         // A downsampling ratio lowers the cutoff so that the output rate is respected
-        const double fc = kPassEdge * std::min(1.0, static_cast<double>(outRate) / inRate);
+        const float fc = kPassEdge * std::min(1.0f, static_cast<float>(outRate) / static_cast<float>(inRate));
+        const float besselBeta = besselI0(kKaiserBeta);
         for (uint32_t p = 0; p < phases_; ++p) {
-            const double frac = static_cast<double>(p) / phases_;
-            double h[kResampleTaps];
-            double sum = 0.0;
+            const float frac = static_cast<float>(p) / static_cast<float>(phases_);
+            float h[kResampleTaps];
+            float sum = 0.0f;
             for (int k = 0; k < kResampleTaps; ++k) {
-                const double d = k - kCenter - frac;
-                const double r = d / (kResampleTaps / 2);
-                const double w = std::fabs(r) < 1.0 ? besselI0(kKaiserBeta * std::sqrt(1.0 - r * r)) / besselI0(kKaiserBeta) : 0.0;
-                h[k] = sinc(2.0 * fc * d) * w;
+                const float d = static_cast<float>(k - kCenter) - frac;
+                const float r = d / static_cast<float>(kResampleTaps / 2);
+                const float w = std::fabs(r) < 1.0f ? besselI0(kKaiserBeta * std::sqrt(1.0f - r * r)) / besselBeta : 0.0f;
+                h[k] = sinc(2.0f * fc * d) * w;
                 sum += h[k];
             }
             int16_t* row = tapsBase() + static_cast<size_t>(p) * kResampleTaps;
@@ -78,7 +80,7 @@ bool Resampler::configure(uint32_t inRate, uint32_t outRate, uint32_t channels, 
             int32_t absSum = 0;
             int big = 0;
             for (int k = 0; k < kResampleTaps; ++k) {
-                row[k] = static_cast<int16_t>(std::lround(h[k] / sum * 32768.0));
+                row[k] = static_cast<int16_t>(std::lround(h[k] / sum * 32768.0f));
                 qsum += row[k];
                 absSum += std::abs(row[k]);
                 if (std::abs(row[k]) > std::abs(row[big])) big = k;

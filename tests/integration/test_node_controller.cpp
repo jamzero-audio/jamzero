@@ -904,6 +904,44 @@ TEST_CASE("The track keeps playing across a mode change and stops on request") {
     REQUIRE(runUntilPlayback(rig, domain::PlaybackState::Finished, 3000));
 }
 
+TEST_CASE("Seeking moves the position, restarts a finished track and is validated") {
+    PackageBuilder b = packageWithTracks();
+    {
+        const std::vector<uint8_t> one = loadTrack("stereo_44k.mp3");
+        std::vector<uint8_t> six;
+        for (int i = 0; i < 6; ++i) six.insert(six.end(), one.begin(), one.end());
+        b.addBytes("tracks/zz_long.mp3", six);
+    }
+    Rig rig(b);
+    REQUIRE_MESSAGE(rig.import(), rig.error);
+    CHECK(rig.controller.submit(Command::seekTrack(500)) == CommandStatus::Failed);  // nothing loaded yet
+    REQUIRE(rig.controller.submit(Command::playTrack(2)) == CommandStatus::Ok);
+    rig.run(100);
+    CHECK(rig.controller.submit(Command::seekTrack(-1)) == CommandStatus::InvalidArgument);
+    REQUIRE(rig.controller.submit(Command::seekTrack(2500)) == CommandStatus::Ok);
+    CHECK(playerState(rig)->player.positionMs >= 2500);  // the bar moves at once
+    rig.run(200);
+    const auto jumped = playerState(rig);
+    CHECK(jumped->player.state == domain::PlaybackState::Playing);
+    CHECK(jumped->player.positionMs >= 2500);
+    CHECK(jumped->player.positionMs < 3600);
+    CHECK(jumped->player.underruns == 0);
+
+    // Past the end: clamped, and the track finishes
+    CHECK(rig.controller.submit(Command::seekTrack(10000000)) == CommandStatus::Clamped);
+    REQUIRE(runUntilPlayback(rig, domain::PlaybackState::Finished, 3000));
+    // A finished track starts again from the tapped position
+    REQUIRE(rig.controller.submit(Command::seekTrack(1000)) == CommandStatus::Ok);
+    rig.run(200);
+    const auto again = playerState(rig);
+    CHECK(again->player.state == domain::PlaybackState::Playing);
+    CHECK(again->player.trackIndex == 2);
+    CHECK(again->player.positionMs >= 1000);
+    CHECK(again->player.positionMs < 2500);
+    REQUIRE(rig.controller.submit(Command::stopTrack()) == CommandStatus::Ok);
+    CHECK(rig.controller.submit(Command::seekTrack(500)) == CommandStatus::Failed);  // stopped: nothing to jump in
+}
+
 TEST_CASE("Track commands are validated and report a track that cannot be opened") {
     PackageBuilder b = packageWithTracks();
     b.add("tracks/zz_broken.mp3", std::string(3000, 'x'));
@@ -931,6 +969,7 @@ TEST_CASE("Without tracks there is no player") {
     CHECK(state->findStream(node::kTrackInputId) == nullptr);
     CHECK(rig.controller.submit(Command::playTrack(0)) == CommandStatus::Unsupported);
     CHECK(rig.controller.submit(Command::stopTrack()) == CommandStatus::Unsupported);
+    CHECK(rig.controller.submit(Command::seekTrack(0)) == CommandStatus::Unsupported);
 }
 
 TEST_CASE("Playing a track allocates nothing on the audio thread") {
@@ -945,6 +984,7 @@ TEST_CASE("Playing a track allocates nothing on the audio thread") {
         rig.host.processAudioBlock();
         audioAllocations += guard.allocations() - before;
         rig.controller.servicePlayer();
+        if (i == 400) REQUIRE(rig.controller.submit(Command::seekTrack(300)) == CommandStatus::Ok);
         if (i == 700) REQUIRE(rig.controller.submit(Command::playTrack(0)) == CommandStatus::Ok);
     }
     CHECK(audioAllocations == 0);

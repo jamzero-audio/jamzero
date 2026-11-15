@@ -33,6 +33,9 @@ public:
     bool isOpen() const { return open_; }
     const Mp3Info& info() const { return info_; }
 
+    // Jumps to a position in samples per channel at the file sample rate (Xing table when present, else proportional to the bytes,
+    // so accurate to a few frames for VBR files without a table); the next decode() continues from there
+    bool seek(uint64_t sampleFrame);
     // Decodes the next frame into interleaved int16 (room for kMp3MaxFrameSamples * 2); returns samples per channel, 0 at the end
     uint32_t decode(int16_t* pcm);
 

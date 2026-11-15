@@ -43,6 +43,9 @@ public:
     // Control side (any thread, serialized by a mutex): opens the file now, becomes audible after the current track fades out
     bool play(config::IFileSource& source, const std::string& path, std::string* error);
     void stop();
+    // Jumps to a position (output frames, clamped to the duration) in the running or starting track; the audio fades out and
+    // back in. False when no track is playing
+    bool seek(uint64_t positionFrames);
     // Decodes and resamples ahead of the audio thread; call every few milliseconds, cheap when the ring is full
     void service();
     TrackStatus status() const;
@@ -85,6 +88,7 @@ private:
     TrackState state_ = TrackState::Idle;
     std::unique_ptr<Mp3Stream> cur_;
     std::unique_ptr<Mp3Stream> next_;
+    std::unique_ptr<Resampler> nextResampler_;  // built by play(), taken when the staged track starts
     std::string curPath_;
     std::string nextPath_;
     std::string error_;
@@ -93,6 +97,10 @@ private:
     std::vector<int16_t> out_;
     uint32_t srcChannels_ = 2;
     uint64_t durationFrames_ = 0;
+    uint64_t baseFrames_ = 0;       // position the current epoch starts at (after a seek)
+    bool pendingSeek_ = false;      // the staged stream starts at seekFrames_ instead of its beginning
+    bool reuse_ = false;            // the staged stream is the running one (resampler configuration still valid)
+    uint64_t seekFrames_ = 0;       // output frames
     bool durationExact_ = false;
     bool eofSent_ = false;
 };

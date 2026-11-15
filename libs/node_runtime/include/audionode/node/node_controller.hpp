@@ -76,6 +76,8 @@ private:
     // Starts or stops the backing track
     domain::CommandStatus playTrack(const domain::Command& command);
     domain::CommandStatus stopTrack();
+    // Jumps inside the running track
+    domain::CommandStatus seekTrack(const domain::Command& command);
     // Copies the state of a player into a device
     void publishPlayer(domain::Device& device, const std::shared_ptr<player::TrackPlayer>& track);
     // Writes the current mode, preset and room to the store (control thread, never the audio thread)

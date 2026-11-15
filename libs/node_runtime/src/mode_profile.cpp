@@ -79,6 +79,7 @@ bool buildModePlan(const config::LoadedPackage& package, const ModeOptions& opti
         nc.inputTrimStream = kLocalInputId;
         if (in.sendToNetwork) nc.sendStreams.push_back(std::move(send));
         plan.guitarChain = guitar;
+        if (guitar) nc.tunerInputId = kLocalInputId;  // the tuner listens to the guitar before any gain or effect
     }
 
     // Backing track player: present whenever the card has tracks, in every mode, never sent to the network

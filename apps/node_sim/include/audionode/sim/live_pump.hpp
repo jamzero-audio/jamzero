@@ -33,8 +33,8 @@ public:
     // Device output thread: fills `frames` stereo frames, interleaved
     void render(float* interleaved, uint32_t frames) noexcept;
 
-    // Card player service for the node; call from its own thread every few ms (the simulator no longer does it per block)
-    void servicePlayer() { simulator_.servicePlayer(node_); }
+    // Service thread of the node (card player, tuner); call from its own thread every few ms (the simulator no longer does it per block)
+    void service() { simulator_.service(node_); }
 
     // Forgets the audio produced and the counters, e.g. after warming the simulation up before the device starts
     void resetCounters();

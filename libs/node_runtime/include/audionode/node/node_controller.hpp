@@ -54,6 +54,10 @@ public:
     // Control/service thread: decodes ahead for the track player and refreshes its state in the device; call every
     // few milliseconds (it never waits for imports or commands)
     void servicePlayer();
+    // Control/service thread: analyses what the tuner heard and publishes the note; call every few milliseconds
+    void serviceTuner();
+    // Everything the service thread does: the player and the tuner
+    void service();
 
     bool hasConfiguration() const;
     domain::DeviceMode mode() const;

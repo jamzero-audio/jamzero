@@ -44,6 +44,7 @@ const char* commandTypeName(CommandType type) noexcept {
         case CommandType::PlayTrack: return "PlayTrack";
         case CommandType::StopTrack: return "StopTrack";
         case CommandType::SeekTrack: return "SeekTrack";
+        case CommandType::SetTuner: return "SetTuner";
     }
     return "Unknown";
 }
@@ -147,6 +148,13 @@ Command Command::seekTrack(int32_t positionMs) {
     Command c;
     c.type = CommandType::SeekTrack;
     c.index = positionMs;
+    return c;
+}
+
+Command Command::setTuner(bool active) {
+    Command c;
+    c.type = CommandType::SetTuner;
+    c.flag = active;
     return c;
 }
 

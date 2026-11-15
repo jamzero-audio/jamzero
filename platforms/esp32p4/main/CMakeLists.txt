@@ -11,7 +11,7 @@ if(NOT CMAKE_BUILD_EARLY_EXPANSION)
 
     include(${AUDIONODE_ROOT}/cmake/AudioNodeOptions.cmake)
     include(${AUDIONODE_ROOT}/cmake/ThirdParty.cmake)
-    foreach(lib audio_core metrics domain dsp guitar config player audiobus audio_device network_aoo node_runtime)
+    foreach(lib audio_core metrics domain dsp guitar config player tuner audiobus audio_device network_aoo node_runtime)
         add_subdirectory(${AUDIONODE_ROOT}/libs/${lib} ${CMAKE_BINARY_DIR}/audionode/${lib})
     endforeach()
 endif()

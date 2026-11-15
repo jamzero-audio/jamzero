@@ -20,7 +20,7 @@ bool SimAudio::start(std::string* error) {
     serviceRun_ = true;
     service_ = std::thread([this] {
         while (serviceRun_.load(std::memory_order_relaxed)) {
-            pump_.servicePlayer();
+            pump_.service();
             std::this_thread::sleep_for(kServicePeriod);
         }
     });

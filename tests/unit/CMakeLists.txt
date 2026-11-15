@@ -25,9 +25,10 @@ audionode_add_test(test_guitar_realtime SOURCES test_guitar_realtime.cpp
     LIBS audionode::guitar audionode::testkit audionode::alloc_guard)
 audionode_add_test(test_config SOURCES test_config.cpp LIBS audionode::config audionode::testkit)
 audionode_add_test(test_authoring SOURCES test_authoring.cpp LIBS audionode::config audionode::testkit)
+audionode_add_test(test_tuner SOURCES test_tuner.cpp LIBS audionode::tuner audionode::testkit audionode::alloc_guard)
 audionode_add_test(test_player SOURCES test_player.cpp LIBS audionode::player)
 target_compile_definitions(test_player PRIVATE AUDIONODE_PLAYER_FIXTURE_DIR="${CMAKE_SOURCE_DIR}/tests/fixtures/player")
-foreach(t test_neural test_nam test_wavenet_int16 test_guitar_chain test_guitar_realtime test_config test_authoring)
+foreach(t test_tuner test_neural test_nam test_wavenet_int16 test_guitar_chain test_guitar_realtime test_config test_authoring)
     target_compile_definitions(${t} PRIVATE ${AUDIONODE_FIXTURE_DEF})
 endforeach()
 audionode_add_test(test_schemas SOURCES test_schemas.cpp LIBS audionode::config audionode_json

@@ -133,9 +133,9 @@ node::AudioNode& Simulator::node(const std::string& name) { return find(name).cu
 
 void Simulator::useLiveIo(const std::string& node, IAudioInput* input, IAudioOutput* output) { liveIo_[node] = {input, output}; }
 
-void Simulator::servicePlayer(const std::string& node) {
+void Simulator::service(const std::string& node) {
     SimNode& target = find(node);
-    if (target.controller) target.controller->servicePlayer();
+    if (target.controller) target.controller->service();
 }
 
 domain::CommandStatus Simulator::submit(const std::string& node, const domain::Command& command) {
@@ -353,8 +353,8 @@ void Simulator::scheduleBlock(SimNode& n, uint64_t blockIndex) {
     scheduler_.schedule(at, [this, &n, blockIndex] {
         n.host->processAudioBlock();
         ++n.blocksRun;
-        // The service thread of the card player, once per block here unless the caller runs it on its own thread
-        if (n.controller && !playerServiceExternal_) n.controller->servicePlayer();
+        // The service thread (card player, tuner), once per block here unless the caller runs it on its own thread
+        if (n.controller && !playerServiceExternal_) n.controller->service();
         if (blockIndex % 256 == 255) n.host->collectRetired();
 
         // The network task wakes up shortly after the audio task has queued the block

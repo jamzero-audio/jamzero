@@ -153,11 +153,11 @@ void DesktopNode::networkMain() {
     }
 }
 
-// Decodes ahead for the card player and releases graphs the audio thread has left
+// Decodes ahead for the card player, analyses the tuner and releases graphs the audio thread has left
 void DesktopNode::serviceMain() {
     uint32_t tick = 0;
     while (running_.load(std::memory_order_relaxed)) {
-        controller_->servicePlayer();
+        controller_->service();
         if (++tick % 20 == 0) host_->collectRetired();
         std::this_thread::sleep_for(kServicePeriod);
     }

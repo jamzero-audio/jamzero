@@ -169,6 +169,8 @@ void NodeController::carryState(const domain::DeviceState& previous, domain::Dev
     const auto now = next.snapshot();
     if (previous.volumeDb != now->volumeDb) next.apply(Command::setVolume(previous.volumeDb));
     if (previous.muted != now->muted) next.apply(Command::setMute(previous.muted));
+    // The tuner stays on across a preset or room change; a mode without a guitar input refuses it
+    if (previous.tuner.active && !now->tuner.active) next.apply(Command::setTuner(true));
     if (previous.inputGainDb != now->inputGainDb) next.apply(Command::setGain(previous.inputGainDb));
     for (const auto& s : previous.streams) {
         if (const auto* target = now->findStream(s.id)) {
@@ -375,6 +377,15 @@ void NodeController::servicePlayer() {
     if (!track) return;
     track->service();
     if (const auto current = host_.current()) publishPlayer(current->node->device(), track);
+}
+
+void NodeController::serviceTuner() {
+    if (const auto current = host_.current()) current->node->serviceTuner();
+}
+
+void NodeController::service() {
+    servicePlayer();
+    serviceTuner();
 }
 
 CommandStatus NodeController::playTrack(const Command& command) {

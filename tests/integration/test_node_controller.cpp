@@ -85,7 +85,7 @@ struct Rig {
     void run(int blocks) {
         for (int i = 0; i < blocks; ++i) {
             host.processAudioBlock();
-            controller.servicePlayer();  // the card player's service thread
+            controller.service();  // the service thread: card player and tuner
         }
         host.collectRetired();
     }
@@ -993,4 +993,57 @@ TEST_CASE("Playing a track allocates nothing on the audio thread") {
         if (i == 700) REQUIRE(rig.controller.submit(Command::playTrack(0)) == CommandStatus::Ok);
     }
     CHECK(audioAllocations == 0);
+}
+
+TEST_CASE("The tuner names the note of the guitar and silences the output while it listens") {
+    PackageBuilder b = standardPackage();
+    Rig rig(b);  // the capture is a 220 Hz sine: A3
+    REQUIRE_MESSAGE(rig.import(), rig.error);
+    CHECK(rig.host.current()->node->device().snapshot()->tuner.available);
+    CHECK_FALSE(rig.host.current()->node->device().snapshot()->tuner.active);
+
+    rig.run(400);
+    const size_t before = rig.output.frames();
+    CHECK(rig.maxStep(before - kBlock * 100, before) > 0.001f);  // the guitar is heard
+
+    REQUIRE(rig.controller.submit(Command::setTuner(true)) == CommandStatus::Ok);
+    rig.run(400);  // 0.5 s
+    const auto tuned = rig.host.current()->node->device().snapshot()->tuner;
+    CHECK(tuned.active);
+    REQUIRE(tuned.voiced);
+    CHECK(tuned.note == 9);
+    CHECK(tuned.octave == 3);
+    CHECK(std::fabs(tuned.cents) < 1.0f);
+    CHECK(tuned.frequencyHz == doctest::Approx(220.0f).epsilon(0.002));
+    const size_t after = rig.output.frames();
+    CHECK(rig.maxStep(after - kBlock * 100, after) < 1e-4f);  // silent while tuning
+
+    // Stopping brings the sound back and clears the note
+    REQUIRE(rig.controller.submit(Command::setTuner(false)) == CommandStatus::Ok);
+    rig.run(400);
+    const auto stopped = rig.host.current()->node->device().snapshot()->tuner;
+    CHECK_FALSE(stopped.active);
+    CHECK_FALSE(stopped.voiced);
+    CHECK(steadyStep(rig) > 0.001f);
+}
+
+TEST_CASE("The tuner follows the node through a preset change and is refused without a guitar") {
+    PackageBuilder b = standardPackage();
+    Rig rig(b);
+    REQUIRE_MESSAGE(rig.import(), rig.error);
+    REQUIRE(rig.controller.submit(Command::setTuner(true)) == CommandStatus::Ok);
+    rig.run(100);
+
+    REQUIRE(rig.controller.submit(Command::selectPreset(1)) == CommandStatus::Ok);
+    rig.run(400);
+    auto state = rig.host.current()->node->device().snapshot();
+    CHECK(state->presetIndex == 1);
+    CHECK(state->tuner.active);  // the new graph listens too
+
+    REQUIRE(rig.controller.submit(Command::changeMode(DeviceMode::Audio)) == CommandStatus::Ok);
+    rig.run(10);
+    state = rig.host.current()->node->device().snapshot();
+    CHECK_FALSE(state->tuner.available);
+    CHECK_FALSE(state->tuner.active);
+    CHECK(rig.controller.submit(Command::setTuner(true)) == CommandStatus::Unsupported);
 }

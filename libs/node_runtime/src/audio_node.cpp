@@ -50,6 +50,16 @@ bool AudioNode::prepare(std::string* error) {
             return fail("track input: must be a stereo local bus input that is not sent to the network");
         }
     }
+    if (config_.tunerInputId != 0) {
+        const LocalInputMap* map = nullptr;
+        for (const auto& li : config_.localInputs) {
+            if (li.busInputId == config_.tunerInputId) map = &li;
+        }
+        if (!map) return fail("tuner input: must be a local input");
+        tunerChannel_ = map->firstChannel;
+        tuner_ = std::make_unique<tuner::TunerEngine>();
+        if (!tuner_->prepare(config_.sampleRate)) return fail("tuner: unsupported sample rate");
+    }
     for (const auto& rs : config_.receiveStreams) {
         const auto* spec = findInput(rs.busInputId);
         if (!spec || spec->origin != audiobus::InputOrigin::Network || spec->channels != rs.channels) {
@@ -92,6 +102,9 @@ bool AudioNode::prepare(std::string* error) {
     rxStorage_.assign(static_cast<size_t>(kMaxChannels) * frames, 0.0f);
     rxPtrs_.resize(kMaxChannels);
     for (uint32_t c = 0; c < kMaxChannels; ++c) rxPtrs_[c] = rxStorage_.data() + static_cast<size_t>(c) * frames;
+    silenceStorage_.assign(static_cast<size_t>(kMaxChannels) * frames, 0.0f);
+    silencePtrs_.resize(kMaxChannels);
+    for (uint32_t c = 0; c < kMaxChannels; ++c) silencePtrs_[c] = silenceStorage_.data() + static_cast<size_t>(c) * frames;
     trackStorage_.assign(static_cast<size_t>(2) * frames, 0.0f);
     trackPtrs_.resize(2);
     for (uint32_t c = 0; c < 2; ++c) trackPtrs_[c] = trackStorage_.data() + static_cast<size_t>(c) * frames;
@@ -110,6 +123,10 @@ bool AudioNode::prepare(std::string* error) {
     state.volumeDb = config_.routing.masterGainDb;
     for (const auto& in : config_.routing.inputs) {
         state.streams.push_back(domain::StreamState{in.id, in.name, in.gainDb, in.muted, in.origin == audiobus::InputOrigin::Network});
+    }
+    if (tuner_) {
+        state.tuner.available = true;
+        state.tuner.referenceHz = tuner_->referenceHz();
     }
     device_ = std::make_unique<domain::Device>(std::move(state));
     device_->addListener([this](const domain::Command& c, const domain::DeviceState& s) { applyCommand(c, s); });
@@ -135,7 +152,13 @@ void AudioNode::applyCommand(const domain::Command& command, const domain::Devic
             bus_.setMasterGainDb(state.volumeDb);
             break;
         case CommandType::SetMute:
-            bus_.setMasterMuted(state.muted);
+            bus_.setMasterMuted(state.muted || state.tuner.active);
+            break;
+        case CommandType::SetTuner:
+            // The tuner is silent to the player and to the room, and listens to the capture before any gain or effect
+            if (tuner_) tuner_->setActive(state.tuner.active);
+            tuning_.store(state.tuner.active, std::memory_order_relaxed);
+            bus_.setMasterMuted(state.muted || state.tuner.active);
             break;
         case CommandType::SetGain:
             if (config_.inputTrimStream != 0) bus_.setInputGainDb(config_.inputTrimStream, state.inputGainDb);
@@ -189,6 +212,9 @@ void AudioNode::processAudioBlock() noexcept {
     AudioBlock capture{capturePtrs_.data(), config_.captureChannels, frames, position};
     input_.read(capture);
 
+    // 1b. Tuner: a ring write while it is on, nothing otherwise
+    if (tuner_) tuner_->push(capturePtrs_[tunerChannel_], frames);
+
     // 2. Remote audio from the bounded receive queues
     for (const auto& rs : config_.receiveStreams) {
         AudioBlock rb{rxPtrs_.data(), rs.channels, frames, position};
@@ -222,7 +248,12 @@ void AudioNode::processAudioBlock() noexcept {
     bus_.process(out);
     for (const auto& ss : config_.sendStreams) {
         ConstAudioBlock processed;
-        if (bus_.processedInput(ss.busInputId, processed)) session_->pushSendBlock(ss.aooStreamId, processed);
+        if (!bus_.processedInput(ss.busInputId, processed)) continue;
+        // While tuning, the room hears silence instead of the guitar
+        if (tuning_.load(std::memory_order_relaxed)) {
+            processed = ConstAudioBlock(silencePtrs_.data(), processed.channelCount, processed.frames, processed.samplePosition);
+        }
+        session_->pushSendBlock(ss.aooStreamId, processed);
     }
 
     // 5. Playback
@@ -238,6 +269,19 @@ void AudioNode::processAudioBlock() noexcept {
         trace_->record(EventType::AUDIO_PROCESS_END, te, config_.nodeId, block, metrics::kNoStream, 0, 0, c1);
     }
     ++blockIndex_;
+}
+
+void AudioNode::serviceTuner() {
+    if (!tuner_ || !device_) return;
+    tuner::TunerReading r;
+    if (!tuner_->service(r)) return;
+    domain::TunerState state;
+    state.voiced = r.voiced;
+    state.note = r.note;
+    state.octave = r.octave;
+    state.cents = r.cents;
+    state.frequencyHz = r.frequencyHz;
+    device_->setTunerReading(state);
 }
 
 void AudioNode::networkPump(uint64_t ntpNow) {

@@ -31,7 +31,8 @@ enum class CommandType : uint8_t {
     ClonePreset,
     PlayTrack,
     StopTrack,
-    SeekTrack
+    SeekTrack,
+    SetTuner
 };
 
 const char* commandTypeName(CommandType type) noexcept;
@@ -45,7 +46,7 @@ struct Command {
     std::string text;                      // ClonePreset: name of the new preset (empty = automatic)
     StreamId streamId = 0;                 // SetStreamGain / SetStreamMute
     float value = 0.0f;                    // dB for SetVolume / SetGain / SetStreamGain, parameter value for SetEffectParam
-    bool flag = false;                     // SetMute / SetStreamMute / SetEffectEnabled
+    bool flag = false;                     // SetMute / SetStreamMute / SetEffectEnabled / SetTuner
 
     static Command changeMode(DeviceMode m);
     static Command selectPreset(int32_t presetIndex);
@@ -66,6 +67,8 @@ struct Command {
     static Command stopTrack();
     // Jumps the playing track to a position in milliseconds (a finished track restarts there); clamped to the duration
     static Command seekTrack(int32_t positionMs);
+    // Starts or stops the tuner: while it listens the output and the stream sent to the room are silent
+    static Command setTuner(bool active);
 };
 
 }  // namespace audionode::domain

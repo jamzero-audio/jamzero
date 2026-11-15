@@ -1,6 +1,7 @@
 // guitar-tool: runs a guitar WAV through the RTNeural amp and cabinet IR, and reports cost estimates.
 //   guitar-tool process --in di.wav --model amp.json [--ir cab.wav] --out out.wav [options]
 //   guitar-tool report  --model amp.json [--ir cab.wav] --out <dir> [options]
+//   guitar-tool pitch   --in di.wav [--channel n] [--ref 440] [--csv trace.csv]   (tuner trace, no model needed)
 #include <chrono>
 #include <cmath>
 #include <cstdio>
@@ -20,6 +21,8 @@
 #include "audionode/testkit/analysis.hpp"
 #include "audionode/testkit/signals.hpp"
 #include "audionode/testkit/wav.hpp"
+#include "audionode/tuner/pitch_detector.hpp"
+#include "audionode/tuner/tuner_engine.hpp"
 
 using namespace audionode;
 
@@ -30,6 +33,7 @@ void usage() {
                  "usage:\n"
                  "  guitar-tool process --in <di.wav> --model <amp.json> --out <out.wav> [options]\n"
                  "  guitar-tool report  --model <amp.json> --out <dir> [options]\n"
+                 "  guitar-tool pitch   --in <di.wav> [--channel <n>] [--ref <Hz>] [--csv <trace.csv>]\n"
                  "options:\n"
                  "  --ir <cab.wav>       cabinet impulse response (same sample rate as the input)\n"
                  "  --ir-normalize       scale the IR to unit energy\n"
@@ -254,9 +258,76 @@ int runReport(const Options& o) {
     return 0;
 }
 
+// Tuner trace: what the pitch detector and the note logic say about a recording, one line per analysis
+int runPitch(int argc, char** argv) {
+    std::string in, csvPath;
+    uint32_t channel = 0;
+    float reference = 440.0f;
+    for (int i = 2; i + 1 < argc; i += 2) {
+        const std::string a = argv[i];
+        if (a == "--in") in = argv[i + 1];
+        else if (a == "--csv") csvPath = argv[i + 1];
+        else if (a == "--channel") channel = static_cast<uint32_t>(std::strtoul(argv[i + 1], nullptr, 10));
+        else if (a == "--ref") reference = std::strtof(argv[i + 1], nullptr);
+        else { std::fprintf(stderr, "unknown argument %s\n", a.c_str()); return 2; }
+    }
+    if (in.empty()) { usage(); return 2; }
+    testkit::WavData wav;
+    std::string error;
+    if (!testkit::readWav(in, wav, &error)) { std::fprintf(stderr, "cannot read input: %s\n", error.c_str()); return 1; }
+    if (channel >= wav.channelCount() || wav.frames() == 0) { std::fprintf(stderr, "no such channel or empty input\n"); return 1; }
+    const std::vector<float>& x = wav.channels[channel];
+
+    tuner::PitchDetector detector;
+    tuner::TunerEngine engine;
+    if (!detector.prepare(tuner::PitchConfig{wav.sampleRate}) || !engine.prepare(wav.sampleRate, reference)) {
+        std::fprintf(stderr, "unsupported sample rate %u\n", wav.sampleRate);
+        return 1;
+    }
+    engine.setActive(true);
+
+    static const char* const kNames[12] = {"C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"};
+    std::ostringstream csv;
+    csv << "time_s,level_dbfs,voiced,hz,clarity,note,cents\n";
+    tuner::TunerReading shown;
+    size_t analyses = 0, voiced = 0;
+    size_t offset = 0, engineOffset = 0;
+    while (offset < x.size()) {
+        bool ready = false;
+        offset += detector.push(x.data() + offset, std::min<size_t>(x.size() - offset, 64), ready);
+        // The engine hears the same audio in 64-frame blocks, serviced like the firmware does
+        while (engineOffset + 64 <= offset) {
+            engine.push(x.data() + engineOffset, 64);
+            engineOffset += 64;
+            if ((engineOffset / 64) % 4 == 0) engine.service(shown);
+        }
+        if (!ready) continue;
+        const tuner::PitchResult& r = detector.result();
+        ++analyses;
+        if (r.voiced) ++voiced;
+        char line[160];
+        std::snprintf(line, sizeof(line), "%.3f,%.1f,%d,%.2f,%.3f,%s,%+.1f\n", static_cast<double>(offset) / wav.sampleRate,
+                      20.0 * std::log10(std::max(r.level, 1e-6f)), r.voiced ? 1 : 0, static_cast<double>(r.frequencyHz),
+                      static_cast<double>(r.clarity), shown.voiced ? (std::string(kNames[shown.note]) + std::to_string(shown.octave)).c_str() : "-",
+                      static_cast<double>(shown.cents));
+        csv << line;
+    }
+    if (csvPath.empty()) std::fputs(csv.str().c_str(), stdout);
+    else {
+        std::ofstream f(csvPath);
+        f << csv.str();
+        std::printf("trace written to %s\n", csvPath.c_str());
+    }
+    std::fprintf(stderr, "%zu analyses, %zu voiced (%.0f%%), hop %.1f ms\n", analyses, voiced,
+                 analyses ? 100.0 * static_cast<double>(voiced) / static_cast<double>(analyses) : 0.0,
+                 static_cast<double>(detector.hopSeconds()) * 1000.0);
+    return 0;
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
+    if (argc >= 2 && std::string(argv[1]) == "pitch") return runPitch(argc, argv);
     Options o;
     if (!parseArgs(argc, argv, o)) { usage(); return 2; }
     if (o.command == "process") return runProcess(o);

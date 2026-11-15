@@ -38,9 +38,9 @@ public:
     // recording (either may be null). Virtual time then has to follow the caller's audio clock through runFor().
     void useLiveIo(const std::string& node, IAudioInput* input, IAudioOutput* output);
 
-    // Before build(): the card player is no longer serviced after every block; the caller runs servicePlayer() on its own thread
+    // Before build(): the card player and the tuner are no longer serviced after every block; the caller runs service() on its own thread
     void setPlayerServiceExternal(bool external) { playerServiceExternal_ = external; }
-    void servicePlayer(const std::string& node);
+    void service(const std::string& node);
 
     // Creates and starts all nodes; no virtual time passes
     bool build(std::string* error = nullptr);

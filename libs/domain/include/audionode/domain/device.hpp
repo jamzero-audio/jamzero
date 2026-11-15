@@ -93,6 +93,23 @@ struct EffectState {
     std::vector<EffectParamState> params;
 };
 
+// The guitar tuner: `available` when the node has a guitar input to listen to, `active` while it listens
+struct TunerState {
+    bool available = false;
+    bool active = false;
+    bool voiced = false;       // a note is being heard
+    int note = 0;              // 0..11, C = 0
+    int octave = 0;            // scientific pitch notation
+    float cents = 0.0f;        // -50..50 from the note, negative = flat
+    float frequencyHz = 0.0f;
+    float referenceHz = 440.0f;  // frequency of A4
+
+    bool operator==(const TunerState& o) const noexcept {
+        return available == o.available && active == o.active && voiced == o.voiced && note == o.note && octave == o.octave &&
+               cents == o.cents && frequencyHz == o.frequencyHz && referenceHz == o.referenceHz;
+    }
+};
+
 // Value type describing everything the UI and the audio side need to know
 struct DeviceState {
     std::string name;
@@ -111,6 +128,7 @@ struct DeviceState {
     bool presetsWritable = false;      // saving and cloning presets is possible (the package is on a writable card)
     std::vector<TrackInfo> tracks;     // backing tracks on the card; empty hides the player
     PlayerState player;
+    TunerState tuner;
     uint64_t revision = 0;
 
     const StreamState* findStream(StreamId id) const noexcept;
@@ -145,6 +163,10 @@ public:
     void setTracks(std::vector<TrackInfo> tracks);
     // Thread-safe; publishes the player state when it differs from the current one
     void setPlayer(const PlayerState& player);
+    // Thread-safe; tells whether the node has something to tune (fixed for the life of the node)
+    void setTunerAvailable(bool available, float referenceHz);
+    // Thread-safe; publishes what the tuner hears. Ignored while the tuner is off, so a late reading cannot reopen it
+    void setTunerReading(const TunerState& reading);
     // Thread-safe; replaces the preset list after one was added, and the selected index
     void setPresets(std::vector<PresetInfo> presets, int32_t presetIndex);
 

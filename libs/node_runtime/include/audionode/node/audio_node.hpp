@@ -1,5 +1,6 @@
 #pragma once
 
+#include <atomic>
 #include <cstdint>
 #include <memory>
 #include <string>
@@ -13,6 +14,7 @@
 #include "audionode/metrics/stats.hpp"
 #include "audionode/metrics/trace_buffer.hpp"
 #include "audionode/network/aoo_session.hpp"
+#include "audionode/tuner/tuner_engine.hpp"
 
 namespace audionode::node {
 
@@ -53,6 +55,7 @@ struct NodeConfig {
     std::vector<ReceiveStreamConfig> receiveStreams;
     audiobus::StreamId inputTrimStream = 0;  // target of SetGain commands (if present in routing)
     audiobus::StreamId trackInputId = 0;     // stereo local bus input fed by the track source (0 = no player)
+    audiobus::StreamId tunerInputId = 0;     // local bus input whose capture channel the tuner listens to (0 = no tuner)
 
     std::vector<domain::PresetInfo> presets;
     std::vector<domain::RoomInfo> rooms;
@@ -96,6 +99,9 @@ public:
     void networkSend();
     void onPacket(const uint8_t* data, uint32_t size, const network::Endpoint& from);
 
+    // --- Control/service thread: analyses what the tuner heard and publishes it in the device state; call every few ms ---
+    void serviceTuner();
+
     // --- Control ---
     domain::Device& device() { return *device_; }
     audiobus::AudioBus& bus() { return bus_; }
@@ -129,6 +135,11 @@ private:
     std::vector<float> trackStorage_;
     std::vector<float*> trackPtrs_;
     IAudioInput* trackSource_ = nullptr;
+    std::vector<float> silenceStorage_;
+    std::vector<float*> silencePtrs_;
+    std::unique_ptr<tuner::TunerEngine> tuner_;
+    uint32_t tunerChannel_ = 0;
+    std::atomic<bool> tuning_{false};  // the tuner listens: the stream sent to the room is silent
     std::vector<float> outStorage_;
     std::vector<float*> outPtrs_;
 

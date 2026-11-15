@@ -113,6 +113,29 @@ void Device::setPlayer(const PlayerState& player) {
     publish(std::move(next));
 }
 
+void Device::setTunerAvailable(bool available, float referenceHz) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (state_->tuner.available == available && state_->tuner.referenceHz == referenceHz) return;
+    DeviceState next = *state_;
+    next.tuner = TunerState{};
+    next.tuner.available = available;
+    next.tuner.referenceHz = referenceHz;
+    publish(std::move(next));
+}
+
+void Device::setTunerReading(const TunerState& reading) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (!state_->tuner.active) return;
+    TunerState merged = reading;
+    merged.available = state_->tuner.available;
+    merged.active = true;
+    merged.referenceHz = state_->tuner.referenceHz;
+    if (state_->tuner == merged) return;
+    DeviceState next = *state_;
+    next.tuner = merged;
+    publish(std::move(next));
+}
+
 void Device::setPresets(std::vector<PresetInfo> presets, int32_t presetIndex) {
     std::lock_guard<std::mutex> lock(mutex_);
     DeviceState next = *state_;
@@ -187,6 +210,12 @@ CommandStatus Device::apply(const Command& command) {
             next.presetModified = true;
             break;
         }
+        case CommandType::SetTuner:
+            if (!next.tuner.available) return CommandStatus::Unsupported;
+            if (next.tuner.active == command.flag) return CommandStatus::Ok;
+            // Starting or stopping forgets the last note
+            next.tuner = TunerState{next.tuner.available, command.flag, false, 0, 0, 0.0f, 0.0f, next.tuner.referenceHz};
+            break;
         case CommandType::SavePreset:
         case CommandType::ClonePreset:
             return CommandStatus::Unsupported;  // writing files belongs to the node controller, not to the state container

@@ -120,7 +120,7 @@ TEST_CASE("Commands from a control thread run while the device thread renders") 
                 default: c = domain::Command::changeMode(i % 2 ? domain::DeviceMode::Jam : domain::DeviceMode::Guitar); break;
             }
             if (sim.submit("guitarist", c) == domain::CommandStatus::Ok) accepted.fetch_add(1);
-            pump.servicePlayer();
+            pump.service();
             std::this_thread::sleep_for(std::chrono::milliseconds(2));
         }
     });

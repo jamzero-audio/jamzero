@@ -50,7 +50,7 @@ inline domain::DeviceState makeUiAudioState() {
     s.presetIndex = -1;
     s.effects.clear();
     s.presetsWritable = false;
-    s.streams = {{1, "Drums", -6.0f, false}, {2, "Bass", 0.0f, false}};
+    s.streams = {{1, "Drums", -6.0f, false, true}, {2, "Bass", 0.0f, false, true}};
     return s;
 }
 

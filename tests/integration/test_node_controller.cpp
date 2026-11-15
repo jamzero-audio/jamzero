@@ -156,6 +156,11 @@ TEST_CASE("Each operating mode is a different audio graph built from the same pa
         CHECK(state->presetIndex == 0);
         CHECK(state->rooms.size() == 1);
         CHECK(state->roomIndex == 0);
+        // The local guitar is not a peer, the streams received from the room are
+        REQUIRE(state->streams.size() == 3);
+        CHECK_FALSE(state->streams[0].remote);
+        CHECK(state->streams[1].remote);
+        CHECK(state->streams[2].remote);
         CHECK(rig.controller.report().presets.size() == 2);
     }
     {

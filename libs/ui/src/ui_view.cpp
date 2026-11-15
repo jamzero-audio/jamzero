@@ -851,17 +851,22 @@ struct UiView::Impl {
         for (size_t i = 0; i < rows.size(); ++i) styleRow(list.rows[i], rows[i]);
     }
 
-    // One row per remote stream on the Rooms screen: name, level and a Mute button; rebuilt only when the stream names change
+    // One row per stream heard from a peer on the Rooms screen: name, level and a Mute button; rebuilt only when the rows change
     void applyPeers(const ViewModel& v) {
-        lv_obj_set_hidden(peerSection, v.streams.empty());
+        std::vector<size_t> remote;  // indexes into v.streams, which the mute intent uses
+        for (size_t i = 0; i < v.streams.size(); ++i) {
+            if (v.streams[i].remote) remote.push_back(i);
+        }
+        lv_obj_set_hidden(peerSection, remote.empty());
         std::string signature;
-        for (const StreamRow& r : v.streams) signature += r.name + "\n";
-        if (signature != peerSignature || peerWidgets.size() != v.streams.size()) {
+        for (const size_t i : remote) signature += std::to_string(i) + ":" + v.streams[i].name + "\n";
+        if (signature != peerSignature || peerWidgets.size() != remote.size()) {
             for (auto it = named.begin(); it != named.end();) it = it->first.compare(0, 5, "peer_") == 0 && it->first != "peer_list" ? named.erase(it) : std::next(it);
             lv_obj_clean(peerBox);
             peerWidgets.clear();
             peerHooks.clear();
-            for (size_t i = 0; i < v.streams.size(); ++i) {
+            for (size_t k = 0; k < remote.size(); ++k) {
+                const size_t i = remote[k];
                 peerHooks.push_back(std::make_unique<Hook>(Hook{this, IntentType::StreamMute, static_cast<int>(i)}));
                 PeerWidgets w;
                 lv_obj_t* row = box(peerBox, LV_FLEX_FLOW_ROW, 10);
@@ -877,14 +882,14 @@ struct UiView::Impl {
                 lv_label_set_long_mode(title, LV_LABEL_LONG_MODE_DOTS);
                 w.gainLabel = label(row, &lv_font_montserrat_16, colors.text);
                 w.mute = button(row, "Mute", false, peerHooks.back().get(), &w.muteLabel);
-                named["peer_mute_" + std::to_string(i)] = w.mute;
+                named["peer_mute_" + std::to_string(k)] = w.mute;
                 peerWidgets.push_back(w);
             }
             peerSignature = signature;
         }
-        for (size_t i = 0; i < v.streams.size(); ++i) {
-            const StreamRow& r = v.streams[i];
-            PeerWidgets& w = peerWidgets[i];
+        for (size_t k = 0; k < remote.size(); ++k) {
+            const StreamRow& r = v.streams[remote[k]];
+            PeerWidgets& w = peerWidgets[k];
             setText(w.gainLabel, r.gainText);
             lv_obj_set_style_text_color(w.gainLabel, color(r.muted ? colors.error : colors.textDim), 0);
             lv_obj_set_style_bg_color(w.mute, color(r.muted ? colors.error : colors.surfaceRaised), 0);

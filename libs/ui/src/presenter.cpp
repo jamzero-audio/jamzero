@@ -270,6 +270,7 @@ void UiPresenter::rebuild() {
         r.name = st.name;
         r.gainDb = st.gainDb;
         r.muted = st.muted;
+        r.remote = st.remote;
         r.gainText = st.muted ? "MUTED" : format("%+.0f dB", static_cast<double>(st.gainDb));
         v.streams.push_back(std::move(r));
     }

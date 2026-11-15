@@ -83,6 +83,9 @@ struct Session {
 };
 
 bool saveScreenshot(const ui::UiView& view, const std::string& path) {
+    std::error_code ec;
+    const std::filesystem::path parent = std::filesystem::path(path).parent_path();
+    if (!parent.empty()) std::filesystem::create_directories(parent, ec);  // a fresh build has no output folder yet
     if (!desktop::writePng(path, view.pixels(), view.width(), view.height())) {
         std::fprintf(stderr, "cannot write %s\n", path.c_str());
         return false;

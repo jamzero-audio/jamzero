@@ -330,24 +330,27 @@ constexpr int kGateRow = 1;
 
 TEST_CASE("the rooms screen lists the streams heard in the room and mutes one locally") {
     domain::DeviceState state = testing::makeUiDeviceState();
-    state.streams = {{11, "Bass", -3.0f, false}, {12, "Drums", 0.0f, false}, {domain::kTrackStreamId, "Track", 0.0f, false}};
+    // The guitar is a local input and the track is the player's: neither is a peer
+    state.streams = {{1, "Guitar", 0.0f, false, false}, {11, "Bass", -3.0f, false, true}, {12, "Drums", 0.0f, false, true},
+                     {domain::kTrackStreamId, "Track", 0.0f, false, false}};
     Harness h({}, state);
 
     h.tap("nav_rooms");
     int x = 0, y = 0, w = 0, hh = 0;
     REQUIRE(h.view.widgetBounds("peer_mute_0", x, y, w, hh));
     REQUIRE(h.view.widgetBounds("peer_mute_1", x, y, w, hh));
-    CHECK_FALSE(h.view.widgetBounds("peer_mute_2", x, y, w, hh));  // the track player is not a peer
+    CHECK_FALSE(h.view.widgetBounds("peer_mute_2", x, y, w, hh));  // the local guitar and the track player are not peers
     checkScreenshot(h.view, "rooms_peers");
 
     h.tap("peer_mute_1");
     const auto after = h.backend.device().snapshot();
-    CHECK(after->streams[1].muted);
+    CHECK(after->streams[2].muted);  // Drums
+    CHECK_FALSE(after->streams[1].muted);
     CHECK_FALSE(after->streams[0].muted);
     checkScreenshot(h.view, "rooms_peers_muted");
 
     h.tap("peer_mute_1");
-    CHECK_FALSE(h.backend.device().snapshot()->streams[1].muted);
+    CHECK_FALSE(h.backend.device().snapshot()->streams[2].muted);
 }
 
 TEST_CASE("the rooms screen has no peer section without remote streams") {

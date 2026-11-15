@@ -33,6 +33,7 @@ struct StreamRow {
     std::string gainText;
     float gainDb = 0.0f;
     bool muted = false;
+    bool remote = false;  // heard from a peer in the room (the Rooms screen lists only these)
 };
 
 // One adjustable value of an effect

@@ -16,7 +16,7 @@ DeviceState makeState() {
     s.presets = {{"clean", "Clean"}, {"crunch", "Crunch"}};
     s.presetIndex = 0;
     s.rooms = {{"studio", "Studio"}};
-    s.streams = {{1, "guitar", 0.0f, false}, {2, "bass", -3.0f, false}};
+    s.streams = {{1, "guitar", 0.0f, false, false}, {2, "bass", -3.0f, false, true}};
     return s;
 }
 

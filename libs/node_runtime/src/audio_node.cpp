@@ -109,7 +109,7 @@ bool AudioNode::prepare(std::string* error) {
     state.roomIndex = config_.roomIndex;
     state.volumeDb = config_.routing.masterGainDb;
     for (const auto& in : config_.routing.inputs) {
-        state.streams.push_back(domain::StreamState{in.id, in.name, in.gainDb, in.muted});
+        state.streams.push_back(domain::StreamState{in.id, in.name, in.gainDb, in.muted, in.origin == audiobus::InputOrigin::Network});
     }
     device_ = std::make_unique<domain::Device>(std::move(state));
     device_->addListener([this](const domain::Command& c, const domain::DeviceState& s) { applyCommand(c, s); });

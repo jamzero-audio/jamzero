@@ -57,6 +57,7 @@ struct StreamState {
     std::string name;
     float gainDb = 0.0f;
     bool muted = false;
+    bool remote = false;  // received from a peer in the room (false for local inputs and the track player)
 };
 
 // Static limits of the device; commands are validated against them

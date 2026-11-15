@@ -13,7 +13,8 @@ add_dependencies(test_guitar_simulation guitar-tool)
 audionode_add_test(test_node_controller SOURCES test_node_controller.cpp
     LIBS audionode::node_runtime audionode::host audionode::testkit audionode::config audionode::alloc_guard)
 target_compile_definitions(test_node_controller PRIVATE
-    AUDIONODE_FIXTURE_DIR="${CMAKE_SOURCE_DIR}/tests/fixtures/guitar")
+    AUDIONODE_FIXTURE_DIR="${CMAKE_SOURCE_DIR}/tests/fixtures/guitar"
+    AUDIONODE_PLAYER_FIXTURE_DIR="${CMAKE_SOURCE_DIR}/tests/fixtures/player")
 
 audionode_add_test(test_package_simulation SOURCES test_package_simulation.cpp
     LIBS audionode::sim audionode::host audionode::config audionode::testkit

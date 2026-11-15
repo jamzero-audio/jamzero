@@ -335,6 +335,7 @@ void Simulator::scheduleBlock(SimNode& n, uint64_t blockIndex) {
     scheduler_.schedule(at, [this, &n, blockIndex] {
         n.host->processAudioBlock();
         ++n.blocksRun;
+        if (n.controller) n.controller->servicePlayer();  // the service thread of the card player, once per block here
         if (blockIndex % 256 == 255) n.host->collectRetired();
 
         // The network task wakes up shortly after the audio task has queued the block

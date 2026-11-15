@@ -46,6 +46,7 @@ public:
     // Decodes and resamples ahead of the audio thread; call every few milliseconds, cheap when the ring is full
     void service();
     TrackStatus status() const;
+    uint32_t sampleRate() const { return cfg_.sampleRate; }
 
     // Audio side: stereo float output, lock-free
     uint32_t channelCount() const noexcept override { return 2; }

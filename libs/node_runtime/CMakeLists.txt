@@ -17,5 +17,6 @@ target_link_libraries(audionode_node_runtime PUBLIC
     audionode::config
     audionode::audiobus
     audionode::network_aoo
+    audionode::player
 )
 audionode_target_defaults(audionode_node_runtime)

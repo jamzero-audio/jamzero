@@ -41,6 +41,8 @@ const char* commandTypeName(CommandType type) noexcept {
         case CommandType::SetEffectParam: return "SetEffectParam";
         case CommandType::SavePreset: return "SavePreset";
         case CommandType::ClonePreset: return "ClonePreset";
+        case CommandType::PlayTrack: return "PlayTrack";
+        case CommandType::StopTrack: return "StopTrack";
     }
     return "Unknown";
 }
@@ -130,6 +132,19 @@ Command Command::clonePreset(std::string name) {
     Command c;
     c.type = CommandType::ClonePreset;
     c.text = std::move(name);
+    return c;
+}
+
+Command Command::playTrack(int32_t trackIndex) {
+    Command c;
+    c.type = CommandType::PlayTrack;
+    c.index = trackIndex;
+    return c;
+}
+
+Command Command::stopTrack() {
+    Command c;
+    c.type = CommandType::StopTrack;
     return c;
 }
 

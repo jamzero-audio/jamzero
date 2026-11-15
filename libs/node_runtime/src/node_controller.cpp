@@ -57,6 +57,30 @@ std::vector<domain::PresetInfo> makePresetList(const config::LoadedPackage& pack
     return list;
 }
 
+std::vector<domain::TrackInfo> makeTrackList(const config::LoadedPackage& package) {
+    std::vector<domain::TrackInfo> list;
+    for (const auto& t : package.tracks) list.push_back({t.path, t.name});
+    return list;
+}
+
+domain::PlayerState makePlayerState(const player::TrackStatus& s, int32_t trackIndex, uint32_t rate) {
+    domain::PlayerState p;
+    p.trackIndex = trackIndex;
+    switch (s.state) {
+        case player::TrackState::Idle: p.state = domain::PlaybackState::Stopped; break;
+        case player::TrackState::Starting:
+        case player::TrackState::Playing: p.state = domain::PlaybackState::Playing; break;
+        case player::TrackState::Finished: p.state = domain::PlaybackState::Finished; break;
+    }
+    // Tenths of a second keep the state from changing a thousand times a second
+    p.positionMs = static_cast<uint32_t>(s.positionFrames * 10 / rate) * 100;
+    p.durationMs = static_cast<uint32_t>(s.durationFrames * 1000 / rate);
+    p.durationExact = s.durationExact;
+    p.underruns = s.underruns;
+    p.error = s.error;
+    return p;
+}
+
 std::string autoCloneName(const std::string& name, const config::LoadedPackage& package) {
     return domain::nextNumberedName(name, [&](const std::string& candidate) {
         for (const auto& p : package.presets) {
@@ -89,7 +113,8 @@ ControllerStats NodeController::stats() const {
 }
 
 std::shared_ptr<NodeInstance> NodeController::build(const config::LoadedPackage& package, domain::DeviceMode mode,
-                                                    const std::string& room, int32_t presetIndex, std::string* error) {
+                                                    const std::string& room, int32_t presetIndex,
+                                                    const std::shared_ptr<player::TrackPlayer>& track, std::string* error) {
     auto fail = [&](const std::string& msg) -> std::shared_ptr<NodeInstance> {
         if (error) *error = msg;
         return nullptr;
@@ -111,7 +136,15 @@ std::shared_ptr<NodeInstance> NodeController::build(const config::LoadedPackage&
     instance->room = room;
     instance->node = std::make_unique<AudioNode>(plan.config, transport_, input_, host_.output(), clock_, trace_);
     std::string err;
+    if (plan.config.trackInputId != 0 && track) {
+        instance->track = track;
+        instance->node->setTrackSource(track.get());
+    }
     if (!instance->node->prepare(&err)) return fail("audio graph: " + err);
+    if (instance->track) {
+        instance->node->device().setTracks(makeTrackList(package));
+        publishPlayer(instance->node->device(), track);
+    }
 
     if (plan.guitarChain) {
         const uint32_t rate = package.config.audio.sampleRate;
@@ -188,12 +221,19 @@ bool NodeController::importPackage(std::shared_ptr<config::IFileSource> source, 
     std::shared_ptr<config::IFileSource> previousSource = source_;
     source_ = source;
     std::string err;
-    auto instance = build(*next, mode, room, presetIndex, &err);
+    std::shared_ptr<player::TrackPlayer> track;
+    if (!next->tracks.empty()) {
+        track = std::make_shared<player::TrackPlayer>();
+        player::TrackPlayerConfig playerConfig;
+        playerConfig.sampleRate = next->config.audio.sampleRate;
+        if (!track->configure(playerConfig)) track.reset();
+    }
+    auto instance = build(*next, mode, room, presetIndex, track, &err);
     if (!instance && restored) {
         // A saved choice that no longer builds must not keep the device from starting: fall back to the package
         mode = settings_.overrideMode ? settings_.mode : next->config.mode;
         room = next->config.aoo.autoJoin ? next->config.aoo.room : std::string();
-        instance = build(*next, mode, room, next->config.presetIndex(next->config.activePresetId), &err);
+        instance = build(*next, mode, room, next->config.presetIndex(next->config.activePresetId), track, &err);
     }
     if (!instance) {
         source_ = previousSource;
@@ -208,6 +248,13 @@ bool NodeController::importPackage(std::shared_ptr<config::IFileSource> source, 
     room_ = room;
     lastError_.clear();
     ++stats_.imports;
+    {
+        // A new package brings a new player; the old one stops with its instance
+        std::lock_guard<std::mutex> playerLock(playerMutex_);
+        player_ = track;
+        trackIndex_ = -1;
+    }
+    if (track) publishPlayer(instance->node->device(), track);
     host_.activate(instance);
     host_.collectRetired();
     return true;
@@ -219,7 +266,12 @@ CommandStatus NodeController::rebuild(domain::DeviceMode mode, const std::string
     const auto snapshot = previous->node->device().snapshot();
 
     std::string err;
-    auto instance = build(*package_, mode, room, snapshot->presetIndex, &err);
+    std::shared_ptr<player::TrackPlayer> track;
+    {
+        std::lock_guard<std::mutex> playerLock(playerMutex_);
+        track = player_;
+    }
+    auto instance = build(*package_, mode, room, snapshot->presetIndex, track, &err);
     if (!instance) {
         lastError_ = err;
         ++stats_.failedCommands;
@@ -304,6 +356,65 @@ CommandStatus NodeController::savePreset(const Command& command, const std::shar
     return CommandStatus::Ok;
 }
 
+void NodeController::publishPlayer(domain::Device& device, const std::shared_ptr<player::TrackPlayer>& track) {
+    if (!track) return;
+    int32_t index = -1;
+    {
+        std::lock_guard<std::mutex> lock(playerMutex_);
+        if (track == player_) index = trackIndex_;
+    }
+    device.setPlayer(makePlayerState(track->status(), index, track->sampleRate()));
+}
+
+void NodeController::servicePlayer() {
+    std::shared_ptr<player::TrackPlayer> track;
+    {
+        std::lock_guard<std::mutex> lock(playerMutex_);
+        track = player_;
+    }
+    if (!track) return;
+    track->service();
+    if (const auto current = host_.current()) publishPlayer(current->node->device(), track);
+}
+
+CommandStatus NodeController::playTrack(const Command& command) {
+    const auto current = host_.current();
+    std::shared_ptr<player::TrackPlayer> track;
+    {
+        std::lock_guard<std::mutex> lock(playerMutex_);
+        track = player_;
+    }
+    if (!current || !track || !package_) return CommandStatus::Unsupported;
+    if (command.index < 0 || static_cast<size_t>(command.index) >= package_->tracks.size()) return CommandStatus::InvalidArgument;
+    std::string err;
+    if (!track->play(*source_, package_->tracks[static_cast<size_t>(command.index)].path, &err)) {
+        lastError_ = err;
+        ++stats_.failedCommands;
+        publishPlayer(current->node->device(), track);
+        return CommandStatus::Failed;
+    }
+    {
+        std::lock_guard<std::mutex> lock(playerMutex_);
+        trackIndex_ = command.index;
+    }
+    lastError_.clear();
+    publishPlayer(current->node->device(), track);
+    return CommandStatus::Ok;
+}
+
+CommandStatus NodeController::stopTrack() {
+    const auto current = host_.current();
+    std::shared_ptr<player::TrackPlayer> track;
+    {
+        std::lock_guard<std::mutex> lock(playerMutex_);
+        track = player_;
+    }
+    if (!current || !track) return CommandStatus::Unsupported;
+    track->stop();
+    publishPlayer(current->node->device(), track);
+    return CommandStatus::Ok;
+}
+
 void NodeController::saveSettings() {
     if (!settings_.store) return;
     const auto current = host_.current();
@@ -360,6 +471,10 @@ CommandStatus NodeController::submit(const Command& command) {
         case CommandType::SavePreset:
         case CommandType::ClonePreset:
             return savePreset(command, current);
+        case CommandType::PlayTrack:
+            return playTrack(command);
+        case CommandType::StopTrack:
+            return stopTrack();
         default:
             return current->node->device().apply(command);
     }

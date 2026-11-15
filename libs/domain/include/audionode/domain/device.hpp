@@ -25,6 +25,32 @@ struct RoomInfo {
     std::string name;
 };
 
+// One backing track found on the card (id is its package path)
+struct TrackInfo {
+    std::string id;
+    std::string name;
+};
+
+enum class PlaybackState : uint8_t { Stopped, Playing, Finished };
+
+const char* playbackStateName(PlaybackState state) noexcept;
+
+// What the track player is doing; refreshed by the control side about ten times a second
+struct PlayerState {
+    PlaybackState state = PlaybackState::Stopped;
+    int32_t trackIndex = -1;       // track being played or last played; -1 = none
+    uint32_t positionMs = 0;
+    uint32_t durationMs = 0;       // 0 = unknown
+    bool durationExact = false;    // false: estimated from the bitrate
+    uint64_t underruns = 0;        // audio blocks the decoder was late for
+    std::string error;             // last track that could not be opened
+
+    bool operator==(const PlayerState& o) const noexcept {
+        return state == o.state && trackIndex == o.trackIndex && positionMs == o.positionMs && durationMs == o.durationMs &&
+               durationExact == o.durationExact && underruns == o.underruns && error == o.error;
+    }
+};
+
 // Per-stream mix settings
 struct StreamState {
     StreamId id = 0;
@@ -82,6 +108,8 @@ struct DeviceState {
     std::vector<EffectState> effects;  // empty without a guitar chain
     bool presetModified = false;       // effects were edited and not saved yet
     bool presetsWritable = false;      // saving and cloning presets is possible (the package is on a writable card)
+    std::vector<TrackInfo> tracks;     // backing tracks on the card; empty hides the player
+    PlayerState player;
     uint64_t revision = 0;
 
     const StreamState* findStream(StreamId id) const noexcept;
@@ -112,6 +140,10 @@ public:
     void setEffects(std::vector<EffectState> effects, bool modified = false);
     // Thread-safe; tells whether presets can be saved
     void setPresetsWritable(bool writable);
+    // Thread-safe; replaces the track list (the player state is reset)
+    void setTracks(std::vector<TrackInfo> tracks);
+    // Thread-safe; publishes the player state when it differs from the current one
+    void setPlayer(const PlayerState& player);
     // Thread-safe; replaces the preset list after one was added, and the selected index
     void setPresets(std::vector<PresetInfo> presets, int32_t presetIndex);
 

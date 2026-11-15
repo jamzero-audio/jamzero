@@ -18,6 +18,9 @@
 #include "audionode/testkit/analysis.hpp"
 #include "package_fixtures.hpp"
 
+#include <fstream>
+#include <iterator>
+
 using namespace audionode;
 using audionode::testing::PackageBuilder;
 using audionode::testing::makeStandardPackage;
@@ -80,7 +83,10 @@ struct Rig {
     bool import() { return controller.importPackage(source, &error); }
 
     void run(int blocks) {
-        for (int i = 0; i < blocks; ++i) host.processAudioBlock();
+        for (int i = 0; i < blocks; ++i) {
+            host.processAudioBlock();
+            controller.servicePlayer();  // the card player's service thread
+        }
         host.collectRetired();
     }
 
@@ -791,4 +797,155 @@ TEST_CASE("Changing the mode drops unsaved edits") {
     const auto state = stateOf(rig);
     CHECK_FALSE(state->presetModified);
     CHECK(state->effects[kEffectOutput].params[0].value == doctest::Approx(-3.0f));
+}
+
+namespace {
+
+std::vector<uint8_t> loadTrack(const char* name) {
+    std::ifstream f(std::string(AUDIONODE_PLAYER_FIXTURE_DIR) + "/" + name, std::ios::binary);
+    REQUIRE_MESSAGE(f.good(), name);
+    return std::vector<uint8_t>(std::istreambuf_iterator<char>(f), std::istreambuf_iterator<char>());
+}
+
+PackageBuilder packageWithTracks() {
+    PackageBuilder b = standardPackage();
+    b.addBytes("tracks/stereo_44k.mp3", loadTrack("stereo_44k.mp3"));
+    b.addBytes("tracks/mono_48k.mp3", loadTrack("mono_48k.mp3"));
+    b.add("tracks/notes.txt", "not a track");
+    return b;
+}
+
+std::shared_ptr<const domain::DeviceState> playerState(Rig& rig) { return rig.host.current()->node->device().snapshot(); }
+
+// Runs until the player reports a state; false when it never does
+bool runUntilPlayback(Rig& rig, domain::PlaybackState state, int maxBlocks) {
+    for (int i = 0; i < maxBlocks; ++i) {
+        if (playerState(rig)->player.state == state) return true;
+        rig.run(1);
+    }
+    return playerState(rig)->player.state == state;
+}
+
+}  // namespace
+
+TEST_CASE("A package lists its tracks and plays one on demand") {
+    PackageBuilder b = packageWithTracks();
+    Rig rig(b);
+    REQUIRE_MESSAGE(rig.import(), rig.error);
+    const auto idle = playerState(rig);
+    REQUIRE(idle->tracks.size() == 2);
+    CHECK(idle->tracks[0].name == "mono_48k");  // sorted, notes.txt ignored
+    CHECK(idle->tracks[1].id == "tracks/stereo_44k.mp3");
+    CHECK(idle->findStream(node::kTrackInputId) != nullptr);
+    CHECK(idle->player.state == domain::PlaybackState::Stopped);
+    rig.run(100);
+
+    REQUIRE(rig.controller.submit(Command::playTrack(1)) == CommandStatus::Ok);
+    CHECK(playerState(rig)->player.state == domain::PlaybackState::Playing);
+    CHECK(playerState(rig)->player.trackIndex == 1);
+    rig.run(200);
+    CHECK(playerState(rig)->player.positionMs > 0);
+    CHECK(playerState(rig)->player.durationMs > 500);
+    REQUIRE(runUntilPlayback(rig, domain::PlaybackState::Finished, 3000));
+    CHECK(playerState(rig)->player.underruns == 0);
+    CHECK(playerState(rig)->player.trackIndex == 1);
+    CHECK(playerState(rig)->player.state == domain::PlaybackState::Finished);
+}
+
+TEST_CASE("A muted track leaves the output untouched and an audible one changes it") {
+    PackageBuilder b = packageWithTracks();
+    PackageBuilder plain = standardPackage();
+    Rig idle(plain);
+    Rig muted(b);
+    Rig audible(b);
+    REQUIRE_MESSAGE(idle.import(), idle.error);
+    REQUIRE_MESSAGE(muted.import(), muted.error);
+    REQUIRE_MESSAGE(audible.import(), audible.error);
+    REQUIRE(muted.controller.submit(Command::setStreamMute(node::kTrackInputId, true)) == CommandStatus::Ok);
+    REQUIRE(muted.controller.submit(Command::playTrack(1)) == CommandStatus::Ok);
+    REQUIRE(audible.controller.submit(Command::playTrack(1)) == CommandStatus::Ok);
+    for (Rig* rig : {&idle, &muted, &audible}) rig->run(600);
+    CHECK(muted.hash() == idle.hash());
+    CHECK(audible.hash() != idle.hash());
+    float peakDiff = 0.0f;
+    for (size_t i = 0; i < idle.output.frames(); ++i) peakDiff = std::max(peakDiff, std::fabs(audible.output.channel(0)[i] - idle.output.channel(0)[i]));
+    CHECK(peakDiff > 0.05f);
+}
+
+TEST_CASE("The track keeps playing across a mode change and stops on request") {
+    PackageBuilder b = packageWithTracks();
+    {
+        // A track longer than the test: the same file six times
+        const std::vector<uint8_t> one = loadTrack("stereo_44k.mp3");
+        std::vector<uint8_t> six;
+        for (int i = 0; i < 6; ++i) six.insert(six.end(), one.begin(), one.end());
+        b.addBytes("tracks/zz_long.mp3", six);
+    }
+    Rig rig(b);
+    REQUIRE_MESSAGE(rig.import(), rig.error);
+    REQUIRE(rig.controller.submit(Command::playTrack(2)) == CommandStatus::Ok);
+    rig.run(300);
+    const uint32_t before = playerState(rig)->player.positionMs;
+    CHECK(before > 0);
+    REQUIRE(rig.controller.submit(Command::changeMode(DeviceMode::Jam)) == CommandStatus::Ok);
+    rig.run(200);
+    const auto after = playerState(rig);
+    CHECK(after->tracks.size() == 3);
+    CHECK(after->player.state == domain::PlaybackState::Playing);
+    CHECK(after->player.trackIndex == 2);
+    CHECK(after->player.positionMs > before);
+
+    REQUIRE(rig.controller.submit(Command::stopTrack()) == CommandStatus::Ok);
+    CHECK(playerState(rig)->player.state == domain::PlaybackState::Stopped);
+    rig.run(50);
+    CHECK(playerState(rig)->player.state == domain::PlaybackState::Stopped);
+    // And it can play again
+    REQUIRE(rig.controller.submit(Command::playTrack(1)) == CommandStatus::Ok);
+    REQUIRE(runUntilPlayback(rig, domain::PlaybackState::Finished, 3000));
+}
+
+TEST_CASE("Track commands are validated and report a track that cannot be opened") {
+    PackageBuilder b = packageWithTracks();
+    b.add("tracks/zz_broken.mp3", std::string(3000, 'x'));
+    Rig rig(b);
+    REQUIRE_MESSAGE(rig.import(), rig.error);
+    CHECK(rig.controller.submit(Command::playTrack(-1)) == CommandStatus::InvalidArgument);
+    CHECK(rig.controller.submit(Command::playTrack(3)) == CommandStatus::InvalidArgument);
+    CHECK(rig.controller.submit(Command::playTrack(2)) == CommandStatus::Failed);  // not an MP3
+    CHECK(rig.controller.stats().failedCommands == 1);
+    CHECK_FALSE(playerState(rig)->player.error.empty());
+    CHECK(playerState(rig)->player.state == domain::PlaybackState::Stopped);
+    CHECK(rig.controller.submit(Command::playTrack(0)) == CommandStatus::Ok);
+    CHECK(playerState(rig)->player.error.empty());
+
+    // The device itself does not read files
+    CHECK(rig.host.current()->node->device().apply(Command::playTrack(0)) == CommandStatus::Unsupported);
+}
+
+TEST_CASE("Without tracks there is no player") {
+    PackageBuilder b = standardPackage();
+    Rig rig(b);
+    REQUIRE_MESSAGE(rig.import(), rig.error);
+    const auto state = playerState(rig);
+    CHECK(state->tracks.empty());
+    CHECK(state->findStream(node::kTrackInputId) == nullptr);
+    CHECK(rig.controller.submit(Command::playTrack(0)) == CommandStatus::Unsupported);
+    CHECK(rig.controller.submit(Command::stopTrack()) == CommandStatus::Unsupported);
+}
+
+TEST_CASE("Playing a track allocates nothing on the audio thread") {
+    PackageBuilder b = packageWithTracks();
+    Rig rig(b);
+    REQUIRE_MESSAGE(rig.import(), rig.error);
+    testkit::AllocGuard guard;
+    uint64_t audioAllocations = 0;
+    REQUIRE(rig.controller.submit(Command::playTrack(1)) == CommandStatus::Ok);
+    for (int i = 0; i < 1500; ++i) {
+        const uint64_t before = guard.allocations();
+        rig.host.processAudioBlock();
+        audioAllocations += guard.allocations() - before;
+        rig.controller.servicePlayer();
+        if (i == 700) REQUIRE(rig.controller.submit(Command::playTrack(0)) == CommandStatus::Ok);
+    }
+    CHECK(audioAllocations == 0);
 }

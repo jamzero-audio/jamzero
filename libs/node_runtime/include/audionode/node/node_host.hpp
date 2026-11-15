@@ -8,11 +8,13 @@
 #include "audionode/guitar/guitar_chain.hpp"
 #include "audionode/node/audio_node.hpp"
 #include "audionode/node/fading_output.hpp"
+#include "audionode/player/track_player.hpp"
 
 namespace audionode::node {
 
 // One complete audio graph: the node plus the guitar chain attached to its local input
 struct NodeInstance {
+    std::shared_ptr<player::TrackPlayer> track;  // shared by the instances of one package; outlives the node that reads it
     std::unique_ptr<guitar::GuitarChain> chain;  // declared first so it outlives the node that points at it
     std::unique_ptr<AudioNode> node;
     domain::DeviceMode mode = domain::DeviceMode::Audio;

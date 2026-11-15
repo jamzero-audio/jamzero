@@ -51,6 +51,10 @@ public:
     // reports success once the new configuration is active
     domain::CommandStatus submit(const domain::Command& command);
 
+    // Control/service thread: decodes ahead for the track player and refreshes its state in the device; call every
+    // few milliseconds (it never waits for imports or commands)
+    void servicePlayer();
+
     bool hasConfiguration() const;
     domain::DeviceMode mode() const;
     std::string room() const;
@@ -61,7 +65,7 @@ public:
 private:
     // Builds and starts an instance; no state of the controller is modified
     std::shared_ptr<NodeInstance> build(const config::LoadedPackage& package, domain::DeviceMode mode, const std::string& room,
-                                        int32_t presetIndex, std::string* error);
+                                        int32_t presetIndex, const std::shared_ptr<player::TrackPlayer>& track, std::string* error);
     void carryState(const domain::DeviceState& previous, domain::Device& next);
     domain::CommandStatus rebuild(domain::DeviceMode mode, const std::string& room);
     domain::CommandStatus selectPreset(const domain::Command& command);
@@ -69,6 +73,11 @@ private:
     domain::CommandStatus editEffect(const domain::Command& command, const std::shared_ptr<NodeInstance>& current);
     // Writes the edited settings over the selected preset or as a new one
     domain::CommandStatus savePreset(const domain::Command& command, const std::shared_ptr<NodeInstance>& current);
+    // Starts or stops the backing track
+    domain::CommandStatus playTrack(const domain::Command& command);
+    domain::CommandStatus stopTrack();
+    // Copies the state of a player into a device
+    void publishPlayer(domain::Device& device, const std::shared_ptr<player::TrackPlayer>& track);
     // Writes the current mode, preset and room to the store (control thread, never the audio thread)
     void saveSettings();
 
@@ -78,6 +87,11 @@ private:
     const IClock& clock_;
     ControllerSettings settings_;
     metrics::TraceBuffer* trace_;
+
+    // Track player of the active package; never held while waiting for the audio side
+    mutable std::mutex playerMutex_;
+    std::shared_ptr<player::TrackPlayer> player_;
+    int32_t trackIndex_ = -1;
 
     mutable std::mutex mutex_;
     std::shared_ptr<config::IFileSource> source_;

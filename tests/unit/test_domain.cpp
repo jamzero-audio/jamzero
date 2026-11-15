@@ -175,3 +175,34 @@ TEST_CASE("setPresets replaces the preset list") {
     CHECK(d.snapshot()->presets.size() == 3);
     CHECK(d.snapshot()->presetIndex == 2);
 }
+
+TEST_CASE("Track commands belong to the node controller and the player state is published once per change") {
+    Device device(makeState());
+    CHECK(Command::playTrack(3).type == CommandType::PlayTrack);
+    CHECK(Command::playTrack(3).index == 3);
+    CHECK(std::string(commandTypeName(CommandType::StopTrack)) == "StopTrack");
+    CHECK(device.apply(Command::playTrack(0)) == CommandStatus::Unsupported);
+    CHECK(device.apply(Command::stopTrack()) == CommandStatus::Unsupported);
+
+    device.setTracks({{"tracks/a.mp3", "a"}, {"tracks/b.mp3", "b"}});
+    CHECK(device.snapshot()->tracks.size() == 2);
+    CHECK(device.snapshot()->player.state == PlaybackState::Stopped);
+
+    PlayerState p;
+    p.state = PlaybackState::Playing;
+    p.trackIndex = 1;
+    p.positionMs = 1200;
+    const uint64_t revision = device.snapshot()->revision;
+    device.setPlayer(p);
+    CHECK(device.snapshot()->revision == revision + 1);
+    CHECK(device.snapshot()->player.trackIndex == 1);
+    device.setPlayer(p);  // identical: nothing is published
+    CHECK(device.snapshot()->revision == revision + 1);
+    p.positionMs = 1300;
+    device.setPlayer(p);
+    CHECK(device.snapshot()->revision == revision + 2);
+
+    device.setTracks({});  // a new package forgets the old player state
+    CHECK(device.snapshot()->player.state == PlaybackState::Stopped);
+    CHECK(device.snapshot()->player.trackIndex == -1);
+}

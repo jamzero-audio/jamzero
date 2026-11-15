@@ -44,6 +44,12 @@ bool AudioNode::prepare(std::string* error) {
         if (!spec || spec->origin != audiobus::InputOrigin::Local) return fail("local input map: bad bus input");
         if (li.firstChannel + spec->channels > config_.captureChannels) return fail("local input map: channel range");
     }
+    if (config_.trackInputId != 0) {
+        const auto* spec = findInput(config_.trackInputId);
+        if (!spec || spec->origin != audiobus::InputOrigin::Local || spec->channels != 2 || spec->sendToNetwork) {
+            return fail("track input: must be a stereo local bus input that is not sent to the network");
+        }
+    }
     for (const auto& rs : config_.receiveStreams) {
         const auto* spec = findInput(rs.busInputId);
         if (!spec || spec->origin != audiobus::InputOrigin::Network || spec->channels != rs.channels) {
@@ -86,6 +92,9 @@ bool AudioNode::prepare(std::string* error) {
     rxStorage_.assign(static_cast<size_t>(kMaxChannels) * frames, 0.0f);
     rxPtrs_.resize(kMaxChannels);
     for (uint32_t c = 0; c < kMaxChannels; ++c) rxPtrs_[c] = rxStorage_.data() + static_cast<size_t>(c) * frames;
+    trackStorage_.assign(static_cast<size_t>(2) * frames, 0.0f);
+    trackPtrs_.resize(2);
+    for (uint32_t c = 0; c < 2; ++c) trackPtrs_[c] = trackStorage_.data() + static_cast<size_t>(c) * frames;
     outStorage_.assign(static_cast<size_t>(outChannels) * frames, 0.0f);
     outPtrs_.resize(outChannels);
     for (uint32_t c = 0; c < outChannels; ++c) outPtrs_[c] = outStorage_.data() + static_cast<size_t>(c) * frames;
@@ -155,6 +164,9 @@ void AudioNode::applyCommand(const domain::Command& command, const domain::Devic
         case CommandType::SavePreset:
         case CommandType::ClonePreset:
             break;  // the node controller applies these to the guitar chain
+        case CommandType::PlayTrack:
+        case CommandType::StopTrack:
+            break;  // the node controller drives the track player
         case CommandType::ChangeMode:
             break;  // mode specific graphs are introduced with the configuration milestone
     }
@@ -195,6 +207,13 @@ void AudioNode::processAudioBlock() noexcept {
         }();
         const ConstAudioBlock block_in(capturePtrs_.data() + li.firstChannel, channels, frames, position);
         bus_.submitInput(li.busInputId, block_in);
+    }
+
+    // 3b. Backing track: silence while nothing plays
+    if (trackSource_ && config_.trackInputId != 0) {
+        AudioBlock tb{trackPtrs_.data(), 2, frames, position};
+        trackSource_->read(tb);
+        bus_.submitInput(config_.trackInputId, ConstAudioBlock(tb));
     }
 
     // 4. Mix, then queue local streams for the network (never the mixed remote audio)

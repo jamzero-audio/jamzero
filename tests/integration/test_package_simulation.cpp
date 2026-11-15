@@ -89,6 +89,38 @@ TEST_CASE("Three nodes configured only by package directories run through mode c
     CHECK(sim.summaryJson().find("\"preset_changes\"") != std::string::npos);
 }
 
+TEST_CASE("A packaged node plays an MP3 from its card on demand") {
+    network::initAooRuntime(64u << 20);
+    Simulator sim(loadPackageScenario());
+    std::string err;
+    REQUIRE_MESSAGE(sim.build(&err), err);
+    sim.runFor(0.2);
+    const auto idle = sim.node("guitarist").device().snapshot();
+    REQUIRE(idle->tracks.size() == 1);
+    CHECK(idle->tracks[0].name == "Backing - Am F C G");
+    CHECK(idle->player.state == domain::PlaybackState::Stopped);
+    // Other nodes have no tracks folder
+    CHECK(sim.node("bassist").device().snapshot()->tracks.empty());
+
+    const size_t before = sim.output("guitarist").frames();
+    REQUIRE(sim.submit("guitarist", domain::Command::playTrack(0)) == domain::CommandStatus::Ok);
+    sim.runFor(1.0);
+    const auto playing = sim.node("guitarist").device().snapshot();
+    CHECK(playing->player.state == domain::PlaybackState::Playing);
+    CHECK(playing->player.positionMs > 500);
+    CHECK(playing->player.durationMs > 7000);  // 8 s of music
+    CHECK(playing->player.durationExact == false);  // no Xing frame: estimated from the bitrate
+    CHECK(playing->player.underruns == 0);
+    const auto& heard = sim.output("guitarist").channel(0);
+    CHECK(tk::rms(heard, before + 24000, heard.size()) > 0.01);  // the track is audible, the guitar input is silent here
+
+    REQUIRE(sim.submit("guitarist", domain::Command::stopTrack()) == domain::CommandStatus::Ok);
+    sim.runFor(0.3);
+    const auto& after = sim.output("guitarist").channel(0);
+    CHECK(tk::rms(after, after.size() - 4800, after.size()) < 1e-4);
+    CHECK(sim.node("guitarist").device().snapshot()->player.state == domain::PlaybackState::Stopped);
+}
+
 TEST_CASE("The packaged simulation is deterministic") {
     network::initAooRuntime(64u << 20);
     uint64_t hashes[2][3];

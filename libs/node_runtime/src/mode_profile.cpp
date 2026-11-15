@@ -81,6 +81,19 @@ bool buildModePlan(const config::LoadedPackage& package, const ModeOptions& opti
         plan.guitarChain = guitar;
     }
 
+    // Backing track player: present whenever the card has tracks, in every mode, never sent to the network
+    if (!package.tracks.empty()) {
+        audiobus::InputSpec in;
+        in.id = kTrackInputId;
+        in.name = "Track";
+        in.origin = audiobus::InputOrigin::Local;
+        in.channels = 2;
+        in.monitor = true;
+        in.sendToNetwork = false;
+        nc.routing.inputs.push_back(in);
+        nc.trackInputId = kTrackInputId;
+    }
+
     // Remote streams: always heard in Audio/Monitor/Jam, optional in Guitar mode
     const bool hearRemote = mode == domain::DeviceMode::Guitar ? cfg.monitor.remote : true;
     if (hearRemote) {

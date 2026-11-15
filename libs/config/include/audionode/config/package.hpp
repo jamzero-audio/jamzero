@@ -28,10 +28,17 @@ struct PackageReport {
     std::string message() const;
 };
 
+// One MP3 backing track of the package, played from the card on demand
+struct TrackFile {
+    std::string path;  // package path, tracks/<name>.mp3
+    std::string name;  // file name without the extension
+};
+
 // A package that passed validation; the files stay on the source and are read again when a preset is prepared
 struct LoadedPackage {
     DeviceConfig config;
     std::vector<PresetDoc> presets;  // parallel to config.presets
+    std::vector<TrackFile> tracks;   // *.mp3 in the tracks folder, sorted by name; not read during validation
     PackageLimits limits;
 };
 

@@ -70,6 +70,21 @@ bool loadPackage(IFileSource& source, const PackageLimits& limits, LoadedPackage
     }
     if (!report.ok()) return false;
 
+    // Backing tracks are only listed here; the player reads and decodes them when asked
+    {
+        std::vector<std::string> names;
+        if (source.list("tracks", names, nullptr)) {
+            for (const std::string& name : names) {
+                if (!hasExtension(name, ".mp3") || name.size() <= 4) continue;
+                if (pkg.tracks.size() >= limits.maxTracks) {
+                    report.warnings.push_back("tracks: only the first " + std::to_string(limits.maxTracks) + " files are listed");
+                    break;
+                }
+                pkg.tracks.push_back({"tracks/" + name, name.substr(0, name.size() - 4)});
+            }
+        }
+    }
+
     // Mode requirements
     const bool needsPreset = pkg.config.mode == domain::DeviceMode::Guitar || pkg.config.mode == domain::DeviceMode::Jam;
     if (needsPreset && pkg.config.presets.empty()) {

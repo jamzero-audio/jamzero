@@ -9,6 +9,7 @@ namespace audionode::node {
 
 // Bus input ids used by every mode profile; the UI and commands address streams by these ids
 constexpr audiobus::StreamId kLocalInputId = 1;       // guitar or line input
+constexpr audiobus::StreamId kTrackInputId = 50;        // backing track player (stereo, local monitoring only)
 constexpr audiobus::StreamId kFirstPeerInputId = 100;  // peer N of the room is kFirstPeerInputId + N
 constexpr uint32_t kLocalSendStreamId = 1;             // AoO source id of the local input
 

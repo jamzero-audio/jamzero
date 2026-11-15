@@ -15,6 +15,15 @@ const char* connectionStateName(ConnectionState state) noexcept {
     return "unknown";
 }
 
+const char* playbackStateName(PlaybackState state) noexcept {
+    switch (state) {
+        case PlaybackState::Stopped: return "stopped";
+        case PlaybackState::Playing: return "playing";
+        case PlaybackState::Finished: return "finished";
+    }
+    return "unknown";
+}
+
 const char* commandStatusName(CommandStatus status) noexcept {
     switch (status) {
         case CommandStatus::Ok: return "ok";
@@ -85,6 +94,22 @@ void Device::setPresetsWritable(bool writable) {
     if (state_->presetsWritable == writable) return;
     DeviceState next = *state_;
     next.presetsWritable = writable;
+    publish(std::move(next));
+}
+
+void Device::setTracks(std::vector<TrackInfo> tracks) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    DeviceState next = *state_;
+    next.tracks = std::move(tracks);
+    next.player = PlayerState{};
+    publish(std::move(next));
+}
+
+void Device::setPlayer(const PlayerState& player) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (state_->player == player) return;
+    DeviceState next = *state_;
+    next.player = player;
     publish(std::move(next));
 }
 
@@ -165,6 +190,9 @@ CommandStatus Device::apply(const Command& command) {
         case CommandType::SavePreset:
         case CommandType::ClonePreset:
             return CommandStatus::Unsupported;  // writing files belongs to the node controller, not to the state container
+        case CommandType::PlayTrack:
+        case CommandType::StopTrack:
+            return CommandStatus::Unsupported;  // reading files belongs to the node controller too
     }
 
     publish(std::move(next));

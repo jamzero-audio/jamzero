@@ -52,6 +52,7 @@ struct NodeConfig {
     std::vector<SendStreamConfig> sendStreams;
     std::vector<ReceiveStreamConfig> receiveStreams;
     audiobus::StreamId inputTrimStream = 0;  // target of SetGain commands (if present in routing)
+    audiobus::StreamId trackInputId = 0;     // stereo local bus input fed by the track source (0 = no player)
 
     std::vector<domain::PresetInfo> presets;
     std::vector<domain::RoomInfo> rooms;
@@ -83,6 +84,9 @@ public:
     bool prepare(std::string* error = nullptr);
     bool start();
     void stop();
+
+    // Attaches the stereo source of the backing track player (must outlive the node); call before start()
+    void setTrackSource(IAudioInput* source) { trackSource_ = source; }
 
     // --- Audio thread: one call per hardware block, exactly blockFrames long ---
     void processAudioBlock() noexcept;
@@ -122,6 +126,9 @@ private:
     std::vector<float*> capturePtrs_;
     std::vector<float> rxStorage_;
     std::vector<float*> rxPtrs_;
+    std::vector<float> trackStorage_;
+    std::vector<float*> trackPtrs_;
+    IAudioInput* trackSource_ = nullptr;
     std::vector<float> outStorage_;
     std::vector<float*> outPtrs_;
 

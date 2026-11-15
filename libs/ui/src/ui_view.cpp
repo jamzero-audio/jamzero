@@ -22,7 +22,8 @@ constexpr Palette kLight = {0xF2F4F7, 0xFFFFFF, 0xDDE3EA, 0x14181F, 0x5C6675, 0x
 
 enum class IntentType : uint8_t {
     Screen, PresetRow, PresetConfirm, PresetCancel, Room, Volume, Gain, Mute, Mode, StreamGain, StreamMute,
-    EffectToggle, EffectParam, PresetRevert, SaveOverwriteAsk, SaveCloneAsk, SaveConfirm, SaveCancel, CloneText
+    EffectToggle, EffectParam, PresetRevert, SaveOverwriteAsk, SaveCloneAsk, SaveConfirm, SaveCancel, CloneText,
+    TrackRow, TrackToggle, TrackGain
 };
 
 // `value` is the row or screen it applies to (effect * 16 + parameter for EffectParam), `arg` the level or state for the
@@ -113,6 +114,16 @@ struct UiView::Impl {
     lv_obj_t* volumeMinLabel = nullptr;
     lv_obj_t* volumeMaxLabel = nullptr;
     lv_obj_t* muteSwitch = nullptr;
+    // Player
+    List trackList;
+    lv_obj_t* playerTitleLabel = nullptr;
+    lv_obj_t* playerTimeLabel = nullptr;
+    lv_obj_t* playerBar = nullptr;
+    lv_obj_t* playerButton = nullptr;
+    lv_obj_t* playerButtonLabel = nullptr;
+    lv_obj_t* playerStatusLabel = nullptr;
+    lv_obj_t* trackSlider = nullptr;
+    lv_obj_t* trackGainLabel = nullptr;
     // Mix
     List mixList;
     struct StreamWidgets {
@@ -226,7 +237,7 @@ struct UiView::Impl {
                 }
             }
         }
-        if (type == IntentType::Volume || type == IntentType::Gain || type == IntentType::Mute) {
+        if (type == IntentType::Volume || type == IntentType::Gain || type == IntentType::Mute || type == IntentType::TrackGain) {
             for (Intent& i : intents) {
                 if (i.type == type) {
                     i.value = value;
@@ -361,6 +372,7 @@ struct UiView::Impl {
         buildHome(screens[static_cast<int>(Screen::Home)]);
         buildPresets(screens[static_cast<int>(Screen::Presets)]);
         buildEffects(screens[static_cast<int>(Screen::Effects)]);
+        buildPlayer(screens[static_cast<int>(Screen::Player)]);
         buildRooms(screens[static_cast<int>(Screen::Rooms)]);
         buildVolume(screens[static_cast<int>(Screen::Volume)]);
         buildSettings(screens[static_cast<int>(Screen::Settings)]);
@@ -487,6 +499,64 @@ struct UiView::Impl {
         name("effects_overwrite", overwriteButton);
         buildListScreen(s, effectList, "effects_list");
         lv_obj_set_style_pad_all(s, 12, 0);
+    }
+
+    // The tracks of the card, and under them what is playing: progress, play or stop, level
+    void buildPlayer(lv_obj_t* s) {
+        buildListScreen(s, trackList, "track_list");
+        lv_obj_t* now = card(s);
+        lv_obj_set_flex_flow(now, LV_FLEX_FLOW_COLUMN);
+        lv_obj_set_flex_align(now, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_START);
+        lv_obj_set_style_pad_gap(now, 8, 0);
+        lv_obj_set_size(now, lv_pct(100), LV_SIZE_CONTENT);
+
+        lv_obj_t* head = box(now, LV_FLEX_FLOW_ROW, 10);
+        lv_obj_set_size(head, lv_pct(100), LV_SIZE_CONTENT);
+        lv_obj_set_flex_align(head, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+        playerTitleLabel = label(head, &lv_font_montserrat_20, colors.text);
+        lv_obj_set_flex_grow(playerTitleLabel, 1);
+        lv_label_set_long_mode(playerTitleLabel, LV_LABEL_LONG_MODE_DOTS);
+        playerTimeLabel = label(head, &lv_font_montserrat_16, colors.textDim);
+
+        playerBar = lv_bar_create(now);
+        lv_obj_set_size(playerBar, lv_pct(100), 10);
+        lv_bar_set_range(playerBar, 0, 100);
+        lv_obj_set_style_bg_color(playerBar, color(colors.surfaceRaised), LV_PART_MAIN);
+        lv_obj_set_style_bg_color(playerBar, color(colors.accent), LV_PART_INDICATOR);
+        lv_obj_set_style_radius(playerBar, 5, LV_PART_MAIN);
+        lv_obj_set_style_radius(playerBar, 5, LV_PART_INDICATOR);
+
+        lv_obj_t* controls = box(now, LV_FLEX_FLOW_ROW, 16);
+        lv_obj_set_size(controls, lv_pct(100), LV_SIZE_CONTENT);
+        lv_obj_set_flex_align(controls, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+        playerButton = button(controls, "Play", true, makeStaticHook(IntentType::TrackToggle, 0), &playerButtonLabel);
+        lv_obj_set_width(playerButton, 110);
+        lv_obj_t* level = box(controls, LV_FLEX_FLOW_COLUMN, 4);
+        lv_obj_set_height(level, LV_SIZE_CONTENT);
+        lv_obj_set_flex_grow(level, 1);
+        lv_obj_t* levelHead = box(level, LV_FLEX_FLOW_ROW);
+        lv_obj_set_size(levelHead, lv_pct(100), LV_SIZE_CONTENT);
+        lv_obj_set_flex_align(levelHead, LV_FLEX_ALIGN_SPACE_BETWEEN, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+        label(levelHead, &lv_font_montserrat_12, colors.textDim, "TRACK LEVEL");
+        trackGainLabel = label(levelHead, &lv_font_montserrat_16, colors.text);
+        trackSlider = lv_slider_create(level);
+        lv_obj_set_size(trackSlider, lv_pct(100), 18);
+        lv_obj_set_style_bg_color(trackSlider, color(colors.surfaceRaised), LV_PART_MAIN);
+        lv_obj_set_style_bg_color(trackSlider, color(colors.accent), LV_PART_INDICATOR);
+        lv_obj_set_style_bg_color(trackSlider, color(colors.text), LV_PART_KNOB);
+        lv_obj_set_style_pad_all(trackSlider, 8, LV_PART_KNOB);
+        lv_obj_add_event_cb(trackSlider, sliderCallback, LV_EVENT_VALUE_CHANGED, makeStaticHook(IntentType::TrackGain, 0));
+
+        playerStatusLabel = label(now, &lv_font_montserrat_14, colors.textDim);
+        lv_obj_set_width(playerStatusLabel, lv_pct(100));
+        lv_label_set_long_mode(playerStatusLabel, LV_LABEL_LONG_MODE_DOTS);
+        name("player_title", playerTitleLabel);
+        name("player_time", playerTimeLabel);
+        name("player_bar", playerBar);
+        name("player_button", playerButton);
+        name("player_status", playerStatusLabel);
+        name("track_slider", trackSlider);
+        name("track_gain", trackGainLabel);
     }
 
     // Full-screen modal: a dimmed backdrop that swallows touches, with the dialog content on top
@@ -661,11 +731,13 @@ struct UiView::Impl {
         lv_obj_set_style_bg_color(bar, color(colors.surface), 0);
         lv_obj_set_style_pad_all(bar, 8, 0);
         // One button per screen except Mix, which takes the place of Presets; the slot is the screen number
-        const char* labels[kNavCount] = {"Home", "Presets", "Effects", "Rooms", "Volume", "Settings"};
-        const char* names[kNavCount] = {"home", "presets", "effects", "rooms", "volume", "settings"};
+        const char* labels[kNavCount] = {"Home", "Presets", "Effects", "Player", "Rooms", "Volume", "Settings"};
+        const char* names[kNavCount] = {"home", "presets", "effects", "player", "rooms", "volume", "settings"};
         for (int i = 0; i < kNavCount; ++i) {
             lv_obj_t* b = button(bar, labels[i], false, makeStaticHook(IntentType::Screen, i), &navLabels[i]);
             lv_obj_set_style_pad_hor(b, 4, 0);
+            // Seven tabs do not fit the portrait panel at the usual size
+            if (config.width < 560) lv_obj_set_style_text_font(navLabels[i], &lv_font_montserrat_14, 0);
             lv_obj_set_flex_grow(b, 1);
             lv_obj_set_height(b, lv_pct(100));
             navButtons[i] = b;
@@ -933,6 +1005,7 @@ struct UiView::Impl {
         for (int i = 0; i < kScreenCount; ++i) lv_obj_set_hidden(screens[i], i != static_cast<int>(v.screen));
         const int slot = v.screen == Screen::Mix ? static_cast<int>(Screen::Presets) : static_cast<int>(v.screen);
         lv_obj_set_hidden(navButtons[static_cast<int>(Screen::Effects)], !v.effectsTab);
+        lv_obj_set_hidden(navButtons[static_cast<int>(Screen::Player)], !v.playerTab);
         for (int i = 0; i < kNavCount; ++i) {
             const bool current = i == slot;
             lv_obj_set_style_bg_color(navButtons[i], color(current ? colors.accent : colors.surfaceRaised), 0);
@@ -960,6 +1033,19 @@ struct UiView::Impl {
         applyList(presetList, v.presets, IntentType::PresetRow, "preset_row_", false);
         lv_obj_set_hidden(confirmBar, !v.confirmVisible);
         setText(confirmLabel, v.confirmText);
+
+        applyList(trackList, v.tracks, IntentType::TrackRow, "track_row_", false);
+        setText(playerTitleLabel, v.playerTitle);
+        setText(playerTimeLabel, v.playerTimeText);
+        lv_bar_set_value(playerBar, v.playerProgress, LV_ANIM_OFF);
+        setText(playerButtonLabel, v.playerButtonText);
+        lv_obj_set_style_bg_color(playerButton, color(v.playerPlaying ? colors.error : colors.accent), 0);
+        lv_obj_set_style_text_color(playerButtonLabel, color(colors.accentText), 0);
+        setText(playerStatusLabel, v.playerStatus);
+        lv_obj_set_style_text_color(playerStatusLabel, color(severityColor(v.playerStatusSeverity)), 0);
+        setText(trackGainLabel, v.trackGainText);
+        lv_slider_set_range(trackSlider, static_cast<int32_t>(v.minStreamGainDb), static_cast<int32_t>(v.maxStreamGainDb));
+        if (!lv_slider_is_dragged(trackSlider)) lv_slider_set_value(trackSlider, static_cast<int32_t>(v.trackGainDb), LV_ANIM_OFF);
 
         applyMix(v);
         applyEffects(v);
@@ -1025,6 +1111,9 @@ struct UiView::Impl {
             case IntentType::SaveConfirm: presenter.confirmSave(); break;
             case IntentType::SaveCancel: presenter.cancelSaveDialog(); break;
             case IntentType::CloneText: presenter.setCloneName(i.text); break;
+            case IntentType::TrackRow: presenter.playTrackRow(i.value); break;
+            case IntentType::TrackToggle: presenter.togglePlayback(); break;
+            case IntentType::TrackGain: presenter.setTrackGainDb(static_cast<float>(i.value)); break;
             case IntentType::Mode: {
                 constexpr domain::DeviceMode modes[] = {domain::DeviceMode::Guitar, domain::DeviceMode::Audio,
                                                         domain::DeviceMode::Monitor, domain::DeviceMode::Jam};

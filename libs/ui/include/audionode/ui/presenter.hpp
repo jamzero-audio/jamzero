@@ -39,6 +39,11 @@ public:
     void setStreamGainDb(int row, float db);
     void setStreamMuted(int row, bool muted);
     void toggleStreamMute(int row);
+    // Player screen: plays a track from its start, stops, or plays again the last one (Stop while playing)
+    void playTrackRow(int row);
+    void stopTrack();
+    void togglePlayback();
+    void setTrackGainDb(float db);
     // Effects screen: `effect` and `param` index ViewModel::effects; values are snapped to the parameter step
     void setEffectEnabled(int effect, bool enabled);
     void toggleEffect(int effect);
@@ -57,7 +62,9 @@ public:
 private:
     void rebuild();
     // Submits the command; the success text is built only if the device accepted it
-    void send(const domain::Command& command, const std::function<std::string()>& successText);
+    // `failureText` replaces the generic message of a Failed command when given
+    void send(const domain::Command& command, const std::function<std::string()>& successText,
+              const std::function<std::string()>& failureText = nullptr);
     void notify(const std::string& text, Severity severity);
 
     IUiBackend& backend_;

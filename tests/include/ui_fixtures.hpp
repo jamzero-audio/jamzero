@@ -54,6 +54,14 @@ inline domain::DeviceState makeUiAudioState() {
     return s;
 }
 
+// A guitar node whose card has three backing tracks, nothing playing
+inline domain::DeviceState makeUiPlayerState() {
+    domain::DeviceState s = makeUiDeviceState();
+    s.tracks = {{"tracks/Blues in A.mp3", "Blues in A"}, {"tracks/Funk groove.mp3", "Funk groove"}, {"tracks/Slow ballad.mp3", "Slow ballad"}};
+    s.streams = {{domain::kTrackStreamId, "Track", 0.0f, false}};
+    return s;
+}
+
 // UI backend over a plain domain::Device, with health and failures under the test's control
 class DeviceBackend final : public ui::IUiBackend {
 public:
@@ -81,6 +89,31 @@ public:
             device_.setEffects(state->effects, false);
             return domain::CommandStatus::Ok;
         }
+        // Playing as the node controller does it: the player state follows, a failure keeps the error for the screen
+        if (command.type == domain::CommandType::PlayTrack) {
+            const auto state = device_.snapshot();
+            if (command.index < 0 || static_cast<size_t>(command.index) >= state->tracks.size()) return domain::CommandStatus::InvalidArgument;
+            domain::PlayerState p;
+            if (!playFailsWith.empty()) {
+                p.error = playFailsWith;
+                device_.setPlayer(p);
+                return domain::CommandStatus::Failed;
+            }
+            p.state = domain::PlaybackState::Playing;
+            p.trackIndex = command.index;
+            p.durationMs = 125000;
+            p.durationExact = true;
+            device_.setPlayer(p);
+            return domain::CommandStatus::Ok;
+        }
+        if (command.type == domain::CommandType::StopTrack) {
+            domain::PlayerState p = device_.snapshot()->player;
+            p.state = domain::PlaybackState::Stopped;
+            p.positionMs = 0;
+            p.durationMs = 0;
+            device_.setPlayer(p);
+            return domain::CommandStatus::Ok;
+        }
         const domain::CommandStatus status = device_.apply(command);
         // Selecting a preset loads its saved effects, which drops any edits
         if (command.type == domain::CommandType::SelectPreset && domain::isAccepted(status) && !device_.snapshot()->effects.empty()) {
@@ -99,6 +132,7 @@ public:
     ui::HealthInfo health_{true, 0, 0, 0.0, 2, 2};
     ui::DeviceInfo info_{"0.1.0-test", "ESP32-P4 + ES8388 shield", "10.0.0.1:9000", 48000, 64};
     std::optional<domain::CommandStatus> forcedStatus;
+    std::string playFailsWith;  // when set, PlayTrack fails and the player state carries this error
     int submitted = 0;
     domain::Command last;
 

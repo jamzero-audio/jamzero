@@ -7,6 +7,9 @@ namespace audionode::domain {
 
 using StreamId = uint32_t;
 
+// Stream of the backing track player in the device state; the Mix screen leaves it to the Player screen
+constexpr StreamId kTrackStreamId = 50;
+
 // Declarative operating modes; changed by configuration, never by reflashing
 enum class DeviceMode : uint8_t { Guitar, Audio, Monitor, Jam };
 

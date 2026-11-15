@@ -32,7 +32,8 @@ void printUsage() {
                  "  --edit-in-place      save presets into the scenario's package folders (default: a temporary copy)\n"
                  "  --scale <f>          window scale (default 1.0)\n"
                  "headless mode (no window, needs no display):\n"
-                 "  --tap <widget>       touch a widget, repeatable (e.g. nav_presets, preset_row_1, preset_confirm)\n"
+                 "  --tap <widget>       touch a widget, repeatable (e.g. nav_presets, preset_row_1, preset_confirm, nav_player, track_row_0)\n"
+                 "  --wait <ms>          let the node and the UI run, in order with the taps\n"
                  "  --screenshot <file>  write the final screen as PNG and exit\n"
                  "  --exit-after-ms <n>  close the window by itself (smoke tests)\n"
                  "window keys: S saves a screenshot, Esc quits\n");
@@ -138,7 +139,12 @@ int main(int argc, char** argv) {
     std::string scenarioPath = "tests/scenarios/package-modes.json";
     std::string nodeName = "guitarist";
     std::string screenshot;
-    std::vector<std::string> taps;
+    // Taps and waits run in the order given
+    struct Step {
+        std::string widget;  // empty = wait
+        uint32_t waitMs = 0;
+    };
+    std::vector<Step> taps;
     ui::UiConfig config;
     float scale = 1.0f;
     uint32_t exitAfterMs = 0;
@@ -159,7 +165,8 @@ int main(int argc, char** argv) {
         else if (arg == "--edit-in-place") editInPlace = true;
         else if (arg == "--light") config.theme = ui::Theme::Light;
         else if (arg == "--scale") scale = std::strtof(next("--scale"), nullptr);
-        else if (arg == "--tap") taps.push_back(next("--tap"));
+        else if (arg == "--tap") taps.push_back({next("--tap"), 0});
+        else if (arg == "--wait") taps.push_back({"", static_cast<uint32_t>(std::strtoul(next("--wait"), nullptr, 10))});
         else if (arg == "--screenshot") screenshot = next("--screenshot");
         else if (arg == "--exit-after-ms") exitAfterMs = static_cast<uint32_t>(std::strtoul(next("--exit-after-ms"), nullptr, 10));
         else if (arg == "--help" || arg == "-h") { printUsage(); return 0; }
@@ -222,9 +229,11 @@ int main(int argc, char** argv) {
     const bool headless = !screenshot.empty() || !taps.empty();
     if (headless) {
         session.advance(1500);  // lets the node connect to its peers
-        for (const auto& widget : taps) {
-            if (!session.tap(widget)) {
-                std::fprintf(stderr, "no widget named %s on the current screen\n", widget.c_str());
+        for (const auto& step : taps) {
+            if (step.widget.empty()) {
+                session.advance(step.waitMs);
+            } else if (!session.tap(step.widget)) {
+                std::fprintf(stderr, "no widget named %s on the current screen\n", step.widget.c_str());
                 return 1;
             }
         }
@@ -233,6 +242,10 @@ int main(int argc, char** argv) {
         const auto state = simulator.node(nodeName).device().snapshot();
         std::printf("node %s: mode %s, preset %d, room %d, volume %.0f dB%s\n", nodeName.c_str(), domain::deviceModeName(state->mode),
                     state->presetIndex, state->roomIndex, static_cast<double>(state->volumeDb), state->muted ? " (muted)" : "");
+        if (!state->tracks.empty()) {
+            std::printf("player: %s, track %d, %u ms of %u ms\n", domain::playbackStateName(state->player.state), state->player.trackIndex,
+                        state->player.positionMs, state->player.durationMs);
+        }
         return 0;
     }
 

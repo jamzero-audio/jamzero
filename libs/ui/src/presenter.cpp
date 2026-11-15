@@ -42,6 +42,22 @@ Severity connectionSeverity(ConnectionState c) {
     return Severity::Neutral;
 }
 
+// Streams of the Mix screen: every stream but the track player's, which has its own screen
+const domain::StreamState* mixStream(const domain::DeviceState& state, int row) {
+    int n = 0;
+    for (const domain::StreamState& st : state.streams) {
+        if (st.id == domain::kTrackStreamId) continue;
+        if (n++ == row) return &st;
+    }
+    return nullptr;
+}
+
+// "2:05" from milliseconds
+std::string clockText(uint32_t ms) {
+    const uint32_t s = ms / 1000;
+    return format("%u:%02u", s / 60, s % 60);
+}
+
 bool hasGuitarChain(DeviceMode m) { return m == DeviceMode::Guitar || m == DeviceMode::Jam; }
 
 std::string volumeText(float db, bool muted) { return muted ? "MUTED" : format("%.0f dB", static_cast<double>(db)); }
@@ -84,6 +100,7 @@ void UiPresenter::rebuild() {
     if (guitarChain && screen_ == Screen::Mix) screen_ = Screen::Presets;
     if (!guitarChain && screen_ == Screen::Presets) screen_ = Screen::Mix;
     if (state->effects.empty() && screen_ == Screen::Effects) screen_ = guitarChain ? Screen::Presets : Screen::Mix;
+    if (state->tracks.empty() && screen_ == Screen::Player) screen_ = Screen::Home;
 
     // A save dialog belongs to the preset it was opened for and to edits that still exist
     if (saveDialog_ != SaveDialog::None &&
@@ -190,6 +207,50 @@ void UiPresenter::rebuild() {
     if (saveDialog_ == SaveDialog::ConfirmOverwrite) v.saveDialogText = "Overwrite " + v.effectsTitle.substr(0, v.effectsTitle.size() - (state->presetModified ? 2 : 0)) + "?";
     else if (saveDialog_ == SaveDialog::CloneName) v.saveDialogText = "Name of the copy";
 
+    {
+        const domain::PlayerState& pl = state->player;
+        const int trackCount = static_cast<int>(state->tracks.size());
+        const bool loaded = pl.trackIndex >= 0 && pl.trackIndex < trackCount;
+        v.playerTab = trackCount > 0;
+        for (int i = 0; i < trackCount; ++i) {
+            Row r;
+            r.text = state->tracks[static_cast<size_t>(i)].name;
+            if (i == pl.trackIndex) {
+                r.active = pl.state == domain::PlaybackState::Playing;
+                r.detail = pl.state == domain::PlaybackState::Playing ? "Playing" : pl.state == domain::PlaybackState::Finished ? "Finished" : "";
+            }
+            v.tracks.push_back(std::move(r));
+        }
+        v.playerPlaying = pl.state == domain::PlaybackState::Playing;
+        v.playerButtonText = v.playerPlaying ? "Stop" : "Play";
+        v.playerTitle = loaded && pl.state != domain::PlaybackState::Stopped ? state->tracks[static_cast<size_t>(pl.trackIndex)].name
+                                                                             : (trackCount > 0 ? "Pick a track" : "No tracks");
+        if (pl.state == domain::PlaybackState::Stopped) {
+            v.playerTimeText = "";
+        } else {
+            const uint32_t position = pl.state == domain::PlaybackState::Finished && pl.durationMs > 0 ? pl.durationMs : pl.positionMs;
+            v.playerTimeText = clockText(position);
+            if (pl.durationMs > 0) v.playerTimeText += std::string(" / ") + (pl.durationExact ? "" : "~") + clockText(pl.durationMs);
+            if (pl.durationMs > 0) v.playerProgress = static_cast<int>(std::min<uint64_t>(100, uint64_t{position} * 100 / pl.durationMs));
+        }
+        if (!pl.error.empty()) {
+            v.playerStatus = pl.error;
+            v.playerStatusSeverity = Severity::Error;
+        } else if (v.playerPlaying && pl.underruns > 0) {
+            v.playerStatus = format("Playing, decoder late %llu time%s", static_cast<unsigned long long>(pl.underruns), pl.underruns == 1 ? "" : "s");
+            v.playerStatusSeverity = Severity::Warning;
+        } else {
+            v.playerStatus = pl.state == domain::PlaybackState::Playing ? "Playing" : pl.state == domain::PlaybackState::Finished ? "Finished" : "Stopped";
+            v.playerStatusSeverity = pl.state == domain::PlaybackState::Playing ? Severity::Ok : Severity::Neutral;
+        }
+        if (const domain::StreamState* ts = state->findStream(domain::kTrackStreamId)) {
+            v.trackGainDb = ts->gainDb;
+            v.trackGainText = gainText(ts->gainDb);
+        } else {
+            v.trackGainText = gainText(0.0f);
+        }
+    }
+
     for (size_t i = 0; i < state->rooms.size(); ++i) {
         Row r;
         r.text = state->rooms[i].name;
@@ -201,6 +262,7 @@ void UiPresenter::rebuild() {
                            : (state->rooms.empty() ? "No rooms configured" : "Not in a room");
 
     for (const domain::StreamState& st : state->streams) {
+        if (st.id == domain::kTrackStreamId) continue;
         StreamRow r;
         r.name = st.name;
         r.gainDb = st.gainDb;
@@ -208,7 +270,7 @@ void UiPresenter::rebuild() {
         r.gainText = st.muted ? "MUTED" : format("%+.0f dB", static_cast<double>(st.gainDb));
         v.streams.push_back(std::move(r));
     }
-    v.mixStatus = state->streams.empty() ? "No remote streams" : format("%zu stream%s", state->streams.size(), state->streams.size() == 1 ? "" : "s");
+    v.mixStatus = v.streams.empty() ? "No remote streams" : format("%zu stream%s", v.streams.size(), v.streams.size() == 1 ? "" : "s");
     v.minStreamGainDb = caps.minVolumeDb;
     v.maxStreamGainDb = caps.maxVolumeDb;
 
@@ -252,7 +314,8 @@ void UiPresenter::notify(const std::string& text, Severity severity) {
     messageUntilMs_ = nowMs_ + messageDurationMs_;
 }
 
-void UiPresenter::send(const domain::Command& command, const std::function<std::string()>& successText) {
+void UiPresenter::send(const domain::Command& command, const std::function<std::string()>& successText,
+                       const std::function<std::string()>& failureText) {
     const CommandStatus status = backend_.submit(command);
     const std::string text = isAccepted(status) ? successText() : std::string();
     switch (status) {
@@ -261,7 +324,7 @@ void UiPresenter::send(const domain::Command& command, const std::function<std::
         case CommandStatus::InvalidArgument: notify("Invalid value", Severity::Error); break;
         case CommandStatus::UnknownStream: notify("Unknown stream", Severity::Error); break;
         case CommandStatus::Unsupported: notify("Not supported on this device", Severity::Error); break;
-        case CommandStatus::Failed: notify("Could not apply, previous setting kept", Severity::Error); break;
+        case CommandStatus::Failed: notify(failureText ? failureText() : std::string("Could not apply, previous setting kept"), Severity::Error); break;
     }
     rebuild();
 }
@@ -272,6 +335,7 @@ void UiPresenter::showScreen(Screen screen) {
     if (screen == Screen::Presets && !guitarChain) screen = Screen::Mix;
     if (screen == Screen::Mix && guitarChain) screen = Screen::Presets;
     if (screen == Screen::Effects && backend_.state()->effects.empty()) return;
+    if (screen == Screen::Player && backend_.state()->tracks.empty()) return;
     if (screen == screen_) return;
     screen_ = screen;
     pendingPreset_ = -1;  // leaving the list abandons an unconfirmed choice
@@ -331,12 +395,12 @@ void UiPresenter::setMuted(bool muted) {
 
 void UiPresenter::setStreamGainDb(int row, float db) {
     const auto state = backend_.state();
-    if (row < 0 || row >= static_cast<int>(state->streams.size())) return;
+    const domain::StreamState* found = mixStream(*state, row);
+    if (!found) return;
     const float rounded = std::round(db);
-    const domain::StreamState& st = state->streams[static_cast<size_t>(row)];
-    if (rounded == st.gainDb) return;
-    const std::string name = st.name;
-    const domain::StreamId id = st.id;
+    if (rounded == found->gainDb) return;
+    const std::string name = found->name;
+    const domain::StreamId id = found->id;
     send(domain::Command::setStreamGain(id, rounded), [&] {
         const domain::StreamState* now = backend_.state()->findStream(id);
         return name + " " + gainText(now ? now->gainDb : rounded);
@@ -345,17 +409,56 @@ void UiPresenter::setStreamGainDb(int row, float db) {
 
 void UiPresenter::setStreamMuted(int row, bool muted) {
     const auto state = backend_.state();
-    if (row < 0 || row >= static_cast<int>(state->streams.size())) return;
-    const domain::StreamState& st = state->streams[static_cast<size_t>(row)];
-    if (muted == st.muted) return;
-    const std::string name = st.name;
-    send(domain::Command::setStreamMute(st.id, muted), [&] { return name + (muted ? " muted" : " unmuted"); });
+    const domain::StreamState* found = mixStream(*state, row);
+    if (!found || muted == found->muted) return;
+    const std::string name = found->name;
+    send(domain::Command::setStreamMute(found->id, muted), [&] { return name + (muted ? " muted" : " unmuted"); });
 }
 
 void UiPresenter::toggleStreamMute(int row) {
     const auto state = backend_.state();
-    if (row < 0 || row >= static_cast<int>(state->streams.size())) return;
-    setStreamMuted(row, !state->streams[static_cast<size_t>(row)].muted);
+    const domain::StreamState* found = mixStream(*state, row);
+    if (!found) return;
+    setStreamMuted(row, !found->muted);
+}
+
+void UiPresenter::playTrackRow(int row) {
+    const auto state = backend_.state();
+    if (row < 0 || row >= static_cast<int>(state->tracks.size())) return;
+    const std::string name = state->tracks[static_cast<size_t>(row)].name;
+    send(domain::Command::playTrack(row), [&] { return "Playing " + name; },
+         [&] {
+             const std::string& why = backend_.state()->player.error;
+             return why.empty() ? std::string("Cannot play ") + name : why;
+         });
+}
+
+void UiPresenter::stopTrack() {
+    if (backend_.state()->player.state != domain::PlaybackState::Playing) return;
+    send(domain::Command::stopTrack(), [] { return std::string("Stopped"); });
+}
+
+void UiPresenter::togglePlayback() {
+    const auto state = backend_.state();
+    if (state->tracks.empty()) return;
+    if (state->player.state == domain::PlaybackState::Playing) {
+        stopTrack();
+        return;
+    }
+    const int last = state->player.trackIndex;
+    playTrackRow(last >= 0 && last < static_cast<int>(state->tracks.size()) ? last : 0);
+}
+
+void UiPresenter::setTrackGainDb(float db) {
+    const auto state = backend_.state();
+    const domain::StreamState* found = state->findStream(domain::kTrackStreamId);
+    if (!found) return;
+    const float rounded = std::round(db);
+    if (rounded == found->gainDb) return;
+    send(domain::Command::setStreamGain(domain::kTrackStreamId, rounded), [&] {
+        const domain::StreamState* now = backend_.state()->findStream(domain::kTrackStreamId);
+        return "Track level " + gainText(now ? now->gainDb : rounded);
+    });
 }
 
 void UiPresenter::setEffectEnabled(int effect, bool enabled) {

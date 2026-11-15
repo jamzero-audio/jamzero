@@ -8,11 +8,11 @@
 namespace audionode::ui {
 
 // Mix replaces Presets in the navigation bar when the mode has no guitar chain (Audio, Monitor)
-// Effects (the editable chain) only exists when the device reports effects
-enum class Screen : uint8_t { Home, Presets, Effects, Rooms, Volume, Settings, Mix };
+// Effects (the editable chain) only exists when the device reports effects, Player when the card has tracks
+enum class Screen : uint8_t { Home, Presets, Effects, Player, Rooms, Volume, Settings, Mix };
 
-inline constexpr int kScreenCount = 7;
-inline constexpr int kNavCount = 6;  // buttons of the navigation bar; Mix shares the Presets button
+inline constexpr int kScreenCount = 8;
+inline constexpr int kNavCount = 7;  // buttons of the navigation bar; Mix shares the Presets button
 
 const char* screenName(Screen screen) noexcept;
 
@@ -97,6 +97,19 @@ struct ViewModel {
     std::string saveDialogText;
     std::string cloneName;        // text of the name field
     bool cloneNameValid = false;
+
+    // Player (the tab exists only when the card has tracks)
+    bool playerTab = false;
+    std::vector<Row> tracks;      // detail shows the state of the loaded track
+    std::string playerTitle;      // loaded track, or a hint
+    std::string playerTimeText;   // "0:42 / 2:10"; "~" marks a duration estimated from the bitrate
+    int playerProgress = 0;       // percent of the track played
+    bool playerPlaying = false;
+    std::string playerButtonText; // "Play" or "Stop"
+    std::string playerStatus;     // state, or why the last track could not be opened
+    Severity playerStatusSeverity = Severity::Neutral;
+    float trackGainDb = 0.0f;
+    std::string trackGainText;
 
     // Rooms
     std::vector<Row> rooms;

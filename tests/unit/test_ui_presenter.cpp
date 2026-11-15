@@ -621,3 +621,171 @@ TEST_CASE("activating another preset warns about unsaved edits") {
     p.selectPresetRow(2);
     CHECK(p.view().confirmText == "Activate Lead? Unsaved changes are lost.");
 }
+
+TEST_CASE("the player tab exists only when the card has tracks") {
+    DeviceBackend none;
+    UiPresenter a(none);
+    a.refresh(0);
+    CHECK_FALSE(a.view().playerTab);
+    a.showScreen(Screen::Player);
+    CHECK(a.view().screen == Screen::Home);
+
+    DeviceBackend backend(testing::makeUiPlayerState());
+    UiPresenter p(backend);
+    p.refresh(0);
+    CHECK(p.view().playerTab);
+    CHECK(p.view().tracks.size() == 3);
+    CHECK(p.view().tracks[1].text == "Funk groove");
+    CHECK(p.view().playerTitle == "Pick a track");
+    CHECK(p.view().playerButtonText == "Play");
+    CHECK(p.view().playerStatus == "Stopped");
+    p.showScreen(Screen::Player);
+    CHECK(p.view().screen == Screen::Player);
+}
+
+TEST_CASE("tapping a track plays it, the button stops it and plays the last one again") {
+    DeviceBackend backend(testing::makeUiPlayerState());
+    UiPresenter p(backend);
+    p.showScreen(Screen::Player);
+
+    p.playTrackRow(1);
+    CHECK(backend.last.type == CommandType::PlayTrack);
+    CHECK(backend.last.index == 1);
+    CHECK(p.view().message == "Playing Funk groove");
+    CHECK(p.view().playerPlaying);
+    CHECK(p.view().playerButtonText == "Stop");
+    CHECK(p.view().playerTitle == "Funk groove");
+    CHECK(p.view().tracks[1].active);
+    CHECK(p.view().tracks[1].detail == "Playing");
+    CHECK_FALSE(p.view().tracks[0].active);
+    CHECK(p.view().playerStatusSeverity == Severity::Ok);
+
+    p.togglePlayback();  // Stop
+    CHECK(backend.last.type == CommandType::StopTrack);
+    CHECK_FALSE(p.view().playerPlaying);
+    CHECK(p.view().playerButtonText == "Play");
+    CHECK(p.view().playerTimeText.empty());
+    CHECK(p.view().message == "Stopped");
+
+    p.togglePlayback();  // Play the last track again
+    CHECK(backend.last.type == CommandType::PlayTrack);
+    CHECK(backend.last.index == 1);
+
+    const int submitted = backend.submitted;
+    p.playTrackRow(7);  // no such row
+    p.playTrackRow(-1);
+    CHECK(backend.submitted == submitted);
+}
+
+TEST_CASE("the play button starts the first track when nothing was played yet") {
+    DeviceBackend backend(testing::makeUiPlayerState());
+    UiPresenter p(backend);
+    p.refresh(0);
+    p.togglePlayback();
+    CHECK(backend.last.type == CommandType::PlayTrack);
+    CHECK(backend.last.index == 0);
+    const int submitted = backend.submitted;
+    p.stopTrack();
+    p.stopTrack();  // already stopped: nothing is sent
+    CHECK(backend.submitted == submitted + 1);
+}
+
+TEST_CASE("the player shows the position, the duration and its estimate mark") {
+    DeviceBackend backend(testing::makeUiPlayerState());
+    UiPresenter p(backend);
+    p.playTrackRow(0);
+    domain::PlayerState state = backend.device().snapshot()->player;
+    state.positionMs = 62300;
+    backend.device().setPlayer(state);
+    p.refresh(10);
+    CHECK(p.view().playerTimeText == "1:02 / 2:05");
+    CHECK(p.view().playerProgress == 49);
+
+    state.durationExact = false;
+    backend.device().setPlayer(state);
+    p.refresh(20);
+    CHECK(p.view().playerTimeText == "1:02 / ~2:05");
+
+    state.durationMs = 0;  // unknown
+    backend.device().setPlayer(state);
+    p.refresh(30);
+    CHECK(p.view().playerTimeText == "1:02");
+    CHECK(p.view().playerProgress == 0);
+
+    state.state = domain::PlaybackState::Finished;
+    state.durationMs = 125000;
+    backend.device().setPlayer(state);
+    p.refresh(40);
+    CHECK(p.view().playerTimeText == "2:05 / ~2:05");
+    CHECK(p.view().playerProgress == 100);
+    CHECK(p.view().playerStatus == "Finished");
+    CHECK(p.view().tracks[0].detail == "Finished");
+    CHECK_FALSE(p.view().tracks[0].active);
+    CHECK(p.view().playerButtonText == "Play");
+}
+
+TEST_CASE("a track that cannot be played shows the reason") {
+    DeviceBackend backend(testing::makeUiPlayerState());
+    backend.playFailsWith = "tracks/Blues in A.mp3: not an MP3 file";
+    UiPresenter p(backend);
+    p.playTrackRow(0);
+    CHECK(p.view().message == "tracks/Blues in A.mp3: not an MP3 file");
+    CHECK(p.view().messageSeverity == Severity::Error);
+    CHECK(p.view().playerStatus == "tracks/Blues in A.mp3: not an MP3 file");
+    CHECK(p.view().playerStatusSeverity == Severity::Error);
+    CHECK_FALSE(p.view().playerPlaying);
+}
+
+TEST_CASE("a late decoder is a warning") {
+    DeviceBackend backend(testing::makeUiPlayerState());
+    UiPresenter p(backend);
+    p.playTrackRow(0);
+    domain::PlayerState state = backend.device().snapshot()->player;
+    state.underruns = 3;
+    backend.device().setPlayer(state);
+    p.refresh(10);
+    CHECK(p.view().playerStatus == "Playing, decoder late 3 times");
+    CHECK(p.view().playerStatusSeverity == Severity::Warning);
+}
+
+TEST_CASE("the track level is its own stream and stays out of the mix") {
+    domain::DeviceState s = testing::makeUiAudioState();
+    s.tracks = {{"tracks/a.mp3", "a"}};
+    s.streams.insert(s.streams.begin() + 1, {domain::kTrackStreamId, "Track", -6.0f, false});  // between Drums and Bass
+    DeviceBackend backend(s);
+    UiPresenter p(backend);
+    p.refresh(0);
+    REQUIRE(p.view().streams.size() == 2);
+    CHECK(p.view().streams[0].name == "Drums");
+    CHECK(p.view().streams[1].name == "Bass");
+    CHECK(p.view().mixStatus == "2 streams");
+    CHECK(p.view().trackGainDb == -6.0f);
+    CHECK(p.view().trackGainText == "-6 dB");
+
+    // Mix rows count without the track: row 1 is Bass
+    p.setStreamGainDb(1, -20.0f);
+    CHECK(backend.last.streamId == 2);
+    p.toggleStreamMute(1);
+    CHECK(backend.last.streamId == 2);
+    CHECK(backend.last.type == CommandType::SetStreamMute);
+
+    p.setTrackGainDb(-12.0f);
+    CHECK(backend.last.type == CommandType::SetStreamGain);
+    CHECK(backend.last.streamId == domain::kTrackStreamId);
+    CHECK(p.view().trackGainDb == -12.0f);
+    CHECK(p.view().message == "Track level -12 dB");
+    const int submitted = backend.submitted;
+    p.setTrackGainDb(-12.0f);
+    CHECK(backend.submitted == submitted);
+}
+
+TEST_CASE("the player screen is left when the tracks go away") {
+    DeviceBackend backend(testing::makeUiPlayerState());
+    UiPresenter p(backend);
+    p.showScreen(Screen::Player);
+    REQUIRE(p.view().screen == Screen::Player);
+    backend.device().setTracks({});
+    p.refresh(10);
+    CHECK(p.view().screen == Screen::Home);
+    CHECK_FALSE(p.view().playerTab);
+}

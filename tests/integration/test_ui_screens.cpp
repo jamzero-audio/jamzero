@@ -533,3 +533,72 @@ TEST_CASE("the effects tab only exists with a guitar chain") {
     }
     CHECK(audioWidth > guitarWidth);  // five buttons share the bar instead of six
 }
+
+TEST_CASE("the player tab appears with tracks and plays them by touch") {
+    {
+        Harness none;
+        none.view.update(10);
+        CHECK_FALSE(none.presenter.view().playerTab);
+        none.tap("nav_presets");  // the bar still works without a player
+        CHECK(none.presenter.view().screen == Screen::Presets);
+    }
+    Harness h(UiConfig{}, testing::makeUiPlayerState());
+    h.tap("nav_player");
+    REQUIRE(h.presenter.view().screen == Screen::Player);
+    checkScreenshot(h.view, "player");
+
+    h.tap("track_row_1");
+    {
+        const auto state = h.backend.device().snapshot();
+        CHECK(state->player.state == domain::PlaybackState::Playing);
+        CHECK(state->player.trackIndex == 1);
+    }
+    domain::PlayerState playing = h.backend.device().snapshot()->player;
+    playing.positionMs = 62300;
+    h.backend.device().setPlayer(playing);
+    h.step(100);
+    CHECK(h.presenter.view().playerTimeText == "1:02 / 2:05");
+    checkScreenshot(h.view, "player_playing");
+
+    h.tap("player_button");  // Stop
+    CHECK(h.backend.device().snapshot()->player.state == domain::PlaybackState::Stopped);
+    h.tap("player_button");  // Play the same track again
+    CHECK(h.backend.device().snapshot()->player.state == domain::PlaybackState::Playing);
+    CHECK(h.backend.device().snapshot()->player.trackIndex == 1);
+
+    // The level slider acts on the track stream only
+    int x = 0, y = 0, w = 0, hgt = 0;
+    REQUIRE(h.view.widgetBounds("track_slider", x, y, w, hgt));
+    h.tapAt(x + w / 10, y + hgt / 2);
+    const auto state = h.backend.device().snapshot();
+    REQUIRE(state->findStream(domain::kTrackStreamId));
+    CHECK(state->findStream(domain::kTrackStreamId)->gainDb < -30.0f);
+    CHECK(state->volumeDb == -12.0f);
+}
+
+TEST_CASE("a track that fails to play is reported on the player screen") {
+    Harness h(UiConfig{}, testing::makeUiPlayerState());
+    h.backend.playFailsWith = "tracks/Blues in A.mp3: not an MP3 file";
+    h.tap("nav_player");
+    h.tap("track_row_0");
+    CHECK(h.presenter.view().playerStatusSeverity == Severity::Error);
+    checkScreenshot(h.view, "player_error");
+}
+
+TEST_CASE("the seven tabs fit the portrait panel") {
+    UiConfig portrait;
+    portrait.width = 480;
+    portrait.height = 640;
+    Harness h(portrait, testing::makeUiPlayerState());
+    h.tap("nav_player");
+    h.tap("track_row_2");
+    checkScreenshot(h.view, "player_portrait");
+    // Every tab is inside the panel
+    for (const char* name : {"nav_home", "nav_presets", "nav_effects", "nav_player", "nav_rooms", "nav_volume", "nav_settings"}) {
+        int x = 0, y = 0, w = 0, hgt = 0;
+        REQUIRE_MESSAGE(h.view.widgetBounds(name, x, y, w, hgt), name);
+        CHECK(x >= 0);
+        CHECK(x + w <= 480);
+        CHECK(w >= 55);
+    }
+}

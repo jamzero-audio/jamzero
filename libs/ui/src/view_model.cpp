@@ -7,6 +7,7 @@ const char* screenName(Screen screen) noexcept {
         case Screen::Home: return "Home";
         case Screen::Presets: return "Presets";
         case Screen::Effects: return "Effects";
+        case Screen::Player: return "Player";
         case Screen::Rooms: return "Rooms";
         case Screen::Volume: return "Volume";
         case Screen::Settings: return "Settings";
@@ -49,6 +50,10 @@ std::string ViewModel::describe() const {
         }
     }
     s += "save dialog: " + std::to_string(static_cast<int>(saveDialog)) + " " + saveDialogText + " | " + cloneName + (cloneNameValid ? " valid" : " invalid") + "\n";
+    s += std::string("player: ") + (playerTab ? "tab " : "no tab ") + playerTitle + " | " + playerTimeText + " | " + std::to_string(playerProgress) + "% | " +
+         (playerPlaying ? "playing " : "idle ") + playerButtonText + " | " + playerStatus + " (" + std::to_string(static_cast<int>(playerStatusSeverity)) +
+         ") | " + trackGainText + " " + std::to_string(trackGainDb) + "\n";
+    addRows(s, "tracks", tracks);
     addRows(s, "rooms", rooms);
     s += "room status: " + roomStatus + "\n";
     s += "input gain: " + std::to_string(inputGainDb) + " [" + std::to_string(minGainDb) + ", " + std::to_string(maxGainDb) + "]\n";

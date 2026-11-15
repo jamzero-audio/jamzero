@@ -133,6 +133,17 @@ struct UiView::Impl {
         lv_obj_t* muteLabel = nullptr;
     };
     lv_obj_t* mixStatusLabel = nullptr;
+    // Rooms screen: the remote streams heard in the room, one compact row each (name, level, Mute)
+    struct PeerWidgets {
+        lv_obj_t* gainLabel = nullptr;
+        lv_obj_t* mute = nullptr;
+        lv_obj_t* muteLabel = nullptr;
+    };
+    lv_obj_t* peerSection = nullptr;
+    lv_obj_t* peerBox = nullptr;
+    std::string peerSignature;
+    std::vector<PeerWidgets> peerWidgets;
+    std::vector<std::unique_ptr<Hook>> peerHooks;
     std::string mixSignature;
     std::vector<StreamWidgets> streamWidgets;
     // Effects
@@ -651,6 +662,18 @@ struct UiView::Impl {
 
     void buildRooms(lv_obj_t* s) {
         buildListScreen(s, roomList, "room_list");
+        // Who is heard from the room, with a local mute; hidden while no remote stream is received
+        peerSection = box(s, LV_FLEX_FLOW_COLUMN, 6);
+        lv_obj_set_size(peerSection, lv_pct(100), LV_SIZE_CONTENT);
+        label(peerSection, &lv_font_montserrat_12, colors.textDim, "HEARD IN THE ROOM");
+        peerBox = box(peerSection, LV_FLEX_FLOW_COLUMN, 6);
+        lv_obj_set_size(peerBox, lv_pct(100), LV_SIZE_CONTENT);
+        lv_obj_set_style_max_height(peerBox, 130, 0);
+        lv_obj_set_scrollable(peerBox, true);
+        lv_obj_set_scroll_dir(peerBox, LV_DIR_VER);
+        lv_obj_set_scrollbar_mode(peerBox, LV_SCROLLBAR_MODE_OFF);
+        name("peer_list", peerBox);
+        lv_obj_add_flag(peerSection, LV_OBJ_FLAG_HIDDEN);
         lv_obj_t* status = card(s);
         lv_obj_set_size(status, lv_pct(100), LV_SIZE_CONTENT);
         roomStatusLabel = label(status, &lv_font_montserrat_16, colors.text);
@@ -826,6 +849,51 @@ struct UiView::Impl {
             list.signature = signature;
         }
         for (size_t i = 0; i < rows.size(); ++i) styleRow(list.rows[i], rows[i]);
+    }
+
+    // One row per remote stream on the Rooms screen: name, level and a Mute button; rebuilt only when the stream names change
+    void applyPeers(const ViewModel& v) {
+        if (v.streams.empty()) {
+            lv_obj_add_flag(peerSection, LV_OBJ_FLAG_HIDDEN);
+        } else {
+            lv_obj_remove_flag(peerSection, LV_OBJ_FLAG_HIDDEN);
+        }
+        std::string signature;
+        for (const StreamRow& r : v.streams) signature += r.name + "\n";
+        if (signature != peerSignature || peerWidgets.size() != v.streams.size()) {
+            for (auto it = named.begin(); it != named.end();) it = it->first.compare(0, 5, "peer_") == 0 && it->first != "peer_list" ? named.erase(it) : std::next(it);
+            lv_obj_clean(peerBox);
+            peerWidgets.clear();
+            peerHooks.clear();
+            for (size_t i = 0; i < v.streams.size(); ++i) {
+                peerHooks.push_back(std::make_unique<Hook>(Hook{this, IntentType::StreamMute, static_cast<int>(i)}));
+                PeerWidgets w;
+                lv_obj_t* row = box(peerBox, LV_FLEX_FLOW_ROW, 10);
+                lv_obj_set_size(row, lv_pct(100), LV_SIZE_CONTENT);
+                lv_obj_set_flex_align(row, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+                lv_obj_set_style_bg_opa(row, LV_OPA_COVER, 0);
+                lv_obj_set_style_bg_color(row, color(colors.surface), 0);
+                lv_obj_set_style_radius(row, 12, 0);
+                lv_obj_set_style_pad_hor(row, 14, 0);
+                lv_obj_set_style_pad_ver(row, 6, 0);
+                lv_obj_t* title = label(row, &lv_font_montserrat_20, colors.text, v.streams[i].name.c_str());
+                lv_obj_set_flex_grow(title, 1);
+                lv_label_set_long_mode(title, LV_LABEL_LONG_MODE_DOTS);
+                w.gainLabel = label(row, &lv_font_montserrat_16, colors.text);
+                w.mute = button(row, "Mute", false, peerHooks.back().get(), &w.muteLabel);
+                named["peer_mute_" + std::to_string(i)] = w.mute;
+                peerWidgets.push_back(w);
+            }
+            peerSignature = signature;
+        }
+        for (size_t i = 0; i < v.streams.size(); ++i) {
+            const StreamRow& r = v.streams[i];
+            PeerWidgets& w = peerWidgets[i];
+            setText(w.gainLabel, r.gainText);
+            lv_obj_set_style_text_color(w.gainLabel, color(r.muted ? colors.error : colors.textDim), 0);
+            lv_obj_set_style_bg_color(w.mute, color(r.muted ? colors.error : colors.surfaceRaised), 0);
+            lv_obj_set_style_text_color(w.muteLabel, color(r.muted ? colors.accentText : colors.text), 0);
+        }
     }
 
     // One card per remote stream: name, level, a slider and a mute button; rebuilt only when the stream names change
@@ -1059,6 +1127,7 @@ struct UiView::Impl {
         if (!lv_slider_is_dragged(trackSlider)) lv_slider_set_value(trackSlider, static_cast<int32_t>(v.trackGainDb), LV_ANIM_OFF);
 
         applyMix(v);
+        applyPeers(v);
         applyEffects(v);
         applyDialogs(v);
         applyList(roomList, v.rooms, IntentType::Room, "room_row_", false);

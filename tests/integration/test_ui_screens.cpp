@@ -328,6 +328,35 @@ constexpr int kGateRow = 1;
 
 }  // namespace
 
+TEST_CASE("the rooms screen lists the streams heard in the room and mutes one locally") {
+    domain::DeviceState state = testing::makeUiDeviceState();
+    state.streams = {{11, "Bass", -3.0f, false}, {12, "Drums", 0.0f, false}, {domain::kTrackStreamId, "Track", 0.0f, false}};
+    Harness h({}, state);
+
+    h.tap("nav_rooms");
+    int x = 0, y = 0, w = 0, hh = 0;
+    REQUIRE(h.view.widgetBounds("peer_mute_0", x, y, w, hh));
+    REQUIRE(h.view.widgetBounds("peer_mute_1", x, y, w, hh));
+    CHECK_FALSE(h.view.widgetBounds("peer_mute_2", x, y, w, hh));  // the track player is not a peer
+    checkScreenshot(h.view, "rooms_peers");
+
+    h.tap("peer_mute_1");
+    const auto after = h.backend.device().snapshot();
+    CHECK(after->streams[1].muted);
+    CHECK_FALSE(after->streams[0].muted);
+    checkScreenshot(h.view, "rooms_peers_muted");
+
+    h.tap("peer_mute_1");
+    CHECK_FALSE(h.backend.device().snapshot()->streams[1].muted);
+}
+
+TEST_CASE("the rooms screen has no peer section without remote streams") {
+    Harness h;
+    h.tap("nav_rooms");
+    int x = 0, y = 0, w = 0, hh = 0;
+    CHECK_FALSE(h.view.widgetBounds("peer_mute_0", x, y, w, hh));
+}
+
 TEST_CASE("the effects screen matches the references") {
     Harness h;
     h.tap("nav_effects");

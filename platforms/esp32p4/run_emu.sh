@@ -3,13 +3,13 @@
 # Usage: run_emu.sh [--trace FILE]   (a trace gives per-task CPU time and a hot-function table)
 # The ES8388 is a register-file I2C device (the emulator has no I2S, so audio stays synthetic).
 # The network phase talks real UDP through the emulated EMAC to udp-peer processes on this machine
-# (build them with the host build: cmake --build build-host --target udp-peer).
+# (build them with the host build: cmake --build --preset host --target udp-peer).
 set -e
 cd "$(dirname "$0")"
 [ -n "$IDF_PATH" ] || { echo "run '. \$IDF_PATH/export.sh' first" >&2; exit 2; }
 command -v esp-emu >/dev/null || { echo "esp-emu not found (https://github.com/espressif/esp-emulator)" >&2; exit 2; }
 
-UDP_PEER=${UDP_PEER:-../../build-host/apps/udp_peer/udp-peer}
+UDP_PEER=${UDP_PEER:-../../build/host/apps/udp_peer/udp-peer}
 [ -x "$UDP_PEER" ] || { echo "udp-peer not found at $UDP_PEER" >&2; exit 2; }
 HOST_FWD_PORT=19000
 # The emulator runs slower than the chip it models, so the peers start slowed down by this factor and then follow the device's measured speed

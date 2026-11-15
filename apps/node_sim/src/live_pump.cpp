@@ -14,7 +14,7 @@ LivePump::LivePump(Simulator& simulator, std::string node, bool liveInput, uint3
     for (const auto& n : simulator.spec().nodes) {
         if (n.name == node_) inputChannels_ = n.capture.channels;
     }
-    if (liveInput) input_ = std::make_unique<host::LiveInput>(inputChannels_, blockFrames_, marginFrames);
+    if (liveInput) input_ = std::make_unique<desktop::LiveInput>(inputChannels_, blockFrames_, marginFrames);
     simulator_.useLiveIo(node_, input_.get(), &output_);
     simulator_.setPlayerServiceExternal(true);
 }

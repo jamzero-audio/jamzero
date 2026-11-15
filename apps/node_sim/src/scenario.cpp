@@ -50,11 +50,11 @@ const std::set<std::string> kLinkKeys = {"base_delay_ms", "jitter_ms", "loss", "
                                          "burst_mean_length", "duplicate_rate", "reorder_rate",
                                          "reorder_extra_delay_ms", "bandwidth_kbps", "queue_limit_bytes", "up"};
 
-host::LinkConfig parseLink(const json& j, const std::string& path, std::set<std::string> extra = {}) {
+sim::LinkConfig parseLink(const json& j, const std::string& path, std::set<std::string> extra = {}) {
     std::set<std::string> allowed = kLinkKeys;
     allowed.insert(extra.begin(), extra.end());
     checkKeys(j, path, allowed);
-    host::LinkConfig c;
+    sim::LinkConfig c;
     c.baseDelayMs = get<double>(j, path, "base_delay_ms", c.baseDelayMs);
     c.jitterMs = get<double>(j, path, "jitter_ms", c.jitterMs);
     c.lossRate = get<double>(j, path, "loss", c.lossRate);

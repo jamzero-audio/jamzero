@@ -5,7 +5,7 @@
 #include <algorithm>
 #include <cstdio>
 
-#include "audionode/host/png_io.hpp"
+#include "audionode/desktop/png_io.hpp"
 
 namespace audionode::desktop {
 
@@ -42,7 +42,7 @@ int runSdlWindow(ui::UiView& view, const SdlWindowOptions& options, const std::f
                 if (e.key.keysym.sym == SDLK_ESCAPE) running = false;
                 if (e.key.keysym.sym == SDLK_s) {
                     const std::string path = options.screenshotPrefix + "-" + std::to_string(shots++) + ".png";
-                    if (host::writePng(path, view.pixels(), view.width(), view.height())) std::printf("screenshot written to %s\n", path.c_str());
+                    if (desktop::writePng(path, view.pixels(), view.width(), view.height())) std::printf("screenshot written to %s\n", path.c_str());
                 }
             }
             if (e.type == SDL_MOUSEBUTTONDOWN || e.type == SDL_MOUSEBUTTONUP || e.type == SDL_MOUSEMOTION) {

@@ -10,7 +10,7 @@
 
 #include "audionode/config/package.hpp"
 #include "audionode/config/paths.hpp"
-#include "audionode/host/directory_file_source.hpp"
+#include "audionode/desktop/directory_file_source.hpp"
 
 namespace fs = std::filesystem;
 using audionode::config::PackageLimits;
@@ -25,7 +25,7 @@ void usage() {
 }
 
 int validate(const std::string& dir) {
-    audionode::host::DirectoryFileSource source(dir);
+    audionode::desktop::DirectoryFileSource source(dir);
     audionode::config::LoadedPackage package;
     audionode::config::PackageReport report;
     const bool ok = audionode::config::loadPackage(source, PackageLimits{}, package, report);

@@ -20,8 +20,9 @@ Audio Node firmware: a low-latency guitar/audio node (ESP32-P4 + custom ES8388 s
 - `libs/`: portable libraries (no platform includes). `audio_core` (audio interfaces), `audio_device` (ES8388 driver, shield, I2S adapter),
   `audiobus`, `dsp`, `guitar`, `player` (MP3 backing track), `domain`, `config`, `metrics`, `network_aoo`, `node_runtime`, `testkit`,
   `ui` (`ui_core`: presenter and view model without LVGL; `ui`: LVGL 9 screens rendered into a framebuffer).
-- `platforms/host/`: native implementations (virtual devices, simulated network, ES8388 + analog board model in `board/`).
-- `platforms/desktop/`: a real node on a computer (miniaudio duplex device, UDP network thread, service thread, SDL2 window loop).
+- `platforms/sim/`: simulation only, no real I/O (virtual audio devices, virtual time, simulated network, ES8388 + analog board model in `board/`); namespace `audionode::sim`, target `audionode::sim_platform`.
+- `platforms/desktop/`: a real computer. `audionode::desktop_io` = files, settings file, PNG and live audio rings (shared by the simulators and the node);
+  `audionode::desktop` = the standalone node (miniaudio duplex device, UDP network thread, service thread); `desktop_window` = the SDL2 window loop.
 - `platforms/esp32p4/`: ESP-IDF project (platform layer only; the portable libs are pulled in by its CMake).
 - `apps/`: `node_sim` (scenario simulator), `ui_sim` (touchscreen UI controlling a simulated node), `desktop` (`audio-node`: the standalone node), `udp_peer` (remote node process), `config_tool`, `guitar_tool`.
 - `tests/`: `unit`, `integration`, `scenarios` (JSON for the simulator), `fixtures`.
@@ -44,7 +45,7 @@ Hardware access goes through the interfaces in `libs/audio_core` and `libs/audio
  about 40% and Standard-shape (8ch) about 61% of the budget in the engine probe, against about 59% / about 375% for float.
  `platforms/esp32p4/probes/wavenet_pie/run.sh` checks the PIE kernels against the portable ones (must print 0 samples differ) and prints cycles.
  PIE load/store need 16-byte aligned buffers (`AlignedI16`); avoid double and int64 per sample (no double FPU; 64-bit ops are soft).
-- `apps/quant_study` (`build-host/apps/quant_study/quant-study [--model f.nam] [--config wBits:aBits]... [--peaks 0.1,1] [--wav-dir d]`)
+- `apps/quant_study` (`build/host/apps/quant_study/quant-study [--model f.nam] [--config wBits:aBits]... [--peaks 0.1,1] [--wav-dir d]`)
  compares a simulated integer WaveNet with the float engine (SNR, hiss, DC). It is a study tool, not firmware.
 - The ESP32-P4 emulator charges about one cycle per instruction and its timing moves by several percent with code layout, so
   compare variants on the same build and quote p99 from `run_emu.sh`; it is not silicon timing.
@@ -93,22 +94,22 @@ Prepare every resource before processing starts.
 
 ## Build and test
 
-Host build and tests:
+Every native build lives under `build/<preset>` (git-ignored), configured by `CMakePresets.json`; the presets are `host` (Release), `asan` (Debug, sanitizers, warnings as errors)
+and `eigen` (RTNeural Eigen backend, no UI):
 
 ```sh
-cmake -S . -B build-host && cmake --build build-host -j8
-ctest --test-dir build-host
+cmake --preset host && cmake --build --preset host && ctest --preset host
 ```
 
-Sanitizers (run over new tests before committing): `cmake -S . -B build-asan -DAUDIONODE_SANITIZE=ON`, then build and `ctest --test-dir build-asan`.
+Sanitizers (run over new tests before committing): `cmake --preset asan && cmake --build --preset asan && ctest --preset asan`.
 
-Scenario simulator: `build-host/apps/node_sim/audio-node-sim <scenario.json>` (examples in `tests/scenarios/`).
+Scenario simulator: `build/host/apps/node_sim/audio-node-sim <scenario.json>` (examples in `tests/scenarios/`).
 
 UI simulator (needs SDL2 for the window, `brew install sdl2`), run from the repository root:
 
 ```sh
-build-host/apps/ui_sim/ui-sim                      # 640x480 window, touch = mouse, S saves a screenshot
-build-host/apps/ui_sim/ui-sim --tap nav_presets --tap preset_row_1 --screenshot out.png   # headless
+build/host/apps/ui_sim/ui-sim                      # 640x480 window, touch = mouse, S saves a screenshot
+build/host/apps/ui_sim/ui-sim --tap nav_presets --tap preset_row_1 --screenshot out.png   # headless
 ```
 
 `ui-sim` drives a packaged node through the real `NodeController`, so effects, Save and Clone work. It edits a temporary copy of the package
@@ -118,8 +119,8 @@ Real audio in `ui-sim` (window mode only, miniaudio duplex device like `audio-no
 `--audio-in` also takes a live capture device (device names match by substring); `--audio-list`, `--audio-out-device`, `--audio-in-device`, `--audio-in-channel`, `--audio-buffer`,
 `--audio-margin` tune it. The other simulated nodes are silent unless `--audio-peers` (otherwise the bass peer's 110 Hz sine is heard through AoO).
 - `sim::LivePump` (`apps/node_sim`) runs one node from the device output callback: it advances the simulation by exactly the blocks the callback
-  needs, so the node adds about one block (1.33 ms); `host::LiveInput` (device thread -> audio thread ring, silence while priming or starved, oldest
-  frames dropped when the device runs ahead) and `host::LiveOutput` are SDL-free and unit-tested. The card player is serviced by its own thread.
+  needs, so the node adds about one block (1.33 ms); `desktop::LiveInput` (device thread -> audio thread ring, silence while priming or starved, oldest
+  frames dropped when the device runs ahead) and `desktop::LiveOutput` are SDL-free and unit-tested. The card player is serviced by its own thread.
 - The scheduler and `SimNetwork` are mutex-protected so the UI thread can submit commands while the audio callback runs the simulation.
 - One duplex callback pushes the capture and renders the output (`apps/ui_sim/src/sim_audio.cpp`), so there is a single clock; miniaudio asks CoreAudio for the
   64-frame buffer itself (the old SDL2 audio path left macOS at 512 frames and needed a CoreAudio workaround).
@@ -129,7 +130,7 @@ Real audio in `ui-sim` (window mode only, miniaudio duplex device like `audio-no
 
 ## Desktop standalone node (macOS first)
 
-- `build-host/apps/desktop/audio-node --package tests/fixtures/packages/guitarist` runs a real node: miniaudio duplex device (callback = audio thread), a
+- `build/host/apps/desktop/audio-node --package tests/fixtures/packages/guitarist` runs a real node: miniaudio duplex device (callback = audio thread), a
   `network::UdpSocket` thread with a real monotonic clock, a service thread (player decoder, retired objects) and the LVGL window (or `--headless`).
   Options: `--list-devices`, `--input-device`, `--output-device` (substring), `--input-channel`, `--input-channels`, `--no-input`, `--no-audio`, `--buffer`,
   `--margin`, `--port`, `--settings`, `--portrait`, `--light`, `--scale`, `--exit-after-ms`. Settings default to `~/.config/audio-node/<package>.settings`.
@@ -147,12 +148,12 @@ Real audio in `ui-sim` (window mode only, miniaudio duplex device like `audio-no
 - Add behavior in the presenter (unit-testable, `tests/unit/test_ui_presenter.cpp`); the LVGL view only draws the view model.
 - LVGL callbacks only queue intents; the presenter is called after LVGL returns, so widgets can be rebuilt safely.
 - Screenshot tests compare against `tests/fixtures/ui/*.png`. After an intended visual change, regenerate with
-  `AUDIONODE_UPDATE_GOLDEN=1 build-host/tests/integration/test_ui_screens` and look at the images before committing them.
+  `AUDIONODE_UPDATE_GOLDEN=1 build/host/tests/integration/test_ui_screens` and look at the images before committing them.
 - The default display is the 480x640 DSI panel in landscape (640x480); portrait is `UiConfig` width/height swapped.
 - Modes without a guitar chain (Audio, Monitor) swap the Presets tab for Mix (per-stream level and mute; `ViewModel::guitarChain`).
 - The Rooms screen lists the remote streams heard in the room (`ViewModel::streams`, track player excluded) with a local Mute button in every mode.
 - The last mode, preset and room are saved through `node::ISettingsStore` (`ControllerSettings::store`) and restored on the first import
- after boot; the host has `FileSettingsStore`, the ESP32-P4 has no store yet (it boots from the package values).
+ after boot; the desktop platform has `FileSettingsStore`, the ESP32-P4 has no store yet (it boots from the package values).
 - LVGL is vendored in `third_party/lvgl` and configured by `libs/ui/lvgl_conf/lv_conf.h`. It is not built for the ESP32-P4 yet.
 
 ESP32-P4 (needs ESP-IDF 6.1 and `esp-emu`):
@@ -164,7 +165,7 @@ cd platforms/esp32p4 && ./run_emu.sh   # builds, runs in the emulator, prints AU
 
 - The emulator has no I2S: audio stays synthetic there, the ES8388 is a register-file I2C device (`--i2c-dev 0:0x10`).
 - Live I2S audio is behind `CONFIG_AUDIONODE_REAL_I2S` (default off); it compiles but has not run on hardware.
-- The emulator build is slow (about 100 s); use the host tests for fast iteration.
+- The emulator build is slow (about 100 s); use the native tests for fast iteration.
 
 ## Audio shield
 
@@ -175,5 +176,5 @@ cd platforms/esp32p4 && ./run_emu.sh   # builds, runs in the emulator, prints AU
 
 ## Git
 
-- Commit in logical units (portable code and host model, then the ESP32-P4 platform side).
+- Commit in logical units (portable code and native platforms, then the ESP32-P4 platform side).
 - Build outputs (`build*/`, `sim-out/`, `platforms/esp32p4/build`) are git-ignored.

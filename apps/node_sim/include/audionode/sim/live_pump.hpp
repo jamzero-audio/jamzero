@@ -5,7 +5,7 @@
 #include <memory>
 #include <string>
 
-#include "audionode/host/live_audio.hpp"
+#include "audionode/desktop/live_audio.hpp"
 #include "audionode/sim/simulator.hpp"
 
 namespace audionode::sim {
@@ -43,7 +43,7 @@ public:
     uint32_t inputChannels() const { return inputChannels_; }
     uint32_t blockFrames() const { return blockFrames_; }
     uint32_t sampleRate() const { return sampleRate_; }
-    host::LiveInputStats inputStats() const { return input_ ? input_->stats() : host::LiveInputStats{}; }
+    desktop::LiveInputStats inputStats() const { return input_ ? input_->stats() : desktop::LiveInputStats{}; }
     uint32_t inputPrefillFrames() const { return input_ ? input_->prefillFrames() : 0; }
     LivePumpStats stats() const;
     // Peaks (linear) since the last call: the device capture and what was sent to the device output
@@ -56,8 +56,8 @@ private:
     uint32_t blockFrames_;
     uint32_t sampleRate_;
     uint32_t inputChannels_ = 1;
-    std::unique_ptr<host::LiveInput> input_;
-    host::LiveOutput output_;
+    std::unique_ptr<desktop::LiveInput> input_;
+    desktop::LiveOutput output_;
     std::atomic<uint64_t> callbacks_{0};
     std::atomic<uint64_t> late_{0};
     std::atomic<uint64_t> totalNs_{0};

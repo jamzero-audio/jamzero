@@ -5,12 +5,12 @@
 
 #include "audionode/device/audio_shield.hpp"
 #include "audionode/device/i2s_audio_device.hpp"
-#include "audionode/host/es8388_model.hpp"
-#include "audionode/host/shield_rig.hpp"
-#include "audionode/host/virtual_audio.hpp"
+#include "audionode/sim/es8388_model.hpp"
+#include "audionode/sim/shield_rig.hpp"
+#include "audionode/sim/virtual_audio.hpp"
 
 using namespace audionode;
-using namespace audionode::host;
+using namespace audionode::sim;
 namespace es = audionode::device::es8388;
 
 namespace {

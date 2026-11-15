@@ -4,7 +4,7 @@
 #include <vector>
 
 #include "audionode/audiobus/audio_bus.hpp"
-#include "audionode/host/virtual_audio.hpp"
+#include "audionode/sim/virtual_audio.hpp"
 #include "audionode/network/aoo_runtime.hpp"
 #include "audionode/node/audio_node.hpp"
 #include "audionode/testkit/alloc_guard.hpp"
@@ -100,8 +100,8 @@ TEST_CASE("AudioNode::processAudioBlock never allocates while audio flows throug
     b.routing.inputs = {remote};
     b.receiveStreams = {{1, 1, 10}};
 
-    host::SineInput inA(1, 440.0, 0.5, kRate), inB(1, 0.0, 0.0, kRate);
-    host::CaptureOutput outA(2, 100000), outB(2, 100000);
+    sim::SineInput inA(1, 440.0, 0.5, kRate), inB(1, 0.0, 0.0, kRate);
+    sim::CaptureOutput outA(2, 100000), outB(2, 100000);
     node::AudioNode nodeA(a, txA, inA, outA, clock);
     node::AudioNode nodeB(b, txB, inB, outB, clock);
     std::string err;

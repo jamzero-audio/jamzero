@@ -7,9 +7,9 @@
 #include <vector>
 
 #include "audionode/audio_io.hpp"
-#include "audionode/host/sim_network.hpp"
-#include "audionode/host/virtual_audio.hpp"
-#include "audionode/host/virtual_scheduler.hpp"
+#include "audionode/sim/sim_network.hpp"
+#include "audionode/sim/virtual_audio.hpp"
+#include "audionode/sim/virtual_scheduler.hpp"
 #include "audionode/metrics/trace_buffer.hpp"
 #include "audionode/node/audio_node.hpp"
 #include "audionode/sim/scenario.hpp"
@@ -57,8 +57,8 @@ public:
     node::AudioNode& node(const std::string& name);
     // Applies a control command to a node now, the way a touchscreen or a scheduled command would
     domain::CommandStatus submit(const std::string& node, const domain::Command& command);
-    const host::CaptureOutput& output(const std::string& name) const;
-    host::SimNetwork& network() { return *network_; }
+    const sim::CaptureOutput& output(const std::string& name) const;
+    sim::SimNetwork& network() { return *network_; }
     metrics::TraceBuffer& trace() { return trace_; }
     const std::vector<CommandResult>& commandResults() const { return commandResults_; }
 
@@ -81,8 +81,8 @@ private:
     uint64_t blockTimeNs(const SimNode& n, uint64_t blockIndex) const;
 
     ScenarioSpec spec_;
-    host::VirtualScheduler scheduler_;
-    std::unique_ptr<host::SimNetwork> network_;
+    sim::VirtualScheduler scheduler_;
+    std::unique_ptr<sim::SimNetwork> network_;
     metrics::TraceBuffer trace_;
     std::vector<std::unique_ptr<SimNode>> nodes_;
     std::vector<CommandResult> commandResults_;

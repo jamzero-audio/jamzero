@@ -39,10 +39,8 @@ endif()
 
 if(AUDIONODE_BUILD_SIM OR AUDIONODE_BUILD_TESTS)
     add_subdirectory(libs/testkit)
-    add_subdirectory(platforms/host)
-    if(AUDIONODE_BUILD_DESKTOP)
-        add_subdirectory(platforms/desktop)
-    endif()
+    add_subdirectory(platforms/sim)
+    add_subdirectory(platforms/desktop)
 endif()
 
 if(AUDIONODE_BUILD_SIM)

@@ -1,0 +1,42 @@
+{
+  "version": 6,
+  "cmakeMinimumRequired": { "major": 3, "minor": 25, "patch": 0 },
+  "configurePresets": [
+    {
+      "name": "host",
+      "displayName": "Native build (simulators, desktop node, tests)",
+      "binaryDir": "${sourceDir}/build/${presetName}",
+      "cacheVariables": { "CMAKE_BUILD_TYPE": "Release" }
+    },
+    {
+      "name": "asan",
+      "displayName": "Native build with AddressSanitizer and UBSan",
+      "binaryDir": "${sourceDir}/build/${presetName}",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Debug",
+        "AUDIONODE_SANITIZE": "ON",
+        "AUDIONODE_WERROR": "ON"
+      }
+    },
+    {
+      "name": "eigen",
+      "displayName": "Native build with the Eigen RTNeural backend (no UI)",
+      "binaryDir": "${sourceDir}/build/${presetName}",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Release",
+        "AUDIONODE_RTNEURAL_BACKEND": "EIGEN",
+        "AUDIONODE_BUILD_UI": "OFF"
+      }
+    }
+  ],
+  "buildPresets": [
+    { "name": "host", "configurePreset": "host", "jobs": 8 },
+    { "name": "asan", "configurePreset": "asan", "jobs": 8 },
+    { "name": "eigen", "configurePreset": "eigen", "jobs": 8 }
+  ],
+  "testPresets": [
+    { "name": "host", "configurePreset": "host", "output": { "outputOnFailure": true } },
+    { "name": "asan", "configurePreset": "asan", "output": { "outputOnFailure": true } },
+    { "name": "eigen", "configurePreset": "eigen", "output": { "outputOnFailure": true } }
+  ]
+}

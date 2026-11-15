@@ -10,7 +10,7 @@
 
 #include <unistd.h>
 
-#include "audionode/host/png_io.hpp"
+#include "audionode/desktop/png_io.hpp"
 #include "audionode/network/aoo_runtime.hpp"
 #include "audionode/sim/live_pump.hpp"
 #include "audionode/sim/scenario.hpp"
@@ -83,7 +83,7 @@ struct Session {
 };
 
 bool saveScreenshot(const ui::UiView& view, const std::string& path) {
-    if (!host::writePng(path, view.pixels(), view.width(), view.height())) {
+    if (!desktop::writePng(path, view.pixels(), view.width(), view.height())) {
         std::fprintf(stderr, "cannot write %s\n", path.c_str());
         return false;
     }
@@ -318,7 +318,7 @@ int main(int argc, char** argv) {
     const int rc = runWindow(session, view, scale, exitAfterMs, pump.get());
     simAudio.stop();
     const sim::LivePumpStats stats = pump->stats();
-    const host::LiveInputStats in = pump->inputStats();
+    const desktop::LiveInputStats in = pump->inputStats();
     std::printf("audio: %llu callbacks, %llu late (mean %.0f us, worst %.0f us), %llu frames starved, input: %llu underruns, %llu frames dropped\n",
                 static_cast<unsigned long long>(stats.callbacks), static_cast<unsigned long long>(stats.lateCallbacks), stats.meanMicros, stats.worstMicros,
                 static_cast<unsigned long long>(stats.starvedFrames), static_cast<unsigned long long>(in.underruns),

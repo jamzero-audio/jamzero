@@ -6,7 +6,7 @@
 
 #include "audionode/config/authoring.hpp"
 #include "audionode/config/package.hpp"
-#include "audionode/host/directory_file_source.hpp"
+#include "audionode/desktop/directory_file_source.hpp"
 #include "audionode/network/aoo_runtime.hpp"
 #include "audionode/node/mode_profile.hpp"
 #include "audionode/sim/scenario.hpp"
@@ -139,7 +139,7 @@ TEST_CASE("The packaged simulation is deterministic") {
 TEST_CASE("The shipped fixture packages validate from the filesystem") {
     for (const char* name : {"guitarist", "bassist", "listener"}) {
         CAPTURE(name);
-        host::DirectoryFileSource source(std::string("tests/fixtures/packages/") + name);
+        desktop::DirectoryFileSource source(std::string("tests/fixtures/packages/") + name);
         config::LoadedPackage package;
         config::PackageReport report;
         CHECK_MESSAGE(config::loadPackage(source, config::PackageLimits{}, package, report), report.message());
@@ -159,7 +159,7 @@ TEST_CASE("DirectoryFileSource only reads regular files inside its root") {
     const bool haveSymlinks = !ec;
     fs::create_directory_symlink(base, root / "dirlink", ec);
 
-    host::DirectoryFileSource source(root.string());
+    desktop::DirectoryFileSource source(root.string());
     std::vector<uint8_t> bytes;
     std::string err;
     uint64_t size = 0;
@@ -198,7 +198,7 @@ TEST_CASE("DirectoryFileSource streams ranges and lists a folder") {
     const bool haveSymlinks = !ec;
     fs::create_directory_symlink(base, root / "dirlink", ec);
 
-    host::DirectoryFileSource source(root.string());
+    desktop::DirectoryFileSource source(root.string());
     std::vector<uint8_t> bytes;
     CHECK(source.readRange("tracks/b.mp3", 3, 4, bytes, nullptr));
     CHECK(std::string(bytes.begin(), bytes.end()) == "3456");
@@ -230,7 +230,7 @@ TEST_CASE("DirectoryFileSource writes atomically and stays inside its root") {
     fs::create_directory_symlink(base, root / "dirlink", ec);
     const bool haveSymlinks = !ec;
 
-    host::DirectoryFileSource source(root.string());
+    desktop::DirectoryFileSource source(root.string());
     CHECK(source.writable());
     std::string err;
     std::vector<uint8_t> bytes;
@@ -263,7 +263,7 @@ TEST_CASE("A preset saved on a host directory loads back") {
     fs::remove_all(base);
     fs::copy("tests/fixtures/packages/guitarist", base, fs::copy_options::recursive);
 
-    host::DirectoryFileSource source(base.string());
+    desktop::DirectoryFileSource source(base.string());
     config::LoadedPackage package;
     config::PackageReport report;
     REQUIRE_MESSAGE(config::loadPackage(source, config::PackageLimits{}, package, report), report.message());

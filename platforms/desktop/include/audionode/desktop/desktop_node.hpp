@@ -29,7 +29,7 @@ struct DesktopAudioStats {
     double meanMicros = 0.0;
     double worstMicros = 0.0;
     uint64_t starvedFrames = 0;
-    host::LiveInputStats input;
+    desktop::LiveInputStats input;
 };
 
 // A real node on a desktop OS: the same NodeHost, NodeController and AoO session as the firmware, on a real UDP socket and a real clock.

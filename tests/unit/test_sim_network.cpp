@@ -2,10 +2,10 @@
 
 #include <vector>
 
-#include "audionode/host/sim_network.hpp"
-#include "audionode/host/virtual_scheduler.hpp"
+#include "audionode/sim/sim_network.hpp"
+#include "audionode/sim/virtual_scheduler.hpp"
 
-using namespace audionode::host;
+using namespace audionode::sim;
 using audionode::network::Endpoint;
 
 namespace {

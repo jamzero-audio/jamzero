@@ -3,7 +3,7 @@
 #include <algorithm>
 #include <cstdint>
 
-#include "audionode/host/live_audio.hpp"
+#include "audionode/desktop/live_audio.hpp"
 
 namespace audionode::desktop {
 
@@ -44,7 +44,7 @@ public:
 
     uint32_t blockFrames() const { return blockFrames_; }
     uint32_t inputPrefillFrames() const { return input_.prefillFrames(); }
-    host::LiveInputStats inputStats() const { return input_.stats(); }
+    desktop::LiveInputStats inputStats() const { return input_.stats(); }
     uint64_t starvedFrames() const { return output_.starvedFrames(); }
     float takeInputPeak() { return input_.takePeak(); }
 
@@ -63,8 +63,8 @@ private:
     static constexpr float kZeros[1024] = {};
 
     uint32_t blockFrames_;
-    host::LiveInput input_;
-    host::LiveOutput output_;
+    desktop::LiveInput input_;
+    desktop::LiveOutput output_;
     bool started_ = false;
 };
 

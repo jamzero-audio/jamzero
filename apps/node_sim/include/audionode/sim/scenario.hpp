@@ -6,7 +6,7 @@
 #include <vector>
 
 #include "audionode/domain/command.hpp"
-#include "audionode/host/sim_network.hpp"
+#include "audionode/sim/sim_network.hpp"
 #include "audionode/network/aoo_session.hpp"
 #include "audionode/network/endpoint.hpp"
 
@@ -114,7 +114,7 @@ struct NodeSpec {
 struct LinkSpec {
     std::string from;
     std::string to;
-    host::LinkConfig config;
+    sim::LinkConfig config;
 };
 
 // Scheduled change of a link (interruptions, degradation): either toggles it or replaces its config
@@ -124,7 +124,7 @@ struct NetworkEventSpec {
     std::string to;
     bool bothDirections = true;
     std::optional<bool> up;
-    std::optional<host::LinkConfig> config;
+    std::optional<sim::LinkConfig> config;
 };
 
 struct CommandSpec {
@@ -141,7 +141,7 @@ struct ScenarioSpec {
     uint32_t blockFrames = 64;
     double netTickUs = 1000.0;         // period of the network task's periodic send/resend wakeup
     double netTaskLatencyUs = 100.0;   // delay between a finished audio block and the network task running
-    host::LinkConfig defaultLink;
+    sim::LinkConfig defaultLink;
     std::vector<LinkSpec> links;
     std::vector<NetworkEventSpec> networkEvents;
     std::vector<CommandSpec> commands;

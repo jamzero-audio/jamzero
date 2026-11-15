@@ -13,7 +13,7 @@
 #include <vector>
 
 #include "audionode/audiobus/audio_bus.hpp"
-#include "audionode/host/virtual_audio.hpp"
+#include "audionode/sim/virtual_audio.hpp"
 #include "audionode/network/aoo_runtime.hpp"
 #include "audionode/network/udp_socket.hpp"
 #include "audionode/node/audio_node.hpp"
@@ -51,8 +51,8 @@ struct Options {
 
 struct Peer {
     network::UdpSocket socket;
-    std::unique_ptr<host::SineInput> input;
-    std::unique_ptr<host::CaptureOutput> output;
+    std::unique_ptr<sim::SineInput> input;
+    std::unique_ptr<sim::CaptureOutput> output;
     std::unique_ptr<node::AudioNode> node;
     network::Endpoint self;
     uint64_t sentWhenLastHeard = 0;  // datagrams sent when the device last sent something
@@ -140,8 +140,8 @@ int main(int argc, char** argv) {
         nc.sendStreams = {{1, 1, {{guest, 1 + k}}}};
         nc.receiveStreams = {{kPeerSinkId, 1, 10}};
 
-        peer->input = std::make_unique<host::SineInput>(1, 220.0 * (k + 1), opt.amplitude, kRate);
-        peer->output = std::make_unique<host::CaptureOutput>(2, kRate / 2);
+        peer->input = std::make_unique<sim::SineInput>(1, 220.0 * (k + 1), opt.amplitude, kRate);
+        peer->output = std::make_unique<sim::CaptureOutput>(2, kRate / 2);
         peer->node = std::make_unique<node::AudioNode>(nc, peer->socket, *peer->input, *peer->output, clock);
         if (!peer->node->prepare(&err) || !peer->node->start()) {
             std::fprintf(stderr, "peer %u: %s\n", k, err.c_str());

@@ -7,7 +7,8 @@ add_library(audionode::sim ALIAS audionode_sim)
 target_include_directories(audionode_sim PUBLIC include)
 target_link_libraries(audionode_sim PUBLIC
     audionode::node_runtime
-    audionode::host
+    audionode::sim_platform
+    audionode::desktop_io
     audionode::testkit
     audionode::guitar
     audionode_json

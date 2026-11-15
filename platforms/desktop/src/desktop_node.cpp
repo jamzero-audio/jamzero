@@ -7,8 +7,8 @@
 #include "audionode/clock.hpp"
 #include "audionode/config/documents.hpp"
 #include "audionode/config/package.hpp"
-#include "audionode/host/directory_file_source.hpp"
-#include "audionode/host/file_settings_store.hpp"
+#include "audionode/desktop/directory_file_source.hpp"
+#include "audionode/desktop/file_settings_store.hpp"
 #include "audionode/network/aoo_runtime.hpp"
 
 namespace audionode::desktop {
@@ -52,7 +52,7 @@ bool DesktopNode::start(std::string* error) {
     if (running_.load()) return true;
 
     // The package decides the sample rate and the block size
-    auto source = std::make_shared<host::DirectoryFileSource>(config_.packageDir);
+    auto source = std::make_shared<desktop::DirectoryFileSource>(config_.packageDir);
     {
         config::PackageLimits limits;
         std::vector<uint8_t> text;
@@ -79,7 +79,7 @@ bool DesktopNode::start(std::string* error) {
     settings.nodeId = config_.nodeId;
     settings.costUnit = "host_ns";
     settings.deadlineTicks = static_cast<uint64_t>(blockFrames_ * 1e9 / sampleRate_);
-    if (!config_.settingsFile.empty()) settings.store = std::make_shared<host::FileSettingsStore>(config_.settingsFile);
+    if (!config_.settingsFile.empty()) settings.store = std::make_shared<desktop::FileSettingsStore>(config_.settingsFile);
     controller_ = std::make_unique<node::NodeController>(*host_, bridge_->input(), socket_, *clock_, settings);
     if (!controller_->importPackage(source, &err)) {
         socket_.close();

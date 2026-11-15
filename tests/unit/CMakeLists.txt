@@ -5,14 +5,14 @@ audionode_add_test(test_dsp SOURCES test_dsp.cpp LIBS audionode::dsp audionode::
 audionode_add_test(test_audiobus SOURCES test_audiobus.cpp LIBS audionode::audiobus audionode::testkit)
 audionode_add_test(test_routing SOURCES test_routing.cpp LIBS audionode::audiobus)
 audionode_add_test(test_wav SOURCES test_wav.cpp LIBS audionode::testkit)
-audionode_add_test(test_sim_network SOURCES test_sim_network.cpp LIBS audionode::host)
-audionode_add_test(test_live_audio SOURCES test_live_audio.cpp LIBS audionode::host)
+audionode_add_test(test_sim_network SOURCES test_sim_network.cpp LIBS audionode::sim_platform)
+audionode_add_test(test_live_audio SOURCES test_live_audio.cpp LIBS audionode::desktop_io)
 if(TARGET audionode::desktop)
     audionode_add_test(test_duplex_bridge SOURCES test_duplex_bridge.cpp LIBS audionode::desktop)
 endif()
 audionode_add_test(test_scenario SOURCES test_scenario.cpp LIBS audionode::sim)
 audionode_add_test(test_realtime_alloc SOURCES test_realtime_alloc.cpp
-    LIBS audionode::node_runtime audionode::host audionode::alloc_guard)
+    LIBS audionode::node_runtime audionode::sim_platform audionode::alloc_guard)
 
 set(AUDIONODE_FIXTURE_DEF "AUDIONODE_FIXTURE_DIR=\"${CMAKE_SOURCE_DIR}/tests/fixtures/guitar\"")
 audionode_add_test(test_convolver SOURCES test_convolver.cpp LIBS audionode::dsp audionode::testkit)
@@ -32,8 +32,8 @@ foreach(t test_neural test_nam test_wavenet_int16 test_guitar_chain test_guitar_
 endforeach()
 audionode_add_test(test_schemas SOURCES test_schemas.cpp LIBS audionode::config audionode_json
     WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
-audionode_add_test(test_udp_socket SOURCES test_udp_socket.cpp LIBS audionode::node_runtime audionode::host)
-audionode_add_test(test_audio_shield SOURCES test_audio_shield.cpp LIBS audionode::host audionode::audio_device)
+audionode_add_test(test_udp_socket SOURCES test_udp_socket.cpp LIBS audionode::node_runtime audionode::sim_platform)
+audionode_add_test(test_audio_shield SOURCES test_audio_shield.cpp LIBS audionode::sim_platform audionode::audio_device)
 
 if(AUDIONODE_BUILD_UI)
     audionode_add_test(test_ui_presenter SOURCES test_ui_presenter.cpp LIBS audionode::ui_core)

@@ -3,8 +3,8 @@
 #include <cmath>
 #include <vector>
 
-#include "audionode/host/sim_network.hpp"
-#include "audionode/host/virtual_scheduler.hpp"
+#include "audionode/sim/sim_network.hpp"
+#include "audionode/sim/virtual_scheduler.hpp"
 #include "audionode/network/aoo_runtime.hpp"
 #include "audionode/network/aoo_session.hpp"
 #include "audionode/testkit/analysis.hpp"
@@ -22,15 +22,15 @@ constexpr uint32_t kBlock = 64;
 
 // Two real AoO sessions (source -> sink) joined by the simulated network and driven block by block
 struct Pair {
-    host::VirtualScheduler sched;
-    host::SimNetwork net;
+    sim::VirtualScheduler sched;
+    sim::SimNetwork net;
     Endpoint epA = Endpoint::make(10, 0, 0, 1, 9000);
     Endpoint epB = Endpoint::make(10, 0, 0, 2, 9000);
     std::unique_ptr<AooSession> a, b;
     tk::Signal received;
     uint64_t invalidBlocks = 0;
 
-    Pair(AooSessionConfig cfg, const host::LinkConfig& link, uint64_t seed = 1) : net(sched, seed) {
+    Pair(AooSessionConfig cfg, const sim::LinkConfig& link, uint64_t seed = 1) : net(sched, seed) {
         initAooRuntime(4u << 20);
         net.setDefaultLink(link);
         cfg.sampleRate = kRate;
@@ -74,8 +74,8 @@ struct Pair {
     }
 };
 
-host::LinkConfig idealLink(double delayMs = 1.0) {
-    host::LinkConfig l;
+sim::LinkConfig idealLink(double delayMs = 1.0) {
+    sim::LinkConfig l;
     l.baseDelayMs = delayMs;
     return l;
 }
@@ -141,7 +141,7 @@ TEST_CASE("resend requests recover packets lost on the network") {
     AooSessionConfig cfg;
     cfg.dynamicResampling = false;
     cfg.sinkLatencySeconds = 0.030;  // enough time for a retransmission round trip
-    host::LinkConfig link = idealLink(1.0);
+    sim::LinkConfig link = idealLink(1.0);
     link.lossRate = 0.05;
     Pair p(cfg, link, 3);
     const tk::Signal sent = tk::makeNoise(0.5, kBlock * 1500, 5);
@@ -149,7 +149,7 @@ TEST_CASE("resend requests recover packets lost on the network") {
 
     const NetworkStats rx = p.b->stats();
     const NetworkStats tx = p.a->stats();
-    const host::LinkStats forward = p.net.stats(p.epA, p.epB);
+    const sim::LinkStats forward = p.net.stats(p.epA, p.epB);
     CHECK(forward.lostRandom > 20);
     CHECK(tx.framesResent > 0);
     CHECK(rx.blocksResent > 0);
@@ -159,7 +159,7 @@ TEST_CASE("resend requests recover packets lost on the network") {
 
 TEST_CASE("the same inputs always produce the same audio") {
     const tk::Signal sent = tk::makeNoise(0.5, kBlock * 400, 21);
-    host::LinkConfig link = idealLink(2.0);
+    sim::LinkConfig link = idealLink(2.0);
     link.jitterMs = 1.0;
     link.lossRate = 0.02;
 

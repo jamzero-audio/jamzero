@@ -9,8 +9,8 @@
 #include <thread>
 #include <vector>
 
-#include "audionode/host/file_settings_store.hpp"
-#include "audionode/host/virtual_audio.hpp"
+#include "audionode/desktop/file_settings_store.hpp"
+#include "audionode/sim/virtual_audio.hpp"
 #include "audionode/network/aoo_runtime.hpp"
 #include "audionode/node/node_controller.hpp"
 #include "audionode/node/node_host.hpp"
@@ -65,8 +65,8 @@ struct Rig {
     std::shared_ptr<config::MemoryFileSource> source;
     TestClock clock;
     DropTransport transport;
-    host::SineInput input;
-    host::CaptureOutput output;
+    sim::SineInput input;
+    sim::CaptureOutput output;
     node::NodeHost host;
     node::NodeController controller;
     std::string error;
@@ -551,7 +551,7 @@ TEST_CASE("The settings text form and the file store survive garbage and round t
 
     const auto path = std::filesystem::temp_directory_path() / "audionode_settings_test.txt";
     std::filesystem::remove(path);
-    host::FileSettingsStore file(path.string());
+    desktop::FileSettingsStore file(path.string());
     node::SavedSettings missing;
     CHECK_FALSE(file.load(missing));
     REQUIRE(file.save(s));

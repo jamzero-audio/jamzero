@@ -1,7 +1,7 @@
 # UI simulator: the LVGL touchscreen controlling one node of the native simulator.
 # The SDL2 window is optional; without it the headless mode (--tap, --screenshot) still works.
 add_executable(ui-sim src/main.cpp src/sim_backend.cpp)
-target_link_libraries(ui-sim PRIVATE audionode::sim audionode::ui audionode::host)
+target_link_libraries(ui-sim PRIVATE audionode::sim audionode::ui audionode::desktop_io)
 audionode_target_defaults(ui-sim)
 
 find_package(SDL2 CONFIG QUIET)

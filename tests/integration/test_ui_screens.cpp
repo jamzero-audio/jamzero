@@ -6,7 +6,7 @@
 #include <string>
 #include <vector>
 
-#include "audionode/host/png_io.hpp"
+#include "audionode/desktop/png_io.hpp"
 #include "audionode/ui/ui_view.hpp"
 #include "ui_fixtures.hpp"
 
@@ -63,12 +63,12 @@ void checkScreenshot(const UiView& view, const std::string& name) {
 
     if (std::getenv("AUDIONODE_UPDATE_GOLDEN")) {
         fs::create_directories(AUDIONODE_UI_GOLDEN_DIR);
-        REQUIRE(host::writePng(golden.string(), view.pixels(), view.width(), view.height()));
+        REQUIRE(desktop::writePng(golden.string(), view.pixels(), view.width(), view.height()));
         return;
     }
     std::vector<uint32_t> expected;
     uint32_t w = 0, h = 0;
-    REQUIRE_MESSAGE(host::readPng(golden.string(), expected, w, h), "missing reference " << golden << " (run with AUDIONODE_UPDATE_GOLDEN=1)");
+    REQUIRE_MESSAGE(desktop::readPng(golden.string(), expected, w, h), "missing reference " << golden << " (run with AUDIONODE_UPDATE_GOLDEN=1)");
     REQUIRE(w == view.width());
     REQUIRE(h == view.height());
 
@@ -85,7 +85,7 @@ void checkScreenshot(const UiView& view, const std::string& name) {
         }
     }
     const size_t allowed = expected.size() / 1000;  // 0.1 %
-    if (different > allowed) host::writePng(actualPath, view.pixels(), view.width(), view.height());
+    if (different > allowed) desktop::writePng(actualPath, view.pixels(), view.width(), view.height());
     CHECK_MESSAGE(different <= allowed, name << ": " << different << " pixels differ from the reference (actual image in " << actualPath << ")");
 }
 

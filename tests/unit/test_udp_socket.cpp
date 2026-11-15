@@ -3,7 +3,7 @@
 #include <chrono>
 #include <thread>
 
-#include "audionode/host/virtual_audio.hpp"
+#include "audionode/sim/virtual_audio.hpp"
 #include "audionode/network/aoo_runtime.hpp"
 #include "audionode/network/udp_socket.hpp"
 #include "audionode/node/audio_node.hpp"
@@ -97,8 +97,8 @@ TEST_CASE("Two audio nodes exchange audio through the real AoO library over UDP 
     b.routing.inputs = {remote};
     b.receiveStreams = {{1, 1, 10}};
 
-    host::SineInput inA(1, 440.0, 0.5, kRate), inB(1, 0.0, 0.0, kRate);
-    host::CaptureOutput outA(2, 100000), outB(2, 100000);
+    sim::SineInput inA(1, 440.0, 0.5, kRate), inB(1, 0.0, 0.0, kRate);
+    sim::CaptureOutput outA(2, 100000), outB(2, 100000);
     node::AudioNode nodeA(a, sockA, inA, outA, clock);
     node::AudioNode nodeB(b, sockB, inB, outB, clock);
     std::string err;

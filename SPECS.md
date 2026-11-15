@@ -293,11 +293,15 @@ audio-node/
 |   |   |-- display/
 |   |   `-- system/
 |   |
-|   `-- host/
+|   |-- desktop/        (real computer: files, settings, PNG, live audio, duplex device, UDP, window)
+|   |   |-- include/
+|   |   `-- src/
+|   |
+|   `-- sim/            (virtual audio, virtual time, simulated network, shield board model)
 |       |-- audio/
+|       |-- board/
 |       |-- network/
-|       |-- storage/
-|       `-- display/
+|       `-- time/
 |
 |-- tools/
 |   |-- config-generator/
@@ -1756,14 +1760,9 @@ Pin third-party dependency versions.
 Expected native workflow:
 
 ```bash
-cmake -S . -B build-host \
-  -DAUDIONODE_BUILD_SIM=ON \
-  -DAUDIONODE_BUILD_TESTS=ON
-
-cmake --build build-host -j
-
-ctest --test-dir build-host \
-  --output-on-failure
+cmake --preset host            # build/host (also: asan, eigen; every build lives under build/)
+cmake --build --preset host
+ctest --preset host
 ```
 
 Expected simulator usage once implemented:

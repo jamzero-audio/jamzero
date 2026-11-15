@@ -8,8 +8,8 @@
 #include <fstream>
 
 #include "audionode/guitar/guitar_chain.hpp"
-#include "audionode/host/directory_file_source.hpp"
-#include "audionode/host/shield_rig.hpp"
+#include "audionode/desktop/directory_file_source.hpp"
+#include "audionode/sim/shield_rig.hpp"
 #include "audionode/node/node_controller.hpp"
 #include "audionode/node/node_host.hpp"
 #include "audionode/guitar/neural_model.hpp"
@@ -28,7 +28,7 @@ constexpr double kNtpBaseSeconds = 1000.0;
 // Virtual time for trace/event stamps; cycles() reports host nanoseconds so processing cost can be measured
 class SimClock final : public IClock {
 public:
-    explicit SimClock(const host::VirtualScheduler& scheduler) : scheduler_(scheduler) {}
+    explicit SimClock(const sim::VirtualScheduler& scheduler) : scheduler_(scheduler) {}
     uint64_t nowNs() const noexcept override { return scheduler_.nowNs(); }
     uint64_t cycles() const noexcept override {
         return static_cast<uint64_t>(
@@ -37,7 +37,7 @@ public:
     }
 
 private:
-    const host::VirtualScheduler& scheduler_;
+    const sim::VirtualScheduler& scheduler_;
 };
 
 // Reads a whole file into a string
@@ -104,8 +104,8 @@ struct Simulator::SimNode {
     uint16_t id = 0;
     std::unique_ptr<SimClock> clock;
     std::unique_ptr<IAudioInput> input;
-    std::unique_ptr<host::CaptureOutput> output;
-    std::unique_ptr<host::ShieldRig> shield;                   // between the jacks (input/output above) and the node
+    std::unique_ptr<sim::CaptureOutput> output;
+    std::unique_ptr<sim::ShieldRig> shield;                   // between the jacks (input/output above) and the node
     std::vector<std::unique_ptr<guitar::GuitarChain>> chains;  // chains of hand-built nodes (declared before the host)
     std::unique_ptr<node::NodeHost> host;                      // runs and swaps the node graphs
     std::unique_ptr<node::NodeController> controller;          // only for nodes configured by a package
@@ -143,7 +143,7 @@ domain::CommandStatus Simulator::submit(const std::string& node, const domain::C
     return target.controller ? target.controller->submit(command) : target.current().device().apply(command);
 }
 
-const host::CaptureOutput& Simulator::output(const std::string& name) const { return *find(name).output; }
+const sim::CaptureOutput& Simulator::output(const std::string& name) const { return *find(name).output; }
 
 uint64_t Simulator::blockTimeNs(const SimNode& n, uint64_t blockIndex) const {
     return n.startNs + static_cast<uint64_t>(static_cast<double>(blockIndex) * n.blockNs + 0.5);
@@ -158,7 +158,7 @@ bool Simulator::build(std::string* error) {
     if (!validateScenario(spec_, error)) return false;
 
     endNs_ = static_cast<uint64_t>(spec_.durationSeconds * 1e9);
-    network_ = std::make_unique<host::SimNetwork>(scheduler_, spec_.seed);
+    network_ = std::make_unique<sim::SimNetwork>(scheduler_, spec_.seed);
     network_->setDefaultLink(spec_.defaultLink);
     for (const auto& l : spec_.links) {
         const auto find_ep = [&](const std::string& name) {
@@ -197,9 +197,9 @@ bool Simulator::build(std::string* error) {
                             std::to_string(cap.channels));
             }
         } else if (cap.type == "sine") {
-            sn->input = std::make_unique<host::SineInput>(cap.channels, cap.frequencyHz, cap.amplitude, spec_.sampleRate);
+            sn->input = std::make_unique<sim::SineInput>(cap.channels, cap.frequencyHz, cap.amplitude, spec_.sampleRate);
         } else if (cap.type == "impulse") {
-            sn->input = std::make_unique<host::ImpulseInput>(cap.channels, cap.impulsePeriodFrames,
+            sn->input = std::make_unique<sim::ImpulseInput>(cap.channels, cap.impulsePeriodFrames,
                                                              static_cast<float>(cap.amplitude));
         } else if (cap.type == "wav") {
             testkit::WavData wav;
@@ -209,9 +209,9 @@ bool Simulator::build(std::string* error) {
                 return fail(ns.name + ": " + cap.wavPath + " has sample rate " + std::to_string(wav.sampleRate) +
                             ", expected " + std::to_string(spec_.sampleRate));
             }
-            sn->input = std::make_unique<host::WavInput>(std::move(wav), cap.channels, cap.loop);
+            sn->input = std::make_unique<sim::WavInput>(std::move(wav), cap.channels, cap.loop);
         } else {
-            sn->input = std::make_unique<host::SilenceInput>(cap.channels);
+            sn->input = std::make_unique<sim::SilenceInput>(cap.channels);
         }
 
         // A live output replaces the recording, which then stays empty
@@ -219,14 +219,14 @@ bool Simulator::build(std::string* error) {
             static_cast<size_t>(spec_.durationSeconds * spec_.sampleRate * (1.0 + std::abs(ns.clockPpm) * 1e-6)) +
             4u * spec_.blockFrames;
         const size_t maxFrames = liveOut ? 0 : recordFrames;
-        sn->output = std::make_unique<host::CaptureOutput>(2, maxFrames);
+        sn->output = std::make_unique<sim::CaptureOutput>(2, maxFrames);
 
         // The node talks to ideal virtual converters, or to the audio shield model whose jacks are those converters
         IAudioInput* source = liveIn ? liveIn : sn->input.get();
         IAudioInput* deviceIn = source;
         IAudioOutput* deviceOut = liveOut ? liveOut : static_cast<IAudioOutput*>(sn->output.get());
         if (ns.hasShield) {
-            host::ShieldRigConfig rc;
+            sim::ShieldRigConfig rc;
             rc.board.sampleRate = spec_.sampleRate;
             rc.board.blockFrames = spec_.blockFrames;
             rc.board.seed = spec_.seed * 1000 + sn->id;
@@ -239,7 +239,7 @@ bool Simulator::build(std::string* error) {
             rc.shield.inputMode = ns.shield.inputMode == "instrument" ? device::InputMode::Instrument : device::InputMode::Line;
             rc.shield.codec.adcPgaDb = ns.shield.inputGainDb;
             rc.shield.codec.outputVolumeDb = ns.shield.outputVolumeDb;
-            sn->shield = std::make_unique<host::ShieldRig>(rc, *source, deviceOut);
+            sn->shield = std::make_unique<sim::ShieldRig>(rc, *source, deviceOut);
             std::string serr;
             if (!sn->shield->begin(&serr)) return fail(ns.name + ": " + serr);
             deviceIn = &sn->shield->input();
@@ -260,7 +260,7 @@ bool Simulator::build(std::string* error) {
             settings.mode = ns.mode;
             sn->controller = std::make_unique<node::NodeController>(*sn->host, *deviceIn, network_->transport(ns.endpoint),
                                                                     *sn->clock, settings, &trace_);
-            if (!sn->controller->importPackage(std::make_shared<host::DirectoryFileSource>(ns.packageDir), &nerr)) {
+            if (!sn->controller->importPackage(std::make_shared<desktop::DirectoryFileSource>(ns.packageDir), &nerr)) {
                 return fail(ns.name + ": package " + ns.packageDir + ": " + nerr);
             }
         } else {
@@ -431,7 +431,7 @@ void Simulator::runFor(double seconds) {
 }
 
 uint64_t Simulator::outputHash(const std::string& name) const {
-    const host::CaptureOutput& out = output(name);
+    const sim::CaptureOutput& out = output(name);
     const testkit::WavData wav = out.toWav(spec_.sampleRate);
     uint64_t h = 0;
     for (const auto& ch : wav.channels) h = h * 1099511628211ull ^ testkit::hashSignal(ch);
@@ -466,9 +466,9 @@ std::string Simulator::summaryJson() const {
         w.key("audio_blocks").value(n->blocksRun);
         w.key("mode").value(domain::deviceModeName(n->host->current()->mode));
         if (n->shield) {
-            const host::ShieldBoard& board = n->shield->board();
-            const host::Es8388Events& ev = board.codec().events();
-            const host::ShieldStats& st = board.stats();
+            const sim::ShieldBoard& board = n->shield->board();
+            const sim::Es8388Events& ev = board.codec().events();
+            const sim::ShieldStats& st = board.stats();
             const device::I2sStats io = board.i2s_const().stats();
             w.key("shield").beginObject();
             w.key("input_mode").value(n->shield->shield().inputMode() == device::InputMode::Instrument ? "instrument" : "line");
@@ -510,7 +510,7 @@ std::string Simulator::summaryJson() const {
         }
         return ep.toString();
     };
-    const auto writeStats = [&](const host::LinkStats& s) {
+    const auto writeStats = [&](const sim::LinkStats& s) {
         w.key("sent").value(s.sent);
         w.key("delivered").value(s.delivered);
         w.key("bytes_delivered").value(s.bytesDelivered);

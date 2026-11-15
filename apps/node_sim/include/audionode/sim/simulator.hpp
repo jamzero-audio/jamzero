@@ -1,10 +1,12 @@
 #pragma once
 
 #include <cstdint>
+#include <map>
 #include <memory>
 #include <string>
 #include <vector>
 
+#include "audionode/audio_io.hpp"
 #include "audionode/host/sim_network.hpp"
 #include "audionode/host/virtual_audio.hpp"
 #include "audionode/host/virtual_scheduler.hpp"
@@ -31,6 +33,14 @@ public:
 
     Simulator(const Simulator&) = delete;
     Simulator& operator=(const Simulator&) = delete;
+
+    // Live audio, before build(): the node reads `input` instead of its scenario capture and writes to `output` instead of the
+    // recording (either may be null). Virtual time then has to follow the caller's audio clock through runFor().
+    void useLiveIo(const std::string& node, IAudioInput* input, IAudioOutput* output);
+
+    // Before build(): the card player is no longer serviced after every block; the caller runs servicePlayer() on its own thread
+    void setPlayerServiceExternal(bool external) { playerServiceExternal_ = external; }
+    void servicePlayer(const std::string& node);
 
     // Creates and starts all nodes; no virtual time passes
     bool build(std::string* error = nullptr);
@@ -76,6 +86,13 @@ private:
     metrics::TraceBuffer trace_;
     std::vector<std::unique_ptr<SimNode>> nodes_;
     std::vector<CommandResult> commandResults_;
+    struct LiveIo {
+        IAudioInput* input = nullptr;
+        IAudioOutput* output = nullptr;
+    };
+
+    std::map<std::string, LiveIo> liveIo_;
+    bool playerServiceExternal_ = false;
     uint64_t endNs_ = 0;
     bool built_ = false;
     bool eventsScheduled_ = false;

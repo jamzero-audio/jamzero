@@ -1,6 +1,7 @@
 # Host (macOS/Linux) platform adapters: virtual audio devices, virtual time and simulated network
 find_package(ZLIB REQUIRED)
 add_library(audionode_host STATIC
+    audio/live_audio.cpp
     audio/virtual_audio.cpp
     display/png_io.cpp
     board/es8388_model.cpp

@@ -131,6 +131,13 @@ Simulator::SimNode& Simulator::find(const std::string& name) const {
 
 node::AudioNode& Simulator::node(const std::string& name) { return find(name).current(); }
 
+void Simulator::useLiveIo(const std::string& node, IAudioInput* input, IAudioOutput* output) { liveIo_[node] = {input, output}; }
+
+void Simulator::servicePlayer(const std::string& node) {
+    SimNode& target = find(node);
+    if (target.controller) target.controller->servicePlayer();
+}
+
 domain::CommandStatus Simulator::submit(const std::string& node, const domain::Command& command) {
     SimNode& target = find(node);
     return target.controller ? target.controller->submit(command) : target.current().device().apply(command);
@@ -179,9 +186,17 @@ bool Simulator::build(std::string* error) {
         sn->blockNs = spec_.blockFrames * 1e9 / (spec_.sampleRate * (1.0 + ns.clockPpm * 1e-6));
         sn->startNs = static_cast<uint64_t>(ns.startOffsetMs * 1e6);
 
-        // Virtual capture device
+        // Virtual capture device, or the live one given to useLiveIo()
         const CaptureSpec& cap = ns.capture;
-        if (cap.type == "sine") {
+        const auto live = liveIo_.find(ns.name);
+        IAudioInput* liveIn = live != liveIo_.end() ? live->second.input : nullptr;
+        IAudioOutput* liveOut = live != liveIo_.end() ? live->second.output : nullptr;
+        if (liveIn) {
+            if (liveIn->channelCount() != cap.channels) {
+                return fail(ns.name + ": live input has " + std::to_string(liveIn->channelCount()) + " channels, the capture has " +
+                            std::to_string(cap.channels));
+            }
+        } else if (cap.type == "sine") {
             sn->input = std::make_unique<host::SineInput>(cap.channels, cap.frequencyHz, cap.amplitude, spec_.sampleRate);
         } else if (cap.type == "impulse") {
             sn->input = std::make_unique<host::ImpulseInput>(cap.channels, cap.impulsePeriodFrames,
@@ -199,14 +214,17 @@ bool Simulator::build(std::string* error) {
             sn->input = std::make_unique<host::SilenceInput>(cap.channels);
         }
 
-        const size_t maxFrames =
+        // A live output replaces the recording, which then stays empty
+        const size_t recordFrames =
             static_cast<size_t>(spec_.durationSeconds * spec_.sampleRate * (1.0 + std::abs(ns.clockPpm) * 1e-6)) +
             4u * spec_.blockFrames;
+        const size_t maxFrames = liveOut ? 0 : recordFrames;
         sn->output = std::make_unique<host::CaptureOutput>(2, maxFrames);
 
         // The node talks to ideal virtual converters, or to the audio shield model whose jacks are those converters
-        IAudioInput* deviceIn = sn->input.get();
-        IAudioOutput* deviceOut = sn->output.get();
+        IAudioInput* source = liveIn ? liveIn : sn->input.get();
+        IAudioInput* deviceIn = source;
+        IAudioOutput* deviceOut = liveOut ? liveOut : static_cast<IAudioOutput*>(sn->output.get());
         if (ns.hasShield) {
             host::ShieldRigConfig rc;
             rc.board.sampleRate = spec_.sampleRate;
@@ -221,7 +239,7 @@ bool Simulator::build(std::string* error) {
             rc.shield.inputMode = ns.shield.inputMode == "instrument" ? device::InputMode::Instrument : device::InputMode::Line;
             rc.shield.codec.adcPgaDb = ns.shield.inputGainDb;
             rc.shield.codec.outputVolumeDb = ns.shield.outputVolumeDb;
-            sn->shield = std::make_unique<host::ShieldRig>(rc, *sn->input, sn->output.get());
+            sn->shield = std::make_unique<host::ShieldRig>(rc, *source, deviceOut);
             std::string serr;
             if (!sn->shield->begin(&serr)) return fail(ns.name + ": " + serr);
             deviceIn = &sn->shield->input();
@@ -335,7 +353,8 @@ void Simulator::scheduleBlock(SimNode& n, uint64_t blockIndex) {
     scheduler_.schedule(at, [this, &n, blockIndex] {
         n.host->processAudioBlock();
         ++n.blocksRun;
-        if (n.controller) n.controller->servicePlayer();  // the service thread of the card player, once per block here
+        // The service thread of the card player, once per block here unless the caller runs it on its own thread
+        if (n.controller && !playerServiceExternal_) n.controller->servicePlayer();
         if (blockIndex % 256 == 255) n.host->collectRetired();
 
         // The network task wakes up shortly after the audio task has queued the block

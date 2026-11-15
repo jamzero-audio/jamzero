@@ -6,6 +6,7 @@ audionode_add_test(test_audiobus SOURCES test_audiobus.cpp LIBS audionode::audio
 audionode_add_test(test_routing SOURCES test_routing.cpp LIBS audionode::audiobus)
 audionode_add_test(test_wav SOURCES test_wav.cpp LIBS audionode::testkit)
 audionode_add_test(test_sim_network SOURCES test_sim_network.cpp LIBS audionode::host)
+audionode_add_test(test_live_audio SOURCES test_live_audio.cpp LIBS audionode::host)
 audionode_add_test(test_scenario SOURCES test_scenario.cpp LIBS audionode::sim)
 audionode_add_test(test_realtime_alloc SOURCES test_realtime_alloc.cpp
     LIBS audionode::node_runtime audionode::host audionode::alloc_guard)

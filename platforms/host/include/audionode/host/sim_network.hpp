@@ -3,6 +3,7 @@
 #include <functional>
 #include <map>
 #include <memory>
+#include <mutex>
 #include <tuple>
 #include <utility>
 #include <vector>
@@ -45,6 +46,7 @@ struct LinkStats {
 
 // Deterministic packet delivery scheduler replacing the UDP socket boundary.
 // It carries real AoO datagrams; nothing about the protocol is faked.
+// Sending and link changes are serialized by a mutex so a control thread may send while the audio thread delivers.
 class SimNetwork {
 public:
     using Receiver = std::function<void(const uint8_t*, uint32_t, const network::Endpoint& from)>;
@@ -94,6 +96,7 @@ private:
                  const std::shared_ptr<std::vector<uint8_t>>& payload);
 
     VirtualScheduler& scheduler_;
+    mutable std::mutex mutex_;  // guards the links, the transports and the rng; never held while a receiver runs
     DeterministicRng rng_;
     LinkConfig defaultLink_;
     std::map<LinkKey, LinkState> links_;

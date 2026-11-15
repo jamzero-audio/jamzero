@@ -1,7 +1,9 @@
 #pragma once
 
+#include <atomic>
 #include <cstdint>
 #include <functional>
+#include <mutex>
 #include <queue>
 #include <vector>
 
@@ -9,11 +11,12 @@ namespace audionode::host {
 
 // Deterministic discrete-event scheduler on a virtual monotonic clock (nanoseconds).
 // Events with equal timestamps run in insertion order, so runs are reproducible.
+// schedule() may be called from another thread while the owner runs tasks (live audio: control thread vs audio thread).
 class VirtualScheduler {
 public:
     using Task = std::function<void()>;
 
-    uint64_t nowNs() const noexcept { return now_; }
+    uint64_t nowNs() const noexcept { return now_.load(std::memory_order_relaxed); }
 
     // Schedules a task; times in the past are clamped to "now"
     void schedule(uint64_t atNs, Task task);
@@ -24,7 +27,10 @@ public:
     // Runs every task due up to and including endNs, then advances the clock to endNs
     void runUntil(uint64_t endNs);
 
-    size_t pending() const noexcept { return queue_.size(); }
+    size_t pending() const {
+        std::lock_guard<std::mutex> lock(mutex_);
+        return queue_.size();
+    }
 
 private:
     struct Entry {
@@ -38,8 +44,9 @@ private:
         }
     };
 
+    mutable std::mutex mutex_;  // guards queue_ and seq_; never held while a task runs
     std::priority_queue<Entry, std::vector<Entry>, Later> queue_;
-    uint64_t now_ = 0;
+    std::atomic<uint64_t> now_{0};
     uint64_t seq_ = 0;
 };
 

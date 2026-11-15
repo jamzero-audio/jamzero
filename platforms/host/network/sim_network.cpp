@@ -13,25 +13,30 @@ uint64_t msToNs(double ms) { return static_cast<uint64_t>(ms * kNsPerMs + 0.5); 
 SimNetwork::SimNetwork(VirtualScheduler& scheduler, uint64_t seed) : scheduler_(scheduler), rng_(seed) {}
 
 void SimNetwork::attach(const network::Endpoint& endpoint, Receiver receiver) {
+    std::lock_guard<std::mutex> lock(mutex_);
     receivers_[endpoint] = std::move(receiver);
 }
 
 network::IPacketTransport& SimNetwork::transport(const network::Endpoint& local) {
+    std::lock_guard<std::mutex> lock(mutex_);
     auto& slot = transports_[local];
     if (!slot) slot = std::make_unique<NodeTransport>(*this, local);
     return *slot;
 }
 
 void SimNetwork::setDefaultLink(const LinkConfig& config) {
+    std::lock_guard<std::mutex> lock(mutex_);
     defaultLink_ = config;
     // Links that were created lazily before keep their own configuration
 }
 
 void SimNetwork::setLink(const network::Endpoint& from, const network::Endpoint& to, const LinkConfig& config) {
+    std::lock_guard<std::mutex> lock(mutex_);
     link(from, to).config = config;
 }
 
 void SimNetwork::setLinkUp(const network::Endpoint& from, const network::Endpoint& to, bool up) {
+    std::lock_guard<std::mutex> lock(mutex_);
     link(from, to).config.up = up;
 }
 
@@ -46,10 +51,12 @@ SimNetwork::LinkState& SimNetwork::link(const network::Endpoint& from, const net
 }
 
 const LinkStats& SimNetwork::stats(const network::Endpoint& from, const network::Endpoint& to) {
+    std::lock_guard<std::mutex> lock(mutex_);
     return link(from, to).stats;
 }
 
 LinkStats SimNetwork::totals() const {
+    std::lock_guard<std::mutex> lock(mutex_);
     LinkStats t;
     for (const auto& [key, state] : links_) {
         const LinkStats& s = state.stats;
@@ -68,6 +75,7 @@ LinkStats SimNetwork::totals() const {
 }
 
 std::vector<std::tuple<network::Endpoint, network::Endpoint, LinkStats>> SimNetwork::allLinkStats() const {
+    std::lock_guard<std::mutex> lock(mutex_);
     std::vector<std::tuple<network::Endpoint, network::Endpoint, LinkStats>> out;
     for (const auto& [key, state] : links_) out.emplace_back(key.first, key.second, state.stats);
     return out;
@@ -75,6 +83,7 @@ std::vector<std::tuple<network::Endpoint, network::Endpoint, LinkStats>> SimNetw
 
 void SimNetwork::send(const network::Endpoint& from, const network::Endpoint& to, const uint8_t* data,
                       uint32_t size) {
+    std::lock_guard<std::mutex> lock(mutex_);
     LinkState& ls = link(from, to);
     const LinkConfig& cfg = ls.config;
     const uint64_t now = scheduler_.nowNs();
@@ -133,15 +142,20 @@ void SimNetwork::send(const network::Endpoint& from, const network::Endpoint& to
 
 void SimNetwork::deliver(const network::Endpoint& from, const network::Endpoint& to,
                          const std::shared_ptr<std::vector<uint8_t>>& payload) {
-    LinkState& ls = link(from, to);
-    const auto it = receivers_.find(to);
-    if (it == receivers_.end()) {
-        ++ls.stats.lostNoReceiver;
-        return;
+    const Receiver* receiver = nullptr;
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        LinkState& ls = link(from, to);
+        const auto it = receivers_.find(to);
+        if (it == receivers_.end()) {
+            ++ls.stats.lostNoReceiver;
+            return;
+        }
+        ++ls.stats.delivered;
+        ls.stats.bytesDelivered += payload->size();
+        receiver = &it->second;  // receivers are only added while the simulator is built
     }
-    ++ls.stats.delivered;
-    ls.stats.bytesDelivered += payload->size();
-    it->second(payload->data(), static_cast<uint32_t>(payload->size()), from);
+    (*receiver)(payload->data(), static_cast<uint32_t>(payload->size()), from);
 }
 
 }  // namespace audionode::host

@@ -1,4 +1,5 @@
 add_library(audionode_sim STATIC
+    src/live_pump.cpp
     src/scenario.cpp
     src/simulator.cpp
 )

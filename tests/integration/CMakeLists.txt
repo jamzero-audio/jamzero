@@ -2,6 +2,10 @@ audionode_add_test(test_aoo_session SOURCES test_aoo_session.cpp LIBS audionode:
 audionode_add_test(test_simulation SOURCES test_simulation.cpp LIBS audionode::sim
     WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
 
+audionode_add_test(test_live_simulation SOURCES test_live_simulation.cpp
+    LIBS audionode::sim audionode::host
+    WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
+
 audionode_add_test(test_guitar_simulation SOURCES test_guitar_simulation.cpp
     LIBS audionode::sim audionode::guitar audionode::testkit
     WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})

@@ -106,6 +106,14 @@ public:
             device_.setPlayer(p);
             return domain::CommandStatus::Ok;
         }
+        if (command.type == domain::CommandType::SeekTrack) {
+            domain::PlayerState p = device_.snapshot()->player;
+            if (p.state == domain::PlaybackState::Stopped) return domain::CommandStatus::Failed;
+            p.state = domain::PlaybackState::Playing;
+            p.positionMs = static_cast<uint32_t>(command.index);
+            device_.setPlayer(p);
+            return domain::CommandStatus::Ok;
+        }
         if (command.type == domain::CommandType::StopTrack) {
             domain::PlayerState p = device_.snapshot()->player;
             p.state = domain::PlaybackState::Stopped;

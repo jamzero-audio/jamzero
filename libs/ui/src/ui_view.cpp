@@ -23,7 +23,7 @@ constexpr Palette kLight = {0xF2F4F7, 0xFFFFFF, 0xDDE3EA, 0x14181F, 0x5C6675, 0x
 enum class IntentType : uint8_t {
     Screen, PresetRow, PresetConfirm, PresetCancel, Room, Volume, Gain, Mute, Mode, StreamGain, StreamMute,
     EffectToggle, EffectParam, PresetRevert, SaveOverwriteAsk, SaveCloneAsk, SaveConfirm, SaveCancel, CloneText,
-    TrackRow, TrackToggle, TrackGain
+    TrackRow, TrackToggle, TrackGain, TrackSeek
 };
 
 // `value` is the row or screen it applies to (effect * 16 + parameter for EffectParam), `arg` the level or state for the
@@ -192,6 +192,11 @@ struct UiView::Impl {
     }
 
     static void sliderCallback(lv_event_t* e) {
+        auto* hook = static_cast<Hook*>(lv_event_get_user_data(e));
+        hook->impl->queue(hook->type, static_cast<int>(lv_slider_get_value(lv_event_get_target_obj(e))));
+    }
+
+    static void seekCallback(lv_event_t* e) {
         auto* hook = static_cast<Hook*>(lv_event_get_user_data(e));
         hook->impl->queue(hook->type, static_cast<int>(lv_slider_get_value(lv_event_get_target_obj(e))));
     }
@@ -518,13 +523,17 @@ struct UiView::Impl {
         lv_label_set_long_mode(playerTitleLabel, LV_LABEL_LONG_MODE_DOTS);
         playerTimeLabel = label(head, &lv_font_montserrat_16, colors.textDim);
 
-        playerBar = lv_bar_create(now);
-        lv_obj_set_size(playerBar, lv_pct(100), 10);
-        lv_bar_set_range(playerBar, 0, 100);
+        // Seek bar: dragging or tapping moves the knob, the jump is sent when the finger lifts
+        playerBar = lv_slider_create(now);
+        lv_obj_set_size(playerBar, lv_pct(100), 12);
+        lv_slider_set_range(playerBar, 0, 1000);
+        lv_obj_set_ext_click_area(playerBar, 14);
         lv_obj_set_style_bg_color(playerBar, color(colors.surfaceRaised), LV_PART_MAIN);
         lv_obj_set_style_bg_color(playerBar, color(colors.accent), LV_PART_INDICATOR);
-        lv_obj_set_style_radius(playerBar, 5, LV_PART_MAIN);
-        lv_obj_set_style_radius(playerBar, 5, LV_PART_INDICATOR);
+        lv_obj_set_style_bg_color(playerBar, color(colors.text), LV_PART_KNOB);
+        lv_obj_set_style_pad_all(playerBar, 8, LV_PART_KNOB);
+        lv_obj_set_style_bg_opa(playerBar, LV_OPA_TRANSP, LV_PART_KNOB | LV_STATE_DISABLED);
+        lv_obj_add_event_cb(playerBar, seekCallback, LV_EVENT_RELEASED, makeStaticHook(IntentType::TrackSeek, 0));
 
         lv_obj_t* controls = box(now, LV_FLEX_FLOW_ROW, 16);
         lv_obj_set_size(controls, lv_pct(100), LV_SIZE_CONTENT);
@@ -1037,7 +1046,9 @@ struct UiView::Impl {
         applyList(trackList, v.tracks, IntentType::TrackRow, "track_row_", false);
         setText(playerTitleLabel, v.playerTitle);
         setText(playerTimeLabel, v.playerTimeText);
-        lv_bar_set_value(playerBar, v.playerProgress, LV_ANIM_OFF);
+        if (v.playerSeekable) lv_obj_remove_state(playerBar, LV_STATE_DISABLED);
+        else lv_obj_add_state(playerBar, LV_STATE_DISABLED);
+        if (!lv_slider_is_dragged(playerBar)) lv_slider_set_value(playerBar, v.playerProgressPermille, LV_ANIM_OFF);
         setText(playerButtonLabel, v.playerButtonText);
         lv_obj_set_style_bg_color(playerButton, color(v.playerPlaying ? colors.error : colors.accent), 0);
         lv_obj_set_style_text_color(playerButtonLabel, color(colors.accentText), 0);
@@ -1114,6 +1125,7 @@ struct UiView::Impl {
             case IntentType::TrackRow: presenter.playTrackRow(i.value); break;
             case IntentType::TrackToggle: presenter.togglePlayback(); break;
             case IntentType::TrackGain: presenter.setTrackGainDb(static_cast<float>(i.value)); break;
+            case IntentType::TrackSeek: presenter.seekTrackPermille(i.value); break;
             case IntentType::Mode: {
                 constexpr domain::DeviceMode modes[] = {domain::DeviceMode::Guitar, domain::DeviceMode::Audio,
                                                         domain::DeviceMode::Monitor, domain::DeviceMode::Jam};

@@ -566,8 +566,16 @@ TEST_CASE("the player tab appears with tracks and plays them by touch") {
     CHECK(h.backend.device().snapshot()->player.state == domain::PlaybackState::Playing);
     CHECK(h.backend.device().snapshot()->player.trackIndex == 1);
 
-    // The level slider acts on the track stream only
+    // Tapping the seek bar jumps there when the finger lifts
     int x = 0, y = 0, w = 0, hgt = 0;
+    REQUIRE(h.view.widgetBounds("player_bar", x, y, w, hgt));
+    h.tapAt(x + w * 3 / 4, y + hgt / 2);
+    CHECK(h.backend.last.type == domain::CommandType::SeekTrack);
+    CHECK(h.backend.last.index > 125000 * 70 / 100);
+    CHECK(h.backend.last.index < 125000 * 80 / 100);
+    CHECK(h.presenter.view().playerProgressPermille > 700);
+
+    // The level slider acts on the track stream only
     REQUIRE(h.view.widgetBounds("track_slider", x, y, w, hgt));
     h.tapAt(x + w / 10, y + hgt / 2);
     const auto state = h.backend.device().snapshot();
@@ -581,6 +589,15 @@ TEST_CASE("a track that fails to play is reported on the player screen") {
     h.backend.playFailsWith = "tracks/Blues in A.mp3: not an MP3 file";
     h.tap("nav_player");
     h.tap("track_row_0");
+    CHECK_FALSE(h.presenter.view().playerSeekable);
+    {
+        // Nothing is loaded: the bar does not answer
+        int x = 0, y = 0, w = 0, hgt = 0;
+        REQUIRE(h.view.widgetBounds("player_bar", x, y, w, hgt));
+        const int submitted = h.backend.submitted;
+        h.tapAt(x + w / 2, y + hgt / 2);
+        CHECK(h.backend.submitted == submitted);
+    }
     CHECK(h.presenter.view().playerStatusSeverity == Severity::Error);
     checkScreenshot(h.view, "player_error");
 }

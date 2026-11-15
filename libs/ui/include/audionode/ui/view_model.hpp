@@ -103,7 +103,8 @@ struct ViewModel {
     std::vector<Row> tracks;      // detail shows the state of the loaded track
     std::string playerTitle;      // loaded track, or a hint
     std::string playerTimeText;   // "0:42 / 2:10"; "~" marks a duration estimated from the bitrate
-    int playerProgress = 0;       // percent of the track played
+    int playerProgressPermille = 0;  // thousandths of the track played (the seek bar)
+    bool playerSeekable = false;     // a track with a known duration is loaded: the bar can jump
     bool playerPlaying = false;
     std::string playerButtonText; // "Play" or "Stop"
     std::string playerStatus;     // state, or why the last track could not be opened

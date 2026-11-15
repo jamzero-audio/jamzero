@@ -43,6 +43,8 @@ public:
     void playTrackRow(int row);
     void stopTrack();
     void togglePlayback();
+    // Seek bar: jumps to a thousandth of the loaded track (a finished track restarts there)
+    void seekTrackPermille(int permille);
     void setTrackGainDb(float db);
     // Effects screen: `effect` and `param` index ViewModel::effects; values are snapped to the parameter step
     void setEffectEnabled(int effect, bool enabled);

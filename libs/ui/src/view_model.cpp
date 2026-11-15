@@ -50,7 +50,7 @@ std::string ViewModel::describe() const {
         }
     }
     s += "save dialog: " + std::to_string(static_cast<int>(saveDialog)) + " " + saveDialogText + " | " + cloneName + (cloneNameValid ? " valid" : " invalid") + "\n";
-    s += std::string("player: ") + (playerTab ? "tab " : "no tab ") + playerTitle + " | " + playerTimeText + " | " + std::to_string(playerProgress) + "% | " +
+    s += std::string("player: ") + (playerTab ? "tab " : "no tab ") + playerTitle + " | " + playerTimeText + " | " + std::to_string(playerProgressPermille / 10) + "% | " +
          (playerPlaying ? "playing " : "idle ") + playerButtonText + " | " + playerStatus + " (" + std::to_string(static_cast<int>(playerStatusSeverity)) +
          ") | " + trackGainText + " " + std::to_string(trackGainDb) + "\n";
     addRows(s, "tracks", tracks);

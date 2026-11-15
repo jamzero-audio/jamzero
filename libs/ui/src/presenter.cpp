@@ -231,7 +231,10 @@ void UiPresenter::rebuild() {
             const uint32_t position = pl.state == domain::PlaybackState::Finished && pl.durationMs > 0 ? pl.durationMs : pl.positionMs;
             v.playerTimeText = clockText(position);
             if (pl.durationMs > 0) v.playerTimeText += std::string(" / ") + (pl.durationExact ? "" : "~") + clockText(pl.durationMs);
-            if (pl.durationMs > 0) v.playerProgress = static_cast<int>(std::min<uint64_t>(100, uint64_t{position} * 100 / pl.durationMs));
+            if (pl.durationMs > 0) {
+                v.playerProgressPermille = static_cast<int>(std::min<uint64_t>(1000, uint64_t{position} * 1000 / pl.durationMs));
+                v.playerSeekable = true;
+            }
         }
         if (!pl.error.empty()) {
             v.playerStatus = pl.error;
@@ -436,6 +439,18 @@ void UiPresenter::playTrackRow(int row) {
 void UiPresenter::stopTrack() {
     if (backend_.state()->player.state != domain::PlaybackState::Playing) return;
     send(domain::Command::stopTrack(), [] { return std::string("Stopped"); });
+}
+
+void UiPresenter::seekTrackPermille(int permille) {
+    const auto state = backend_.state();
+    const domain::PlayerState& pl = state->player;
+    if (pl.state == domain::PlaybackState::Stopped || pl.durationMs == 0) return;
+    const uint32_t target = static_cast<uint32_t>(uint64_t{pl.durationMs} * static_cast<uint32_t>(std::clamp(permille, 0, 1000)) / 1000);
+    send(domain::Command::seekTrack(static_cast<int32_t>(target)), [&] { return "Jumped to " + clockText(target); },
+         [&] {
+             const std::string& why = backend_.state()->player.error;
+             return why.empty() ? std::string("Cannot jump in this track") : why;
+         });
 }
 
 void UiPresenter::togglePlayback() {

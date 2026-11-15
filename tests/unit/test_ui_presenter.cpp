@@ -699,7 +699,8 @@ TEST_CASE("the player shows the position, the duration and its estimate mark") {
     backend.device().setPlayer(state);
     p.refresh(10);
     CHECK(p.view().playerTimeText == "1:02 / 2:05");
-    CHECK(p.view().playerProgress == 49);
+    CHECK(p.view().playerProgressPermille == 498);
+    CHECK(p.view().playerSeekable);
 
     state.durationExact = false;
     backend.device().setPlayer(state);
@@ -710,18 +711,54 @@ TEST_CASE("the player shows the position, the duration and its estimate mark") {
     backend.device().setPlayer(state);
     p.refresh(30);
     CHECK(p.view().playerTimeText == "1:02");
-    CHECK(p.view().playerProgress == 0);
+    CHECK(p.view().playerProgressPermille == 0);
+    CHECK_FALSE(p.view().playerSeekable);
 
     state.state = domain::PlaybackState::Finished;
     state.durationMs = 125000;
     backend.device().setPlayer(state);
     p.refresh(40);
     CHECK(p.view().playerTimeText == "2:05 / ~2:05");
-    CHECK(p.view().playerProgress == 100);
+    CHECK(p.view().playerProgressPermille == 1000);
     CHECK(p.view().playerStatus == "Finished");
     CHECK(p.view().tracks[0].detail == "Finished");
     CHECK_FALSE(p.view().tracks[0].active);
     CHECK(p.view().playerButtonText == "Play");
+}
+
+TEST_CASE("the seek bar jumps to a fraction of the track") {
+    DeviceBackend backend(testing::makeUiPlayerState());
+    UiPresenter p(backend);
+    p.seekTrackPermille(500);  // nothing loaded
+    CHECK(backend.submitted == 0);
+    p.playTrackRow(0);
+    const int submitted = backend.submitted;
+    p.seekTrackPermille(500);
+    CHECK(backend.submitted == submitted + 1);
+    CHECK(backend.last.type == CommandType::SeekTrack);
+    CHECK(backend.last.index == 62500);
+    CHECK(p.view().message == "Jumped to 1:02");
+    CHECK(p.view().playerTimeText == "1:02 / 2:05");
+    CHECK(p.view().playerProgressPermille == 500);
+    p.seekTrackPermille(5000);  // beyond the bar
+    CHECK(backend.last.index == 125000);
+    p.seekTrackPermille(-4);
+    CHECK(backend.last.index == 0);
+
+    // A finished track restarts where the bar was tapped
+    domain::PlayerState state = backend.device().snapshot()->player;
+    state.state = domain::PlaybackState::Finished;
+    backend.device().setPlayer(state);
+    p.refresh(10);
+    CHECK(p.view().playerSeekable);
+    p.seekTrackPermille(250);
+    CHECK(backend.last.index == 31250);
+    CHECK(p.view().playerPlaying);
+
+    backend.forcedStatus = domain::CommandStatus::Failed;
+    p.seekTrackPermille(100);
+    CHECK(p.view().message == "Cannot jump in this track");
+    CHECK(p.view().messageSeverity == Severity::Error);
 }
 
 TEST_CASE("a track that cannot be played shows the reason") {

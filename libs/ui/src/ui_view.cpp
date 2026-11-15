@@ -673,7 +673,7 @@ struct UiView::Impl {
         lv_obj_set_scroll_dir(peerBox, LV_DIR_VER);
         lv_obj_set_scrollbar_mode(peerBox, LV_SCROLLBAR_MODE_OFF);
         name("peer_list", peerBox);
-        lv_obj_add_flag(peerSection, LV_OBJ_FLAG_HIDDEN);
+        lv_obj_set_hidden(peerSection, true);
         lv_obj_t* status = card(s);
         lv_obj_set_size(status, lv_pct(100), LV_SIZE_CONTENT);
         roomStatusLabel = label(status, &lv_font_montserrat_16, colors.text);
@@ -853,11 +853,7 @@ struct UiView::Impl {
 
     // One row per remote stream on the Rooms screen: name, level and a Mute button; rebuilt only when the stream names change
     void applyPeers(const ViewModel& v) {
-        if (v.streams.empty()) {
-            lv_obj_add_flag(peerSection, LV_OBJ_FLAG_HIDDEN);
-        } else {
-            lv_obj_remove_flag(peerSection, LV_OBJ_FLAG_HIDDEN);
-        }
+        lv_obj_set_hidden(peerSection, v.streams.empty());
         std::string signature;
         for (const StreamRow& r : v.streams) signature += r.name + "\n";
         if (signature != peerSignature || peerWidgets.size() != v.streams.size()) {

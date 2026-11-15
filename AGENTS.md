@@ -86,7 +86,7 @@ Hardware access goes through the interfaces in `libs/audio_core` and `libs/audio
 - `guitar-tool pitch --in f.wav [--channel n] [--ref 440] [--csv trace.csv]` prints one line per analysis (level, Hz, clarity, note, cents).
 - Monophonic only: a chord gives the common period (a power chord reads two octaves low). Pluck one string and let it ring; the first 100 ms after the attack
   are less stable (the pitch of a plucked string glides).
-- Cost: the analysis is about 0.8 ms per 42.7 ms on the host (Apple silicon, with the compiler's vectorization); not measured on the ESP32-P4 (ASSUMED a few percent of one core, scalar).
+- Cost: about 37 us per analysis on the host (Apple silicon, vectorized; 0.09% of one core at 23 analyses/s); silence skips the search. Not measured on the ESP32-P4: about 330k multiply-adds per analysis, ASSUMED 2-3 cycles each when scalar, so 5-6% of one 400 MHz core.
   The P4 `main.cpp` has no tuner task yet: only the library is linked there.
 
 ## Editing and saving presets

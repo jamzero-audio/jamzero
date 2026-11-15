@@ -2,6 +2,8 @@
 
 #include <atomic>
 #include <cstdint>
+#include <cstdio>
+#include <mutex>
 #include <string>
 #include <vector>
 
@@ -26,14 +28,23 @@ private:
 class PosixFileSource final : public config::IFileSource {
 public:
     explicit PosixFileSource(std::string root) : root_(std::move(root)) {}
+    ~PosixFileSource() override;
 
     bool fileSize(const std::string& path, uint64_t& size) override;
     bool read(const std::string& path, uint64_t maxBytes, std::vector<uint8_t>& out, std::string* error) override;
+    // Streams a big file: the last file read stays open, so sequential chunks need no reopen
+    bool readRange(const std::string& path, uint64_t offset, uint32_t size, std::vector<uint8_t>& out, std::string* error) override;
+    bool list(const std::string& dir, std::vector<std::string>& names, std::string* error) override;
 
 private:
     bool resolve(const std::string& path, std::string& full, std::string* error) const;
+    void closeStream();
 
     std::string root_;
+    std::mutex streamMutex_;
+    std::FILE* stream_ = nullptr;  // the file of the last readRange
+    std::string streamPath_;
+    uint64_t streamPos_ = 0;
 };
 
 // Stand-in for the I2S input: a sine wave on every channel

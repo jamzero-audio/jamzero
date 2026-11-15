@@ -18,7 +18,7 @@ Audio Node firmware: a low-latency guitar/audio node (ESP32-P4 + custom ES8388 s
 ## Layout
 
 - `libs/`: portable libraries (no platform includes). `audio_core` (audio interfaces), `audio_device` (ES8388 driver, shield, I2S adapter),
-  `audiobus`, `dsp`, `guitar`, `domain`, `config`, `metrics`, `network_aoo`, `node_runtime`, `testkit`,
+  `audiobus`, `dsp`, `guitar`, `player` (MP3 backing track), `domain`, `config`, `metrics`, `network_aoo`, `node_runtime`, `testkit`,
   `ui` (`ui_core`: presenter and view model without LVGL; `ui`: LVGL 9 screens rendered into a framebuffer).
 - `platforms/host/`: native implementations (virtual devices, simulated network, ES8388 + analog board model in `board/`).
 - `platforms/esp32p4/`: ESP-IDF project (platform layer only; the portable libs are pulled in by its CMake).
@@ -49,6 +49,22 @@ Hardware access goes through the interfaces in `libs/audio_core` and `libs/audio
   compare variants on the same build and quote p99 from `run_emu.sh`; it is not silicon timing.
 - With `CONFIG_SPIRAM_MALLOC_ALWAYSINTERNAL=4096` the WaveNet history (about 110 KiB) lands in PSRAM on the board; place it in
   internal RAM before judging real timing.
+
+## Backing track player
+
+- One MP3 at a time, on demand (no loop, no playlist). Files are `tracks/*.mp3` in the package (listed through `IFileSource::list`, at most `limits.maxTracks`);
+ commands `PlayTrack` (index) and `StopTrack`; state in `DeviceState::tracks` and `DeviceState::player`.
+- `libs/player`: `Mp3Stream` (minimp3 in `third_party/minimp3`, streams through `IFileSource::readRange`, ID3v2 skip, exact duration from a Xing/Info frame else a CBR
+ estimate shown with "~"), `Resampler` (exact rational polyphase, 32 taps, int16, kernel registry `setResampleKernel`), `TrackPlayer` (decodes into a stereo int16 ring; the audio
+ thread only reads it).
+- The decoder runs on a control/service thread: the owner must call `NodeController::servicePlayer()` every few ms (the simulator does it per block, the P4 harness every 5 ms).
+ If it is late the player counts an underrun and outputs silence. A read error mid-track ends the track.
+- The track is a stereo local input (`domain::kTrackStreamId` = 50), never sent to the network. The UI shows a Player tab only when tracks exist; the track level is its
+ stream gain.
+- `ui-sim --tap nav_player --tap track_row_0 --wait 2000 --screenshot out.png` plays a track headless.
+- ESP32-P4 emulator (`run_emu.sh`, "Track player" phase), 400 MHz as modelled: decode about 2.7-3.3% of one core (scalar minimp3, no SIMD), 44.1 -> 48 kHz resampling
+ 1.3% with the PIE kernel (`platforms/esp32p4/main/resample_pie.cpp`, 6.2% portable) and about 0% at 48 kHz (bypass). The kernel must stay bit-exact:
+ `platforms/esp32p4/probes/resample_pie/run.sh` must print 0 samples differ. Emulator numbers, not silicon timing.
 
 ## Editing and saving presets
 

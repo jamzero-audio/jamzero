@@ -1,8 +1,10 @@
 #include "esp_platform.hpp"
 
 #include <arpa/inet.h>
+#include <dirent.h>
 #include <sys/stat.h>
 
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
@@ -79,6 +81,69 @@ bool PosixFileSource::read(const std::string& path, uint64_t maxBytes, std::vect
         if (error) *error = path + ": short read";
         return false;
     }
+    return true;
+}
+
+PosixFileSource::~PosixFileSource() { closeStream(); }
+
+void PosixFileSource::closeStream() {
+    if (stream_) std::fclose(stream_);
+    stream_ = nullptr;
+    streamPath_.clear();
+    streamPos_ = 0;
+}
+
+bool PosixFileSource::readRange(const std::string& path, uint64_t offset, uint32_t size, std::vector<uint8_t>& out, std::string* error) {
+    std::lock_guard<std::mutex> lock(streamMutex_);
+    if (!stream_ || streamPath_ != path) {
+        closeStream();
+        std::string full;
+        if (!resolve(path, full, error)) return false;
+        stream_ = std::fopen(full.c_str(), "rb");
+        if (!stream_) {
+            if (error) *error = path + ": cannot open";
+            return false;
+        }
+        streamPath_ = path;
+        streamPos_ = 0;
+    }
+    if (offset != streamPos_) {
+        if (std::fseek(stream_, static_cast<long>(offset), SEEK_SET) != 0) {
+            closeStream();
+            if (error) *error = path + ": cannot seek";
+            return false;
+        }
+        streamPos_ = offset;
+    }
+    out.resize(size);
+    const size_t got = size > 0 ? std::fread(out.data(), 1, size, stream_) : 0;
+    out.resize(got);
+    streamPos_ += got;
+    return true;
+}
+
+bool PosixFileSource::list(const std::string& dir, std::vector<std::string>& names, std::string* error) {
+    names.clear();
+    std::string why;
+    if (!dir.empty() && !config::validatePackagePath(dir, 128, &why)) {
+        if (error) *error = dir + ": " + why;
+        return false;
+    }
+    const std::string base = dir.empty() ? root_ : root_ + "/" + dir;
+    DIR* d = ::opendir(base.c_str());
+    if (!d) {
+        if (error) *error = dir + ": folder not found";
+        return false;
+    }
+    while (const dirent* entry = ::readdir(d)) {
+        const std::string name = entry->d_name;
+        const std::string relative = dir.empty() ? name : dir + "/" + name;
+        struct stat st;
+        if (::stat((root_ + "/" + relative).c_str(), &st) != 0 || !S_ISREG(st.st_mode)) continue;
+        if (config::validatePackagePath(relative, 128, nullptr)) names.push_back(name);
+    }
+    ::closedir(d);
+    std::sort(names.begin(), names.end());
     return true;
 }
 

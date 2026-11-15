@@ -18,6 +18,8 @@
 #include "audionode/network/udp_socket.hpp"
 #include "audionode/node/node_controller.hpp"
 #include "audionode/node/node_host.hpp"
+#include "audionode/player/mp3_stream.hpp"
+#include "audionode/player/resampler.hpp"
 #include "esp_clk_tree.h"
 #include "esp_cpu.h"
 #include "esp_heap_caps.h"
@@ -25,6 +27,7 @@
 #include "esp_shield.hpp"
 #include "esp_system.h"
 #include "esp_timer.h"
+#include "resample_pie.hpp"
 #include "wavenet_int16_pie.hpp"
 #include "esp_vfs_fat.h"
 #include "freertos/FreeRTOS.h"
@@ -397,6 +400,94 @@ bool networkPhase() {
     return pass;
 }
 
+// Nearest-rank percentile of cycle counts
+uint32_t percentileOf(std::vector<uint32_t> values, double p) {
+    if (values.empty()) return 0;
+    std::sort(values.begin(), values.end());
+    return values[std::min(values.size() - 1, static_cast<size_t>(p * static_cast<double>(values.size())))];
+}
+
+// Decode and resample cost of one MP3 file frame by frame, on the control core with the audio task idle
+bool probeTrack(const char* path, uint32_t cpuHz) {
+    esp::PosixFileSource source("/package");
+    player::Mp3Stream stream;
+    std::string error;
+    if (!stream.open(source, path, &error)) {
+        std::printf("  %s: %s\n", path, error.c_str());
+        return false;
+    }
+    const player::Mp3Info& info = stream.info();
+    player::Resampler resampler;
+    if (!resampler.configure(info.sampleRate, kRate, info.channels, player::kMp3MaxFrameSamples)) return false;
+    std::vector<int16_t> pcm(player::kMp3MaxFrameSamples * 2);
+    std::vector<int16_t> out((resampler.maxOutFrames(player::kMp3MaxFrameSamples) + 40) * 2);
+    std::vector<uint32_t> decode;
+    std::vector<uint32_t> resample;
+    uint64_t samples = 0;
+    for (;;) {
+        const uint32_t t0 = esp_cpu_get_cycle_count();
+        const uint32_t n = stream.decode(pcm.data());
+        const uint32_t t1 = esp_cpu_get_cycle_count();
+        if (n == 0) break;
+        resampler.process(pcm.data(), n, out.data());
+        const uint32_t t2 = esp_cpu_get_cycle_count();
+        decode.push_back(t1 - t0);
+        resample.push_back(t2 - t1);
+        samples += n;
+    }
+    uint64_t decodeSum = 0;
+    uint64_t resampleSum = 0;
+    for (uint32_t c : decode) decodeSum += c;
+    for (uint32_t c : resample) resampleSum += c;
+    const double frames = static_cast<double>(decode.size());
+    // Real time: cycles available while the same audio plays
+    const double realTimeCycles = static_cast<double>(samples) / info.sampleRate * cpuHz;
+    std::printf("  %-22s %u Hz x%u, %u frames, %.2f s: decode mean %.0f p99 %u max %u | resample mean %.0f p99 %u cycles per MP3 frame\n", path,
+                static_cast<unsigned>(info.sampleRate), static_cast<unsigned>(info.channels), static_cast<unsigned>(decode.size()),
+                static_cast<double>(samples) / info.sampleRate, static_cast<double>(decodeSum) / frames, static_cast<unsigned>(percentileOf(decode, 0.99)),
+                static_cast<unsigned>(percentileOf(decode, 1.0)), static_cast<double>(resampleSum) / frames,
+                static_cast<unsigned>(percentileOf(resample, 0.99)));
+    std::printf("  %-22s average load %.1f%% of one core (decode %.1f%%, resample %.1f%%), worst frame %.1f%% of its own duration\n", "",
+                100.0 * static_cast<double>(decodeSum + resampleSum) / realTimeCycles, 100.0 * static_cast<double>(decodeSum) / realTimeCycles,
+                100.0 * static_cast<double>(resampleSum) / realTimeCycles,
+                100.0 * static_cast<double>(percentileOf(decode, 1.0) + percentileOf(resample, 1.0)) /
+                    (static_cast<double>(info.sampleRate < 32000 ? 576 : 1152) / info.sampleRate * cpuHz));
+    return !decode.empty();
+}
+
+// MP3 tracks from the card: cost of the decoder alone, then a track played through the node while the audio task is paced
+bool playerPhase(uint32_t cpuHz) {
+    App& a = *app;
+    const auto tracks = a.host.current()->node->device().snapshot()->tracks;
+    std::printf("  %u tracks on the card\n", static_cast<unsigned>(tracks.size()));
+    bool pass = tracks.size() == 2;
+    for (const auto& t : tracks) pass &= probeTrack(t.id.c_str(), cpuHz);
+    if (!pass) return false;
+
+    pass &= command("play_track 1", Command::playTrack(1));
+    a.output.resetPeak();
+    startPacing();
+    const int64_t started = esp_timer_get_time();
+    bool finished = false;
+    while (esp_timer_get_time() - started < 20000000) {
+        a.controller->servicePlayer();
+        vTaskDelay(std::max<TickType_t>(1, pdMS_TO_TICKS(5)));
+        if (a.host.current()->node->device().snapshot()->player.state == domain::PlaybackState::Finished) {
+            finished = true;
+            break;
+        }
+    }
+    stopPacing();
+    const auto player = a.host.current()->node->device().snapshot()->player;
+    printStats("paced, track playing", a.stats, a.budgetCycles);
+    std::printf("  track %s after %.2f s: position %u ms of %u ms, underruns %u, output peak %.3f\n", finished ? "finished" : "NOT finished",
+                static_cast<double>(esp_timer_get_time() - started) / 1e6, static_cast<unsigned>(player.positionMs),
+                static_cast<unsigned>(player.durationMs), static_cast<unsigned>(player.underruns), a.output.peak());
+    pass &= finished && player.underruns == 0 && a.stats.over() == 0 && a.output.peak() > 0.05f;
+    pass &= command("stop_track", Command::stopTrack());
+    return pass;
+}
+
 void controlTaskMain(void*) {
     App& a = *app;
     bool pass = true;
@@ -514,6 +605,9 @@ void controlTaskMain(void*) {
     const auto stats = a.controller->stats();
     pass &= stats.failedCommands == 0;
 
+    std::printf("\n== Track player (MP3 from the card, decoded on the control core)\n");
+    pass &= playerPhase(cpuHz);
+
     std::printf("\n== Network (emulated EMAC, lwIP, real UDP; peers are host processes)\n");
     pass &= networkPhase();
 
@@ -535,6 +629,7 @@ void controlTaskMain(void*) {
 
 extern "C" void app_main(void) {
     audionode::guitar::registerWaveNetInt16Pie();  // before any model is built
+    audionode::esp::registerResamplePie();         // before any track is opened
     app = new App();
     app->burstDone = xSemaphoreCreateBinary();
     const esp_timer_create_args_t args = {.callback = pacerCallback, .arg = nullptr, .dispatch_method = ESP_TIMER_TASK,

@@ -1,7 +1,9 @@
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -9,6 +11,7 @@
 
 #include "audionode/host/png_io.hpp"
 #include "audionode/network/aoo_runtime.hpp"
+#include "audionode/sim/live_pump.hpp"
 #include "audionode/sim/scenario.hpp"
 #include "audionode/sim/simulator.hpp"
 #include "audionode/ui/ui_view.hpp"
@@ -16,6 +19,8 @@
 
 #ifdef AUDIONODE_HAVE_SDL2
 #include <SDL.h>
+
+#include "sdl_audio.hpp"
 #endif
 
 using namespace audionode;
@@ -31,6 +36,16 @@ void printUsage() {
                  "  --light              light theme\n"
                  "  --edit-in-place      save presets into the scenario's package folders (default: a temporary copy)\n"
                  "  --scale <f>          window scale (default 1.0)\n"
+                 "  --input-wav <file>   the node's input is this WAV (48 kHz, looped) instead of the scenario's capture\n"
+                 "real audio (window mode only; the audio device clock drives the node):\n"
+                 "  --audio              play the node's output on the speakers\n"
+                 "  --audio-in           also use a live capture device as the node's input (audio interface or microphone)\n"
+                 "  --audio-peers        keep the other simulated nodes' own inputs (default with audio: they are silent, e.g. the bass sine)\n"
+                 "  --audio-list         list the audio devices and exit\n"
+                 "  --audio-out-device <name>, --audio-in-device <name>  pick devices by name (default: system defaults)\n"
+                 "  --audio-in-channel <n>  first device channel used as the capture (default 0)\n"
+                 "  --audio-buffer <frames> device buffer, a power of two (default 64)\n"
+                 "  --audio-margin <frames> input ring margin above one block (default 0; raise it if the input crackles)\n"
                  "headless mode (no window, needs no display):\n"
                  "  --tap <widget>       touch a widget, repeatable (e.g. nav_presets, preset_row_1, preset_confirm, nav_player, track_row_0)\n"
                  "  --wait <ms>          let the node and the UI run, in order with the taps\n"
@@ -39,15 +54,17 @@ void printUsage() {
                  "window keys: S saves a screenshot, Esc quits\n");
 }
 
-// The simulated node and the UI advance together; one step is 10 ms of node time
+// The simulated node and the UI advance together; one step is 10 ms of node time.
+// With real audio the device callback runs the node, so the session only advances the UI.
 struct Session {
     sim::Simulator& simulator;
     ui::UiView& view;
+    bool runNode = true;
 
     void advance(uint32_t ms) {
         for (uint32_t done = 0; done < ms;) {
             const uint32_t step = std::min<uint32_t>(10, ms - done);
-            simulator.runFor(step / 1000.0);
+            if (runNode) simulator.runFor(step / 1000.0);
             view.update(step);
             done += step;
         }
@@ -74,7 +91,7 @@ bool saveScreenshot(const ui::UiView& view, const std::string& path) {
 }
 
 #ifdef AUDIONODE_HAVE_SDL2
-int runWindow(Session& session, ui::UiView& view, float scale, uint32_t exitAfterMs) {
+int runWindow(Session& session, ui::UiView& view, float scale, uint32_t exitAfterMs, sim::LivePump* pump) {
     if (SDL_Init(SDL_INIT_VIDEO) != 0) {
         std::fprintf(stderr, "SDL_Init failed: %s\n", SDL_GetError());
         return 1;
@@ -95,6 +112,7 @@ int runWindow(Session& session, ui::UiView& view, float scale, uint32_t exitAfte
     int shots = 0;
     uint32_t last = SDL_GetTicks();
     const uint32_t started = last;
+    uint32_t lastLevels = last;
     session.advance(10);
     while (running) {
         SDL_Event e;
@@ -119,6 +137,15 @@ int runWindow(Session& session, ui::UiView& view, float scale, uint32_t exitAfte
         const uint32_t dt = std::min<uint32_t>(std::max<uint32_t>(now - last, 1), 50);
         last = now;
         session.advance(dt);
+        // With real audio, a level line every two seconds shows whether the capture and the output carry a signal
+        if (pump && now - lastLevels >= 2000) {
+            lastLevels = now;
+            const auto db = [](float peak) { return peak > 1e-6f ? 20.0f * std::log10(peak) : -120.0f; };
+            if (pump->hasLiveInput()) std::printf("levels: input %.1f dBFS, ", static_cast<double>(db(pump->takeInputPeak())));
+            else std::printf("levels: ");
+            std::printf("output %.1f dBFS\n", static_cast<double>(db(pump->takeOutputPeak())));
+            std::fflush(stdout);
+        }
         SDL_UpdateTexture(texture, nullptr, view.pixels(), w * 4);
         SDL_RenderClear(renderer);
         SDL_RenderCopy(renderer, texture, nullptr, nullptr);
@@ -149,6 +176,15 @@ int main(int argc, char** argv) {
     float scale = 1.0f;
     uint32_t exitAfterMs = 0;
     bool editInPlace = false;
+    std::string inputWav;
+    bool audio = false;
+    bool audioIn = false;
+    bool audioList = false;
+    bool audioPeers = false;
+    uint32_t audioMargin = 0;
+#ifdef AUDIONODE_HAVE_SDL2
+    uisim::SdlAudioConfig audioConfig;
+#endif
 
     for (int i = 1; i < argc; ++i) {
         const std::string arg = argv[i];
@@ -165,6 +201,20 @@ int main(int argc, char** argv) {
         else if (arg == "--edit-in-place") editInPlace = true;
         else if (arg == "--light") config.theme = ui::Theme::Light;
         else if (arg == "--scale") scale = std::strtof(next("--scale"), nullptr);
+        else if (arg == "--input-wav") inputWav = next("--input-wav");
+        else if (arg == "--audio") audio = true;
+        else if (arg == "--audio-in") audio = audioIn = true;
+        else if (arg == "--audio-list") audioList = true;
+        else if (arg == "--audio-peers") audioPeers = true;
+        else if (arg == "--audio-margin") audioMargin = static_cast<uint32_t>(std::strtoul(next("--audio-margin"), nullptr, 10));
+#ifdef AUDIONODE_HAVE_SDL2
+        else if (arg == "--audio-out-device") audioConfig.outputDevice = next("--audio-out-device");
+        else if (arg == "--audio-in-device") audioConfig.inputDevice = next("--audio-in-device");
+        else if (arg == "--audio-in-channel") audioConfig.inputChannel = static_cast<uint32_t>(std::strtoul(next("--audio-in-channel"), nullptr, 10));
+        else if (arg == "--audio-buffer") audioConfig.bufferFrames = static_cast<uint32_t>(std::strtoul(next("--audio-buffer"), nullptr, 10));
+#else
+        else if (arg == "--audio-out-device" || arg == "--audio-in-device" || arg == "--audio-in-channel" || arg == "--audio-buffer") next(arg.c_str());
+#endif
         else if (arg == "--tap") taps.push_back({next("--tap"), 0});
         else if (arg == "--wait") taps.push_back({"", static_cast<uint32_t>(std::strtoul(next("--wait"), nullptr, 10))});
         else if (arg == "--screenshot") screenshot = next("--screenshot");
@@ -172,6 +222,26 @@ int main(int argc, char** argv) {
         else if (arg == "--help" || arg == "-h") { printUsage(); return 0; }
         else { std::fprintf(stderr, "unknown option %s\n", arg.c_str()); printUsage(); return 2; }
     }
+
+    if (audioList) {
+#ifdef AUDIONODE_HAVE_SDL2
+        uisim::SdlAudio::listDevices();
+        return 0;
+#else
+        std::fprintf(stderr, "built without SDL2: no audio\n");
+        return 1;
+#endif
+    }
+    if (audio && (!screenshot.empty() || !taps.empty())) {
+        std::fprintf(stderr, "--audio needs the window: it cannot be combined with --tap, --wait or --screenshot\n");
+        return 2;
+    }
+#ifndef AUDIONODE_HAVE_SDL2
+    if (audio) {
+        std::fprintf(stderr, "built without SDL2: no audio\n");
+        return 1;
+    }
+#endif
 
     sim::ScenarioSpec spec;
     std::string error;
@@ -183,6 +253,20 @@ int main(int argc, char** argv) {
     spec.commands.clear();
     spec.shieldEvents.clear();
     spec.durationSeconds = 3600.0;  // the longest duration the simulator accepts
+    // The other nodes of the scenario play synthetic signals (the bass is a 110 Hz sine); with real audio they stay quiet
+    if (audio && !audioPeers) {
+        for (auto& node : spec.nodes) {
+            if (node.name != nodeName) node.capture.type = "silence";
+        }
+    }
+    if (!inputWav.empty()) {
+        for (auto& node : spec.nodes) {
+            if (node.name != nodeName) continue;
+            node.capture.type = "wav";
+            node.capture.wavPath = inputWav;
+            node.capture.loop = true;
+        }
+    }
 
     // Saving a preset writes files: the session works on a copy so that the fixtures stay as they are
     const std::filesystem::path scratch = std::filesystem::temp_directory_path() / ("audionode-ui-sim-" + std::to_string(::getpid()));
@@ -208,16 +292,20 @@ int main(int argc, char** argv) {
         }
     }
 
-    network::initAooRuntime(64u << 20);
-    sim::Simulator simulator(spec);
-    if (!simulator.build(&error)) {
-        std::fprintf(stderr, "simulator: %s\n", error.c_str());
-        return 1;
-    }
     bool known = false;
     for (const auto& n : spec.nodes) known = known || n.name == nodeName;
     if (!known) {
         std::fprintf(stderr, "no node named %s in %s\n", nodeName.c_str(), scenarioPath.c_str());
+        return 1;
+    }
+
+    network::initAooRuntime(64u << 20);
+    sim::Simulator simulator(spec);
+    // The pump has to hook the node's audio in before the simulator is built
+    std::unique_ptr<sim::LivePump> pump;
+    if (audio) pump = std::make_unique<sim::LivePump>(simulator, nodeName, audioIn, audioMargin);
+    if (!simulator.build(&error)) {
+        std::fprintf(stderr, "simulator: %s\n", error.c_str());
         return 1;
     }
 
@@ -250,7 +338,28 @@ int main(int argc, char** argv) {
     }
 
 #ifdef AUDIONODE_HAVE_SDL2
-    return runWindow(session, view, scale, exitAfterMs);
+    if (!pump) return runWindow(session, view, scale, exitAfterMs, nullptr);
+
+    // Real audio: let the node connect to its peers at once, then hand the clock to the audio device
+    simulator.runFor(1.5);
+    pump->resetCounters();
+    session.runNode = false;
+    uisim::SdlAudio sdlAudio(*pump);
+    if (!sdlAudio.open(audioConfig, &error)) {
+        std::fprintf(stderr, "%s\n", error.c_str());
+        return 1;
+    }
+    std::fputs(sdlAudio.describe().c_str(), stdout);
+    sdlAudio.start();
+    const int rc = runWindow(session, view, scale, exitAfterMs, pump.get());
+    sdlAudio.stop();
+    const sim::LivePumpStats stats = pump->stats();
+    const host::LiveInputStats in = pump->inputStats();
+    std::printf("audio: %llu callbacks, %llu late (mean %.0f us, worst %.0f us), %llu frames starved, input: %llu underruns, %llu frames dropped\n",
+                static_cast<unsigned long long>(stats.callbacks), static_cast<unsigned long long>(stats.lateCallbacks), stats.meanMicros, stats.worstMicros,
+                static_cast<unsigned long long>(stats.starvedFrames), static_cast<unsigned long long>(in.underruns),
+                static_cast<unsigned long long>(in.droppedFrames));
+    return rc;
 #else
     (void)scale;
     (void)exitAfterMs;

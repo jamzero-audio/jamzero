@@ -113,6 +113,18 @@ build-host/apps/ui_sim/ui-sim --tap nav_presets --tap preset_row_1 --screenshot 
 `ui-sim` drives a packaged node through the real `NodeController`, so effects, Save and Clone work. It edits a temporary copy of the package
 folders (`--edit-in-place` writes the fixtures).
 
+Real audio in `ui-sim` (window mode only, SDL2 audio): `--audio` plays the node on the speakers (input = the scenario capture, or `--input-wav f.wav`),
+`--audio-in` also takes a live capture device; `--audio-list`, `--audio-out-device`, `--audio-in-device`, `--audio-in-channel`, `--audio-buffer`,
+`--audio-margin` tune it. The other simulated nodes are silent unless `--audio-peers` (otherwise the bass peer's 110 Hz sine is heard through AoO).
+- `sim::LivePump` (`apps/node_sim`) runs one node from the device output callback: it advances the simulation by exactly the blocks the callback
+  needs, so the node adds about one block (1.33 ms); `host::LiveInput` (device thread -> audio thread ring, silence while priming or starved, oldest
+  frames dropped when the device runs ahead) and `host::LiveOutput` are SDL-free and unit-tested. The card player is serviced by its own thread.
+- The scheduler and `SimNetwork` are mutex-protected so the UI thread can submit commands while the audio callback runs the simulation.
+- SDL2 leaves the macOS hardware buffer at 512 frames (10.7 ms): `apps/ui_sim/src/device_buffer.cpp` sets it through CoreAudio (64 frames measured).
+- The startup text and the end summary report buffers, callback time, underruns and drops; a `levels:` line every 2 s shows input and output peaks.
+  Round-trip numbers there are computed from buffer sizes (ASSUMED); converter and driver latency are not measured. Virtual drivers such as BlackHole
+  have unrealistic capture timing and say nothing about hardware.
+
 ## UI
 
 - Data flow: device snapshot -> `UiPresenter` -> `ViewModel` -> LVGL view; touch -> intent -> `UiPresenter` -> `ControlCommand` -> `IUiBackend`.
@@ -123,6 +135,7 @@ folders (`--edit-in-place` writes the fixtures).
   `AUDIONODE_UPDATE_GOLDEN=1 build-host/tests/integration/test_ui_screens` and look at the images before committing them.
 - The default display is the 480x640 DSI panel in landscape (640x480); portrait is `UiConfig` width/height swapped.
 - Modes without a guitar chain (Audio, Monitor) swap the Presets tab for Mix (per-stream level and mute; `ViewModel::guitarChain`).
+- The Rooms screen lists the remote streams heard in the room (`ViewModel::streams`, track player excluded) with a local Mute button in every mode.
 - The last mode, preset and room are saved through `node::ISettingsStore` (`ControllerSettings::store`) and restored on the first import
  after boot; the host has `FileSettingsStore`, the ESP32-P4 has no store yet (it boots from the package values).
 - LVGL is vendored in `third_party/lvgl` and configured by `libs/ui/lvgl_conf/lv_conf.h`. It is not built for the ESP32-P4 yet.

@@ -9,7 +9,8 @@ namespace audionode::player {
 // Taps of the polyphase filter; one dot product of this length per output sample and channel
 constexpr int kResampleTaps = 32;
 
-// Dot product of kResampleTaps int16 samples with Q15 taps, accumulated in 32 bits (result is not shifted)
+// Dot product of kResampleTaps int16 samples with Q15 taps, accumulated in 32 bits (result is not shifted).
+// `taps` is 16-byte aligned and 16 bytes past the end of `x` stay readable; `x` has any 2-byte alignment
 using ResampleDotFn = int32_t (*)(const int16_t* x, const int16_t* taps);
 
 // Portable reference kernel; platform kernels must return the same value for every input
@@ -39,6 +40,8 @@ public:
 
 private:
     size_t run(size_t inFrames, int16_t* out);
+    // First filter row, 16-byte aligned
+    int16_t* tapsBase();
 
     uint32_t channels_ = 0;
     uint32_t in_ = 1;      // reduced ratio: advance of `in_` phase units per output sample

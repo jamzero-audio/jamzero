@@ -33,7 +33,7 @@ double sinc(double x) {
     return std::sin(a) / a;
 }
 
-int16_t clamp16(int32_t v) { return static_cast<int16_t>(std::min(32767, std::max(-32768, v))); }
+int16_t clamp16(int32_t v) { return static_cast<int16_t>(std::min<int32_t>(32767, std::max<int32_t>(-32768, v))); }
 
 }  // namespace
 
@@ -59,7 +59,7 @@ bool Resampler::configure(uint32_t inRate, uint32_t outRate, uint32_t channels, 
     taps_.clear();
     for (auto& b : buf_) b.clear();
     if (!bypass_) {
-        taps_.assign(static_cast<size_t>(phases_) * kResampleTaps, 0);
+        taps_.assign(static_cast<size_t>(phases_) * kResampleTaps + 8, 0);  // 8 spare samples to align the first row
         // A downsampling ratio lowers the cutoff so that the output rate is respected
         const double fc = kPassEdge * std::min(1.0, static_cast<double>(outRate) / inRate);
         for (uint32_t p = 0; p < phases_; ++p) {
@@ -73,7 +73,7 @@ bool Resampler::configure(uint32_t inRate, uint32_t outRate, uint32_t channels, 
                 h[k] = sinc(2.0 * fc * d) * w;
                 sum += h[k];
             }
-            int16_t* row = &taps_[static_cast<size_t>(p) * kResampleTaps];
+            int16_t* row = tapsBase() + static_cast<size_t>(p) * kResampleTaps;
             int32_t qsum = 0;
             int32_t absSum = 0;
             int big = 0;
@@ -87,10 +87,15 @@ bool Resampler::configure(uint32_t inRate, uint32_t outRate, uint32_t channels, 
             row[big] = static_cast<int16_t>(row[big] + (32768 - qsum));
             if (absSum > 65535) return false;  // the 32-bit accumulator could overflow
         }
-        for (uint32_t c = 0; c < channels_; ++c) buf_[c].assign(kResampleTaps + maxIn_, 0);
+        for (uint32_t c = 0; c < channels_; ++c) buf_[c].assign(kResampleTaps + maxIn_ + 16, 0);  // slack: vector kernels may read 16 bytes past a window
     }
     reset();
     return true;
+}
+
+int16_t* Resampler::tapsBase() {
+    const uintptr_t address = reinterpret_cast<uintptr_t>(taps_.data());
+    return taps_.data() + ((16 - (address & 15)) & 15) / sizeof(int16_t);
 }
 
 void Resampler::reset() {
@@ -130,9 +135,10 @@ size_t Resampler::flush(int16_t* out) {
 
 size_t Resampler::run(size_t, int16_t* out) {
     const ResampleDotFn dot = g_kernel;
+    const int16_t* const taps = tapsBase();
     size_t produced = 0;
     while (base_ + kResampleTaps <= len_) {
-        const int16_t* row = &taps_[static_cast<size_t>(phase_) * kResampleTaps];
+        const int16_t* row = taps + static_cast<size_t>(phase_) * kResampleTaps;
         for (uint32_t c = 0; c < channels_; ++c) {
             const int32_t acc = dot(buf_[c].data() + base_, row);
             out[produced * channels_ + c] = clamp16((acc + 16384) >> 15);

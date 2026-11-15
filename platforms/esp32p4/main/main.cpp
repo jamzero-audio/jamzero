@@ -48,6 +48,11 @@ constexpr int kControlCore = 0;
 constexpr UBaseType_t kAudioPriority = configMAX_PRIORITIES - 1;
 constexpr UBaseType_t kNetworkPriority = 10;
 constexpr UBaseType_t kControlPriority = 5;
+// Above the control task (imports and model loads must not starve the decoder), below the network task
+constexpr UBaseType_t kPlayerPriority = 8;
+constexpr uint32_t kPlayerPeriodMs = 5;
+// minimp3 keeps about 14 KiB of scratch on the stack; the measured use is printed after the player phase
+constexpr uint32_t kPlayerStackBytes = 24576;
 
 // Cycles spent in processAudioBlock, bounded storage so the audio task never allocates
 class BlockStats {
@@ -108,6 +113,7 @@ struct App {
 
     uint32_t budgetCycles = 0;  // one block at the real clock
     TaskHandle_t audioTask = nullptr;
+    TaskHandle_t playerTask = nullptr;
     SemaphoreHandle_t burstDone = nullptr;
     esp_timer_handle_t pacer = nullptr;
 
@@ -118,6 +124,11 @@ struct App {
     std::atomic<uint64_t> lateBlocks{0};
     std::atomic<bool> pacing{false};
     BlockStats stats;  // written by the audio task only while a phase is running
+
+    // Written by the player task, reset by the control task between phases
+    std::atomic<uint32_t> playerMaxCycles{0};  // slowest servicePlayer() call
+    std::atomic<uint32_t> playerCalls{0};
+    std::atomic<uint32_t> playerLate{0};  // wake-ups more than one period behind their time
 
     // Source endpoints seen by the network task, with their datagram counts (the network task writes, the control task reads at the end)
     static constexpr size_t kMaxSources = 16;
@@ -400,6 +411,22 @@ bool networkPhase() {
     return pass;
 }
 
+// Decoder service: its own task that keeps the track ring filled and publishes the player state every few milliseconds
+void playerTaskMain(void*) {
+    App& a = *app;
+    const TickType_t period = std::max<TickType_t>(1, pdMS_TO_TICKS(kPlayerPeriodMs));
+    TickType_t wake = xTaskGetTickCount();
+    for (;;) {
+        const uint32_t t0 = esp_cpu_get_cycle_count();
+        a.controller->servicePlayer();
+        const uint32_t cycles = esp_cpu_get_cycle_count() - t0;
+        if (cycles > a.playerMaxCycles.load(std::memory_order_relaxed)) a.playerMaxCycles.store(cycles, std::memory_order_relaxed);
+        a.playerCalls.fetch_add(1, std::memory_order_relaxed);
+        vTaskDelayUntil(&wake, period);
+        if (xTaskGetTickCount() - wake > period) a.playerLate.fetch_add(1, std::memory_order_relaxed);
+    }
+}
+
 // Nearest-rank percentile of cycle counts
 uint32_t percentileOf(std::vector<uint32_t> values, double p) {
     if (values.empty()) return 0;
@@ -464,27 +491,65 @@ bool playerPhase(uint32_t cpuHz) {
     for (const auto& t : tracks) pass &= probeTrack(t.id.c_str(), cpuHz);
     if (!pass) return false;
 
+    // The decoder runs in its own task (playerTaskMain); this task only issues commands and watches the state
+    auto playerState = [&] { return a.host.current()->node->device().snapshot()->player; };
+    a.playerMaxCycles.store(0);
+    a.playerCalls.store(0);
+    a.playerLate.store(0);
+    // Started for this phase only: a task that wakes every 5 ms slows the emulator down a lot in the other phases
+    xTaskCreatePinnedToCore(playerTaskMain, "player", kPlayerStackBytes, nullptr, kPlayerPriority, &a.playerTask, kControlCore);
+    // Opening a track builds its resampling filter on the calling thread: that is the tap-to-sound delay before the audio fades in
+    const uint32_t playStart = esp_cpu_get_cycle_count();
     pass &= command("play_track 1", Command::playTrack(1));
+    const uint32_t playCycles = esp_cpu_get_cycle_count() - playStart;
+    std::printf("  play_track took %u cycles (%.0f ms at %u MHz: open, parse, filter design for 44.1 -> 48 kHz)\n", static_cast<unsigned>(playCycles),
+                1000.0 * playCycles / cpuHz, static_cast<unsigned>(cpuHz / 1000000));
     a.output.resetPeak();
     startPacing();
     const int64_t started = esp_timer_get_time();
     bool finished = false;
+    bool jumped = false;
+    uint32_t jumpedTo = 0;
+    int64_t jumpAt = 0;
     while (esp_timer_get_time() - started < 20000000) {
-        a.controller->servicePlayer();
-        vTaskDelay(std::max<TickType_t>(1, pdMS_TO_TICKS(5)));
-        if (a.host.current()->node->device().snapshot()->player.state == domain::PlaybackState::Finished) {
+        vTaskDelay(pdMS_TO_TICKS(20));
+        const auto player = playerState();
+        if (!jumped && player.positionMs >= 1000) {
+            // Jump from the first second to the last second of the track (4.05 s)
+            jumpAt = esp_timer_get_time();
+            pass &= command("seek_track 3000 ms", Command::seekTrack(3000));
+            jumped = true;
+            jumpedTo = playerState().positionMs;
+        }
+        if (player.state == domain::PlaybackState::Finished) {
             finished = true;
             break;
         }
     }
     stopPacing();
-    const auto player = a.host.current()->node->device().snapshot()->player;
+    const auto player = playerState();
     printStats("paced, track playing", a.stats, a.budgetCycles);
-    std::printf("  track %s after %.2f s: position %u ms of %u ms, underruns %u, output peak %.3f\n", finished ? "finished" : "NOT finished",
-                static_cast<double>(esp_timer_get_time() - started) / 1e6, static_cast<unsigned>(player.positionMs),
-                static_cast<unsigned>(player.durationMs), static_cast<unsigned>(player.underruns), a.output.peak());
-    pass &= finished && player.underruns == 0 && a.stats.over() == 0 && a.output.peak() > 0.05f;
+    const double total = static_cast<double>(esp_timer_get_time() - started) / 1e6;
+    std::printf("  track %s after %.2f s: position %u ms of %u ms, underruns %u, output peak %.3f\n", finished ? "finished" : "NOT finished", total,
+                static_cast<unsigned>(player.positionMs), static_cast<unsigned>(player.durationMs), static_cast<unsigned>(player.underruns),
+                a.output.peak());
+    std::printf("  seek: bar moved to %u ms at once, the rest (%.2f s) played after the jump\n", static_cast<unsigned>(jumpedTo),
+                static_cast<double>(esp_timer_get_time() - jumpAt) / 1e6);
+    // Slowest service call (a seek reopens the stream and decodes two frames) and wake-ups that came late
+    const uint32_t maxCycles = a.playerMaxCycles.load();
+    std::printf("  player task: %u calls, slowest %u cycles (%.2f ms at %u MHz), %u late wake-ups, stack free %u bytes\n",
+                static_cast<unsigned>(a.playerCalls.load()), static_cast<unsigned>(maxCycles), 1000.0 * maxCycles / cpuHz,
+                static_cast<unsigned>(cpuHz / 1000000), static_cast<unsigned>(a.playerLate.load()),
+                static_cast<unsigned>(uxTaskGetStackHighWaterMark(a.playerTask)));
+    pass &= jumped && jumpedTo >= 3000 && finished && player.underruns == 0 && a.stats.over() == 0 && a.output.peak() > 0.05f;
+    // Played in full this track takes 4 s; with the jump at 1 s it ends about 2 s sooner
+    pass &= total < 3.4;
     pass &= command("stop_track", Command::stopTrack());
+    const uint32_t stackFree = uxTaskGetStackHighWaterMark(a.playerTask);
+    vTaskDelete(a.playerTask);
+    a.playerTask = nullptr;
+    std::printf("  player task stopped, it used %u of %u bytes of stack\n", static_cast<unsigned>(kPlayerStackBytes - stackFree),
+                static_cast<unsigned>(kPlayerStackBytes));
     return pass;
 }
 

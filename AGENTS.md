@@ -53,12 +53,16 @@ Hardware access goes through the interfaces in `libs/audio_core` and `libs/audio
 ## Backing track player
 
 - One MP3 at a time, on demand (no loop, no playlist). Files are `tracks/*.mp3` in the package (listed through `IFileSource::list`, at most `limits.maxTracks`);
- commands `PlayTrack` (index) and `StopTrack`; state in `DeviceState::tracks` and `DeviceState::player`.
+ commands `PlayTrack` (index), `StopTrack` and `SeekTrack` (ms; a finished track restarts there); state in `DeviceState::tracks` and `DeviceState::player`.
 - `libs/player`: `Mp3Stream` (minimp3 in `third_party/minimp3`, streams through `IFileSource::readRange`, ID3v2 skip, exact duration from a Xing/Info frame else a CBR
  estimate shown with "~"), `Resampler` (exact rational polyphase, 32 taps, int16, kernel registry `setResampleKernel`), `TrackPlayer` (decodes into a stereo int16 ring; the audio
  thread only reads it).
-- The decoder runs on a control/service thread: the owner must call `NodeController::servicePlayer()` every few ms (the simulator does it per block, the P4 harness every 5 ms).
- If it is late the player counts an underrun and outputs silence. A read error mid-track ends the track.
+- The decoder runs on a control/service thread: the owner must call `NodeController::servicePlayer()` every few ms (the simulator does it per block; on the P4 it is
+ `playerTaskMain` in `main.cpp`: its own task on core 0, priority 8, 5 ms period, 24 KiB stack, 17.5 KiB measured). If it is late the player counts an underrun and outputs silence.
+ A read error mid-track ends the track.
+- Seek: `Mp3Stream::seek` uses the Xing table, else bytes proportional to time (accurate to a few frames, worse for VBR without a table), restarts 2 frames earlier and drops them
+ (bit reservoir). `TrackPlayer::seek` fades out, moves the same stream when the audio thread is silent, and fades in; the UI bar is a slider that sends the jump on release.
+- The resampling filter bank is designed in float (the P4 has no double FPU): starting a 44.1 kHz track costs about 3M cycles (7 ms) instead of over a second in double.
 - The track is a stereo local input (`domain::kTrackStreamId` = 50), never sent to the network. The UI shows a Player tab only when tracks exist; the track level is its
  stream gain.
 - `ui-sim --tap nav_player --tap track_row_0 --wait 2000 --screenshot out.png` plays a track headless.

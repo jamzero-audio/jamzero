@@ -1,3 +1,4 @@
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -18,9 +19,9 @@
 #include "sim_backend.hpp"
 
 #ifdef AUDIONODE_HAVE_SDL2
-#include <SDL.h>
-
-#include "sdl_audio.hpp"
+#include "audionode/desktop/sdl_window.hpp"
+#include "audionode/desktop/duplex_audio.hpp"
+#include "sim_audio.hpp"
 #endif
 
 using namespace audionode;
@@ -44,7 +45,7 @@ void printUsage() {
                  "  --audio-list         list the audio devices and exit\n"
                  "  --audio-out-device <name>, --audio-in-device <name>  pick devices by name (default: system defaults)\n"
                  "  --audio-in-channel <n>  first device channel used as the capture (default 0)\n"
-                 "  --audio-buffer <frames> device buffer, a power of two (default 64)\n"
+                 "  --audio-buffer <frames> device buffer in frames (default 64)\n"
                  "  --audio-margin <frames> input ring margin above one block (default 0; raise it if the input crackles)\n"
                  "headless mode (no window, needs no display):\n"
                  "  --tap <widget>       touch a widget, repeatable (e.g. nav_presets, preset_row_1, preset_confirm, nav_player, track_row_0)\n"
@@ -91,54 +92,19 @@ bool saveScreenshot(const ui::UiView& view, const std::string& path) {
 }
 
 #ifdef AUDIONODE_HAVE_SDL2
+// The window of the UI simulator; with real audio a level line every two seconds shows whether the capture and the output carry a signal
 int runWindow(Session& session, ui::UiView& view, float scale, uint32_t exitAfterMs, sim::LivePump* pump) {
-    if (SDL_Init(SDL_INIT_VIDEO) != 0) {
-        std::fprintf(stderr, "SDL_Init failed: %s\n", SDL_GetError());
-        return 1;
-    }
-    const int w = static_cast<int>(view.width()), h = static_cast<int>(view.height());
-    SDL_Window* window = SDL_CreateWindow("Audio Node UI simulator", SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED,
-                                          static_cast<int>(static_cast<float>(w) * scale), static_cast<int>(static_cast<float>(h) * scale), 0);
-    SDL_Renderer* renderer = window ? SDL_CreateRenderer(window, -1, SDL_RENDERER_ACCELERATED | SDL_RENDERER_PRESENTVSYNC) : nullptr;
-    SDL_Texture* texture = renderer ? SDL_CreateTexture(renderer, SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_STREAMING, w, h) : nullptr;
-    if (!texture) {
-        std::fprintf(stderr, "cannot create the window: %s\n", SDL_GetError());
-        return 1;
-    }
-    SDL_RenderSetLogicalSize(renderer, w, h);
-
-    bool running = true;
-    bool pressed = false;
-    int shots = 0;
-    uint32_t last = SDL_GetTicks();
-    const uint32_t started = last;
-    uint32_t lastLevels = last;
-    session.advance(10);
-    while (running) {
-        SDL_Event e;
-        while (SDL_PollEvent(&e)) {
-            if (e.type == SDL_QUIT) running = false;
-            if (e.type == SDL_KEYDOWN) {
-                if (e.key.keysym.sym == SDLK_ESCAPE) running = false;
-                if (e.key.keysym.sym == SDLK_s) saveScreenshot(view, "ui-sim-" + std::to_string(shots++) + ".png");
-            }
-            if (e.type == SDL_MOUSEBUTTONDOWN || e.type == SDL_MOUSEBUTTONUP || e.type == SDL_MOUSEMOTION) {
-                if (e.type == SDL_MOUSEBUTTONDOWN && e.button.button == SDL_BUTTON_LEFT) pressed = true;
-                if (e.type == SDL_MOUSEBUTTONUP && e.button.button == SDL_BUTTON_LEFT) pressed = false;
-                int wx = e.type == SDL_MOUSEMOTION ? e.motion.x : e.button.x;
-                int wy = e.type == SDL_MOUSEMOTION ? e.motion.y : e.button.y;
-                float lx = 0, ly = 0;
-                SDL_RenderWindowToLogical(renderer, wx, wy, &lx, &ly);
-                view.setPointer(static_cast<int>(lx), static_cast<int>(ly), pressed);
-            }
-        }
-        // The node runs at the speed of the wall clock; a slow frame never makes it jump ahead by more than 50 ms
-        const uint32_t now = SDL_GetTicks();
-        const uint32_t dt = std::min<uint32_t>(std::max<uint32_t>(now - last, 1), 50);
-        last = now;
+    desktop::SdlWindowOptions options;
+    options.title = "Audio Node UI simulator";
+    options.scale = scale;
+    options.exitAfterMs = exitAfterMs;
+    options.screenshotPrefix = "ui-sim";
+    auto lastLevels = std::chrono::steady_clock::now();
+    return desktop::runSdlWindow(view, options, [&](uint32_t dt) {
+        // The node runs at the speed of the wall clock (or of the audio device when there is one)
         session.advance(dt);
-        // With real audio, a level line every two seconds shows whether the capture and the output carry a signal
-        if (pump && now - lastLevels >= 2000) {
+        const auto now = std::chrono::steady_clock::now();
+        if (pump && now - lastLevels >= std::chrono::seconds(2)) {
             lastLevels = now;
             const auto db = [](float peak) { return peak > 1e-6f ? 20.0f * std::log10(peak) : -120.0f; };
             if (pump->hasLiveInput()) std::printf("levels: input %.1f dBFS, ", static_cast<double>(db(pump->takeInputPeak())));
@@ -146,17 +112,7 @@ int runWindow(Session& session, ui::UiView& view, float scale, uint32_t exitAfte
             std::printf("output %.1f dBFS\n", static_cast<double>(db(pump->takeOutputPeak())));
             std::fflush(stdout);
         }
-        SDL_UpdateTexture(texture, nullptr, view.pixels(), w * 4);
-        SDL_RenderClear(renderer);
-        SDL_RenderCopy(renderer, texture, nullptr, nullptr);
-        SDL_RenderPresent(renderer);
-        if (exitAfterMs > 0 && now - started >= exitAfterMs) running = false;
-    }
-    SDL_DestroyTexture(texture);
-    SDL_DestroyRenderer(renderer);
-    SDL_DestroyWindow(window);
-    SDL_Quit();
-    return 0;
+    });
 }
 #endif
 
@@ -183,7 +139,7 @@ int main(int argc, char** argv) {
     bool audioPeers = false;
     uint32_t audioMargin = 0;
 #ifdef AUDIONODE_HAVE_SDL2
-    uisim::SdlAudioConfig audioConfig;
+    desktop::DuplexConfig audioConfig;
 #endif
 
     for (int i = 1; i < argc; ++i) {
@@ -211,7 +167,7 @@ int main(int argc, char** argv) {
         else if (arg == "--audio-out-device") audioConfig.outputDevice = next("--audio-out-device");
         else if (arg == "--audio-in-device") audioConfig.inputDevice = next("--audio-in-device");
         else if (arg == "--audio-in-channel") audioConfig.inputChannel = static_cast<uint32_t>(std::strtoul(next("--audio-in-channel"), nullptr, 10));
-        else if (arg == "--audio-buffer") audioConfig.bufferFrames = static_cast<uint32_t>(std::strtoul(next("--audio-buffer"), nullptr, 10));
+        else if (arg == "--audio-buffer") audioConfig.periodFrames = static_cast<uint32_t>(std::strtoul(next("--audio-buffer"), nullptr, 10));
 #else
         else if (arg == "--audio-out-device" || arg == "--audio-in-device" || arg == "--audio-in-channel" || arg == "--audio-buffer") next(arg.c_str());
 #endif
@@ -225,7 +181,16 @@ int main(int argc, char** argv) {
 
     if (audioList) {
 #ifdef AUDIONODE_HAVE_SDL2
-        uisim::SdlAudio::listDevices();
+        std::vector<desktop::AudioDeviceInfo> ins, outs;
+        std::string listError;
+        if (!desktop::DuplexAudio::list(ins, outs, &listError)) {
+            std::fprintf(stderr, "%s\n", listError.c_str());
+            return 1;
+        }
+        std::puts("input devices:");
+        for (const auto& d : ins) std::printf("  %s%s\n", d.name.c_str(), d.isDefault ? "  (default)" : "");
+        std::puts("output devices:");
+        for (const auto& d : outs) std::printf("  %s%s\n", d.name.c_str(), d.isDefault ? "  (default)" : "");
         return 0;
 #else
         std::fprintf(stderr, "built without SDL2: no audio\n");
@@ -344,15 +309,14 @@ int main(int argc, char** argv) {
     simulator.runFor(1.5);
     pump->resetCounters();
     session.runNode = false;
-    uisim::SdlAudio sdlAudio(*pump);
-    if (!sdlAudio.open(audioConfig, &error)) {
+    uisim::SimAudio simAudio(*pump);
+    if (!simAudio.open(audioConfig, &error) || !simAudio.start(&error)) {
         std::fprintf(stderr, "%s\n", error.c_str());
         return 1;
     }
-    std::fputs(sdlAudio.describe().c_str(), stdout);
-    sdlAudio.start();
+    std::fputs(simAudio.describe().c_str(), stdout);
     const int rc = runWindow(session, view, scale, exitAfterMs, pump.get());
-    sdlAudio.stop();
+    simAudio.stop();
     const sim::LivePumpStats stats = pump->stats();
     const host::LiveInputStats in = pump->inputStats();
     std::printf("audio: %llu callbacks, %llu late (mean %.0f us, worst %.0f us), %llu frames starved, input: %llu underruns, %llu frames dropped\n",

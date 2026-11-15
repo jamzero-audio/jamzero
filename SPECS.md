@@ -41,7 +41,11 @@ The same core libraries must be reusable on:
 
 The ESP32-P4 is the primary production target.
 
-Linux and macOS are primarily development, simulation and testing targets.
+Linux and macOS are development, simulation and testing targets.
+
+A desktop standalone node (`apps/desktop`, `platforms/desktop`) is a second product target: the same node and UI on a computer's audio
+interface (see 8.8). macOS comes first; Windows is a later target and is not supported yet. The ESP32-P4 stays the reference for latency
+and capacity claims.
 
 The project must not depend on Linux for normal device operation.
 
@@ -1358,6 +1362,26 @@ Support:
 The UI simulator should be able to connect to the actual native node simulator.
 
 It must also support screenshot tests.
+
+## 8.8 Desktop standalone node
+
+Applications and platform layer:
+
+`apps/desktop` (`audio-node`), `platforms/desktop`
+
+A real node on a computer, without the virtual scheduler or the simulator:
+
+- Audio: one duplex device (miniaudio: CoreAudio on macOS) whose callback is the audio thread; capture and playback share one clock.
+- Network: a real UDP socket driven by its own network thread, with a real monotonic clock.
+- Control: the UI thread submits commands; a service thread runs the card player's decoder and collects retired objects.
+- UI: the same LVGL screens in an SDL2 window (touch = mouse), or headless.
+- Package, presets, settings and metrics are the same as on the device; `ui-sim` stays the multi-node simulator and uses the same audio backend.
+
+Status:
+
+- macOS: implemented and tested with loopback UDP between two nodes; latency figures come from the buffer sizes (ASSUMED) until measured.
+- Windows: not a target yet. Known work: Winsock in the UDP socket, MSVC build, WASAPI through miniaudio, CI, optional ASIO.
+- A device picker in the Settings screen is not built yet (devices are chosen on the command line).
 
 ## 8.7 ESP32-P4 emulator
 

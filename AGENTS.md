@@ -21,8 +21,9 @@ Audio Node firmware: a low-latency guitar/audio node (ESP32-P4 + custom ES8388 s
   `audiobus`, `dsp`, `guitar`, `player` (MP3 backing track), `domain`, `config`, `metrics`, `network_aoo`, `node_runtime`, `testkit`,
   `ui` (`ui_core`: presenter and view model without LVGL; `ui`: LVGL 9 screens rendered into a framebuffer).
 - `platforms/host/`: native implementations (virtual devices, simulated network, ES8388 + analog board model in `board/`).
+- `platforms/desktop/`: a real node on a computer (miniaudio duplex device, UDP network thread, service thread, SDL2 window loop).
 - `platforms/esp32p4/`: ESP-IDF project (platform layer only; the portable libs are pulled in by its CMake).
-- `apps/`: `node_sim` (scenario simulator), `ui_sim` (touchscreen UI controlling a simulated node), `udp_peer` (remote node process), `config_tool`, `guitar_tool`.
+- `apps/`: `node_sim` (scenario simulator), `ui_sim` (touchscreen UI controlling a simulated node), `desktop` (`audio-node`: the standalone node), `udp_peer` (remote node process), `config_tool`, `guitar_tool`.
 - `tests/`: `unit`, `integration`, `scenarios` (JSON for the simulator), `fixtures`.
 - `third_party/`: AoO (develop branch), RTNeural, etc. Do not edit.
 
@@ -113,17 +114,31 @@ build-host/apps/ui_sim/ui-sim --tap nav_presets --tap preset_row_1 --screenshot 
 `ui-sim` drives a packaged node through the real `NodeController`, so effects, Save and Clone work. It edits a temporary copy of the package
 folders (`--edit-in-place` writes the fixtures).
 
-Real audio in `ui-sim` (window mode only, SDL2 audio): `--audio` plays the node on the speakers (input = the scenario capture, or `--input-wav f.wav`),
-`--audio-in` also takes a live capture device; `--audio-list`, `--audio-out-device`, `--audio-in-device`, `--audio-in-channel`, `--audio-buffer`,
+Real audio in `ui-sim` (window mode only, miniaudio duplex device like `audio-node`): `--audio` plays the node on the speakers (input = the scenario capture, or `--input-wav f.wav`),
+`--audio-in` also takes a live capture device (device names match by substring); `--audio-list`, `--audio-out-device`, `--audio-in-device`, `--audio-in-channel`, `--audio-buffer`,
 `--audio-margin` tune it. The other simulated nodes are silent unless `--audio-peers` (otherwise the bass peer's 110 Hz sine is heard through AoO).
 - `sim::LivePump` (`apps/node_sim`) runs one node from the device output callback: it advances the simulation by exactly the blocks the callback
   needs, so the node adds about one block (1.33 ms); `host::LiveInput` (device thread -> audio thread ring, silence while priming or starved, oldest
   frames dropped when the device runs ahead) and `host::LiveOutput` are SDL-free and unit-tested. The card player is serviced by its own thread.
 - The scheduler and `SimNetwork` are mutex-protected so the UI thread can submit commands while the audio callback runs the simulation.
-- SDL2 leaves the macOS hardware buffer at 512 frames (10.7 ms): `apps/ui_sim/src/device_buffer.cpp` sets it through CoreAudio (64 frames measured).
+- One duplex callback pushes the capture and renders the output (`apps/ui_sim/src/sim_audio.cpp`), so there is a single clock; miniaudio asks CoreAudio for the
+  64-frame buffer itself (the old SDL2 audio path left macOS at 512 frames and needed a CoreAudio workaround).
 - The startup text and the end summary report buffers, callback time, underruns and drops; a `levels:` line every 2 s shows input and output peaks.
   Round-trip numbers there are computed from buffer sizes (ASSUMED); converter and driver latency are not measured. Virtual drivers such as BlackHole
   have unrealistic capture timing and say nothing about hardware.
+
+## Desktop standalone node (macOS first)
+
+- `build-host/apps/desktop/audio-node --package tests/fixtures/packages/guitarist` runs a real node: miniaudio duplex device (callback = audio thread), a
+  `network::UdpSocket` thread with a real monotonic clock, a service thread (player decoder, retired objects) and the LVGL window (or `--headless`).
+  Options: `--list-devices`, `--input-device`, `--output-device` (substring), `--input-channel`, `--input-channels`, `--no-input`, `--no-audio`, `--buffer`,
+  `--margin`, `--port`, `--settings`, `--portrait`, `--light`, `--scale`, `--exit-after-ms`. Settings default to `~/.config/audio-node/<package>.settings`.
+- `platforms/desktop`: `DuplexAudio` (miniaudio, vendored in `third_party/miniaudio`), `DuplexBridge` (device callback of any size -> node blocks, unit-tested),
+  `DesktopNode` (threads and wiring), `runSdlWindow` (window loop shared with `ui-sim`). `apps/desktop/desktop_backend` is its `ui::IUiBackend`.
+- Tests: `test_duplex_bridge`, `test_desktop_node` (two nodes over loopback UDP with a fake device thread; guitar -> bass audio, 0 starved frames).
+- The Windows port is not started (Winsock in `udp_socket.hpp`, MSVC, WASAPI, CI) and nothing Windows is verified. The device picker UI is not built.
+- Measured on macOS with BlackHole (virtual, so timing says nothing about hardware): 64-frame buffers, callback mean 13-23 us, worst 43-64 us. The latency
+  printed at startup is computed from buffer sizes (ASSUMED); a device that is not 48 kHz adds miniaudio's resampler on top, not counted.
 
 ## UI
 

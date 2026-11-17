@@ -22,11 +22,11 @@ constexpr Palette kLight = {0xF2F4F7, 0xFFFFFF, 0xDDE3EA, 0x14181F, 0x5C6675, 0x
 
 enum class IntentType : uint8_t {
     Screen, PresetRow, PresetConfirm, PresetCancel, Room, Volume, Gain, Mute, Mode, StreamGain, StreamMute,
-    EffectToggle, EffectParam, PresetRevert, SaveOverwriteAsk, SaveCloneAsk, SaveConfirm, SaveCancel, CloneText,
+    EffectToggle, EffectParam, EffectType, PresetRevert, SaveOverwriteAsk, SaveCloneAsk, SaveConfirm, SaveCancel, CloneText,
     TrackRow, TrackToggle, TrackGain, TrackSeek
 };
 
-// `value` is the row or screen it applies to (effect * 16 + parameter for EffectParam), `arg` the level or state for the
+// `value` is the row or screen it applies to (effect * 16 + parameter for EffectParam, effect * 16 + type + 1 for EffectType, 0 = remove), `arg` the level or state for the
 // sliders and switches, `text` what was typed on the keyboard
 struct Intent {
     IntentType type;
@@ -1055,13 +1055,15 @@ struct UiView::Impl {
     void applyEffects(const ViewModel& v) {
         std::string signature;
         for (const EffectRow& e : v.effects) {
-            signature += e.name + (e.toggleable ? "|t" : "|-") + "\n";
+            signature += e.name + (e.toggleable ? "|t" : "|-") + (e.slot ? "|s" + e.type + "|" + e.zone : "") + "\n";
             for (const EffectParamRow& p : e.params) {
                 signature += p.name + "|" + std::to_string(p.min) + "|" + std::to_string(p.max) + "|" + std::to_string(p.step) + "\n";
             }
         }
+        for (const EffectTypeRow& t : v.effectTypes) signature += "type " + t.id + "\n";
         if (signature != effectsSignature || effectWidgets.size() != v.effects.size()) {
             for (auto it = named.begin(); it != named.end();) it = it->first.compare(0, 7, "effect_") == 0 ? named.erase(it) : std::next(it);
+            const int32_t scrollY = lv_obj_get_scroll_y(effectList.container);  // a rebuilt list keeps its place
             lv_obj_clean(effectList.container);
             effectWidgets.clear();
             effectList.hooks.clear();
@@ -1076,6 +1078,7 @@ struct UiView::Impl {
                 lv_obj_set_style_radius(c, 12, 0);
                 lv_obj_set_style_pad_all(c, 14, 0);
 
+                if (e.slot) label(c, &lv_font_montserrat_14, colors.textDim, e.zone.c_str());
                 lv_obj_t* head = box(c, LV_FLEX_FLOW_ROW, 10);
                 lv_obj_set_size(head, lv_pct(100), LV_SIZE_CONTENT);
                 lv_obj_set_flex_align(head, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
@@ -1111,9 +1114,33 @@ struct UiView::Impl {
                     named["effect_slider_" + std::to_string(i) + "_" + std::to_string(p)] = pw.slider;
                     w.params.push_back(pw);
                 }
+                if (e.slot) {
+                    // The type choices: one button per type (the current one highlighted) and Remove on a stage
+                    lv_obj_t* choices = box(c, LV_FLEX_FLOW_ROW_WRAP, 8);
+                    lv_obj_set_size(choices, lv_pct(100), LV_SIZE_CONTENT);
+                    lv_obj_set_style_pad_row(choices, 8, 0);
+                    auto small = [&](lv_obj_t* b) {
+                        lv_obj_set_style_pad_hor(b, 12, 0);
+                        lv_obj_set_style_pad_ver(b, 8, 0);
+                    };
+                    for (size_t t = 0; t < v.effectTypes.size(); ++t) {
+                        effectList.hooks.push_back(std::make_unique<Hook>(Hook{this, IntentType::EffectType, idx * 16 + static_cast<int>(t) + 1}));
+                        lv_obj_t* b = button(choices, v.effectTypes[t].name.c_str(), v.effectTypes[t].id == e.type, effectList.hooks.back().get());
+                        small(b);
+                        named["effect_type_" + std::to_string(i) + "_" + std::to_string(t)] = b;
+                    }
+                    if (!e.type.empty()) {
+                        effectList.hooks.push_back(std::make_unique<Hook>(Hook{this, IntentType::EffectType, idx * 16}));
+                        lv_obj_t* b = button(choices, "Remove", false, effectList.hooks.back().get());
+                        small(b);
+                        named["effect_remove_" + std::to_string(i)] = b;
+                    }
+                }
                 effectWidgets.push_back(w);
             }
             effectsSignature = signature;
+            lv_obj_update_layout(effectList.container);
+            lv_obj_scroll_to_y(effectList.container, scrollY, LV_ANIM_OFF);
         }
         for (size_t i = 0; i < v.effects.size(); ++i) {
             const EffectRow& e = v.effects[i];
@@ -1281,6 +1308,7 @@ struct UiView::Impl {
                 }
                 break;
             }
+            case IntentType::EffectType: presenter.setEffectType(i.value / 16, i.value % 16 - 1); break;
             case IntentType::PresetRevert: presenter.revertPreset(); break;
             case IntentType::SaveOverwriteAsk: presenter.requestOverwrite(); break;
             case IntentType::SaveCloneAsk: presenter.requestClone(); break;

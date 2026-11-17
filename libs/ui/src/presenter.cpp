@@ -196,14 +196,23 @@ void UiPresenter::rebuild() {
         if (state->presetModified) v.confirmText += " Unsaved changes are lost.";
     }
 
-    for (const domain::EffectState& e : state->effects) {
+    size_t ampRow = state->effects.size();
+    for (size_t i = 0; i < state->effects.size(); ++i) {
+        if (!state->effects[i].slot && state->effects[i].id == "amp") ampRow = i;
+    }
+    for (size_t i = 0; i < state->effects.size(); ++i) {
+        const domain::EffectState& e = state->effects[i];
         EffectRow r;
-        r.name = e.name;
+        r.name = e.slot && e.type.empty() ? "Add effect" : e.name;
         r.toggleable = e.toggleable;
         r.enabled = e.enabled;
+        r.slot = e.slot;
+        r.type = e.type;
+        if (e.slot) r.zone = i < ampRow ? "Before the amp" : "After the amp";
         for (const domain::EffectParamState& p : e.params) r.params.push_back({p.name, paramText(p), p.value, p.min, p.max, p.step});
         v.effects.push_back(std::move(r));
     }
+    for (const domain::EffectTypeInfo& t : state->effectTypes) v.effectTypes.push_back({t.id, t.name});
     v.effectsTab = !state->effects.empty();
     v.effectsTitle = hasPreset ? state->presets[static_cast<size_t>(state->presetIndex)].name : "No preset";
     if (state->presetModified) v.effectsTitle += " *";
@@ -564,6 +573,18 @@ void UiPresenter::setEffectParam(int effect, int param, float value) {
         const auto now = backend_.state();
         return label + " " + paramText(now->effects[static_cast<size_t>(effect)].params[static_cast<size_t>(param)]);
     });
+}
+
+void UiPresenter::setEffectType(int effect, int typeIndex) {
+    const auto state = backend_.state();
+    if (effect < 0 || effect >= static_cast<int>(state->effects.size())) return;
+    const domain::EffectState& e = state->effects[static_cast<size_t>(effect)];
+    if (!e.slot || typeIndex < -1 || typeIndex >= static_cast<int>(state->effectTypes.size())) return;
+    if (typeIndex < 0 && e.type.empty()) return;  // nothing to remove
+    const std::string id = typeIndex < 0 ? std::string() : state->effectTypes[static_cast<size_t>(typeIndex)].id;
+    if (id == e.type) return;
+    const std::string what = typeIndex < 0 ? e.name + " removed" : state->effectTypes[static_cast<size_t>(typeIndex)].name + (e.type.empty() ? " added" : " selected");
+    send(domain::Command::setEffectType(effect, id), [what] { return what; });
 }
 
 void UiPresenter::revertPreset() {

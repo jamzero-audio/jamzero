@@ -338,8 +338,10 @@ TEST_CASE("switching the mode moves the screen between presets and mix") {
 namespace {
 
 constexpr int kGate = 1;
-constexpr int kAmp = 2;
-constexpr int kOutput = 5;
+constexpr int kAddPre = 2;
+constexpr int kAmp = 3;
+constexpr int kAddPost = 6;
+constexpr int kOutput = 7;
 
 }  // namespace
 
@@ -350,7 +352,7 @@ TEST_CASE("the effects screen lists the chain with its values") {
     p.refresh(0);
     const ViewModel& v = p.view();
     CHECK(v.screen == Screen::Effects);
-    REQUIRE(v.effects.size() == 6);
+    REQUIRE(v.effects.size() == 8);
     CHECK(v.effectsTitle == "Clean");
     CHECK_FALSE(v.presetModified);
     CHECK(v.canSave);
@@ -361,6 +363,61 @@ TEST_CASE("the effects screen lists the chain with its values") {
     CHECK(v.effects[kGate].params[1].valueText == "100 ms");
     CHECK(v.effects[0].params[0].valueText == "-2 dB");
     CHECK(v.effects[kAmp].params.empty());
+}
+
+TEST_CASE("the effects screen offers stage types on the empty slots") {
+    DeviceBackend backend;
+    UiPresenter p(backend);
+    p.showScreen(Screen::Effects);
+    p.refresh(0);
+    const ViewModel& v = p.view();
+    REQUIRE(v.effectTypes.size() == 4);
+    CHECK(v.effectTypes[0].name == "Pitch");
+    CHECK(v.effects[kAddPre].slot);
+    CHECK(v.effects[kAddPre].name == "Add effect");
+    CHECK(v.effects[kAddPre].zone == "Before the amp");
+    CHECK(v.effects[kAddPost].zone == "After the amp");
+    CHECK_FALSE(v.effects[kGate].slot);
+    CHECK_FALSE(v.effects[kAmp].slot);
+}
+
+TEST_CASE("choosing a stage type adds, replaces and removes a stage") {
+    DeviceBackend backend;
+    UiPresenter p(backend);
+    p.refresh(0);
+    p.setEffectType(kAddPre, 0);
+    CHECK(backend.last.type == CommandType::SetEffectType);
+    CHECK(backend.last.index == kAddPre);
+    CHECK(backend.last.text == "pitch");
+    const ViewModel& v = p.view();
+    REQUIRE(v.effects.size() == 9);
+    CHECK(v.effects[kAddPre].name == "Pitch");
+    CHECK(v.effects[kAddPre].type == "pitch");
+    CHECK(v.effects[kAddPre].zone == "Before the amp");
+    CHECK(v.effects[kAddPre + 1].type.empty());  // the next empty slot
+    CHECK(v.presetModified);
+    CHECK(v.message == "Pitch added");
+
+    p.setEffectType(kAddPre, 3);
+    CHECK(backend.last.text == "delay_tape");
+    CHECK(p.view().effects[kAddPre].name == "Tape delay");
+    CHECK(p.view().message == "Tape delay selected");
+
+    const int sent = backend.submitted;
+    p.setEffectType(kAddPre, 3);  // already this type
+    CHECK(backend.submitted == sent);
+
+    p.setEffectType(kAddPre, -1);
+    CHECK(backend.last.text.empty());
+    CHECK(p.view().effects.size() == 8);
+    CHECK(p.view().message == "Tape delay removed");
+
+    const int afterRemove = backend.submitted;
+    p.setEffectType(kAddPre, -1);  // an empty slot has nothing to remove
+    p.setEffectType(kGate, 0);     // a fixed effect is not a slot
+    p.setEffectType(42, 0);
+    p.setEffectType(kAddPre, 9);   // no such type
+    CHECK(backend.submitted == afterRemove);
 }
 
 TEST_CASE("the effects screen is not reachable without a guitar chain") {

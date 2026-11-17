@@ -16,13 +16,20 @@ inline std::vector<domain::EffectState> makeUiEffects() {
     using domain::EffectState;
     auto level = [](const char* name, float lo, float hi, float value) { return EffectParamState{name, "dB", lo, hi, 1.0f, value}; };
     return {
-        EffectState{"trim", "Input trim", false, true, {level("Level", -24.0f, 24.0f, -2.0f)}},
-        EffectState{"gate", "Noise gate", true, false, {level("Threshold", -100.0f, 0.0f, -50.0f), EffectParamState{"Release", "ms", 10.0f, 1000.0f, 10.0f, 100.0f}}},
-        EffectState{"amp", "Amp", true, true, {}},
-        EffectState{"cab", "Cabinet", true, true, {}},
-        EffectState{"eq", "EQ", true, false, {level("Low", -18.0f, 18.0f, 0.0f), level("Mid", -18.0f, 18.0f, 0.0f), level("High", -18.0f, 18.0f, 0.0f)}},
-        EffectState{"output", "Output level", false, true, {level("Level", -60.0f, 12.0f, -3.0f)}},
+        EffectState{"trim", "Input trim", "", false, false, true, {level("Level", -24.0f, 24.0f, -2.0f)}},
+        EffectState{"gate", "Noise gate", "", false, true, false, {level("Threshold", -100.0f, 0.0f, -50.0f), EffectParamState{"Release", "ms", 10.0f, 1000.0f, 10.0f, 100.0f}}},
+        EffectState{"", "", "", true, false, true, {}},  // empty slot before the amp
+        EffectState{"amp", "Amp", "", false, true, true, {}},
+        EffectState{"cab", "Cabinet", "", false, true, true, {}},
+        EffectState{"eq", "EQ", "", false, true, false, {level("Low", -18.0f, 18.0f, 0.0f), level("Mid", -18.0f, 18.0f, 0.0f), level("High", -18.0f, 18.0f, 0.0f)}},
+        EffectState{"", "", "", true, false, true, {}},  // empty slot after the amp
+        EffectState{"output", "Output level", "", false, false, true, {level("Level", -60.0f, 12.0f, -3.0f)}},
     };
+}
+
+// The stage types a slot can hold, as the controller reports them
+inline std::vector<domain::EffectTypeInfo> makeUiEffectTypes() {
+    return {{"pitch", "Pitch"}, {"delay_digital", "Digital delay"}, {"delay_analog", "Analog delay"}, {"delay_tape", "Tape delay"}};
 }
 
 // Device state used by the UI tests: a connected guitar node with four presets and two rooms
@@ -37,6 +44,7 @@ inline domain::DeviceState makeUiDeviceState() {
     s.connection = domain::ConnectionState::Connected;
     s.volumeDb = -12.0f;
     s.effects = makeUiEffects();
+    s.effectTypes = makeUiEffectTypes();
     s.presetsWritable = true;
     s.tuner.available = true;
     return s;
@@ -124,6 +132,7 @@ public:
             device_.setPlayer(p);
             return domain::CommandStatus::Ok;
         }
+        if (command.type == domain::CommandType::SetEffectType) return setEffectType(command);
         const domain::CommandStatus status = device_.apply(command);
         // Selecting a preset loads its saved effects, which drops any edits
         if (command.type == domain::CommandType::SelectPreset && domain::isAccepted(status) && !device_.snapshot()->effects.empty()) {
@@ -138,6 +147,29 @@ public:
     }
 
     domain::Device& device() { return device_; }
+
+    // Puts a stage on a slot row (a new empty slot follows it), or empties the row; parameters are one generic slider
+    domain::CommandStatus setEffectType(const domain::Command& command) {
+        std::vector<domain::EffectState> rows = device_.snapshot()->effects;
+        const auto types = device_.snapshot()->effectTypes;
+        if (command.index < 0 || command.index >= static_cast<int>(rows.size()) || !rows[static_cast<size_t>(command.index)].slot) return domain::CommandStatus::Unsupported;
+        const size_t at = static_cast<size_t>(command.index);
+        if (command.text.empty()) {
+            if (rows[at].type.empty()) return domain::CommandStatus::Ok;
+            rows.erase(rows.begin() + static_cast<std::ptrdiff_t>(at));
+        } else {
+            const domain::EffectTypeInfo* info = nullptr;
+            for (const domain::EffectTypeInfo& t : types) {
+                if (t.id == command.text) info = &t;
+            }
+            if (!info) return domain::CommandStatus::InvalidArgument;
+            const bool wasEmpty = rows[at].type.empty();
+            rows[at] = domain::EffectState{info->id, info->name, info->id, true, true, true, {domain::EffectParamState{"Level", "%", 0.0f, 100.0f, 1.0f, 35.0f}}};
+            if (wasEmpty) rows.insert(rows.begin() + static_cast<std::ptrdiff_t>(at) + 1, domain::EffectState{"", "", "", true, false, true, {}});
+        }
+        device_.setEffects(std::move(rows), true);
+        return domain::CommandStatus::Ok;
+    }
 
     ui::HealthInfo health_{true, 0, 0, 0.0, 2, 2};
     ui::DeviceInfo info_{"0.1.0-test", "ESP32-P4 + ES8388 shield", "10.0.0.1:9000", 48000, 64};

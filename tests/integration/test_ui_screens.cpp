@@ -313,6 +313,33 @@ void drag(Harness& h, int x, int y0, int y1) {
     h.step(300);
 }
 
+// Scrolls the effects list by dragging until the named widget is inside it; returns its centre
+void scrollEffectsTo(Harness& h, const std::string& name, int& cx, int& cy) {
+    int lx = 0, ly = 0, lw = 0, lh = 0;
+    REQUIRE(h.view.widgetBounds("effects_list", lx, ly, lw, lh));
+    for (int attempt = 0; attempt < 12; ++attempt) {
+        int x = 0, y = 0, w = 0, hh = 0;
+        REQUIRE_MESSAGE(h.view.widgetBounds(name, x, y, w, hh), "no widget named " << name);
+        if (y >= ly + 8 && y + hh <= ly + lh - 8) {
+            cx = x + w / 2;
+            cy = y + hh / 2;
+            return;
+        }
+        // Move the widget to the middle of the list, at most most of a viewport per drag
+        const int delta = std::clamp(y + hh / 2 - (ly + lh / 2), -(lh - 100), lh - 100);
+        const int from = ly + lh / 2 + delta / 2;
+        drag(h, lx + lw / 2, from, from - delta);
+    }
+    FAIL("cannot scroll to " << name);
+}
+
+// Scrolls the effects list to the named widget, then taps it
+void tapInEffects(Harness& h, const std::string& name) {
+    int x = 0, y = 0;
+    scrollEffectsTo(h, name, x, y);
+    h.tapAt(x, y);
+}
+
 // Taps a key of the on-screen keyboard
 void key(Harness& h, const std::string& label) {
     int x = 0, y = 0, w = 0, hh = 0;
@@ -367,7 +394,7 @@ TEST_CASE("the effects screen matches the references") {
     checkScreenshot(h.view, "effects");
 
     h.tap("effect_switch_1");
-    h.tap("effect_switch_4");
+    h.tap("effect_switch_5");
     int x = 0, y = 0, w = 0, hh = 0;
     REQUIRE(h.view.widgetBounds("effect_slider_1_0", x, y, w, hh));
     h.tapAt(x + w / 4, y + hh / 2);
@@ -381,6 +408,25 @@ TEST_CASE("the effects screen matches the references") {
     h.tap("effects_clone");
     REQUIRE(h.presenter.view().saveDialog == SaveDialog::CloneName);
     checkScreenshot(h.view, "effects_clone");
+}
+
+TEST_CASE("stage types are chosen by touch") {
+    Harness h;
+    h.tap("nav_effects");
+    tapInEffects(h, "effect_type_2_1");  // the empty slot before the amp: Digital delay
+    CHECK(h.backend.last.type == domain::CommandType::SetEffectType);
+    CHECK(h.backend.last.text == "delay_digital");
+    REQUIRE(h.presenter.view().effects.size() == 9);
+    CHECK(h.presenter.view().effects[2].name == "Digital delay");
+    tapInEffects(h, "effect_type_2_0");  // switch it to Pitch
+    CHECK(h.backend.last.text == "pitch");
+    int sx = 0, sy = 0;
+    scrollEffectsTo(h, "effect_remove_2", sx, sy);
+    h.step(300);
+    checkScreenshot(h.view, "effects_stage");
+    tapInEffects(h, "effect_remove_2");
+    CHECK(h.presenter.view().effects.size() == 8);
+    CHECK(h.presenter.view().effects[2].type.empty());
 }
 
 TEST_CASE("an effect switch and a slider work by touch") {
@@ -416,11 +462,11 @@ TEST_CASE("the effect list scrolls and the last slider can still be set") {
     CHECK(h.backend.submitted == 0);  // scrolling is not a tap
 
     int sx = 0, sy = 0, sw = 0, sh = 0;
-    REQUIRE(h.view.widgetBounds("effect_slider_5_0", sx, sy, sw, sh));
+    REQUIRE(h.view.widgetBounds("effect_slider_7_0", sx, sy, sw, sh));
     REQUIRE(sy > y);
     REQUIRE(sy + sh < y + hh);
     h.tapAt(sx + sw - 4, sy + sh / 2);  // the right end is the loudest setting
-    CHECK(h.backend.device().snapshot()->effects[5].params[0].value > 10.0f);
+    CHECK(h.backend.device().snapshot()->effects[7].params[0].value > 10.0f);
 }
 
 TEST_CASE("revert and overwrite stay disabled until something is edited") {

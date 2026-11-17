@@ -52,6 +52,8 @@ public:
     void setEffectEnabled(int effect, bool enabled);
     void toggleEffect(int effect);
     void setEffectParam(int effect, int param, float value);
+    // Puts the stage type `typeIndex` (ViewModel::effectTypes) on a slot row; -1 removes the stage
+    void setEffectType(int effect, int typeIndex);
     // Drops the edits by loading the saved preset again
     void revertPreset();
     // Save bar: opens the overwrite confirmation (needs edits) or the name dialog for a copy; both need a writable card

@@ -52,7 +52,16 @@ struct EffectRow {
     std::string name;
     bool toggleable = false;
     bool enabled = true;
+    bool slot = false;      // a free stage (or an empty "add" row): its type can be chosen
+    std::string type;       // id of the stage type, empty for an "add" row
+    std::string zone;       // slot rows: "Before the amp" or "After the amp"
     std::vector<EffectParamRow> params;
+};
+
+// A type a free stage can hold
+struct EffectTypeRow {
+    std::string id;
+    std::string name;
 };
 
 // The dialog of the Effects screen's save bar
@@ -92,6 +101,7 @@ struct ViewModel {
     // Effects (the tab exists only when the device reports editable effects)
     bool effectsTab = false;
     std::vector<EffectRow> effects;
+    std::vector<EffectTypeRow> effectTypes;  // the choices of a free stage
     std::string effectsTitle;     // the preset being edited, with a mark when modified
     bool presetModified = false;  // Revert and Overwrite are available
     bool canSave = false;         // the card accepts writes

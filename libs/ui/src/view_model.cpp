@@ -44,7 +44,7 @@ std::string ViewModel::describe() const {
     s += std::string("confirm: ") + (confirmVisible ? "yes " : "no ") + confirmText + "\n";
     s += std::string("effects: ") + (effectsTab ? "tab " : "no tab ") + effectsTitle + (presetModified ? " modified" : "") + (canSave ? " writable" : " read-only") + "\n";
     for (const EffectRow& e : effects) {
-        s += std::string("  [") + (e.toggleable ? (e.enabled ? "ON" : "off") : "--") + "] " + e.name + "\n";
+        s += std::string("  [") + (e.toggleable ? (e.enabled ? "ON" : "off") : "--") + "] " + e.name + (e.slot ? " {" + e.zone + ", " + (e.type.empty() ? std::string("empty") : e.type) + "}" : std::string()) + "\n";
         for (const EffectParamRow& p : e.params) {
             s += "    " + p.name + " | " + p.valueText + " | " + std::to_string(p.value) + " [" + std::to_string(p.min) + ", " + std::to_string(p.max) +
                  " step " + std::to_string(p.step) + "]\n";

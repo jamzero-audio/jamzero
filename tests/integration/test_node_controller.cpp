@@ -584,7 +584,8 @@ private:
 
 constexpr int kEffectGate = 1;
 constexpr int kEffectAmp = 3;
-constexpr int kEffectOutput = 6;
+constexpr int kEffectOutput = 7;
+constexpr int kEffectAddPre = 2;
 
 std::shared_ptr<const domain::DeviceState> stateOf(Rig& rig) { return rig.host.current()->node->device().snapshot(); }
 
@@ -605,7 +606,7 @@ TEST_CASE("The device exposes the effects of the active preset") {
     Rig rig(b);
     REQUIRE_MESSAGE(rig.import(), rig.error);
     const auto state = stateOf(rig);
-    REQUIRE(state->effects.size() == 7);
+    REQUIRE(state->effects.size() == 8);
     CHECK_FALSE(state->presetModified);
     CHECK(state->presetsWritable);
     CHECK(state->effects[kEffectGate].id == "gate");
@@ -659,6 +660,88 @@ TEST_CASE("Editing an effect changes the sound and marks the preset modified") {
 
     CHECK(rig.controller.submit(Command::setEffectParam(kEffectOutput, 0, 99.0f)) == CommandStatus::Clamped);
     CHECK(rig.controller.submit(Command::setEffectEnabled(0, false)) == CommandStatus::Unsupported);  // trim
+}
+
+TEST_CASE("Stages are added, edited, replaced and removed around the amp") {
+    PackageBuilder b = standardPackage();
+    Rig rig(b);
+    REQUIRE_MESSAGE(rig.import(), rig.error);
+    CHECK(stateOf(rig)->effectTypes.size() >= 4);
+    CHECK(stateOf(rig)->effects[kEffectAddPre].slot);
+    CHECK(stateOf(rig)->effects[kEffectAddPre].type.empty());
+
+    // A pitch stage before the amp: the row appears in front of the amp and a new add row follows it
+    REQUIRE(rig.controller.submit(Command::setEffectType(kEffectAddPre, "pitch")) == CommandStatus::Ok);
+    auto state = stateOf(rig);
+    REQUIRE(state->effects.size() == 9);
+    CHECK(state->presetModified);
+    CHECK(state->effects[kEffectAddPre].id == "pitch");
+    CHECK(state->effects[kEffectAddPre].type == "pitch");
+    CHECK(state->effects[kEffectAddPre].toggleable);
+    CHECK(state->effects[kEffectAddPre].params.size() == 5);
+    CHECK(state->effects[kEffectAddPre + 1].slot);
+    CHECK(state->effects[kEffectAddPre + 1].type.empty());
+    CHECK(state->effects[kEffectAddPre + 2].id == "amp");
+
+    // Its parameters and switch work like any other effect's
+    CHECK(rig.controller.submit(Command::setEffectParam(kEffectAddPre, 0, -12.0f)) == CommandStatus::Ok);
+    CHECK(rig.controller.submit(Command::setEffectEnabled(kEffectAddPre, false)) == CommandStatus::Ok);
+    CHECK_FALSE(stateOf(rig)->effects[kEffectAddPre].enabled);
+    CHECK(stateOf(rig)->effects[kEffectAddPre].params[0].value == doctest::Approx(-12.0f));
+
+    // A tape delay after the EQ
+    const int addPost = 6 + 1;
+    REQUIRE(stateOf(rig)->effects[addPost].slot);
+    REQUIRE(rig.controller.submit(Command::setEffectType(addPost, "delay_tape")) == CommandStatus::Ok);
+    state = stateOf(rig);
+    REQUIRE(state->effects.size() == 10);
+    CHECK(state->effects[addPost].type == "delay_tape");
+    CHECK(state->effects[addPost + 1].slot);
+    CHECK(state->effects[addPost + 2].id == "output");
+
+    // Replacing a type restores that type's defaults, an unknown type or a fixed row is refused
+    CHECK(rig.controller.submit(Command::setEffectType(addPost, "delay_digital")) == CommandStatus::Ok);
+    CHECK(stateOf(rig)->effects[addPost].type == "delay_digital");
+    CHECK(rig.controller.submit(Command::setEffectType(addPost, "flanger")) == CommandStatus::InvalidArgument);
+    CHECK(rig.controller.submit(Command::setEffectType(kEffectGate, "pitch")) == CommandStatus::Unsupported);
+    CHECK(rig.controller.submit(Command::setEffectType(99, "pitch")) == CommandStatus::InvalidArgument);
+
+    // The stages run: a delay after the amp adds energy after the signal stops
+    rig.run(300);
+    CHECK(rig.controller.submit(Command::setEffectType(kEffectAddPre, "")) == CommandStatus::Ok);
+    state = stateOf(rig);
+    CHECK(state->effects.size() == 9);
+    CHECK(state->effects[kEffectAddPre].slot);
+    CHECK(state->effects[kEffectAddPre].type.empty());
+    CHECK(state->effects[kEffectAddPre + 1].id == "amp");
+
+    // Save, then a restart brings the stage back with its values
+    REQUIRE(rig.controller.submit(Command::setEffectParam(6, 0, 250.0f)) == CommandStatus::Ok);
+    REQUIRE(rig.controller.submit(Command::savePreset()) == CommandStatus::Ok);
+    Rig again(b);
+    again.source = rig.source;
+    REQUIRE_MESSAGE(again.import(), again.error);
+    const auto reloaded = stateOf(again);
+    REQUIRE(reloaded->effects.size() == 9);
+    CHECK(reloaded->effects[6].type == "delay_digital");
+    CHECK(reloaded->effects[6].params[0].value == doctest::Approx(250.0f));
+    CHECK_FALSE(reloaded->presetModified);
+}
+
+TEST_CASE("A zone holds four stages and selecting the preset again drops the changes") {
+    PackageBuilder b = standardPackage();
+    Rig rig(b);
+    REQUIRE_MESSAGE(rig.import(), rig.error);
+    for (int i = 0; i < 4; ++i) REQUIRE(rig.controller.submit(Command::setEffectType(kEffectAddPre + i, i % 2 ? "pitch" : "delay_analog")) == CommandStatus::Ok);
+    auto state = stateOf(rig);
+    REQUIRE(state->effects.size() == 8 + 4 - 1 + 0);  // the add row of the full zone is gone
+    CHECK(state->effects[kEffectAddPre + 4].id == "amp");
+    CHECK(rig.controller.submit(Command::setEffectType(kEffectAddPre + 4, "pitch")) == CommandStatus::Unsupported);
+    rig.run(100);
+    REQUIRE(rig.controller.submit(Command::selectPreset(0)) == CommandStatus::Ok);
+    state = stateOf(rig);
+    CHECK_FALSE(state->presetModified);
+    CHECK(state->effects.size() == 8);
 }
 
 TEST_CASE("Selecting the same preset again reverts the edits") {

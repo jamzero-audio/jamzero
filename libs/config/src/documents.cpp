@@ -1,5 +1,7 @@
 #include "audionode/config/documents.hpp"
 
+#include "audionode/guitar/effect_table.hpp"
+
 #include <algorithm>
 #include <cmath>
 #include <cstdlib>
@@ -34,6 +36,16 @@ public:
 
     // Requires an object whose keys are all in `allowed`, so typos never go unnoticed
     void expectObject(std::initializer_list<const char*> allowed) const {
+        if (!j_->is_object()) fail(path_, "expected an object");
+        for (auto it = j_->begin(); it != j_->end(); ++it) {
+            bool known = false;
+            for (const char* key : allowed) known = known || it.key() == key;
+            if (!known) fail(path_ + "/" + it.key(), "unknown key");
+        }
+    }
+
+    // Same, with the allowed keys known only at run time
+    void expectObject(const std::vector<const char*>& allowed) const {
         if (!j_->is_object()) fail(path_, "expected an object");
         for (auto it = j_->begin(); it != j_->end(); ++it) {
             bool known = false;
@@ -360,10 +372,38 @@ bool parseDeviceConfig(std::string_view text, const PackageLimits& limits, Devic
     });
 }
 
+namespace {
+
+// The effect stages of one zone of the chain
+void parseStages(const Node& parent, const char* key, guitar::StageList& out) {
+    out = guitar::StageList{};
+    for (const Node& item : parent.array(key, guitar::kMaxStagesPerZone)) {
+        item.expectObject({"type", "enabled", "params"});
+        const dsp::StageType type = guitar::stageTypeFromId(item.str("type", "", 32, true));
+        if (type == dsp::StageType::None) fail(item.path() + "/type", "unknown effect type");
+        guitar::StageSettings stage = guitar::defaultStage(type);
+        stage.enabled = item.boolean("enabled", true);
+        if (item.has("params")) {
+            const Node params = item.child("params");
+            const guitar::EffectInfo& info = guitar::stageTypeInfo(type);
+            std::vector<const char*> keys;
+            for (int i = 0; i < info.paramCount; ++i) keys.push_back(info.params[i].key);
+            params.expectObject(keys);
+            for (int i = 0; i < info.paramCount; ++i) {
+                const guitar::EffectParamInfo& p = info.params[i];
+                stage.params[static_cast<size_t>(i)] = params.f32(p.key, p.def, p.min, p.max);
+            }
+        }
+        guitar::appendStage(out, stage);
+    }
+}
+
+}  // namespace
+
 bool parsePreset(std::string_view text, const PackageLimits& limits, PresetDoc& out, std::string* error) {
     return parseDocument(text, limits, error, [&](const Node& root) {
         root.expectObject({"schema_version", "id", "name", "model", "input_trim_db", "output_gain_db", "gate", "cabinet",
-                           "processors", "eq", "whammy"});
+                           "processors", "eq", "stages"});
         checkSchemaVersion(root);
         PresetDoc p;
         p.schemaVersion = kSchemaVersion;
@@ -400,11 +440,11 @@ bool parsePreset(std::string_view text, const PackageLimits& limits, PresetDoc& 
             s.gate.releaseMs = gate.f32("release_ms", s.gate.releaseMs, 1.0, 2000.0);
             s.gate.floorDb = gate.f32("floor_db", s.gate.floorDb, -120.0, 0.0);
         }
-        if (root.has("whammy")) {
-            const Node whammy = root.child("whammy");
-            whammy.expectObject({"semitones", "mix"});
-            s.whammy.semitones = whammy.f32("semitones", s.whammy.semitones, -24.0, 24.0);
-            s.whammy.mix = whammy.f32("mix", s.whammy.mix, 0.0, 1.0);
+        if (root.has("stages")) {
+            const Node stages = root.child("stages");
+            stages.expectObject({"pre", "post"});
+            if (stages.has("pre")) parseStages(stages, "pre", s.pre);
+            if (stages.has("post")) parseStages(stages, "post", s.post);
         }
         if (root.has("eq")) {
             const Node eq = root.child("eq");
@@ -421,15 +461,13 @@ bool parsePreset(std::string_view text, const PackageLimits& limits, PresetDoc& 
 
         // Enabled processors default to "on when configured"
         s.gateEnabled = false;
-        s.whammyEnabled = false;
         s.ampEnabled = !p.modelPath.empty();
         s.cabEnabled = !p.impulsePath.empty();
         s.eqEnabled = false;
         if (root.has("processors")) {
             const Node proc = root.child("processors");
-            proc.expectObject({"gate", "whammy", "amp", "cabinet", "eq"});
+            proc.expectObject({"gate", "amp", "cabinet", "eq"});
             s.gateEnabled = proc.boolean("gate", s.gateEnabled);
-            s.whammyEnabled = proc.boolean("whammy", s.whammyEnabled);
             s.ampEnabled = proc.boolean("amp", s.ampEnabled);
             s.cabEnabled = proc.boolean("cabinet", s.cabEnabled);
             s.eqEnabled = proc.boolean("eq", s.eqEnabled);

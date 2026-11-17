@@ -17,14 +17,17 @@ NodeController::NodeController(NodeHost& host, IAudioInput& input, network::IPac
 
 namespace {
 
-// The effects of a preset as the device state shows them
+// The rows of the effects list of a preset as the device state shows them
 std::vector<domain::EffectState> makeEffectStates(const config::PresetDoc& doc) {
     std::vector<domain::EffectState> out;
-    for (int e = 0; e < guitar::effectCount(); ++e) {
-        const guitar::EffectInfo& info = guitar::effectInfo(e);
+    const std::vector<guitar::EffectEntry> layout = guitar::effectLayout(doc.settings);
+    for (int e = 0; e < static_cast<int>(layout.size()); ++e) {
+        const guitar::EffectInfo& info = guitar::effectInfo(doc.settings, e);
         domain::EffectState state;
         state.id = info.id;
         state.name = info.name;
+        state.slot = layout[static_cast<size_t>(e)].kind != guitar::EntryKind::Core;
+        state.type = info.id;
         const bool available = info.needs == guitar::EffectNeeds::Nothing ||
                                (info.needs == guitar::EffectNeeds::Model && !doc.modelPath.empty()) ||
                                (info.needs == guitar::EffectNeeds::Cabinet && !doc.impulsePath.empty());
@@ -39,13 +42,37 @@ std::vector<domain::EffectState> makeEffectStates(const config::PresetDoc& doc) 
     return out;
 }
 
-// Writes the edited effect values over a preset
+// What a free stage can hold
+std::vector<domain::EffectTypeInfo> makeEffectTypes() {
+    std::vector<domain::EffectTypeInfo> out;
+    for (int t = 1; t < static_cast<int>(dsp::StageType::Count); ++t) {
+        const guitar::EffectInfo& info = guitar::stageTypeInfo(static_cast<dsp::StageType>(t));
+        out.push_back({info.id, info.name});
+    }
+    return out;
+}
+
+// Writes the edited rows over a preset: the values of the fixed stages and the whole list of free stages
 void applyEffectStates(const std::vector<domain::EffectState>& effects, guitar::GuitarPreset& preset) {
-    for (size_t e = 0; e < effects.size() && static_cast<int>(e) < guitar::effectCount(); ++e) {
-        if (effects[e].toggleable) guitar::setEffectEnabled(preset, static_cast<int>(e), effects[e].enabled);
-        for (size_t i = 0; i < effects[e].params.size(); ++i) {
-            guitar::setEffectParam(preset, static_cast<int>(e), static_cast<int>(i), effects[e].params[i].value);
+    preset.pre = guitar::StageList{};
+    preset.post = guitar::StageList{};
+    bool afterAmp = false;
+    for (const domain::EffectState& state : effects) {
+        if (state.slot) {
+            const dsp::StageType type = guitar::stageTypeFromId(state.type);
+            if (type == dsp::StageType::None) continue;  // an "add" row
+            guitar::StageSettings stage = guitar::defaultStage(type);
+            stage.enabled = state.enabled;
+            for (size_t i = 0; i < state.params.size() && i < stage.params.size(); ++i) stage.params[i] = state.params[i].value;
+            guitar::appendStage(afterAmp ? preset.post : preset.pre, stage);
+            continue;
         }
+        const int core = guitar::coreEffectFromId(state.id);
+        if (core < 0) continue;
+        const auto effect = static_cast<guitar::CoreEffect>(core);
+        if (effect == guitar::CoreEffect::Amp) afterAmp = true;
+        if (state.toggleable) guitar::setCoreEnabled(preset, effect, state.enabled);
+        for (size_t i = 0; i < state.params.size(); ++i) guitar::setCoreParam(preset, effect, static_cast<int>(i), state.params[i].value);
     }
 }
 
@@ -155,6 +182,7 @@ std::shared_ptr<NodeInstance> NodeController::build(const config::LoadedPackage&
         instance->chain = std::make_unique<guitar::GuitarChain>();
         instance->chain->prepare(rate, package.config.audio.blockFrames);
         if (!config::installPreset(*instance->chain, std::move(prepared), rate, &err)) return fail("preset: " + err);
+        instance->node->device().setEffectTypes(makeEffectTypes());
         instance->node->device().setEffects(makeEffectStates(package.presets[static_cast<size_t>(plan.config.presetIndex)]));
         instance->node->device().setPresetsWritable(source_->writable());
         if (!instance->node->bus().swapInputProcessor(kLocalInputId, instance->chain.get())) {
@@ -321,6 +349,22 @@ CommandStatus NodeController::editEffect(const Command& command, const std::shar
     applyEffectStates(state->effects, working);
     current->chain->applyPreset(working);
     return status;
+}
+
+CommandStatus NodeController::editEffectType(const Command& command, const std::shared_ptr<NodeInstance>& current) {
+    if (!current->chain) return CommandStatus::Unsupported;
+    const auto state = current->node->device().snapshot();
+    if (state->presetIndex < 0 || static_cast<size_t>(state->presetIndex) >= package_->presets.size()) return CommandStatus::InvalidArgument;
+    if (command.index < 0 || static_cast<size_t>(command.index) >= state->effects.size()) return CommandStatus::InvalidArgument;
+    const dsp::StageType type = guitar::stageTypeFromId(command.text);
+    if (!command.text.empty() && type == dsp::StageType::None) return CommandStatus::InvalidArgument;
+
+    config::PresetDoc doc = package_->presets[static_cast<size_t>(state->presetIndex)];
+    applyEffectStates(state->effects, doc.settings);
+    if (!guitar::setEffectType(doc.settings, command.index, type)) return CommandStatus::Unsupported;
+    current->chain->applyPreset(doc.settings);
+    current->node->device().setEffects(makeEffectStates(doc), true);
+    return CommandStatus::Ok;
 }
 
 CommandStatus NodeController::savePreset(const Command& command, const std::shared_ptr<NodeInstance>& current) {
@@ -514,6 +558,8 @@ CommandStatus NodeController::submit(const Command& command) {
         case CommandType::SetEffectEnabled:
         case CommandType::SetEffectParam:
             return editEffect(command, current);
+        case CommandType::SetEffectType:
+            return editEffectType(command, current);
         case CommandType::SavePreset:
         case CommandType::ClonePreset:
             return savePreset(command, current);

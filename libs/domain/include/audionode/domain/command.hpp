@@ -27,6 +27,7 @@ enum class CommandType : uint8_t {
     SetStreamMute,
     SetEffectEnabled,
     SetEffectParam,
+    SetEffectType,
     SavePreset,
     ClonePreset,
     PlayTrack,
@@ -43,7 +44,7 @@ struct Command {
     DeviceMode mode = DeviceMode::Guitar;  // ChangeMode
     int32_t index = 0;                     // SelectPreset / SelectRoom / PlayTrack / effect index / SeekTrack position in ms
     int32_t param = 0;                     // SetEffectParam: parameter of the effect
-    std::string text;                      // ClonePreset: name of the new preset (empty = automatic)
+    std::string text;                      // ClonePreset: name of the new preset (empty = automatic); SetEffectType: effect type id (empty = none)
     StreamId streamId = 0;                 // SetStreamGain / SetStreamMute
     float value = 0.0f;                    // dB for SetVolume / SetGain / SetStreamGain, parameter value for SetEffectParam
     bool flag = false;                     // SetMute / SetStreamMute / SetEffectEnabled / SetTuner
@@ -58,6 +59,8 @@ struct Command {
     static Command setStreamMute(StreamId stream, bool muted);
     static Command setEffectEnabled(int32_t effect, bool enabled);
     static Command setEffectParam(int32_t effect, int32_t param, float value);
+    // Puts an effect type on a stage row or on an "add" row of the effects list (empty id removes the stage)
+    static Command setEffectType(int32_t effect, std::string typeId);
     // Writes the edited settings over the current preset
     static Command savePreset();
     // Writes the edited settings as a new preset and selects it

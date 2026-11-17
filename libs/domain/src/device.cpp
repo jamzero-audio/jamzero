@@ -89,6 +89,13 @@ void Device::setEffects(std::vector<EffectState> effects, bool modified) {
     publish(std::move(next));
 }
 
+void Device::setEffectTypes(std::vector<EffectTypeInfo> types) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    DeviceState next = *state_;
+    next.effectTypes = std::move(types);
+    publish(std::move(next));
+}
+
 void Device::setPresetsWritable(bool writable) {
     std::lock_guard<std::mutex> lock(mutex_);
     if (state_->presetsWritable == writable) return;
@@ -216,6 +223,7 @@ CommandStatus Device::apply(const Command& command) {
             // Starting or stopping forgets the last note
             next.tuner = TunerState{next.tuner.available, command.flag, false, 0, 0, 0.0f, 0.0f, next.tuner.referenceHz};
             break;
+        case CommandType::SetEffectType:
         case CommandType::SavePreset:
         case CommandType::ClonePreset:
             return CommandStatus::Unsupported;  // writing files belongs to the node controller, not to the state container

@@ -2,7 +2,7 @@ audionode_add_test(test_audio_core SOURCES test_audio_core.cpp LIBS audionode::a
 audionode_add_test(test_metrics SOURCES test_metrics.cpp LIBS audionode::metrics)
 audionode_add_test(test_domain SOURCES test_domain.cpp LIBS audionode::domain)
 audionode_add_test(test_dsp SOURCES test_dsp.cpp LIBS audionode::dsp audionode::testkit)
-audionode_add_test(test_whammy SOURCES test_whammy.cpp LIBS audionode::dsp audionode::tuner audionode::testkit audionode::alloc_guard)
+audionode_add_test(test_stages SOURCES test_stages.cpp LIBS audionode::dsp audionode::tuner audionode::testkit audionode::alloc_guard)
 audionode_add_test(test_audiobus SOURCES test_audiobus.cpp LIBS audionode::audiobus audionode::testkit)
 audionode_add_test(test_routing SOURCES test_routing.cpp LIBS audionode::audiobus)
 audionode_add_test(test_wav SOURCES test_wav.cpp LIBS audionode::testkit)
@@ -29,7 +29,7 @@ audionode_add_test(test_authoring SOURCES test_authoring.cpp LIBS audionode::con
 audionode_add_test(test_tuner SOURCES test_tuner.cpp LIBS audionode::tuner audionode::testkit audionode::alloc_guard)
 audionode_add_test(test_player SOURCES test_player.cpp LIBS audionode::player)
 target_compile_definitions(test_player PRIVATE AUDIONODE_PLAYER_FIXTURE_DIR="${CMAKE_SOURCE_DIR}/tests/fixtures/player")
-foreach(t test_tuner test_whammy test_neural test_nam test_wavenet_int16 test_guitar_chain test_guitar_realtime test_config test_authoring)
+foreach(t test_tuner test_stages test_neural test_nam test_wavenet_int16 test_guitar_chain test_guitar_realtime test_config test_authoring)
     target_compile_definitions(${t} PRIVATE ${AUDIONODE_FIXTURE_DEF})
 endforeach()
 audionode_add_test(test_schemas SOURCES test_schemas.cpp LIBS audionode::config audionode_json

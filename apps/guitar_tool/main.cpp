@@ -13,6 +13,7 @@
 #include <sstream>
 #include <string>
 
+#include "audionode/guitar/effect_table.hpp"
 #include "audionode/guitar/guitar_chain.hpp"
 #include "audionode/guitar/offline.hpp"
 #include "audionode/metrics/json_writer.hpp"
@@ -41,8 +42,13 @@ void usage() {
                  "  --trim-db <dB>       input trim (default 0)\n"
                  "  --out-gain-db <dB>   output gain (default 0)\n"
                  "  --gate-db <dB>       enable the noise gate with this threshold\n"
-                 "  --whammy <semitones> pitch shift before the amp (-24..24)\n"
-                 "  --whammy-mix <0..1>  share of the shifted signal (default 1)\n"
+                 "  --whammy <semitones> pitch stage before the amp: one voice (-24..24)\n"
+                 "  --whammy-mix <0..1>  share of the shifted voice, the rest is dry (default 1)\n"
+                 "  --harmony <semitones> second pitch voice at the same level as the first (-24..24)\n"
+                 "  --delay <ms>         echo after the EQ (digital unless --delay-type says otherwise)\n"
+                 "  --delay-type <name>  digital (default), analog or tape\n"
+                 "  --delay-repeats <%>  feedback of the echo (default 35)\n"
+                 "  --delay-level <%>    level of the echo (default 35)\n"
                  "  --block <frames>     processing block size (default 64)\n"
                  "  --cpu-mhz <MHz>      core clock for the cycle budget estimate (default 360)\n"
                  "  --accurate           use libm activations instead of the fast approximation\n"
@@ -69,6 +75,11 @@ struct Options {
     float gateDb = -60.0f;
     bool whammy = false;
     float whammySemitones = 0.0f, whammyMix = 1.0f;
+    bool harmony = false;
+    float harmonySemitones = 0.0f;
+    bool delay = false;
+    float delayMs = 380.0f, delayRepeats = 35.0f, delayLevel = 35.0f;
+    dsp::StageType delayType = dsp::StageType::DelayDigital;
     double cpuMhz = 360.0;
 };
 
@@ -99,6 +110,17 @@ bool parseArgs(int argc, char** argv, Options& o) {
         else if (a == "--gate-db") { o.gate = true; o.gateDb = std::strtof(v, nullptr); }
         else if (a == "--whammy") { o.whammy = true; o.whammySemitones = std::strtof(v, nullptr); }
         else if (a == "--whammy-mix") o.whammyMix = std::strtof(v, nullptr);
+        else if (a == "--harmony") { o.harmony = true; o.harmonySemitones = std::strtof(v, nullptr); }
+        else if (a == "--delay") { o.delay = true; o.delayMs = std::strtof(v, nullptr); }
+        else if (a == "--delay-repeats") o.delayRepeats = std::strtof(v, nullptr);
+        else if (a == "--delay-level") o.delayLevel = std::strtof(v, nullptr);
+        else if (a == "--delay-type") {
+            const std::string t = v;
+            if (t == "digital") o.delayType = dsp::StageType::DelayDigital;
+            else if (t == "analog") o.delayType = dsp::StageType::DelayAnalog;
+            else if (t == "tape") o.delayType = dsp::StageType::DelayTape;
+            else { std::fprintf(stderr, "unknown delay type %s\n", v); return false; }
+        }
         else if (a == "--cpu-mhz") o.cpuMhz = std::strtod(v, nullptr);
         else { std::fprintf(stderr, "unknown argument %s\n", a.c_str()); return false; }
     }
@@ -115,9 +137,22 @@ bool buildChain(const Options& o, uint32_t sampleRate, guitar::GuitarChain& chai
     preset.outputGainDb = o.outGainDb;
     preset.gateEnabled = o.gate;
     preset.gate.thresholdDb = o.gateDb;
-    preset.whammyEnabled = o.whammy;
-    preset.whammy.semitones = o.whammySemitones;
-    preset.whammy.mix = o.whammyMix;
+    if (o.whammy || o.harmony) {
+        guitar::StageSettings pitch = guitar::defaultStage(dsp::StageType::Pitch);
+        pitch.params[0] = o.whammy ? o.whammySemitones : 0.0f;
+        pitch.params[1] = (o.whammy ? o.whammyMix : 0.0f) * 100.0f;
+        pitch.params[2] = o.harmonySemitones;
+        pitch.params[3] = o.harmony ? 100.0f * (o.whammy ? o.whammyMix : 1.0f) : 0.0f;
+        pitch.params[4] = (1.0f - (o.whammy ? o.whammyMix : 0.0f)) * 100.0f;
+        guitar::appendStage(preset.pre, pitch);
+    }
+    if (o.delay) {
+        guitar::StageSettings echo = guitar::defaultStage(o.delayType);
+        echo.params[0] = o.delayMs;
+        echo.params[1] = o.delayRepeats;
+        echo.params[2] = o.delayLevel;
+        guitar::appendStage(preset.post, echo);
+    }
     preset.cabEnabled = !o.ir.empty();
     chain.applyPreset(preset);
 

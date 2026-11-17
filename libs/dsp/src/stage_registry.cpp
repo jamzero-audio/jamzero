@@ -1,0 +1,41 @@
+#include "audionode/dsp/stage_registry.hpp"
+
+#include <algorithm>
+
+#include "audionode/dsp/delay_effect.hpp"
+#include "audionode/dsp/pitch_effect.hpp"
+
+namespace audionode::dsp {
+
+namespace {
+
+// Empty stage: passes the signal and holds nothing
+class NullEffect final : public StageEffect {
+public:
+    StageType type() const noexcept override { return StageType::None; }
+    void prepare(uint32_t, uint32_t) override {}
+    void reset() noexcept override {}
+    void process(const ConstAudioBlock& input, AudioBlock& output, const StageParams&) noexcept override {
+        const uint32_t channels = std::min(input.channelCount, output.channelCount);
+        for (uint32_t c = 0; c < channels; ++c) {
+            if (output.channels[c] != input.channels[c]) std::copy(input.channels[c], input.channels[c] + input.frames, output.channels[c]);
+        }
+    }
+    CostEstimate estimateCost() const override { return {}; }
+};
+
+}  // namespace
+
+std::unique_ptr<StageEffect> makeStageEffect(StageType type) {
+    switch (type) {
+        case StageType::Pitch: return std::make_unique<PitchEffect>();
+        case StageType::DelayDigital: return std::make_unique<DelayEffect>(DelayEffect::Kind::Digital);
+        case StageType::DelayAnalog: return std::make_unique<DelayEffect>(DelayEffect::Kind::Analog);
+        case StageType::DelayTape: return std::make_unique<DelayEffect>(DelayEffect::Kind::Tape);
+        default: return std::make_unique<NullEffect>();
+    }
+}
+
+CostEstimate estimateStageCost(StageType type, uint32_t) { return makeStageEffect(type)->estimateCost(); }
+
+}  // namespace audionode::dsp

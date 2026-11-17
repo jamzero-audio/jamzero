@@ -75,6 +75,8 @@ private:
     domain::CommandStatus selectPreset(const domain::Command& command);
     // Applies an edited effect to the running chain
     domain::CommandStatus editEffect(const domain::Command& command, const std::shared_ptr<NodeInstance>& current);
+    // Puts another effect type on a stage row, adds or removes a stage
+    domain::CommandStatus editEffectType(const domain::Command& command, const std::shared_ptr<NodeInstance>& current);
     // Writes the edited settings over the selected preset or as a new one
     domain::CommandStatus savePreset(const domain::Command& command, const std::shared_ptr<NodeInstance>& current);
     // Starts or stops the backing track

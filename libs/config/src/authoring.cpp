@@ -1,5 +1,7 @@
 #include "audionode/config/authoring.hpp"
 
+#include "audionode/guitar/effect_table.hpp"
+
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -45,13 +47,25 @@ std::string serializePreset(const PresetDoc& doc) {
     j["gate"] = {{"threshold_db", shortNumber(s.gate.thresholdDb)}, {"hysteresis_db", shortNumber(s.gate.hysteresisDb)},
                  {"attack_ms", shortNumber(s.gate.attackMs)},       {"hold_ms", shortNumber(s.gate.holdMs)},
                  {"release_ms", shortNumber(s.gate.releaseMs)},     {"floor_db", shortNumber(s.gate.floorDb)}};
-    j["whammy"] = {{"semitones", shortNumber(s.whammy.semitones)}, {"mix", shortNumber(s.whammy.mix)}};
+    const std::pair<const char*, const guitar::StageList*> zones[] = {{"pre", &s.pre}, {"post", &s.post}};
+    for (const auto& [zoneName, zoneList] : zones) {
+        const guitar::StageList& list = *zoneList;
+        ordered stages = ordered::array();
+        for (int i = 0; i < list.count; ++i) {
+            const guitar::StageSettings& stage = list.items[static_cast<size_t>(i)];
+            const guitar::EffectInfo& info = guitar::stageTypeInfo(stage.type);
+            ordered params = ordered::object();
+            for (int k = 0; k < info.paramCount; ++k) params[info.params[k].key] = shortNumber(stage.params[static_cast<size_t>(k)]);
+            stages.push_back({{"type", info.id}, {"enabled", stage.enabled}, {"params", params}});
+        }
+        j["stages"][zoneName] = stages;
+    }
     ordered bands = ordered::array();
     for (const auto& b : s.eq) {
         bands.push_back({{"freq_hz", shortNumber(b.freqHz)}, {"gain_db", shortNumber(b.gainDb)}, {"q", shortNumber(b.q)}});
     }
     j["eq"]["bands"] = bands;
-    j["processors"] = {{"gate", s.gateEnabled}, {"whammy", s.whammyEnabled}, {"amp", s.ampEnabled}, {"cabinet", s.cabEnabled}, {"eq", s.eqEnabled}};
+    j["processors"] = {{"gate", s.gateEnabled}, {"amp", s.ampEnabled}, {"cabinet", s.cabEnabled}, {"eq", s.eqEnabled}};
     return j.dump(2) + "\n";
 }
 

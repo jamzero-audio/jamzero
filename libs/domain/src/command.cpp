@@ -39,6 +39,7 @@ const char* commandTypeName(CommandType type) noexcept {
         case CommandType::SetStreamMute: return "SetStreamMute";
         case CommandType::SetEffectEnabled: return "SetEffectEnabled";
         case CommandType::SetEffectParam: return "SetEffectParam";
+        case CommandType::SetEffectType: return "SetEffectType";
         case CommandType::SavePreset: return "SavePreset";
         case CommandType::ClonePreset: return "ClonePreset";
         case CommandType::PlayTrack: return "PlayTrack";
@@ -121,6 +122,14 @@ Command Command::setEffectParam(int32_t effect, int32_t param, float value) {
     c.index = effect;
     c.param = param;
     c.value = value;
+    return c;
+}
+
+Command Command::setEffectType(int32_t effect, std::string typeId) {
+    Command c;
+    c.type = CommandType::SetEffectType;
+    c.index = effect;
+    c.text = std::move(typeId);
     return c;
 }
 

@@ -1,5 +1,8 @@
 #pragma once
 
+#include <string_view>
+#include <vector>
+
 #include "audionode/guitar/guitar_chain.hpp"
 
 namespace audionode::guitar {
@@ -11,12 +14,14 @@ struct EffectParamInfo {
     float min;
     float max;
     float step;
+    const char* key = "";  // name in the preset file (stages only)
+    float def = 0.0f;      // value of a new stage
 };
 
 // What an effect needs from the preset to be switched on
 enum class EffectNeeds : uint8_t { Nothing, Model, Cabinet };
 
-constexpr int kMaxEffectParams = 4;
+constexpr int kMaxEffectParams = dsp::kMaxStageParams;
 
 struct EffectInfo {
     const char* id;
@@ -27,14 +32,47 @@ struct EffectInfo {
     EffectParamInfo params[kMaxEffectParams];
 };
 
-// The effects of the guitar chain in signal order. New effects (delay and reverb types) are added here with their parameters;
-// the commands, the device state and the screens are driven by this table.
-int effectCount() noexcept;
-const EffectInfo& effectInfo(int effect) noexcept;
+// The fixed stages of the chain; the stages around the amp are free (see StageType)
+enum class CoreEffect : int { Trim, Gate, Amp, Cab, Eq, Output, Count };
 
-bool effectEnabled(const GuitarPreset& preset, int effect) noexcept;
-void setEffectEnabled(GuitarPreset& preset, int effect, bool enabled) noexcept;
-float effectParam(const GuitarPreset& preset, int effect, int param) noexcept;
-void setEffectParam(GuitarPreset& preset, int effect, int param, float value) noexcept;
+const EffectInfo& coreInfo(CoreEffect effect) noexcept;
+// -1 when the id is not a core effect
+int coreEffectFromId(std::string_view id) noexcept;
+bool coreEnabled(const GuitarPreset& preset, CoreEffect effect) noexcept;
+void setCoreEnabled(GuitarPreset& preset, CoreEffect effect, bool enabled) noexcept;
+float coreParam(const GuitarPreset& preset, CoreEffect effect, int param) noexcept;
+void setCoreParam(GuitarPreset& preset, CoreEffect effect, int param, float value) noexcept;
+
+// Stage types: the selectable effects with their parameters (None is the empty stage)
+const EffectInfo& stageTypeInfo(dsp::StageType type) noexcept;
+// None for an unknown id or ""
+dsp::StageType stageTypeFromId(std::string_view id) noexcept;
+// A stage of `type` with the default values of its parameters
+StageSettings defaultStage(dsp::StageType type) noexcept;
+// Adds a stage at the end of a zone; false when the zone is full or the type is None
+bool appendStage(StageList& list, const StageSettings& stage) noexcept;
+void removeStage(StageList& list, int index) noexcept;
+
+// What one row of the effects list is
+enum class EntryKind : uint8_t { Core, PreStage, PostStage, AddPre, AddPost };
+struct EffectEntry {
+    EntryKind kind = EntryKind::Core;
+    int index = 0;  // CoreEffect for Core, position in the zone for stages
+};
+
+// The rows of a preset in signal order: trim, gate, pre stages, [add], amp, cab, EQ, post stages, [add], output.
+// The "add" rows exist while their zone has room.
+std::vector<EffectEntry> effectLayout(const GuitarPreset& preset);
+
+// Row accessors; `effect` indexes effectLayout(). Rows that do not exist read as empty.
+bool effectIsSlot(const GuitarPreset& preset, int effect);
+const EffectInfo& effectInfo(const GuitarPreset& preset, int effect);
+dsp::StageType effectType(const GuitarPreset& preset, int effect);
+bool effectEnabled(const GuitarPreset& preset, int effect);
+void setEffectEnabled(GuitarPreset& preset, int effect, bool enabled);
+float effectParam(const GuitarPreset& preset, int effect, int param);
+void setEffectParam(GuitarPreset& preset, int effect, int param, float value);
+// Puts a stage of `type` on a stage row (None removes it) or on an "add" row (None does nothing); false for any other row
+bool setEffectType(GuitarPreset& preset, int effect, dsp::StageType type);
 
 }  // namespace audionode::guitar

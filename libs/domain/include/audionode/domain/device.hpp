@@ -84,10 +84,18 @@ struct EffectParamState {
     float value = 0.0f;
 };
 
-// One effect of the active preset (a stage of the guitar chain)
+// An effect a stage can hold
+struct EffectTypeInfo {
+    std::string id;
+    std::string name;
+};
+
+// One row of the effects list of the active preset: a fixed stage of the guitar chain, a free stage or an empty "add" row
 struct EffectState {
     std::string id;
     std::string name;
+    std::string type;    // slot rows: the effect type id, empty for an "add" row; the id for fixed stages
+    bool slot = false;   // the effect type of this row can be chosen
     bool toggleable = false;
     bool enabled = true;
     std::vector<EffectParamState> params;
@@ -124,6 +132,7 @@ struct DeviceState {
     float inputGainDb = 0.0f;
     std::vector<StreamState> streams;
     std::vector<EffectState> effects;  // empty without a guitar chain
+    std::vector<EffectTypeInfo> effectTypes;  // what a free stage can hold
     bool presetModified = false;       // effects were edited and not saved yet
     bool presetsWritable = false;      // saving and cloning presets is possible (the package is on a writable card)
     std::vector<TrackInfo> tracks;     // backing tracks on the card; empty hides the player
@@ -157,6 +166,8 @@ public:
 
     // Thread-safe; replaces the effects of the active preset (a preset was loaded or saved: nothing is modified)
     void setEffects(std::vector<EffectState> effects, bool modified = false);
+    // Thread-safe; sets the effect types the stages can hold (fixed for the life of the node)
+    void setEffectTypes(std::vector<EffectTypeInfo> types);
     // Thread-safe; tells whether presets can be saved
     void setPresetsWritable(bool writable);
     // Thread-safe; replaces the track list (the player state is reset)

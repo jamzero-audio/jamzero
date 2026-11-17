@@ -96,7 +96,7 @@ TEST_CASE("Preset gains scale the output") {
     CHECK(snrDb(expected, half) > 60.0);
 }
 
-TEST_CASE("The whammy stage shifts a tone ahead of the amp and is transparent when off") {
+TEST_CASE("A pitch stage before the amp shifts a tone ahead of the amp and is transparent when off") {
     const Signal tone = makeSine(220.0, 0.3, kRate, kRate);
     GuitarPreset off;
     off.ampEnabled = false;
@@ -106,8 +106,12 @@ TEST_CASE("The whammy stage shifts a tone ahead of the amp and is transparent wh
     CHECK(snrDb(tone, dry) > 90.0);
 
     GuitarPreset on = off;
-    on.whammyEnabled = true;
-    on.whammy.semitones = 12.0f;
+    StageSettings pitch = defaultStage(dsp::StageType::Pitch);
+    pitch.params[0] = 12.0f;
+    pitch.params[1] = 100.0f;
+    pitch.params[3] = 0.0f;
+    pitch.params[4] = 0.0f;
+    REQUIRE(appendStage(on.pre, pitch));
     auto shifted = makeChain(64, on, false, false);
     const Signal out = renderOffline(*shifted, kRate, tone, 64);
     // An octave up crosses zero twice as often as the input in the settled second half
@@ -177,35 +181,87 @@ TEST_CASE("Cycle model turns operation counts into a budget share") {
 }
 
 TEST_CASE("the effect table reads and writes the preset") {
-    using namespace audionode::guitar;
     GuitarPreset p;
-    REQUIRE(effectCount() == 7);
-    for (int e = 0; e < effectCount(); ++e) {
-        const EffectInfo& info = effectInfo(e);
-        CHECK(info.paramCount <= kMaxEffectParams);
+    // An empty preset lists the core effects and one "add" row per zone
+    auto layout = effectLayout(p);
+    REQUIRE(layout.size() == 8);
+    CHECK(layout[2].kind == EntryKind::AddPre);
+    CHECK(layout[6].kind == EntryKind::AddPost);
+    CHECK(effectIsSlot(p, 2));
+    CHECK_FALSE(effectIsSlot(p, 1));
+
+    // Every stage type can be placed on the add rows and keeps what is written at both ends of its range
+    for (int t = 1; t < static_cast<int>(dsp::StageType::Count); ++t) {
+        const auto type = static_cast<dsp::StageType>(t);
+        GuitarPreset q;
+        REQUIRE(setEffectType(q, 2, type));
+        CHECK(effectType(q, 2) == type);
+        const EffectInfo& info = effectInfo(q, 2);
+        CHECK(info.paramCount > 0);
+        CHECK(stageTypeFromId(info.id) == type);
         for (int i = 0; i < info.paramCount; ++i) {
             const EffectParamInfo& pi = info.params[i];
             CHECK(pi.min < pi.max);
             CHECK(pi.step > 0.0f);
-            // Each parameter keeps what is written, at both ends of its range
-            setEffectParam(p, e, i, pi.min);
-            CHECK(effectParam(p, e, i) == pi.min);
-            setEffectParam(p, e, i, pi.max);
-            CHECK(effectParam(p, e, i) == pi.max);
+            CHECK(pi.def >= pi.min);
+            CHECK(pi.def <= pi.max);
+            setEffectParam(q, 2, i, pi.min);
+            CHECK(effectParam(q, 2, i) == pi.min);
+            setEffectParam(q, 2, i, pi.max);
+            CHECK(effectParam(q, 2, i) == pi.max);
+        }
+    }
+
+    // Core effects behave as before
+    for (int e = 0; e < static_cast<int>(CoreEffect::Count); ++e) {
+        const EffectInfo& info = coreInfo(static_cast<CoreEffect>(e));
+        for (int i = 0; i < info.paramCount; ++i) {
+            setCoreParam(p, static_cast<CoreEffect>(e), i, info.params[i].min);
+            CHECK(coreParam(p, static_cast<CoreEffect>(e), i) == info.params[i].min);
         }
     }
     setEffectEnabled(p, 1, true);
     CHECK(p.gateEnabled);
-    setEffectEnabled(p, 2, true);
-    CHECK(p.whammyEnabled);
-    setEffectEnabled(p, 5, true);
-    CHECK(p.eqEnabled);
-    setEffectParam(p, 2, 0, -7.0f);
-    setEffectParam(p, 2, 1, 40.0f);
-    CHECK(p.whammy.semitones == -7.0f);
-    CHECK(p.whammy.mix == doctest::Approx(0.4f));
     setEffectEnabled(p, 0, false);  // trim cannot be switched
     CHECK(effectEnabled(p, 0));
     CHECK(effectParam(p, 99, 0) == 0.0f);
     CHECK(effectParam(p, 1, 9) == 0.0f);
+}
+
+TEST_CASE("stage zones grow to four, shrink, and keep the layout in signal order") {
+    GuitarPreset p;
+    for (int i = 0; i < kMaxStagesPerZone; ++i) CHECK(appendStage(p.pre, defaultStage(dsp::StageType::DelayDigital)));
+    CHECK_FALSE(appendStage(p.pre, defaultStage(dsp::StageType::Pitch)));
+    CHECK_FALSE(appendStage(p.post, defaultStage(dsp::StageType::None)));
+    CHECK(appendStage(p.post, defaultStage(dsp::StageType::Pitch)));
+    auto layout = effectLayout(p);
+    // trim, gate, 4 pre (full: no add row), amp, cab, eq, 1 post, add, output
+    REQUIRE(layout.size() == 2 + 4 + 3 + 1 + 1 + 1);
+    CHECK(layout[2].kind == EntryKind::PreStage);
+    CHECK(layout[5].kind == EntryKind::PreStage);
+    CHECK(layout[6].kind == EntryKind::Core);
+    CHECK(layout[9].kind == EntryKind::PostStage);
+    CHECK(layout[10].kind == EntryKind::AddPost);
+    CHECK(layout[11].kind == EntryKind::Core);
+
+    // Replacing a stage keeps its slot, None removes it
+    CHECK(setEffectType(p, 3, dsp::StageType::DelayTape));
+    CHECK(effectType(p, 3) == dsp::StageType::DelayTape);
+    CHECK(setEffectType(p, 2, dsp::StageType::None));
+    CHECK(p.pre.count == 3);
+    CHECK(effectType(p, 2) == dsp::StageType::DelayTape);
+    CHECK_FALSE(setEffectType(p, 0, dsp::StageType::Pitch));  // trim is not a slot
+}
+
+TEST_CASE("stages are part of the chain cost estimate") {
+    GuitarPreset p;
+    p.ampEnabled = false;
+    p.cabEnabled = false;
+    auto none = makeChain(64, p, false, false);
+    StageSettings echo = defaultStage(dsp::StageType::DelayTape);
+    REQUIRE(appendStage(p.post, echo));
+    auto with = makeChain(64, p, false, false);
+    const CostEstimate a = none->estimateCost(), b = with->estimateCost();
+    CHECK(b.macsPerSample + b.otherOpsPerSample > a.macsPerSample + a.otherOpsPerSample);
+    CHECK(b.stateBytes > a.stateBytes);
 }

@@ -14,6 +14,33 @@
         "gain_db": {"type": "number", "minimum": -18, "maximum": 18},
         "q": {"type": "number", "minimum": 0.1, "maximum": 10}
       }
+    },
+    "stage": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type"],
+      "properties": {
+        "type": {"enum": ["pitch", "delay_digital", "delay_analog", "delay_tape"]},
+        "enabled": {"type": "boolean"},
+        "params": {
+          "type": "object",
+          "additionalProperties": false,
+          "description": "Each effect type accepts its own keys and range (pitch: interval_1, level_1, interval_2, level_2, dry; delays: time_ms, repeats, level, tone, plus wobble for the analog delay and wow_flutter for the tape delay); the parser checks them",
+          "properties": {
+            "interval_1": {"type": "number", "minimum": -24, "maximum": 24},
+            "level_1": {"type": "number", "minimum": 0, "maximum": 100},
+            "interval_2": {"type": "number", "minimum": -24, "maximum": 24},
+            "level_2": {"type": "number", "minimum": 0, "maximum": 100},
+            "dry": {"type": "number", "minimum": 0, "maximum": 100},
+            "time_ms": {"type": "number", "minimum": 20, "maximum": 1000},
+            "repeats": {"type": "number", "minimum": 0, "maximum": 95},
+            "level": {"type": "number", "minimum": 0, "maximum": 100},
+            "tone": {"type": "number", "minimum": 0, "maximum": 100},
+            "wobble": {"type": "number", "minimum": 0, "maximum": 100},
+            "wow_flutter": {"type": "number", "minimum": 0, "maximum": 100}
+          }
+        }
+      }
     }
   },
   "properties": {
@@ -52,12 +79,12 @@
         "floor_db": {"type": "number", "minimum": -120, "maximum": 0}
       }
     },
-    "whammy": {
+    "stages": {
       "type": "object",
       "additionalProperties": false,
       "properties": {
-        "semitones": {"type": "number", "minimum": -24, "maximum": 24},
-        "mix": {"type": "number", "minimum": 0, "maximum": 1}
+        "pre": {"type": "array", "maxItems": 4, "items": {"$ref": "#/$defs/stage"}},
+        "post": {"type": "array", "maxItems": 4, "items": {"$ref": "#/$defs/stage"}}
       }
     },
     "eq": {
@@ -73,7 +100,6 @@
       "additionalProperties": false,
       "properties": {
         "gate": {"type": "boolean"},
-        "whammy": {"type": "boolean"},
         "amp": {"type": "boolean"},
         "cabinet": {"type": "boolean"},
         "eq": {"type": "boolean"}
@@ -90,9 +116,22 @@
       "input_trim_db": -2,
       "output_gain_db": -3,
       "gate": {"threshold_db": -55, "hysteresis_db": 4, "attack_ms": 1, "hold_ms": 50, "release_ms": 100, "floor_db": -90},
-      "whammy": {"semitones": 7, "mix": 0.5},
+      "stages": {
+        "pre": [
+          {"type": "pitch", "enabled": true, "params": {"interval_1": 12, "level_1": 50, "interval_2": -12, "level_2": 30, "dry": 100}},
+          {"type": "delay_digital", "enabled": false, "params": {"time_ms": 380, "repeats": 35, "level": 35, "tone": 70}},
+          {"type": "delay_analog", "params": {"wobble": 30}},
+          {"type": "delay_tape", "params": {"wow_flutter": 30}}
+        ],
+        "post": [
+          {"type": "delay_analog", "enabled": true, "params": {"time_ms": 320, "repeats": 40, "level": 35, "tone": 40, "wobble": 30}},
+          {"type": "delay_tape", "enabled": true, "params": {"time_ms": 400, "repeats": 45, "level": 35, "tone": 50, "wow_flutter": 30}},
+          {"type": "delay_digital", "params": {"time_ms": 300, "repeats": 30, "level": 30, "tone": 60}},
+          {"type": "pitch", "params": {"interval_1": 7, "level_1": 40, "interval_2": 0, "level_2": 0, "dry": 100}}
+        ]
+      },
       "eq": {"bands": [{"freq_hz": 100, "gain_db": 1, "q": 0.7}, {"freq_hz": 800, "gain_db": -1, "q": 1}, {"freq_hz": 6000, "gain_db": 2, "q": 0.7}]},
-      "processors": {"gate": true, "whammy": false, "amp": true, "cabinet": true, "eq": true}
+      "processors": {"gate": true, "amp": true, "cabinet": true, "eq": true}
     }
   ]
 }

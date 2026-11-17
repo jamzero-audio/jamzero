@@ -6,6 +6,7 @@
 #include "audionode/config/package.hpp"
 #include "audionode/config/paths.hpp"
 #include "audionode/domain/preset_name.hpp"
+#include "audionode/guitar/effect_table.hpp"
 #include "package_fixtures.hpp"
 
 using namespace audionode;
@@ -105,6 +106,40 @@ TEST_CASE("serializePreset round-trips through the strict parser") {
     CHECK(back.settings.eq[0].gainDb == 3.5f);
     CHECK(back.settings.eq[2].gainDb == -4.0f);
     CHECK(back.settings.eq[1].freqHz == doc.settings.eq[1].freqHz);
+}
+
+TEST_CASE("serializePreset keeps the stages before and after the amp") {
+    PresetDoc doc;
+    doc.schemaVersion = kSchemaVersion;
+    doc.id = "stages";
+    doc.name = "Stages";
+    doc.settings.ampEnabled = false;
+    doc.settings.cabEnabled = false;
+    guitar::StageSettings pitch = guitar::defaultStage(dsp::StageType::Pitch);
+    pitch.params[0] = 7.0f;
+    pitch.params[2] = -12.0f;
+    pitch.params[3] = 40.0f;
+    REQUIRE(guitar::appendStage(doc.settings.pre, pitch));
+    guitar::StageSettings echo = guitar::defaultStage(dsp::StageType::DelayTape);
+    echo.enabled = false;
+    echo.params[0] = 555.0f;
+    REQUIRE(guitar::appendStage(doc.settings.post, echo));
+    REQUIRE(guitar::appendStage(doc.settings.post, guitar::defaultStage(dsp::StageType::DelayAnalog)));
+
+    PresetDoc back;
+    std::string error;
+    REQUIRE_MESSAGE(parsePreset(serializePreset(doc), PackageLimits{}, back, &error), error);
+    REQUIRE(back.settings.pre.count == 1);
+    CHECK(back.settings.pre.items[0].type == dsp::StageType::Pitch);
+    CHECK(back.settings.pre.items[0].enabled);
+    CHECK(back.settings.pre.items[0].params[0] == 7.0f);
+    CHECK(back.settings.pre.items[0].params[2] == -12.0f);
+    CHECK(back.settings.pre.items[0].params[3] == 40.0f);
+    REQUIRE(back.settings.post.count == 2);
+    CHECK(back.settings.post.items[0].type == dsp::StageType::DelayTape);
+    CHECK_FALSE(back.settings.post.items[0].enabled);
+    CHECK(back.settings.post.items[0].params[0] == 555.0f);
+    CHECK(back.settings.post.items[1].type == dsp::StageType::DelayAnalog);
 }
 
 TEST_CASE("serializePreset omits the amp and cabinet blocks of a bare preset") {

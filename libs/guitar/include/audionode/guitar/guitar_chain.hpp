@@ -11,26 +11,42 @@
 #include "audionode/dsp/eq.hpp"
 #include "audionode/dsp/gain.hpp"
 #include "audionode/dsp/noise_gate.hpp"
-#include "audionode/dsp/whammy.hpp"
+#include "audionode/dsp/stage_effect.hpp"
+#include "audionode/dsp/stage_slot.hpp"
 #include "audionode/guitar/neural_amp.hpp"
 
 namespace audionode::guitar {
+
+constexpr int kMaxStagesPerZone = 4;
+
+// One effect stage of a preset: a type, a switch and its parameter values in the units of the effect table
+struct StageSettings {
+    dsp::StageType type = dsp::StageType::None;
+    bool enabled = true;
+    dsp::StageParams params{};
+};
+
+// Ordered stages of one zone of the chain (before the amp or after the EQ)
+struct StageList {
+    std::array<StageSettings, kMaxStagesPerZone> items{};
+    int count = 0;
+};
 
 // Settings of one guitar preset; the model and cabinet IR are prepared separately and installed by the caller
 struct GuitarPreset {
     float inputTrimDb = 0.0f;
     bool gateEnabled = false;
     dsp::NoiseGateParams gate;
-    bool whammyEnabled = false;
-    dsp::WhammyParams whammy;
     bool ampEnabled = true;
     bool cabEnabled = true;
     bool eqEnabled = false;
     std::array<dsp::EqBand, 3> eq{{{120.0f, 0.0f, 0.707f}, {1000.0f, 0.0f, 0.707f}, {5000.0f, 0.0f, 0.707f}}};
     float outputGainDb = 0.0f;
+    StageList pre;   // between the gate and the amp
+    StageList post;  // between the EQ and the output gain
 };
 
-// Instrument input -> trim -> noise gate -> whammy -> neural amp -> cabinet IR -> post EQ -> output gain.
+// Instrument input -> trim -> noise gate -> pre stages -> neural amp -> cabinet IR -> post EQ -> post stages -> output gain.
 // Every stage can be bypassed click-free. Presets, models and IRs change while audio runs.
 class GuitarChain final : public AudioProcessor {
 public:
@@ -63,10 +79,11 @@ public:
         return cab_.setImpulseResponse(ir, length, irSampleRate, error, normalize);
     }
 
-    // Frees replaced models and impulse responses
+    // Frees replaced models, impulse responses and effects
     void reclaim() {
         amp_.reclaim();
         cab_.reclaim();
+        for (auto& slot : slots_) slot.reclaim();
     }
 
     // Sum of the enabled stages for the last applied preset
@@ -79,16 +96,19 @@ private:
     dsp::Gain trim_{0.0f};
     dsp::NoiseGate gate_;
     dsp::Bypass gateBypass_{gate_, true};
-    dsp::Whammy whammy_;
-    dsp::Bypass whammyBypass_{whammy_, true};
     NeuralAmp amp_;
     dsp::Bypass ampBypass_{amp_, false};
     dsp::Convolver cab_;
     dsp::Bypass cabBypass_{cab_, false};
     dsp::ParametricEq eq_;
     dsp::Bypass eqBypass_{eq_, true};
+    std::array<dsp::StageSlot, 2 * kMaxStagesPerZone> slots_;  // pre stages first, then post stages
     dsp::Gain outputGain_{0.0f};
 
+    void applyStages(const StageList& list, size_t firstSlot);
+
+    uint32_t sampleRate_ = 48000;
+    uint32_t maxBlock_ = 64;
     GuitarPreset preset_;  // control thread copy for cost estimation
 };
 

@@ -246,6 +246,12 @@ TEST_CASE("Preset values are validated") {
         {"\"processors\": {\"gate\": false}", "\"gate\": {\"threshold_db\": 12}", "/gate/threshold_db"},
         {"\"processors\": {\"gate\": false}", "\"eq\": {\"bands\": []}", "exactly 3 bands"},
         {"\"processors\": {\"gate\": false}", "\"eq\": {\"bands\": [{\"gain_db\": 40},{},{}]}", "gain_db"},
+        {"\"processors\": {\"gate\": false}", "\"stages\": {\"pre\": [{\"type\": \"flanger\"}]}", "unknown effect type"},
+        {"\"processors\": {\"gate\": false}", "\"stages\": {\"pre\": [{\"type\": \"pitch\", \"params\": {\"interval_1\": 40}}]}", "interval_1"},
+        {"\"processors\": {\"gate\": false}", "\"stages\": {\"pre\": [{\"type\": \"pitch\", \"params\": {\"time_ms\": 40}}]}", "unknown key"},
+        {"\"processors\": {\"gate\": false}", "\"stages\": {\"mid\": []}", "unknown key"},
+        {"\"processors\": {\"gate\": false}",
+         "\"stages\": {\"post\": [{\"type\": \"pitch\"},{\"type\": \"pitch\"},{\"type\": \"pitch\"},{\"type\": \"pitch\"},{\"type\": \"pitch\"}]}", "/stages/post"},
         {"\"cabinet\": {\"path\": \"impulses/clean-cab.wav\", \"normalize\": true}", "\"cabinet\": {\"path\": \"impulses/missing.wav\"}",
          "impulses/missing.wav"},
     };

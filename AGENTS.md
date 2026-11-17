@@ -89,28 +89,40 @@ Hardware access goes through the interfaces in `libs/audio_core` and `libs/audio
 - Cost: about 37 us per analysis on the host (Apple silicon, vectorized; 0.09% of one core at 23 analyses/s); silence skips the search. Not measured on the ESP32-P4: about 330k multiply-adds per analysis, ASSUMED 2-3 cycles each when scalar, so 5-6% of one 400 MHz core.
   The P4 `main.cpp` has no tuner task yet: only the library is linked there.
 
-## Whammy
+## Effect stages (pitch, delays)
 
-- `dsp::Whammy` (`libs/dsp`, ported from the motp project without its sequencer) sits between the noise gate and the amp: `PitchShifter` is a variable-speed
-  delay line whose read head jumps by whole periods (raised-cosine crossfade, jump picked as the first strong peak of a waveform correlation, so it needs no
-  pitch detector), cubic Hermite read, a Q32.32 delay, and a 4th-order lowpass that tracks the upward ratio. Single precision only (the P4 has no double FPU).
-- Parameters (effect table, preset `whammy` object, `processors.whammy`): Interval -24..24 semitones (fractional allowed), Mix 0..100%. No glide: a new interval
-  is reached within one block. Unison and mix 0 pass the input through bit-exact (the shifted path is faded out, so its latency is not heard).
-- Latency of the shifted path (measured, host, 64-frame blocks, harmonic test notes): E2 up an octave mean 12 ms / max 18 ms, other intervals on E2 9 / 15 ms,
-  G3 4-5 / 6-8 ms. It grows with the period of the note. The dry path has none.
-- Cost (host, Apple silicon, 64-frame blocks): up an octave mean 6.5 us, p99 47 us, worst 62 us per 1333 us block (the splice search runs about every 6-12 ms and
-  is the burst). Not measured on the ESP32-P4: the search is about 40k multiply-adds, ASSUMED a few hundred microseconds scalar, inside one block. `estimateCost`
-  uses ASSUMED numbers.
-- Monophonic: a chord is shifted as one signal and sounds rough. A recording whose energy is stronger at three periods than at one (`di_pluck.wav` after 0.4 s)
-  makes any shifter follow the longer period; the tests check only its clean first part.
-- `guitar-tool process ... --whammy <semitones> [--whammy-mix 0..1]` renders offline. Not on the P4 build yet: the library is linked through `dsp`, untested there.
+- Chain order: trim, gate, 4 free stages (before the amp), amp, cab, EQ, 4 free stages (after the amp), output gain. A free stage is a type (`dsp::StageType`)
+  with up to 6 parameters, or an empty slot; the effects list shows the used slots plus an "Add effect" row per zone while the zone has room.
+- `libs/dsp`: `StageEffect` (interface), `PitchEffect`, `DelayEffect` (kinds Digital, Analog, Tape), `StageSlot` (the audio-thread owner of one slot: the control thread
+  builds a new effect and hands it over through `Handoff`, the audio thread cross-fades old to new in 10 ms, parameters travel in atomics tagged with the type) and
+  `stage_registry` (`makeStageEffect`, `estimateStageCost`). Adding a type = a `StageType` value, an effect class, a registry case and a row in the table below.
+- Effect types, parameters and ranges live in `libs/guitar/effect_table.cpp` (`kStages`, with the preset key and the default of each parameter). The table also
+  builds the row layout (`effectLayout`) that device state, commands and the Effects screen index.
+- Pitch (the whammy, ported from the motp project; `PitchShifter` is a variable-speed delay line whose read head jumps by whole periods): two independent voices
+  (interval -24..24 semitones, fractional allowed, level 0..100%) plus the dry level, so one stage gives a double voice such as -12 and +24. A voice at level 0 is not
+  run. No glide: a new interval is reached within one block. Unison goes straight through the dry path. Single precision only (the P4 has no double FPU).
+  Latency of a shifted voice (measured, host, 64-frame blocks, harmonic test notes): E2 up an octave mean 12 ms / max 18 ms, other intervals on E2 9 / 15 ms,
+  G3 4-5 / 6-8 ms; the dry path has none. Cost per voice (host, Apple silicon): up an octave mean 6.5 us, p99 47 us, worst 62 us per 1333 us block.
+  Not measured on the ESP32-P4 (the splice search is about 40k multiply-adds, ASSUMED a few hundred microseconds scalar).
+- Delays: time, repeats (feedback), level and tone, plus a type parameter. Digital = clean repeats, max 1000 ms; Analog = BBD-like (repeats darken, lowpass capped at 3.5 kHz,
+  slow wobble), max 600 ms; Tape = wow and flutter, 120 Hz highpass and soft clipping in the feedback, max 800 ms. The time is smoothed over 30 ms (a change bends the pitch of
+  the echoes like a real delay). Feedback is clamped to 95%. Delay lines are float, linear-interpolated; up to 256 KiB each (PSRAM on the board unless placed in internal RAM).
+  The sound character of Analog and Tape is a model of the behaviour, not a measured copy of any unit. Host and P4 cost of the delays are not measured; `estimateStageCost` is ASSUMED.
+- Preset file: `"stages": {"pre": [...], "post": [...]}`, each stage `{"type", "enabled", "params": {key: value}}` (at most 4 per zone, unknown keys and out-of-range values rejected);
+  absent keys take the type's defaults. The older `whammy` and `processors.whammy` keys are gone.
+- Commands: `SetEffectType(row, type id)` puts a type on an empty slot, replaces the type of a used slot (defaults restored) or removes the stage (empty id); the rows then
+  change, so the UI rebuilds the list (the scroll position is kept). On the screen each slot card has one button per type and Remove. Stage order inside a zone is the add order
+  (no reordering yet).
+- `guitar-tool process ... --whammy <semitones> [--whammy-mix 0..1] [--harmony <semitones>] [--delay <ms> [--delay-type digital|analog|tape] [--delay-repeats %] [--delay-level %]]`
+  renders offline. The stages are not on the P4 build yet: the library is linked through `dsp`, untested there.
+- Not built: reverb, stage reordering, an expression pedal.
 
 ## Editing and saving presets
 
 - The effects of the guitar chain are described once in `libs/guitar/effect_table.hpp` (id, name, switch, parameters with min/max/step);
- `DeviceState::effects`, the effect commands and the Effects screen are driven by it. New effects (delay and reverb types, each with its own
- parameters) are added to the table, not to the command enum.
-- Commands: `SetEffectEnabled`, `SetEffectParam` (applied to the running chain by `NodeController`), `SavePreset` (overwrite) and `ClonePreset`
+ `DeviceState::effects`, the effect commands and the Effects screen are driven by it. New effect types (each with its own
+ parameters) are added to the table, not to the command enum (see Effect stages).
+- Commands: `SetEffectEnabled`, `SetEffectParam`, `SetEffectType` (applied to the running chain by `NodeController`), `SavePreset` (overwrite) and `ClonePreset`
  (new preset, empty name = next numbered name). `DeviceState::presetModified` marks unsaved edits; selecting a preset again reverts, a mode
  change drops them.
 - Files: `config/authoring.hpp` serializes a preset, adds it to `config.json` and writes through `IFileSource::write` (temp file + rename on

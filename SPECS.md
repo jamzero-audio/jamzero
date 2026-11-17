@@ -495,7 +495,8 @@ Initial processors:
 - Bypass.
 - Soft clipping.
 - Noise gate.
-- Pitch shifter (whammy, guitar chain only, before the amp).
+- Pitch shifter (whammy, guitar chain only, a free stage with two voices).
+- Delays: digital, analog (BBD-like) and tape (free stages, guitar chain only).
 - Biquad filters.
 - Basic EQ.
 - Channel mixing.
@@ -895,7 +896,8 @@ Display:
 - While it listens the output and the stream sent to the room are silent. The pitch is read from the capture before any gain or effect.
 - The analysis runs on the service thread (`libs/tuner`); the audio thread only copies the captured samples into a ring.
 
-Do not attempt to implement a complete guitar effect editor on the embedded screen.
+The embedded screen edits the chain at the level of the effects list: switching an effect, its parameters, and the free stages around the amp (up to 4 before and 4 after;
+add, replace the type, remove). It is not a full effect editor: reordering stages, parameter automation and sound design tools stay out of the embedded screen.
 
 Advanced configuration belongs to the web application.
 

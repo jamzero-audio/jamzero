@@ -9,9 +9,9 @@
 namespace audionode::dsp {
 
 // The effects a guitar chain stage can hold; None is an empty stage
-enum class StageType : uint8_t { None, Pitch, DelayDigital, DelayAnalog, DelayTape, Count };
+enum class StageType : uint8_t { None, Pitch, DelaySingle, DelayDual, DelayTwoTap, DelaySerial, DelayRhythm, Count };
 
-constexpr int kMaxStageParams = 6;
+constexpr int kMaxStageParams = 24;
 
 // Parameter values of a stage in the units of its table entry (see guitar/effect_table.hpp)
 using StageParams = std::array<float, kMaxStageParams>;

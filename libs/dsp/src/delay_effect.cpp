@@ -8,31 +8,148 @@ namespace audionode::dsp {
 namespace {
 
 constexpr float kTwoPi = 6.28318530718f;
+constexpr float kMaxReverseSeconds = 0.6f;  // the reverse window is the delay time, capped so the line stays small
+constexpr float kLineSeconds = 1.25f;       // 1 s of delay plus modulation, or twice the reverse window
 
-// Cheap sine-like wave of a phase in 0..1 (parabolic approximation, no libm per sample)
+// Cheap sine-like wave of a phase in 0..1 (parabolic approximation, no libm per sample); odd: wave(x + 0.5) = -wave(x)
 float wave(float phase) noexcept {
     const float x = phase * 2.0f - 1.0f;
     return 4.0f * x * (1.0f - std::fabs(x));
 }
 
-// Gain-neutral for small signals, bounded for large ones: keeps the repeats of a saturated unit from running away
-float softClip(float x) noexcept { return x / (1.0f + 0.3f * std::fabs(x)); }
+float wrap(float phase) noexcept { return phase - static_cast<float>(phase >= 1.0f); }
+
+float pct(float v, float lo = 0.0f, float hi = 100.0f) noexcept { return std::clamp(v, lo, hi) * 0.01f; }
 
 }  // namespace
 
+int DelayEffect::specificCount(Kind kind) noexcept {
+    switch (kind) {
+        case Kind::Single: return kSingleCount;
+        case Kind::TwoTap: return kTwoTapCount;
+        case Kind::Serial: return kSerialCount;
+        case Kind::Dual: return kDualCount;
+        case Kind::Rhythm: return kRhythmCount;
+    }
+    return 0;
+}
+
+StageType DelayEffect::type() const noexcept {
+    switch (kind_) {
+        case Kind::Single: return StageType::DelaySingle;
+        case Kind::Dual: return StageType::DelayDual;
+        case Kind::TwoTap: return StageType::DelayTwoTap;
+        case Kind::Serial: return StageType::DelaySerial;
+        case Kind::Rhythm: return StageType::DelayRhythm;
+    }
+    return StageType::None;
+}
+
 void DelayEffect::prepare(uint32_t sampleRate, uint32_t) {
     sampleRate_ = sampleRate;
-    size_ = static_cast<int>(maxTimeMs(kind_) * 0.001f * static_cast<float>(sampleRate)) + 128;
-    line_.assign(static_cast<size_t>(size_), 0.0f);
+    size_ = static_cast<int>(kLineSeconds * static_cast<float>(sampleRate)) + 128;
+    a_.data.assign(static_cast<size_t>(size_), 0.0f);
+    b_.data.assign(kind_ == Kind::Dual || kind_ == Kind::Serial ? static_cast<size_t>(size_) : 0u, 0.0f);
     reset();
 }
 
 void DelayEffect::reset() noexcept {
-    std::fill(line_.begin(), line_.end(), 0.0f);
-    write_ = 0;
-    lowpass_ = highpass_ = 0.0f;
-    phaseA_ = phaseB_ = 0.0f;
+    std::fill(a_.data.begin(), a_.data.end(), 0.0f);
+    std::fill(b_.data.begin(), b_.data.end(), 0.0f);
+    a_.write = b_.write = 0;
+    a_.lowpass = a_.highpass = b_.lowpass = b_.highpass = 0.0f;
+    phase_ = {0.0f, 0.31f, 0.67f};
+    reversePhase_ = 0.0f;
+    envelope_ = 0.0f;
+    duckGain_ = 1.0f;
+    swellGain_ = 1.0f;
+    quietSamples_ = 1.0e6f;
+    hold_ = 0.0f;
+    inputGain_ = 1.0f;
     first_ = true;
+}
+
+DelayEffect::Config DelayEffect::decode(const StageParams& p) const noexcept {
+    Config c;
+    const int base = specificCount(kind_);
+    auto at = [&](int i) { return p[static_cast<size_t>(i)]; };
+    auto timeSamples = [&](float ms) { return std::clamp(ms, 1.0f, kMaxTimeMs) * 0.001f * static_cast<float>(sampleRate_); };
+    switch (kind_) {
+        case Kind::Single:
+            c.timeA = timeSamples(at(kSingleTime));
+            c.feedbackA = pct(at(kSingleFeedback), 0.0f, 95.0f);
+            c.mix = pct(at(kSingleMix));
+            break;
+        case Kind::TwoTap:
+            c.timeA = timeSamples(at(kTwoTapTime));
+            c.taps = 2;
+            c.ratio[1] = pct(at(kTwoTapRatio), 12.5f, 100.0f);
+            c.volume[1] = 1.0f;
+            c.feedbackA = pct(at(kTwoTapFeedback), 0.0f, 95.0f);
+            c.mix = pct(at(kTwoTapMix));
+            break;
+        case Kind::Serial:
+            c.timeA = timeSamples(at(kSerialTime));
+            c.taps = 2;
+            c.ratio[1] = pct(at(kSerialRatio), 12.5f, 100.0f);
+            c.volume[1] = 1.0f;
+            c.timeB = c.timeA * pct(at(kSerialRatioSerial), 12.5f, 100.0f);
+            c.feedbackA = pct(at(kSerialFeedback), 0.0f, 95.0f);
+            c.feedbackB = pct(at(kSerialFeedbackSerial), 0.0f, 95.0f);
+            c.mix = pct(at(kSerialMix));
+            c.mixSerial = pct(at(kSerialMixSerial));
+            break;
+        case Kind::Dual:
+            c.timeA = timeSamples(at(kDualTime1));
+            c.timeB = timeSamples(at(kDualTime2));
+            c.feedbackA = pct(at(kDualFeedback1), 0.0f, 95.0f);
+            c.feedbackB = pct(at(kDualFeedback2), 0.0f, 95.0f);
+            c.cross = pct(at(kDualCross), 0.0f, 95.0f);
+            c.balance = pct(at(kDualBalance));
+            c.mix = pct(at(kDualMix));
+            break;
+        case Kind::Rhythm:
+            c.timeA = timeSamples(at(kRhythmTime));
+            c.taps = 4;
+            for (int k = 0; k < 3; ++k) c.ratio[k + 1] = pct(at(kRhythmRatio1 + k), 12.5f, 100.0f);
+            for (int k = 0; k < 4; ++k) c.volume[k] = pct(at(kRhythmVolume1 + k));
+            c.feedbackA = pct(at(kRhythmFeedback), 0.0f, 95.0f);
+            c.mix = pct(at(kRhythmMix));
+            break;
+    }
+    c.lowCut = std::clamp(at(base + kLowCut), 20.0f, 2000.0f);
+    c.highCut = std::clamp(at(base + kHighCut), 1000.0f, 20000.0f);
+    c.modulation = pct(at(base + kModulation));
+    c.flutter = pct(at(base + kFlutter));
+    c.flutterRate = pct(at(base + kFlutterRate));
+    c.grit = pct(at(base + kGrit));
+    c.ducking = pct(at(base + kDucking));
+    c.swell = pct(at(base + kSwell));
+    c.reverse = pct(at(base + kReverse));
+    c.infinity = at(base + kInfinity) >= 0.5f;
+    c.freeze = at(base + kFreeze) >= 0.5f;
+    return c;
+}
+
+float DelayEffect::read(const Line& line, float delay) const noexcept {
+    const float d = std::clamp(delay, 2.0f, static_cast<float>(size_ - 8));
+    const int di = static_cast<int>(d);
+    const float frac = d - static_cast<float>(di);
+    int p0 = line.write - di;
+    if (p0 < 0) p0 += size_;
+    int p1 = p0 - 1;
+    if (p1 < 0) p1 += size_;
+    const float y0 = line.data[static_cast<size_t>(p0)];
+    return y0 + (line.data[static_cast<size_t>(p1)] - y0) * frac;
+}
+
+// Repeat filter: high cut, low cut, then saturation that is gain-neutral for small signals
+float DelayEffect::loopFilter(Line& line, float x, float lowCoeff, float highCoeff, float drive) const noexcept {
+    line.lowpass += (x - line.lowpass) * highCoeff;
+    float y = line.lowpass;
+    line.highpass += (y - line.highpass) * lowCoeff;
+    y -= line.highpass;
+    return y / (1.0f + drive * std::fabs(y));
 }
 
 void DelayEffect::process(const ConstAudioBlock& input, AudioBlock& output, const StageParams& params) noexcept {
@@ -42,85 +159,165 @@ void DelayEffect::process(const ConstAudioBlock& input, AudioBlock& output, cons
     output.frames = frames;
     output.samplePosition = input.samplePosition;
 
+    const Config c = decode(params);
     const float sr = static_cast<float>(sampleRate_);
-    const float maxMs = maxTimeMs(kind_);
-    const float targetDelay = std::clamp(params[kTime], 1.0f, maxMs) * 0.001f * sr;
-    const float feedbackTarget = std::clamp(params[kFeedback], 0.0f, 95.0f) * 0.01f;
-    const float levelTarget = std::clamp(params[kLevel], 0.0f, 100.0f) * 0.01f;
-    const float tone = std::clamp(params[kTone], 0.0f, 100.0f) * 0.01f;
-    const float mod = kind_ == Kind::Digital ? 0.0f : std::clamp(params[kMod], 0.0f, 100.0f) * 0.01f;
     if (first_) {
-        delay_ = targetDelay;
-        feedback_ = feedbackTarget;
-        level_ = levelTarget;
+        timeA_ = c.timeA;
+        timeB_ = c.timeB;
+        for (int k = 0; k < 4; ++k) {
+            ratio_[static_cast<size_t>(k)] = c.ratio[k];
+            volume_[static_cast<size_t>(k)] = c.volume[k];
+        }
+        feedbackA_ = c.feedbackA;
+        feedbackB_ = c.feedbackB;
+        cross_ = c.cross;
+        balance_ = c.balance;
+        mix_ = c.mix;
+        mixSerial_ = c.mixSerial;
+        hold_ = (c.freeze || c.infinity) ? 1.0f : 0.0f;
+        inputGain_ = c.freeze ? 0.0f : 1.0f;
         first_ = false;
     }
 
-    // Repeat brightness: 1 kHz to 12 kHz; the analog and tape repeats are never brighter than their hardware
-    float cutoff = 1000.0f * std::pow(12.0f, tone);
-    if (kind_ == Kind::Analog) cutoff = std::min(cutoff, 3500.0f);
-    if (kind_ == Kind::Tape) cutoff = std::min(cutoff, 5000.0f);
-    const float lowCoeff = 1.0f - std::exp(-kTwoPi * cutoff / sr);
-    const float highCoeff = 1.0f - std::exp(-kTwoPi * 120.0f / sr);  // tape: thinner low end in the repeats
-    const float smooth = 1.0f - std::exp(-1.0f / (0.030f * sr));     // 30 ms: a time change glides like a real unit
+    const float timeSmooth = 1.0f - std::exp(-1.0f / (0.030f * sr));
+    const float gainSmooth = 1.0f - std::exp(-1.0f / (0.010f * sr));
+    const float lowCoeff = 1.0f - std::exp(-kTwoPi * c.lowCut / sr);
+    const float highCoeff = 1.0f - std::exp(-kTwoPi * c.highCut / sr);
+    const float drive = c.grit * 4.0f;
+    const float attack = 1.0f - std::exp(-1.0f / (0.001f * sr));
+    const float release = 1.0f - std::exp(-1.0f / (0.150f * sr));
+    const float duckRelease = 1.0f - std::exp(-1.0f / (0.250f * sr));
+    const float duckAttack = 1.0f - std::exp(-1.0f / (0.005f * sr));
+    const float swellStep = c.swell > 0.0f ? 1.0f / (c.swell * 0.8f * sr) : 1.0f;  // 0..800 ms of rise
+    const float quietNeeded = 0.05f * sr;
 
-    // Modulation: analog is one slow wobble, tape is wow plus flutter
-    const float rateA = (kind_ == Kind::Analog ? 0.7f : 0.6f) / sr;
-    const float rateB = 7.0f / sr;
-    const float depthA = mod * (kind_ == Kind::Analog ? 1.5f : 2.5f) * 0.001f * sr;
-    const float depthB = kind_ == Kind::Tape ? mod * 0.25f * 0.001f * sr : 0.0f;
-    const float maxDelay = static_cast<float>(size_ - 8);
+    // Modulation: a slow wobble, and a faster flutter made of two rates
+    const float flutterHz = 2.0f + 10.0f * c.flutterRate;
+    const float rate0 = 0.5f / sr, rate1 = flutterHz / sr, rate2 = flutterHz * 1.618f / sr;
+    const float modDepth = c.modulation * 0.003f * sr;
+    const float flutterDepth = c.flutter * 0.00035f * sr;
+
+    const float reverseWindow = std::min(timeA_, kMaxReverseSeconds * sr);
+    const float reverseInc = 1.0f / std::max(reverseWindow, 64.0f);
+    const bool twoLines = kind_ == Kind::Dual || kind_ == Kind::Serial;
 
     const float* in = input.channels[0];
     float* out = output.channels[0];
     for (uint32_t i = 0; i < frames; ++i) {
-        delay_ += (targetDelay - delay_) * smooth;
-        feedback_ += (feedbackTarget - feedback_) * 0.002f;
-        level_ += (levelTarget - level_) * 0.002f;
-
-        float d = delay_;
-        if (mod > 0.0f) {
-            d += wave(phaseA_) * depthA + wave(phaseB_) * depthB;
-            phaseA_ += rateA;
-            phaseA_ -= static_cast<float>(phaseA_ >= 1.0f);
-            phaseB_ += rateB;
-            phaseB_ -= static_cast<float>(phaseB_ >= 1.0f);
-        }
-        d = std::clamp(d, 2.0f, maxDelay);
-
-        // Linear interpolation between the two samples around the read position
-        const int di = static_cast<int>(d);
-        const float frac = d - static_cast<float>(di);
-        int p0 = write_ - di;
-        if (p0 < 0) p0 += size_;
-        int p1 = p0 - 1;
-        if (p1 < 0) p1 += size_;
-        const float wet = line_[static_cast<size_t>(p0)] + (line_[static_cast<size_t>(p1)] - line_[static_cast<size_t>(p0)]) * frac;
-
-        float fb = wet;
-        lowpass_ += (fb - lowpass_) * lowCoeff;
-        fb = lowpass_;
-        if (kind_ == Kind::Tape) {
-            highpass_ += (fb - highpass_) * highCoeff;
-            fb -= highpass_;
-        }
-        if (kind_ != Kind::Digital) fb = softClip(fb);
-
         const float x = in[i];
-        line_[static_cast<size_t>(write_)] = x + fb * feedback_;
-        if (++write_ == size_) write_ = 0;
-        out[i] = x + wet * level_;
+
+        timeA_ += (c.timeA - timeA_) * timeSmooth;
+        timeB_ += (c.timeB - timeB_) * timeSmooth;
+        for (size_t k = 0; k < 4; ++k) {
+            ratio_[k] += (c.ratio[k] - ratio_[k]) * timeSmooth;
+            volume_[k] += (c.volume[k] - volume_[k]) * gainSmooth;
+        }
+        feedbackA_ += (c.feedbackA - feedbackA_) * gainSmooth;
+        feedbackB_ += (c.feedbackB - feedbackB_) * gainSmooth;
+        cross_ += (c.cross - cross_) * gainSmooth;
+        balance_ += (c.balance - balance_) * gainSmooth;
+        mix_ += (c.mix - mix_) * gainSmooth;
+        mixSerial_ += (c.mixSerial - mixSerial_) * gainSmooth;
+        hold_ += (((c.freeze || c.infinity) ? 1.0f : 0.0f) - hold_) * gainSmooth;
+        inputGain_ += ((c.freeze ? 0.0f : 1.0f) - inputGain_) * gainSmooth;
+
+        // Input envelope: drives the ducking and the swell
+        const float level = std::fabs(x);
+        envelope_ += (level - envelope_) * (level > envelope_ ? attack : release);
+        const float duckTarget = 1.0f - c.ducking * std::min(envelope_ * 10.0f, 1.0f);
+        duckGain_ += (duckTarget - duckGain_) * (duckTarget < duckGain_ ? duckAttack : duckRelease);
+        if (envelope_ < 0.003f) {
+            quietSamples_ += 1.0f;
+        } else if (envelope_ > 0.01f) {
+            if (quietSamples_ > quietNeeded) swellGain_ = 0.0f;  // a new note after a pause restarts the rise
+            quietSamples_ = 0.0f;
+        }
+        swellGain_ = std::min(1.0f, swellGain_ + swellStep);
+
+        float mod = 0.0f;
+        if (modDepth > 0.0f || flutterDepth > 0.0f) {
+            mod = wave(phase_[0]) * modDepth + (wave(phase_[1]) + 0.6f * wave(phase_[2])) * flutterDepth;
+            phase_[0] = wrap(phase_[0] + rate0);
+            phase_[1] = wrap(phase_[1] + rate1);
+            phase_[2] = wrap(phase_[2] + rate2);
+        }
+
+        // Taps of line A
+        float tap[4] = {0, 0, 0, 0};
+        float weighted = 0.0f, weights = 0.0f;
+        for (int k = 0; k < c.taps; ++k) {
+            const size_t ks = static_cast<size_t>(k);
+            tap[k] = read(a_, timeA_ * ratio_[ks] + mod);
+            weighted += volume_[ks] * tap[k];
+            weights += volume_[ks];
+        }
+        const float forwardSource = weights > 1.0e-3f ? weighted / weights : 0.0f;  // the loop repeats the forward taps
+        const float forwardTap0 = tap[0];
+        if (c.reverse > 0.0f) {
+            // Two heads read the line backwards under complementary windows
+            float rev = 0.0f;
+            for (int h = 0; h < 2; ++h) {
+                const float ph = wrap(reversePhase_ + 0.5f * static_cast<float>(h));
+                const float window = 0.5f * (1.0f + wave(wrap(ph + 0.25f)));
+                rev += read(a_, 2.0f * reverseWindow * ph + 2.0f) * window;
+            }
+            const float blended = tap[0] * (1.0f - c.reverse) + rev * c.reverse;
+            weighted += volume_[0] * (blended - tap[0]);
+            tap[0] = blended;
+        }
+        reversePhase_ = wrap(reversePhase_ + reverseInc);
+
+        const float bTap = twoLines ? read(b_, timeB_ + mod) : 0.0f;
+
+        // Feedback: filtered, saturated repeats; infinity and freeze push the loop gain to 100%
+        const float feedbackA = feedbackA_ + (1.0f - feedbackA_) * hold_;
+        const float feedbackB = feedbackB_ + (1.0f - feedbackB_) * hold_;
+        const float source = kind_ == Kind::Dual ? forwardTap0 : forwardSource;
+        const float drivenIn = x * inputGain_ * swellGain_;
+        // The cuts and the grit act on everything written to a line, so the first echo is shaped like the repeats; a freeze bypasses them
+        const float shaped = inputGain_;
+        auto write = [&](Line& line, float raw) {
+            const float filtered = loopFilter(line, raw, lowCoeff, highCoeff, drive);
+            const float y = filtered * shaped + raw * (1.0f - shaped);
+            return y / (1.0f + 0.05f * hold_ * std::fabs(y));  // a held loop cannot grow without bound
+        };
+
+        float wet = 0.0f;
+        if (kind_ == Kind::Dual) {
+            const float cross = cross_ * (1.0f - std::max(feedbackA, feedbackB)) * (1.0f - hold_);
+            b_.data[static_cast<size_t>(b_.write)] = write(b_, drivenIn + feedbackB * bTap + cross * forwardTap0);
+            a_.data[static_cast<size_t>(a_.write)] = write(a_, drivenIn + feedbackA * source + cross * bTap);
+            wet = std::min(1.0f, 2.0f * (1.0f - balance_)) * tap[0] + std::min(1.0f, 2.0f * balance_) * bTap;
+        } else {
+            wet = weighted;
+            a_.data[static_cast<size_t>(a_.write)] = write(a_, drivenIn + feedbackA * source);
+            if (kind_ == Kind::Serial) {
+                b_.data[static_cast<size_t>(b_.write)] = write(b_, tap[0] + feedbackB * bTap);
+                wet += mixSerial_ * bTap;
+            }
+        }
+        if (++a_.write == size_) a_.write = 0;
+        if (twoLines && ++b_.write == size_) b_.write = 0;
+
+        out[i] = x + mix_ * duckGain_ * wet;
     }
-    for (uint32_t c = 1; c < channels; ++c) std::copy(out, out + frames, output.channels[c]);
+    for (uint32_t ch = 1; ch < channels; ++ch) std::copy(out, out + frames, output.channels[ch]);
 }
 
 CostEstimate DelayEffect::estimateCost() const {
     CostEstimate c;
-    c.name = kind_ == Kind::Digital ? "delay_digital" : kind_ == Kind::Analog ? "delay_analog" : "delay_tape";
-    c.macsPerSample = kind_ == Kind::Digital ? 6.0 : 10.0;  // ASSUMED: interpolation, smoothing and the feedback filters
-    c.otherOpsPerSample = kind_ == Kind::Digital ? 14.0 : 24.0;
-    const double samples = static_cast<double>(maxTimeMs(kind_)) * 0.001 * 48000.0 + 128.0;
-    c.stateBytes = static_cast<uint64_t>(samples * sizeof(float));
+    int lines = 1;
+    switch (kind_) {
+        case Kind::Single: c.name = "delay_single"; break;
+        case Kind::Dual: c.name = "delay_dual"; lines = 2; break;
+        case Kind::TwoTap: c.name = "delay_twotap"; break;
+        case Kind::Serial: c.name = "delay_serial"; lines = 2; break;
+        case Kind::Rhythm: c.name = "delay_rhythm"; break;
+    }
+    const double taps = kind_ == Kind::Rhythm ? 4.0 : kind_ == Kind::TwoTap || kind_ == Kind::Serial || kind_ == Kind::Dual ? 2.0 : 1.0;
+    c.macsPerSample = 8.0 + 4.0 * taps + 6.0 * lines;  // ASSUMED: interpolated taps, loop filters, reverse heads (when used) and smoothing
+    c.otherOpsPerSample = 30.0 + 8.0 * taps;
+    c.stateBytes = static_cast<uint64_t>(lines) * static_cast<uint64_t>(kLineSeconds * 48000.0 + 128.0) * sizeof(float);
     return c;
 }
 

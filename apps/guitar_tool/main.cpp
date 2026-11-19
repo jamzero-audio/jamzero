@@ -45,10 +45,10 @@ void usage() {
                  "  --whammy <semitones> pitch stage before the amp: one voice (-24..24)\n"
                  "  --whammy-mix <0..1>  share of the shifted voice, the rest is dry (default 1)\n"
                  "  --harmony <semitones> second pitch voice at the same level as the first (-24..24)\n"
-                 "  --delay <ms>         echo after the EQ (digital unless --delay-type says otherwise)\n"
-                 "  --delay-type <name>  digital (default), analog or tape\n"
-                 "  --delay-repeats <percent>  feedback of the echo (default 35)\n"
-                 "  --delay-level <percent>    level of the echo (default 35)\n"
+                 "  --delay <ms>         echo after the EQ (a single delay unless --delay-type says otherwise)\n"
+                 "  --delay-type <name>  single (default), dual, twotap, serial or rhythm\n"
+                 "  --delay-repeats <percent>  feedback of the echo (default of the type)\n"
+                 "  --delay-level <percent>    mix of the echo (default of the type)\n"
                  "  --block <frames>     processing block size (default 64)\n"
                  "  --cpu-mhz <MHz>      core clock for the cycle budget estimate (default 360)\n"
                  "  --accurate           use libm activations instead of the fast approximation\n"
@@ -78,8 +78,8 @@ struct Options {
     bool harmony = false;
     float harmonySemitones = 0.0f;
     bool delay = false;
-    float delayMs = 380.0f, delayRepeats = 35.0f, delayLevel = 35.0f;
-    dsp::StageType delayType = dsp::StageType::DelayDigital;
+    float delayMs = 380.0f, delayRepeats = -1.0f, delayLevel = -1.0f;  // negative = the type's default
+    dsp::StageType delayType = dsp::StageType::DelaySingle;
     double cpuMhz = 360.0;
 };
 
@@ -116,9 +116,11 @@ bool parseArgs(int argc, char** argv, Options& o) {
         else if (a == "--delay-level") o.delayLevel = std::strtof(v, nullptr);
         else if (a == "--delay-type") {
             const std::string t = v;
-            if (t == "digital") o.delayType = dsp::StageType::DelayDigital;
-            else if (t == "analog") o.delayType = dsp::StageType::DelayAnalog;
-            else if (t == "tape") o.delayType = dsp::StageType::DelayTape;
+            if (t == "single") o.delayType = dsp::StageType::DelaySingle;
+            else if (t == "dual") o.delayType = dsp::StageType::DelayDual;
+            else if (t == "twotap") o.delayType = dsp::StageType::DelayTwoTap;
+            else if (t == "serial") o.delayType = dsp::StageType::DelaySerial;
+            else if (t == "rhythm") o.delayType = dsp::StageType::DelayRhythm;
             else { std::fprintf(stderr, "unknown delay type %s\n", v); return false; }
         }
         else if (a == "--cpu-mhz") o.cpuMhz = std::strtod(v, nullptr);
@@ -148,9 +150,18 @@ bool buildChain(const Options& o, uint32_t sampleRate, guitar::GuitarChain& chai
     }
     if (o.delay) {
         guitar::StageSettings echo = guitar::defaultStage(o.delayType);
-        echo.params[0] = o.delayMs;
-        echo.params[1] = o.delayRepeats;
-        echo.params[2] = o.delayLevel;
+        const guitar::EffectInfo& info = guitar::stageTypeInfo(o.delayType);
+        auto setKey = [&](const std::string& prefix, float value) {
+            for (int i = 0; i < info.paramCount; ++i) {
+                if (std::string(info.params[i].key).compare(0, prefix.size(), prefix) == 0) {
+                    echo.params[static_cast<size_t>(i)] = value;
+                    return;
+                }
+            }
+        };
+        setKey("time", o.delayMs);
+        if (o.delayRepeats >= 0.0f) setKey("feedback", o.delayRepeats);
+        if (o.delayLevel >= 0.0f) setKey("mix", o.delayLevel);
         guitar::appendStage(preset.post, echo);
     }
     preset.cabEnabled = !o.ir.empty();

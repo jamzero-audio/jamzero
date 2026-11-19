@@ -692,16 +692,16 @@ TEST_CASE("Stages are added, edited, replaced and removed around the amp") {
     // A tape delay after the EQ
     const int addPost = 6 + 1;
     REQUIRE(stateOf(rig)->effects[addPost].slot);
-    REQUIRE(rig.controller.submit(Command::setEffectType(addPost, "delay_tape")) == CommandStatus::Ok);
+    REQUIRE(rig.controller.submit(Command::setEffectType(addPost, "delay_rhythm")) == CommandStatus::Ok);
     state = stateOf(rig);
     REQUIRE(state->effects.size() == 10);
-    CHECK(state->effects[addPost].type == "delay_tape");
+    CHECK(state->effects[addPost].type == "delay_rhythm");
     CHECK(state->effects[addPost + 1].slot);
     CHECK(state->effects[addPost + 2].id == "output");
 
     // Replacing a type restores that type's defaults, an unknown type or a fixed row is refused
-    CHECK(rig.controller.submit(Command::setEffectType(addPost, "delay_digital")) == CommandStatus::Ok);
-    CHECK(stateOf(rig)->effects[addPost].type == "delay_digital");
+    CHECK(rig.controller.submit(Command::setEffectType(addPost, "delay_single")) == CommandStatus::Ok);
+    CHECK(stateOf(rig)->effects[addPost].type == "delay_single");
     CHECK(rig.controller.submit(Command::setEffectType(addPost, "flanger")) == CommandStatus::InvalidArgument);
     CHECK(rig.controller.submit(Command::setEffectType(kEffectGate, "pitch")) == CommandStatus::Unsupported);
     CHECK(rig.controller.submit(Command::setEffectType(99, "pitch")) == CommandStatus::InvalidArgument);
@@ -723,16 +723,37 @@ TEST_CASE("Stages are added, edited, replaced and removed around the amp") {
     REQUIRE_MESSAGE(again.import(), again.error);
     const auto reloaded = stateOf(again);
     REQUIRE(reloaded->effects.size() == 9);
-    CHECK(reloaded->effects[6].type == "delay_digital");
+    CHECK(reloaded->effects[6].type == "delay_single");
     CHECK(reloaded->effects[6].params[0].value == doctest::Approx(250.0f));
     CHECK_FALSE(reloaded->presetModified);
+}
+
+TEST_CASE("Every stage type runs in the chain and sounds") {
+    PackageBuilder b = standardPackage();
+    Rig rig(b);
+    REQUIRE_MESSAGE(rig.import(), rig.error);
+    rig.run(300);
+    const double bare = playedPeak(rig, 200);
+    REQUIRE(bare > 0.01);
+    const auto types = stateOf(rig)->effectTypes;
+    REQUIRE(types.size() == 6);
+    for (const auto& t : types) {
+        CAPTURE(t.id);
+        REQUIRE(rig.controller.submit(Command::setEffectType(kEffectAddPre, t.id)) == CommandStatus::Ok);
+        rig.run(300);
+        const double peak = playedPeak(rig, 200);
+        CHECK(std::isfinite(peak));
+        CHECK(peak > 0.001);
+        CHECK(peak < 20.0 * bare);
+        REQUIRE(rig.controller.submit(Command::setEffectType(kEffectAddPre, "")) == CommandStatus::Ok);
+    }
 }
 
 TEST_CASE("A zone holds four stages and selecting the preset again drops the changes") {
     PackageBuilder b = standardPackage();
     Rig rig(b);
     REQUIRE_MESSAGE(rig.import(), rig.error);
-    for (int i = 0; i < 4; ++i) REQUIRE(rig.controller.submit(Command::setEffectType(kEffectAddPre + i, i % 2 ? "pitch" : "delay_analog")) == CommandStatus::Ok);
+    for (int i = 0; i < 4; ++i) REQUIRE(rig.controller.submit(Command::setEffectType(kEffectAddPre + i, i % 2 ? "pitch" : "delay_dual")) == CommandStatus::Ok);
     auto state = stateOf(rig);
     REQUIRE(state->effects.size() == 8 + 4 - 1 + 0);  // the add row of the full zone is gone
     CHECK(state->effects[kEffectAddPre + 4].id == "amp");

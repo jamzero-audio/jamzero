@@ -20,12 +20,12 @@
       "additionalProperties": false,
       "required": ["type"],
       "properties": {
-        "type": {"enum": ["pitch", "delay_digital", "delay_analog", "delay_tape"]},
+        "type": {"enum": ["pitch", "delay_single", "delay_dual", "delay_twotap", "delay_serial", "delay_rhythm"]},
         "enabled": {"type": "boolean"},
         "params": {
           "type": "object",
           "additionalProperties": false,
-          "description": "Each effect type accepts its own keys and range (pitch: interval_1, level_1, interval_2, level_2, dry; delays: time_ms, repeats, level, tone, plus wobble for the analog delay and wow_flutter for the tape delay); the parser checks them",
+          "description": "Each effect type accepts its own keys and range (the effect table lists them; pitch: interval_1, level_1, interval_2, level_2, dry; delays: a time and feedback or tap keys, the mix, and the shared low_cut, high_cut, modulation, flutter, flutter_rate, grit, ducking, swell, reverse, infinity, freeze); the parser checks them",
           "properties": {
             "interval_1": {"type": "number", "minimum": -24, "maximum": 24},
             "level_1": {"type": "number", "minimum": 0, "maximum": 100},
@@ -33,11 +33,35 @@
             "level_2": {"type": "number", "minimum": 0, "maximum": 100},
             "dry": {"type": "number", "minimum": 0, "maximum": 100},
             "time_ms": {"type": "number", "minimum": 20, "maximum": 1000},
-            "repeats": {"type": "number", "minimum": 0, "maximum": 95},
-            "level": {"type": "number", "minimum": 0, "maximum": 100},
-            "tone": {"type": "number", "minimum": 0, "maximum": 100},
-            "wobble": {"type": "number", "minimum": 0, "maximum": 100},
-            "wow_flutter": {"type": "number", "minimum": 0, "maximum": 100}
+            "feedback": {"type": "number", "minimum": 0, "maximum": 95},
+            "mix": {"type": "number", "minimum": 0, "maximum": 100},
+            "low_cut": {"type": "number", "minimum": 20, "maximum": 2000},
+            "high_cut": {"type": "number", "minimum": 1000, "maximum": 20000},
+            "modulation": {"type": "number", "minimum": 0, "maximum": 100},
+            "flutter": {"type": "number", "minimum": 0, "maximum": 100},
+            "flutter_rate": {"type": "number", "minimum": 0, "maximum": 100},
+            "grit": {"type": "number", "minimum": 0, "maximum": 100},
+            "ducking": {"type": "number", "minimum": 0, "maximum": 100},
+            "swell": {"type": "number", "minimum": 0, "maximum": 100},
+            "reverse": {"type": "number", "minimum": 0, "maximum": 100},
+            "infinity": {"type": "number", "minimum": 0, "maximum": 1},
+            "freeze": {"type": "number", "minimum": 0, "maximum": 1},
+            "time_1_ms": {"type": "number", "minimum": 20, "maximum": 1000},
+            "time_2_ms": {"type": "number", "minimum": 20, "maximum": 1000},
+            "feedback_1": {"type": "number", "minimum": 0, "maximum": 95},
+            "feedback_2": {"type": "number", "minimum": 0, "maximum": 95},
+            "cross_feedback": {"type": "number", "minimum": 0, "maximum": 95},
+            "balance": {"type": "number", "minimum": 0, "maximum": 100},
+            "tap_2": {"type": "number", "minimum": 25, "maximum": 100},
+            "serial_time": {"type": "number", "minimum": 25, "maximum": 100},
+            "serial_feedback": {"type": "number", "minimum": 0, "maximum": 95},
+            "serial_mix": {"type": "number", "minimum": 0, "maximum": 100},
+            "tap_3": {"type": "number", "minimum": 25, "maximum": 100},
+            "tap_4": {"type": "number", "minimum": 25, "maximum": 100},
+            "volume_1": {"type": "number", "minimum": 0, "maximum": 100},
+            "volume_2": {"type": "number", "minimum": 0, "maximum": 100},
+            "volume_3": {"type": "number", "minimum": 0, "maximum": 100},
+            "volume_4": {"type": "number", "minimum": 0, "maximum": 100}
           }
         }
       }
@@ -118,16 +142,16 @@
       "gate": {"threshold_db": -55, "hysteresis_db": 4, "attack_ms": 1, "hold_ms": 50, "release_ms": 100, "floor_db": -90},
       "stages": {
         "pre": [
-          {"type": "pitch", "enabled": true, "params": {"interval_1": 12, "level_1": 50, "interval_2": -12, "level_2": 30, "dry": 100}},
-          {"type": "delay_digital", "enabled": false, "params": {"time_ms": 380, "repeats": 35, "level": 35, "tone": 70}},
-          {"type": "delay_analog", "params": {"wobble": 30}},
-          {"type": "delay_tape", "params": {"wow_flutter": 30}}
+          {"type": "pitch", "enabled": true, "params": {"interval_1": 12, "level_1": 50, "interval_2": -12, "level_2": 0, "dry": 100}},
+          {"type": "delay_dual", "enabled": false, "params": {"time_1_ms": 380, "time_2_ms": 570, "feedback_1": 35, "feedback_2": 35, "cross_feedback": 20, "balance": 50, "mix": 35, "low_cut": 80, "high_cut": 7000, "modulation": 0, "flutter": 0, "flutter_rate": 50, "grit": 0, "ducking": 0, "swell": 0, "reverse": 0, "infinity": 0, "freeze": 0}},
+          {"type": "delay_serial", "params": {"time_ms": 400, "tap_2": 75, "serial_time": 50, "feedback": 30, "serial_feedback": 30, "mix": 35, "serial_mix": 30, "low_cut": 80, "high_cut": 7000, "modulation": 0, "flutter": 0, "flutter_rate": 50, "grit": 0, "ducking": 0, "swell": 0, "reverse": 0, "infinity": 0, "freeze": 0}},
+          {"type": "delay_rhythm", "params": {"time_ms": 500, "tap_2": 75, "tap_3": 50, "tap_4": 25, "volume_1": 100, "volume_2": 70, "volume_3": 50, "volume_4": 35, "feedback": 30, "mix": 35, "low_cut": 80, "high_cut": 7000, "modulation": 0, "flutter": 0, "flutter_rate": 50, "grit": 0, "ducking": 0, "swell": 0, "reverse": 0, "infinity": 0, "freeze": 0}}
         ],
         "post": [
-          {"type": "delay_analog", "enabled": true, "params": {"time_ms": 320, "repeats": 40, "level": 35, "tone": 40, "wobble": 30}},
-          {"type": "delay_tape", "enabled": true, "params": {"time_ms": 400, "repeats": 45, "level": 35, "tone": 50, "wow_flutter": 30}},
-          {"type": "delay_digital", "params": {"time_ms": 300, "repeats": 30, "level": 30, "tone": 60}},
-          {"type": "pitch", "params": {"interval_1": 7, "level_1": 40, "interval_2": 0, "level_2": 0, "dry": 100}}
+          {"type": "delay_dual", "enabled": true, "params": {"time_1_ms": 380, "time_2_ms": 570, "feedback_1": 35, "feedback_2": 35, "cross_feedback": 20, "balance": 50, "mix": 35, "low_cut": 80, "high_cut": 7000, "modulation": 0, "flutter": 0, "flutter_rate": 50, "grit": 0, "ducking": 0, "swell": 0, "reverse": 0, "infinity": 0, "freeze": 0}},
+          {"type": "delay_serial", "params": {"time_ms": 400, "tap_2": 75, "serial_time": 50, "feedback": 30, "serial_feedback": 30, "mix": 35, "serial_mix": 30, "low_cut": 80, "high_cut": 7000, "modulation": 0, "flutter": 0, "flutter_rate": 50, "grit": 0, "ducking": 0, "swell": 0, "reverse": 0, "infinity": 0, "freeze": 0}},
+          {"type": "delay_rhythm", "params": {"time_ms": 500, "tap_2": 75, "tap_3": 50, "tap_4": 25, "volume_1": 100, "volume_2": 70, "volume_3": 50, "volume_4": 35, "feedback": 30, "mix": 35, "low_cut": 80, "high_cut": 7000, "modulation": 0, "flutter": 0, "flutter_rate": 50, "grit": 0, "ducking": 0, "swell": 0, "reverse": 0, "infinity": 0, "freeze": 0}},
+          {"type": "pitch", "params": {"interval_1": 12, "level_1": 50, "interval_2": -12, "level_2": 0, "dry": 100}}
         ]
       },
       "eq": {"bands": [{"freq_hz": 100, "gain_db": 1, "q": 0.7}, {"freq_hz": 800, "gain_db": -1, "q": 1}, {"freq_hz": 6000, "gain_db": 2, "q": 0.7}]},

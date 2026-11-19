@@ -371,7 +371,7 @@ TEST_CASE("the effects screen offers stage types on the empty slots") {
     p.showScreen(Screen::Effects);
     p.refresh(0);
     const ViewModel& v = p.view();
-    REQUIRE(v.effectTypes.size() == 4);
+    REQUIRE(v.effectTypes.size() == 6);
     CHECK(v.effectTypes[0].name == "Pitch");
     CHECK(v.effects[kAddPre].slot);
     CHECK(v.effects[kAddPre].name == "Add effect");
@@ -398,19 +398,19 @@ TEST_CASE("choosing a stage type adds, replaces and removes a stage") {
     CHECK(v.presetModified);
     CHECK(v.message == "Pitch added");
 
-    p.setEffectType(kAddPre, 3);
-    CHECK(backend.last.text == "delay_tape");
-    CHECK(p.view().effects[kAddPre].name == "Tape delay");
-    CHECK(p.view().message == "Tape delay selected");
+    p.setEffectType(kAddPre, 5);
+    CHECK(backend.last.text == "delay_rhythm");
+    CHECK(p.view().effects[kAddPre].name == "Rhythm delay");
+    CHECK(p.view().message == "Rhythm delay selected");
 
     const int sent = backend.submitted;
-    p.setEffectType(kAddPre, 3);  // already this type
+    p.setEffectType(kAddPre, 5);  // already this type
     CHECK(backend.submitted == sent);
 
     p.setEffectType(kAddPre, -1);
     CHECK(backend.last.text.empty());
     CHECK(p.view().effects.size() == 8);
-    CHECK(p.view().message == "Tape delay removed");
+    CHECK(p.view().message == "Rhythm delay removed");
 
     const int afterRemove = backend.submitted;
     p.setEffectType(kAddPre, -1);  // an empty slot has nothing to remove

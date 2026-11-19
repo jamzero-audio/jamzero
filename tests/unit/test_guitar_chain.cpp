@@ -230,7 +230,7 @@ TEST_CASE("the effect table reads and writes the preset") {
 
 TEST_CASE("stage zones grow to four, shrink, and keep the layout in signal order") {
     GuitarPreset p;
-    for (int i = 0; i < kMaxStagesPerZone; ++i) CHECK(appendStage(p.pre, defaultStage(dsp::StageType::DelayDigital)));
+    for (int i = 0; i < kMaxStagesPerZone; ++i) CHECK(appendStage(p.pre, defaultStage(dsp::StageType::DelaySingle)));
     CHECK_FALSE(appendStage(p.pre, defaultStage(dsp::StageType::Pitch)));
     CHECK_FALSE(appendStage(p.post, defaultStage(dsp::StageType::None)));
     CHECK(appendStage(p.post, defaultStage(dsp::StageType::Pitch)));
@@ -245,11 +245,11 @@ TEST_CASE("stage zones grow to four, shrink, and keep the layout in signal order
     CHECK(layout[11].kind == EntryKind::Core);
 
     // Replacing a stage keeps its slot, None removes it
-    CHECK(setEffectType(p, 3, dsp::StageType::DelayTape));
-    CHECK(effectType(p, 3) == dsp::StageType::DelayTape);
+    CHECK(setEffectType(p, 3, dsp::StageType::DelayRhythm));
+    CHECK(effectType(p, 3) == dsp::StageType::DelayRhythm);
     CHECK(setEffectType(p, 2, dsp::StageType::None));
     CHECK(p.pre.count == 3);
-    CHECK(effectType(p, 2) == dsp::StageType::DelayTape);
+    CHECK(effectType(p, 2) == dsp::StageType::DelayRhythm);
     CHECK_FALSE(setEffectType(p, 0, dsp::StageType::Pitch));  // trim is not a slot
 }
 
@@ -258,7 +258,7 @@ TEST_CASE("stages are part of the chain cost estimate") {
     p.ampEnabled = false;
     p.cabEnabled = false;
     auto none = makeChain(64, p, false, false);
-    StageSettings echo = defaultStage(dsp::StageType::DelayTape);
+    StageSettings echo = defaultStage(dsp::StageType::DelayRhythm);
     REQUIRE(appendStage(p.post, echo));
     auto with = makeChain(64, p, false, false);
     const CostEstimate a = none->estimateCost(), b = with->estimateCost();

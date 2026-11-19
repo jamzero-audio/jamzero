@@ -311,63 +311,280 @@ TEST_CASE("a pitch voice that is switched off and on again stays clean") {
     CHECK(peak < 1.0f);
 }
 
-TEST_CASE("every delay type repeats at its time and with its feedback") {
-    struct Case { dsp::DelayEffect::Kind kind; float mod; };
-    for (const Case c : {Case{dsp::DelayEffect::Kind::Digital, 0.0f}, Case{dsp::DelayEffect::Kind::Analog, 0.0f}, Case{dsp::DelayEffect::Kind::Tape, 0.0f}}) {
-        dsp::DelayEffect fx(c.kind);
-        fx.prepare(kRate, kBlock);
-        // 100 ms, half of each repeat fed back, echo at full level, bright, no modulation
-        const dsp::StageParams params = {100.0f, 50.0f, 100.0f, 100.0f, c.mod, 0.0f};
-        const auto out = run(fx, params, impulse(kRate));
-        const size_t first = peakAfter(out, 1000, 7000);
-        const size_t second = peakAfter(out, 7000, 12000);
-        CAPTURE(static_cast<int>(c.kind));
-        CHECK(first == doctest::Approx(64.0 + 4800.0).epsilon(0.002));
-        CHECK(second == doctest::Approx(64.0 + 9600.0).epsilon(0.002));
-        // The repeat is quieter than the previous one by about the feedback (filters and saturation take a little more)
-        const double ratio = std::fabs(out[second]) / std::fabs(out[first]);
-        CHECK(ratio > (c.kind == dsp::DelayEffect::Kind::Digital ? 0.3 : 0.05));
-        CHECK(ratio < 0.55);
-        CHECK(std::fabs(out[64]) == doctest::Approx(1.0).epsilon(1.0e-6));  // the dry signal is untouched
-    }
+namespace {
+
+using Kind = dsp::DelayEffect::Kind;
+
+// The shared character block of a delay, neutral by default (filters wide open, nothing modulated)
+struct Common {
+    float lowCut = 20.0f, highCut = 20000.0f, modulation = 0.0f, flutter = 0.0f, flutterRate = 50.0f, grit = 0.0f, ducking = 0.0f, swell = 0.0f,
+          reverse = 0.0f, infinity = 0.0f, freeze = 0.0f;
+};
+
+// Kind specific values first, then the shared block, as the effect table lays them out
+dsp::StageParams delayParams(Kind kind, std::initializer_list<float> specific, const Common& c = {}) {
+    dsp::StageParams p{};
+    REQUIRE(static_cast<int>(specific.size()) == dsp::DelayEffect::specificCount(kind));
+    size_t i = 0;
+    for (float v : specific) p[i++] = v;
+    for (float v : {c.lowCut, c.highCut, c.modulation, c.flutter, c.flutterRate, c.grit, c.ducking, c.swell, c.reverse, c.infinity, c.freeze}) p[i++] = v;
+    return p;
 }
 
-TEST_CASE("a delay with its level at zero is transparent and a long feedback stays bounded") {
-    const dsp::DelayEffect::Kind kinds[] = {dsp::DelayEffect::Kind::Digital, dsp::DelayEffect::Kind::Analog, dsp::DelayEffect::Kind::Tape};
-    for (const auto kind : kinds) {
-        dsp::DelayEffect fx(kind);
-        fx.prepare(kRate, kBlock);
-        const auto in = note(220.0, 0.5);
-        const auto dry = run(fx, {200.0f, 60.0f, 0.0f, 50.0f, 50.0f, 0.0f}, in);
-        for (size_t i = 0; i < in.size(); ++i) CHECK(dry[i] == in[i]);
+std::vector<float> delayRun(Kind kind, const dsp::StageParams& params, const std::vector<float>& in) {
+    dsp::DelayEffect fx(kind);
+    fx.prepare(kRate, kBlock);
+    return run(fx, params, in);
+}
 
-        dsp::DelayEffect loud(kind);
-        loud.prepare(kRate, kBlock);
+// Level of a signal over a span of seconds
+double rms(const std::vector<float>& x, double from, double to) {
+    const size_t a = static_cast<size_t>(from * kRate), b = std::min(x.size(), static_cast<size_t>(to * kRate));
+    double acc = 0.0;
+    for (size_t i = a; i < b; ++i) acc += static_cast<double>(x[i]) * x[i];
+    return std::sqrt(acc / static_cast<double>(std::max<size_t>(1, b - a)));
+}
+
+// The echoes alone: the output minus the input
+std::vector<float> wetOf(const std::vector<float>& out, const std::vector<float>& in) {
+    std::vector<float> w(out.size());
+    for (size_t i = 0; i < out.size(); ++i) w[i] = out[i] - in[i];
+    return w;
+}
+
+// A tone at `hz` from `from` to `to` seconds, silence elsewhere
+std::vector<float> toneBurst(double hz, double from, double to, double seconds, double amplitude = 0.4) {
+    std::vector<float> x(static_cast<size_t>(seconds * kRate), 0.0f);
+    for (size_t i = static_cast<size_t>(from * kRate); i < std::min(x.size(), static_cast<size_t>(to * kRate)); ++i) {
+        x[i] = static_cast<float>(amplitude * std::sin(2.0 * kPi * hz * static_cast<double>(i) / kRate));
+    }
+    return x;
+}
+
+}  // namespace
+
+TEST_CASE("a single delay repeats at its time and with its feedback") {
+    // 100 ms, half of each repeat fed back, echo at full level, filters wide open
+    const auto out = delayRun(Kind::Single, delayParams(Kind::Single, {100.0f, 50.0f, 100.0f}), impulse(kRate));
+    const size_t first = peakAfter(out, 1000, 7000);
+    const size_t second = peakAfter(out, 7000, 12000);
+    CHECK(first == doctest::Approx(64.0 + 4800.0).epsilon(0.002));
+    CHECK(second == doctest::Approx(64.0 + 9600.0).epsilon(0.002));
+    const double ratio = std::fabs(out[second]) / std::fabs(out[first]);
+    CHECK(ratio > 0.3);
+    CHECK(ratio < 0.55);
+    CHECK(std::fabs(out[64]) == doctest::Approx(1.0).epsilon(1.0e-6));  // the dry signal is untouched
+}
+
+TEST_CASE("the taps of two-tap and rhythm delays sit at their ratios with their volumes") {
+    // Two taps: the second at half the time, no feedback
+    const auto two = delayRun(Kind::TwoTap, delayParams(Kind::TwoTap, {100.0f, 50.0f, 0.0f, 100.0f}), impulse(kRate));
+    CHECK(peakAfter(two, 1000, 3600) == doctest::Approx(64.0 + 2400.0).epsilon(0.002));
+    CHECK(peakAfter(two, 3600, 7000) == doctest::Approx(64.0 + 4800.0).epsilon(0.002));
+    CHECK(std::fabs(two[64 + 2400]) > 0.8);
+    CHECK(std::fabs(two[64 + 4800]) > 0.8);
+
+    // Four taps at 100, 75, 50 and 25 ms with falling volumes
+    const auto four = delayRun(Kind::Rhythm, delayParams(Kind::Rhythm, {100.0f, 75.0f, 50.0f, 25.0f, 100.0f, 80.0f, 60.0f, 40.0f, 0.0f, 100.0f}), impulse(kRate));
+    const struct { size_t at; double gain; } taps[] = {{1200, 0.4}, {2400, 0.6}, {3600, 0.8}, {4800, 1.0}};
+    for (const auto& t : taps) {
+        CAPTURE(t.at);
+        CHECK(std::fabs(four[64 + t.at]) == doctest::Approx(t.gain).epsilon(0.1));
+    }
+    // A tap at volume 0 is silent
+    const auto muted = delayRun(Kind::Rhythm, delayParams(Kind::Rhythm, {100.0f, 75.0f, 50.0f, 25.0f, 100.0f, 0.0f, 60.0f, 40.0f, 0.0f, 100.0f}), impulse(kRate));
+    CHECK(std::fabs(muted[64 + 3600]) < 0.05);
+}
+
+TEST_CASE("a dual delay runs two lines and feeds one into the other") {
+    // 100 ms and 150 ms side by side
+    const auto both = delayRun(Kind::Dual, delayParams(Kind::Dual, {100.0f, 150.0f, 0.0f, 0.0f, 0.0f, 50.0f, 100.0f}), impulse(kRate));
+    CHECK(std::fabs(both[64 + 4800]) > 0.8);
+    CHECK(std::fabs(both[64 + 7200]) > 0.8);
+    // The balance picks a line
+    const auto onlyA = delayRun(Kind::Dual, delayParams(Kind::Dual, {100.0f, 150.0f, 0.0f, 0.0f, 0.0f, 0.0f, 100.0f}), impulse(kRate));
+    CHECK(std::fabs(onlyA[64 + 4800]) > 0.8);
+    CHECK(std::fabs(onlyA[64 + 7200]) < 0.05);
+
+    // Without cross feedback the first line does not repeat what the second played; with it, it does
+    const auto none = delayRun(Kind::Dual, delayParams(Kind::Dual, {100.0f, 150.0f, 0.0f, 0.0f, 0.0f, 0.0f, 100.0f}), impulse(kRate));
+    const auto cross = delayRun(Kind::Dual, delayParams(Kind::Dual, {100.0f, 150.0f, 0.0f, 0.0f, 60.0f, 0.0f, 100.0f}), impulse(kRate));
+    const size_t echo = 64 + 7200 + 4800;  // line B plays at 150 ms, line A repeats it 100 ms later
+    CHECK(std::fabs(none[echo]) < 0.02);
+    CHECK(std::fabs(cross[echo]) > 0.1);
+}
+
+TEST_CASE("a serial two-tap delay plays its second line from the first tap") {
+    const auto out = delayRun(Kind::Serial, delayParams(Kind::Serial, {100.0f, 50.0f, 50.0f, 0.0f, 0.0f, 100.0f, 100.0f}), impulse(kRate));
+    CHECK(std::fabs(out[64 + 2400]) > 0.8);         // the parallel tap
+    CHECK(std::fabs(out[64 + 4800]) > 0.8);         // the first tap
+    CHECK(std::fabs(out[64 + 4800 + 2400]) > 0.8);  // the serial line, 50% of the time after the first tap
+    const auto noSerial = delayRun(Kind::Serial, delayParams(Kind::Serial, {100.0f, 50.0f, 50.0f, 0.0f, 0.0f, 100.0f, 0.0f}), impulse(kRate));
+    CHECK(std::fabs(noSerial[64 + 4800 + 2400]) < 0.02);
+}
+
+TEST_CASE("delay cuts shape the repeats") {
+    // A high cut darkens a 6 kHz repeat, a low cut thins a 60 Hz one
+    auto level = [&](double hz, const Common& c) {
+        const auto in = toneBurst(hz, 0.0, 0.5, 1.0);
+        const auto out = delayRun(Kind::Single, delayParams(Kind::Single, {50.0f, 0.0f, 100.0f}, c), in);
+        return rms(wetOf(out, in), 0.2, 0.45);
+    };
+    Common dark;
+    dark.highCut = 1000.0f;
+    CHECK(level(6000.0, dark) < 0.3 * level(6000.0, Common{}));
+    Common thin;
+    thin.lowCut = 1000.0f;
+    CHECK(level(60.0, thin) < 0.2 * level(60.0, Common{}));
+}
+
+TEST_CASE("infinity and freeze hold the repeats") {
+    // A 0.3 s burst into 100 ms of delay with 50% feedback: without infinity it is gone after two seconds
+    const auto in = toneBurst(1000.0, 0.0, 0.3, 3.0);
+    Common inf;
+    inf.infinity = 1.0f;
+    const auto normal = delayRun(Kind::Single, delayParams(Kind::Single, {100.0f, 50.0f, 100.0f}), in);
+    const auto infinite = delayRun(Kind::Single, delayParams(Kind::Single, {100.0f, 50.0f, 100.0f}, inf), in);
+    CHECK(rms(normal, 2.0, 3.0) < 0.001);
+    CHECK(rms(infinite, 2.0, 3.0) > 0.3 * rms(in, 0.0, 0.3));
+
+    // Freeze keeps the loop and shuts the input: a new tone does not enter it
+    Common frozen;
+    frozen.freeze = 1.0f;
+    auto mixed = toneBurst(1000.0, 0.0, 0.3, 3.0);
+    const auto later = toneBurst(2500.0, 1.0, 2.0, 3.0);
+    for (size_t i = 0; i < mixed.size(); ++i) mixed[i] += later[i];
+    dsp::DelayEffect fx(Kind::Single);
+    fx.prepare(kRate, kBlock);
+    // Freeze from the first block on only after the burst has been recorded: run in two parts
+    std::vector<float> out(mixed.size());
+    {
+        const dsp::StageParams open = delayParams(Kind::Single, {100.0f, 50.0f, 100.0f});
+        const dsp::StageParams shut = delayParams(Kind::Single, {100.0f, 50.0f, 100.0f}, frozen);
+        for (size_t offset = 0; offset + kBlock <= mixed.size(); offset += kBlock) {
+            float* ch = out.data() + offset;
+            std::copy(mixed.begin() + static_cast<long>(offset), mixed.begin() + static_cast<long>(offset + kBlock), ch);
+            float* chans[1] = {ch};
+            AudioBlock block{chans, 1, kBlock, offset};
+            fx.process(block, block, offset < static_cast<size_t>(0.25 * kRate) ? open : shut);
+        }
+    }
+    const auto wet = wetOf(out, mixed);
+    CHECK(toneLevel(wet, static_cast<size_t>(1.5 * kRate), 1000.0) > 0.1);
+    CHECK(toneLevel(wet, static_cast<size_t>(1.5 * kRate), 2500.0) < 0.1 * toneLevel(wet, static_cast<size_t>(1.5 * kRate), 1000.0));
+}
+
+TEST_CASE("ducking lowers the echoes while the player plays, swell fades them in") {
+    const auto steady = toneBurst(440.0, 0.0, 2.0, 2.0, 0.4);
+    Common duck;
+    duck.ducking = 100.0f;
+    const auto plain = delayRun(Kind::Single, delayParams(Kind::Single, {100.0f, 50.0f, 100.0f}), steady);
+    const auto ducked = delayRun(Kind::Single, delayParams(Kind::Single, {100.0f, 50.0f, 100.0f}, duck), steady);
+    CHECK(rms(wetOf(ducked, steady), 1.0, 2.0) < 0.2 * rms(wetOf(plain, steady), 1.0, 2.0));
+
+    // A note after a pause: with swell the echo of its first moments is quieter than the echo a second later
+    const auto note1 = toneBurst(440.0, 0.5, 3.0, 3.0, 0.4);
+    Common swell;
+    swell.swell = 100.0f;
+    const auto swelled = wetOf(delayRun(Kind::Single, delayParams(Kind::Single, {100.0f, 0.0f, 100.0f}, swell), note1), note1);
+    CHECK(rms(swelled, 0.7, 0.8) < 0.35 * rms(swelled, 1.8, 1.9));
+    const auto straight = wetOf(delayRun(Kind::Single, delayParams(Kind::Single, {100.0f, 0.0f, 100.0f}), note1), note1);
+    CHECK(rms(straight, 0.7, 0.8) > 0.8 * rms(straight, 1.8, 1.9));
+}
+
+TEST_CASE("the reverse mix plays the repeat backwards") {
+    // A burst that decays fast: its envelope falls forward and rises when reversed
+    std::vector<float> in(2 * kRate, 0.0f);
+    for (size_t i = 0; i < static_cast<size_t>(0.2 * kRate); ++i) {
+        const double t = static_cast<double>(i) / kRate;
+        in[i] = static_cast<float>(0.5 * std::exp(-t / 0.04) * std::sin(2.0 * kPi * 500.0 * t));
+    }
+    // Envelope on a 1 ms grid
+    auto envelope = [](const std::vector<float>& x, size_t from, size_t to) {
+        std::vector<double> e;
+        for (size_t i = from; i + 48 <= to; i += 48) {
+            double acc = 0.0;
+            for (size_t k = 0; k < 48; ++k) acc += std::fabs(static_cast<double>(x[i + k]));
+            e.push_back(acc / 48.0);
+        }
+        return e;
+    };
+    // Around the loudest moment of the echo: a decaying burst is quiet before it, a reversed one is quiet after it
+    auto asymmetry = [&](float reverse) {
+        Common c;
+        c.reverse = reverse;
+        const auto out = delayRun(Kind::Single, delayParams(Kind::Single, {200.0f, 0.0f, 100.0f}, c), in);
+        const auto e = envelope(wetOf(out, in), static_cast<size_t>(0.05 * kRate), static_cast<size_t>(0.9 * kRate));
+        size_t peak = 0;
+        for (size_t i = 0; i < e.size(); ++i) {
+            if (e[i] > e[peak]) peak = i;
+        }
+        REQUIRE(peak > 40);
+        REQUIRE(peak + 40 < e.size());
+        double before = 0.0, after = 0.0;
+        for (size_t k = 5; k < 25; ++k) {
+            before += e[peak - k];
+            after += e[peak + k];
+        }
+        return std::make_pair(before, after);
+    };
+    const auto forward = asymmetry(0.0f);
+    const auto reversed = asymmetry(100.0f);
+    CHECK(forward.second > 5.0 * forward.first);
+    CHECK(reversed.first > 5.0 * reversed.second);
+}
+
+TEST_CASE("a delay with its mix at zero is transparent and long feedback stays bounded") {
+    const struct { Kind kind; int specific; } kinds[] = {{Kind::Single, 3}, {Kind::Dual, 7}, {Kind::TwoTap, 4}, {Kind::Serial, 7}, {Kind::Rhythm, 10}};
+    for (const auto& k : kinds) {
+        CAPTURE(static_cast<int>(k.kind));
+        const auto in = note(220.0, 0.5);
+        auto build = [&](float feedback, float mix, const Common& c) {
+            dsp::StageParams p{};
+            switch (k.kind) {
+                case Kind::Single: p = delayParams(k.kind, {200.0f, feedback, mix}, c); break;
+                case Kind::TwoTap: p = delayParams(k.kind, {200.0f, 50.0f, feedback, mix}, c); break;
+                case Kind::Serial: p = delayParams(k.kind, {200.0f, 50.0f, 50.0f, feedback, feedback, mix, mix}, c); break;
+                case Kind::Dual: p = delayParams(k.kind, {200.0f, 300.0f, feedback, feedback, feedback, 50.0f, mix}, c); break;
+                case Kind::Rhythm: p = delayParams(k.kind, {200.0f, 75.0f, 50.0f, 25.0f, 100.0f, 100.0f, 100.0f, 100.0f, feedback, mix}, c); break;
+            }
+            return p;
+        };
+        const auto dry = delayRun(k.kind, build(60.0f, 0.0f, Common{}), in);
+        for (size_t i = 0; i < in.size(); ++i) REQUIRE(dry[i] == in[i]);
+
         std::vector<float> noise(4 * kRate);
         uint32_t seed = 1;
         for (auto& v : noise) {
             seed = seed * 1664525u + 1013904223u;
             v = (static_cast<float>(seed >> 8) / 8388608.0f - 1.0f) * 0.3f;
         }
-        const auto out = run(loud, {30.0f, 95.0f, 100.0f, 100.0f, 100.0f, 0.0f}, noise);
-        float peak = 0.0f;
-        for (float v : out) {
-            REQUIRE(std::isfinite(v));
-            peak = std::max(peak, std::fabs(v));
+        for (const bool infinite : {false, true}) {
+            Common wild;
+            wild.grit = 100.0f;
+            wild.modulation = 100.0f;
+            wild.flutter = 100.0f;
+            wild.reverse = 50.0f;
+            wild.infinity = infinite ? 1.0f : 0.0f;
+            const auto out = delayRun(k.kind, build(95.0f, 100.0f, wild), noise);
+            float peak = 0.0f;
+            for (float v : out) {
+                REQUIRE(std::isfinite(v));
+                peak = std::max(peak, std::fabs(v));
+            }
+            CHECK(peak < 10.0f);
         }
-        CHECK(peak < 8.0f);
     }
 }
 
-TEST_CASE("modulated delays move their repeats and keep them bounded in time") {
-    for (const auto kind : {dsp::DelayEffect::Kind::Analog, dsp::DelayEffect::Kind::Tape}) {
-        dsp::DelayEffect fx(kind);
-        fx.prepare(kRate, kBlock);
-        const auto out = run(fx, {100.0f, 0.0f, 100.0f, 100.0f, 100.0f, 0.0f}, impulse(kRate));
-        const size_t at = peakAfter(out, 1000, 9000);
-        // At most 2.5 ms of wow plus 0.25 ms of flutter around the set time
-        CHECK(std::abs(static_cast<long>(at) - 4864) < 4 * 48 + 8);
-    }
+TEST_CASE("modulation and flutter move the repeats within their depth") {
+    Common c;
+    c.modulation = 100.0f;
+    c.flutter = 100.0f;
+    const auto out = delayRun(Kind::Single, delayParams(Kind::Single, {100.0f, 0.0f, 100.0f}, c), impulse(kRate));
+    const size_t at = peakAfter(out, 1000, 9000);
+    // At most 3 ms of modulation plus 0.6 ms of flutter around the set time
+    CHECK(std::abs(static_cast<long>(at) - 4864) < 4 * 48 + 8);
 }
 
 TEST_CASE("a stage slot switches effect types and enabled states without clicks or allocations") {
@@ -379,9 +596,9 @@ TEST_CASE("a stage slot switches effect types and enabled states without clicks 
         slot.install(std::move(fx));
         slot.setParams(type, params);
     };
-    install(dsp::StageType::DelayDigital, {100.0f, 40.0f, 60.0f, 70.0f, 0.0f, 0.0f});
+    install(dsp::StageType::DelaySingle, delayParams(Kind::Single, {100.0f, 40.0f, 60.0f}));
     slot.setEnabled(true);
-    CHECK(slot.installedType() == dsp::StageType::DelayDigital);
+    CHECK(slot.installedType() == dsp::StageType::DelaySingle);
 
     const auto in = sine(196.0, 4.0, 0.3);
     std::vector<float> out(in.size());
@@ -425,14 +642,14 @@ TEST_CASE("a stage slot swaps to a new effect type while audio runs") {
     const auto in = sine(196.0, 3.0, 0.3);
     std::vector<float> out(in.size());
     for (size_t offset = 0; offset + kBlock <= in.size(); offset += kBlock) {
-        if (offset == kRate) install(dsp::StageType::DelayTape, {150.0f, 30.0f, 50.0f, 50.0f, 20.0f, 0.0f});
+        if (offset == kRate) install(dsp::StageType::DelayTwoTap, delayParams(Kind::TwoTap, {150.0f, 75.0f, 30.0f, 50.0f}));
         float* chans[1] = {out.data() + offset};
         std::copy(in.begin() + static_cast<long>(offset), in.begin() + static_cast<long>(offset + kBlock), chans[0]);
         AudioBlock block{chans, 1, kBlock, offset};
         slot.process(block, block);
         slot.reclaim();
     }
-    CHECK(slot.installedType() == dsp::StageType::DelayTape);
+    CHECK(slot.installedType() == dsp::StageType::DelayTwoTap);
     // Before the swap the octave dominates, after it the tone is back at its own pitch
     const std::vector<float> before(out.begin() + kRate / 2, out.begin() + kRate);
     const std::vector<float> after(out.begin() + 2 * kRate, out.end());

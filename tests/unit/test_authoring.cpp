@@ -120,11 +120,11 @@ TEST_CASE("serializePreset keeps the stages before and after the amp") {
     pitch.params[2] = -12.0f;
     pitch.params[3] = 40.0f;
     REQUIRE(guitar::appendStage(doc.settings.pre, pitch));
-    guitar::StageSettings echo = guitar::defaultStage(dsp::StageType::DelayTape);
+    guitar::StageSettings echo = guitar::defaultStage(dsp::StageType::DelayRhythm);
     echo.enabled = false;
     echo.params[0] = 555.0f;
     REQUIRE(guitar::appendStage(doc.settings.post, echo));
-    REQUIRE(guitar::appendStage(doc.settings.post, guitar::defaultStage(dsp::StageType::DelayAnalog)));
+    REQUIRE(guitar::appendStage(doc.settings.post, guitar::defaultStage(dsp::StageType::DelaySerial)));
 
     PresetDoc back;
     std::string error;
@@ -136,10 +136,10 @@ TEST_CASE("serializePreset keeps the stages before and after the amp") {
     CHECK(back.settings.pre.items[0].params[2] == -12.0f);
     CHECK(back.settings.pre.items[0].params[3] == 40.0f);
     REQUIRE(back.settings.post.count == 2);
-    CHECK(back.settings.post.items[0].type == dsp::StageType::DelayTape);
+    CHECK(back.settings.post.items[0].type == dsp::StageType::DelayRhythm);
     CHECK_FALSE(back.settings.post.items[0].enabled);
     CHECK(back.settings.post.items[0].params[0] == 555.0f);
-    CHECK(back.settings.post.items[1].type == dsp::StageType::DelayAnalog);
+    CHECK(back.settings.post.items[1].type == dsp::StageType::DelaySerial);
 }
 
 TEST_CASE("serializePreset omits the amp and cabinet blocks of a bare preset") {

@@ -29,9 +29,11 @@ public:
 std::unique_ptr<StageEffect> makeStageEffect(StageType type) {
     switch (type) {
         case StageType::Pitch: return std::make_unique<PitchEffect>();
-        case StageType::DelayDigital: return std::make_unique<DelayEffect>(DelayEffect::Kind::Digital);
-        case StageType::DelayAnalog: return std::make_unique<DelayEffect>(DelayEffect::Kind::Analog);
-        case StageType::DelayTape: return std::make_unique<DelayEffect>(DelayEffect::Kind::Tape);
+        case StageType::DelaySingle: return std::make_unique<DelayEffect>(DelayEffect::Kind::Single);
+        case StageType::DelayDual: return std::make_unique<DelayEffect>(DelayEffect::Kind::Dual);
+        case StageType::DelayTwoTap: return std::make_unique<DelayEffect>(DelayEffect::Kind::TwoTap);
+        case StageType::DelaySerial: return std::make_unique<DelayEffect>(DelayEffect::Kind::Serial);
+        case StageType::DelayRhythm: return std::make_unique<DelayEffect>(DelayEffect::Kind::Rhythm);
         default: return std::make_unique<NullEffect>();
     }
 }

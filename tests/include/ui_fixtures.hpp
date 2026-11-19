@@ -29,7 +29,7 @@ inline std::vector<domain::EffectState> makeUiEffects() {
 
 // The stage types a slot can hold, as the controller reports them
 inline std::vector<domain::EffectTypeInfo> makeUiEffectTypes() {
-    return {{"pitch", "Pitch"}, {"delay_digital", "Digital delay"}, {"delay_analog", "Analog delay"}, {"delay_tape", "Tape delay"}};
+    return {{"pitch", "Pitch"}, {"delay_single", "Single delay"}, {"delay_dual", "Dual delay"}, {"delay_twotap", "TwoTap delay"}, {"delay_serial", "Serial TwoTap delay"}, {"delay_rhythm", "Rhythm delay"}};
 }
 
 // Device state used by the UI tests: a connected guitar node with four presets and two rooms

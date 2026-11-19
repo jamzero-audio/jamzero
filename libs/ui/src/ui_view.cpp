@@ -26,7 +26,7 @@ enum class IntentType : uint8_t {
     TrackRow, TrackToggle, TrackGain, TrackSeek
 };
 
-// `value` is the row or screen it applies to (effect * 16 + parameter for EffectParam, effect * 16 + type + 1 for EffectType, 0 = remove), `arg` the level or state for the
+// `value` is the row or screen it applies to (effect * 32 + parameter for EffectParam, effect * 32 + type + 1 for EffectType, 0 = remove), `arg` the level or state for the
 // sliders and switches, `text` what was typed on the keyboard
 struct Intent {
     IntentType type;
@@ -1102,7 +1102,7 @@ struct UiView::Impl {
                     label(line, &lv_font_montserrat_14, colors.textDim, e.params[p].name.c_str());
                     pw.value = label(line, &lv_font_montserrat_16, colors.text);
 
-                    effectList.hooks.push_back(std::make_unique<Hook>(Hook{this, IntentType::EffectParam, idx * 16 + static_cast<int>(p)}));
+                    effectList.hooks.push_back(std::make_unique<Hook>(Hook{this, IntentType::EffectParam, idx * 32 + static_cast<int>(p)}));
                     pw.slider = lv_slider_create(c);
                     lv_obj_set_size(pw.slider, lv_pct(100), 18);
                     lv_obj_set_style_bg_color(pw.slider, color(colors.surfaceRaised), LV_PART_MAIN);
@@ -1124,13 +1124,13 @@ struct UiView::Impl {
                         lv_obj_set_style_pad_ver(b, 8, 0);
                     };
                     for (size_t t = 0; t < v.effectTypes.size(); ++t) {
-                        effectList.hooks.push_back(std::make_unique<Hook>(Hook{this, IntentType::EffectType, idx * 16 + static_cast<int>(t) + 1}));
+                        effectList.hooks.push_back(std::make_unique<Hook>(Hook{this, IntentType::EffectType, idx * 32 + static_cast<int>(t) + 1}));
                         lv_obj_t* b = button(choices, v.effectTypes[t].name.c_str(), v.effectTypes[t].id == e.type, effectList.hooks.back().get());
                         small(b);
                         named["effect_type_" + std::to_string(i) + "_" + std::to_string(t)] = b;
                     }
                     if (!e.type.empty()) {
-                        effectList.hooks.push_back(std::make_unique<Hook>(Hook{this, IntentType::EffectType, idx * 16}));
+                        effectList.hooks.push_back(std::make_unique<Hook>(Hook{this, IntentType::EffectType, idx * 32}));
                         lv_obj_t* b = button(choices, "Remove", false, effectList.hooks.back().get());
                         small(b);
                         named["effect_remove_" + std::to_string(i)] = b;
@@ -1299,8 +1299,8 @@ struct UiView::Impl {
             case IntentType::StreamMute: presenter.toggleStreamMute(i.value); break;
             case IntentType::EffectToggle: presenter.setEffectEnabled(i.value, i.arg != 0); break;
             case IntentType::EffectParam: {
-                const int effect = i.value / 16;
-                const int param = i.value % 16;
+                const int effect = i.value / 32;
+                const int param = i.value % 32;
                 const auto& effects = presenter.view().effects;
                 if (effect < static_cast<int>(effects.size()) && param < static_cast<int>(effects[static_cast<size_t>(effect)].params.size())) {
                     const EffectParamRow& p = effects[static_cast<size_t>(effect)].params[static_cast<size_t>(param)];
@@ -1308,7 +1308,7 @@ struct UiView::Impl {
                 }
                 break;
             }
-            case IntentType::EffectType: presenter.setEffectType(i.value / 16, i.value % 16 - 1); break;
+            case IntentType::EffectType: presenter.setEffectType(i.value / 32, i.value % 32 - 1); break;
             case IntentType::PresetRevert: presenter.revertPreset(); break;
             case IntentType::SaveOverwriteAsk: presenter.requestOverwrite(); break;
             case IntentType::SaveCloneAsk: presenter.requestClone(); break;

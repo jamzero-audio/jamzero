@@ -415,9 +415,9 @@ TEST_CASE("stage types are chosen by touch") {
     h.tap("nav_effects");
     tapInEffects(h, "effect_type_2_1");  // the empty slot before the amp: Digital delay
     CHECK(h.backend.last.type == domain::CommandType::SetEffectType);
-    CHECK(h.backend.last.text == "delay_digital");
+    CHECK(h.backend.last.text == "delay_single");
     REQUIRE(h.presenter.view().effects.size() == 9);
-    CHECK(h.presenter.view().effects[2].name == "Digital delay");
+    CHECK(h.presenter.view().effects[2].name == "Single delay");
     tapInEffects(h, "effect_type_2_0");  // switch it to Pitch
     CHECK(h.backend.last.text == "pitch");
     int sx = 0, sy = 0;
@@ -459,6 +459,7 @@ TEST_CASE("the effect list scrolls and the last slider can still be set") {
     REQUIRE(h.view.widgetBounds("effects_list", x, y, w, hh));
     drag(h, x + w / 2, y + hh - 20, y + 20);
     drag(h, x + w / 2, y + hh - 20, y + 20);
+    drag(h, x + w / 2, y + hh - 20, y + 20);  // the end of the list (the slot cards are tall)
     CHECK(h.backend.submitted == 0);  // scrolling is not a tap
 
     int sx = 0, sy = 0, sw = 0, sh = 0;

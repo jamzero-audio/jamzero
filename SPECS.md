@@ -496,7 +496,7 @@ Initial processors:
 - Soft clipping.
 - Noise gate.
 - Pitch shifter (whammy, guitar chain only, a free stage with two voices).
-- Delays: digital, analog (BBD-like) and tape (free stages, guitar chain only).
+- Delays: single, dual, two-tap, serial two-tap and rhythm with shared cuts, modulation, flutter, grit, ducking, swell, reverse, infinity and freeze (free stages, guitar chain only).
 - Biquad filters.
 - Basic EQ.
 - Channel mixing.

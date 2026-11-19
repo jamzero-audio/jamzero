@@ -92,8 +92,8 @@ Hardware access goes through the interfaces in `libs/audio_core` and `libs/audio
 ## Effect stages (pitch, delays)
 
 - Chain order: trim, gate, 4 free stages (before the amp), amp, cab, EQ, 4 free stages (after the amp), output gain. A free stage is a type (`dsp::StageType`)
-  with up to 6 parameters, or an empty slot; the effects list shows the used slots plus an "Add effect" row per zone while the zone has room.
-- `libs/dsp`: `StageEffect` (interface), `PitchEffect`, `DelayEffect` (kinds Digital, Analog, Tape), `StageSlot` (the audio-thread owner of one slot: the control thread
+  with up to 24 parameters (`dsp::kMaxStageParams`), or an empty slot; the effects list shows the used slots plus an "Add effect" row per zone while the zone has room.
+- `libs/dsp`: `StageEffect` (interface), `PitchEffect`, `DelayEffect` (kinds Single, Dual, TwoTap, Serial, Rhythm), `StageSlot` (the audio-thread owner of one slot: the control thread
   builds a new effect and hands it over through `Handoff`, the audio thread cross-fades old to new in 10 ms, parameters travel in atomics tagged with the type) and
   `stage_registry` (`makeStageEffect`, `estimateStageCost`). Adding a type = a `StageType` value, an effect class, a registry case and a row in the table below.
 - Effect types, parameters and ranges live in `libs/guitar/effect_table.cpp` (`kStages`, with the preset key and the default of each parameter). The table also
@@ -104,16 +104,23 @@ Hardware access goes through the interfaces in `libs/audio_core` and `libs/audio
   Latency of a shifted voice (measured, host, 64-frame blocks, harmonic test notes): E2 up an octave mean 12 ms / max 18 ms, other intervals on E2 9 / 15 ms,
   G3 4-5 / 6-8 ms; the dry path has none. Cost per voice (host, Apple silicon): up an octave mean 6.5 us, p99 47 us, worst 62 us per 1333 us block.
   Not measured on the ESP32-P4 (the splice search is about 40k multiply-adds, ASSUMED a few hundred microseconds scalar).
-- Delays: time, repeats (feedback), level and tone, plus a type parameter. Digital = clean repeats, max 1000 ms; Analog = BBD-like (repeats darken, lowpass capped at 3.5 kHz,
-  slow wobble), max 600 ms; Tape = wow and flutter, 120 Hz highpass and soft clipping in the feedback, max 800 ms. The time is smoothed over 30 ms (a change bends the pitch of
-  the echoes like a real delay). Feedback is clamped to 95%. Delay lines are float, linear-interpolated; up to 256 KiB each (PSRAM on the board unless placed in internal RAM).
-  The sound character of Analog and Tape is a model of the behaviour, not a measured copy of any unit. Host and P4 cost of the delays are not measured; `estimateStageCost` is ASSUMED.
+- Delays (`DelayEffect`, five kinds, one shared character block): Single (one tap), Dual (two lines with cross feedback and a balance), TwoTap (two taps of one line),
+  Serial TwoTap (two taps, then a second line fed by the first tap) and Rhythm (four taps with their own ratios and volumes). The parameter vocabulary comes from
+  `/Users/baptistejamin/projects/pedal/kemper/analysis_effects` (names and grouping only: that folder has no ranges and no algorithm), the sound is our own model.
+  Every kind ends with the same 11 parameters: low cut, high cut (Hz, on everything written to a line, so the first echo is shaped like the repeats), modulation (slow wobble, up to 3 ms),
+  flutter and flutter rate (fast, up to 0.6 ms), grit (saturation, linear for small signals), ducking (echoes lowered while the input is loud), swell (the input rises
+  over up to 800 ms after a pause), reverse (blend of a backwards-read echo: two windowed heads, window = delay time capped at 0.6 s), infinity (feedback 100%) and freeze (input off,
+  loop held, cuts bypassed). Mix is additive: the dry signal is always unity. Times 20..1000 ms, feedback up to 95%, ratios 25..100% of the time, smoothed over 30 ms (a change bends the echoes).
+  A line is 1.25 s of float (about 235 KiB, two lines for Dual and Serial: PSRAM on the board). Analog or tape character is a setting of the cuts, flutter and grit, not a type.
+  Not built: tempo sync (the node has no clock), stereo spread and panorama (mono chain), Chorus, Crystal, Quad and Legacy delays, anything with pitch or chromatic voices.
+  Measured (host, Apple silicon, 64-frame blocks): about 0.7-0.8 us mean per block plain and 1.0-1.3 us with modulation, flutter, grit, ducking and reverse on, p99 under 1.4 us per 1333 us block.
+  Not measured on the ESP32-P4; `estimateStageCost` is ASSUMED. Per-block cost does not depend on the delay time.
 - Preset file: `"stages": {"pre": [...], "post": [...]}`, each stage `{"type", "enabled", "params": {key: value}}` (at most 4 per zone, unknown keys and out-of-range values rejected);
   absent keys take the type's defaults. The older `whammy` and `processors.whammy` keys are gone.
 - Commands: `SetEffectType(row, type id)` puts a type on an empty slot, replaces the type of a used slot (defaults restored) or removes the stage (empty id); the rows then
   change, so the UI rebuilds the list (the scroll position is kept). On the screen each slot card has one button per type and Remove. Stage order inside a zone is the add order
   (no reordering yet).
-- `guitar-tool process ... --whammy <semitones> [--whammy-mix 0..1] [--harmony <semitones>] [--delay <ms> [--delay-type digital|analog|tape] [--delay-repeats %] [--delay-level %]]`
+- `guitar-tool process ... --whammy <semitones> [--whammy-mix 0..1] [--harmony <semitones>] [--delay <ms> [--delay-type single|dual|twotap|serial|rhythm] [--delay-repeats %] [--delay-level %]]`
   renders offline. The stages are not on the P4 build yet: the library is linked through `dsp`, untested there.
 - Not built: reverb, stage reordering, an expression pedal.
 

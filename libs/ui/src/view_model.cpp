@@ -14,6 +14,7 @@ const char* screenName(Screen screen) noexcept {
         case Screen::Mix: return "Mix";
         case Screen::Tuner: return "Tuner";
         case Screen::Library: return "Library";
+        case Screen::Audio: return "Audio";
     }
     return "?";
 }
@@ -76,6 +77,9 @@ std::string ViewModel::describe() const {
     s += std::string("tuner: ") + (tunerAvailable ? "available " : "none ") + (tunerVoiced ? "voiced " : "silent ") + tunerNote + tunerOctave + " | " +
          tunerCentsText + " | " + tunerFrequencyText + " | " + tunerReferenceText + " | " + tunerHint + " | " + std::to_string(tunerCents) +
          (tunerInTune ? " in tune " : " off ") + std::to_string(tunerBubblePermille) + " (" + std::to_string(static_cast<int>(tunerSeverity)) + ")\n";
+    s += std::string("audio: ") + (canSelectAudio ? "selectable " : "fixed ") + audioSummary + " | " + (audioInputTab ? "inputs" : "outputs") + " | " +
+         audioStatus + " | " + (audioChannelVisible ? audioChannelText : std::string("-")) + "\n";
+    addRows(s, "audio rows", audioRows);
     addRows(s, "modes", modes);
     s += "info:\n";
     for (const auto& kv : info) s += "  " + kv.first + ": " + kv.second + "\n";

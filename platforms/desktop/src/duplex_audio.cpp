@@ -23,10 +23,18 @@ std::string lower(std::string s) {
     return s;
 }
 
-// Finds the device whose name contains `wanted` (case-insensitive); an empty name keeps the default (id left null)
+// Finds the device called `wanted`, else the first whose name contains it (case-insensitive); an empty name keeps the default (id left null)
 bool pickDevice(const ma_device_info* infos, ma_uint32 count, const std::string& wanted, ma_device_id& id, bool& useId, std::string& name) {
     useId = false;
     if (wanted.empty()) return true;
+    for (ma_uint32 i = 0; i < count; ++i) {
+        if (wanted == infos[i].name) {
+            id = infos[i].id;
+            useId = true;
+            name = infos[i].name;
+            return true;
+        }
+    }
     const std::string needle = lower(wanted);
     for (ma_uint32 i = 0; i < count; ++i) {
         if (lower(infos[i].name).find(needle) != std::string::npos) {
@@ -117,12 +125,12 @@ bool DuplexAudio::open(const DuplexConfig& config, Callback callback, void* user
     ma_device_id outputId{}, inputId{};
     bool useOutputId = false, useInputId = false;
     if (!pickDevice(playback, playbackCount, config.outputDevice, outputId, useOutputId, s.outputName)) {
-        return fail("no output device matches \"" + config.outputDevice + "\" (--list-devices shows the names)");
+        return fail("no output device matches \"" + config.outputDevice + "\"");
     }
     if (useOutputId) dc.playback.pDeviceID = &outputId;
     if (config.capture) {
         if (!pickDevice(capture, captureCount, config.inputDevice, inputId, useInputId, s.inputName)) {
-            return fail("no input device matches \"" + config.inputDevice + "\" (--list-devices shows the names)");
+            return fail("no input device matches \"" + config.inputDevice + "\"");
         }
         if (useInputId) dc.capture.pDeviceID = &inputId;
     }
@@ -152,6 +160,14 @@ void DuplexAudio::stop() {
 }
 
 uint32_t DuplexAudio::inputChannels() const { return impl_->deviceInputChannels; }
+
+std::string DuplexAudio::outputName() const { return impl_->deviceOpen ? std::string(impl_->device.playback.name) : std::string(); }
+
+std::string DuplexAudio::inputName() const {
+    return impl_->deviceOpen && impl_->capture ? std::string(impl_->device.capture.name) : std::string();
+}
+
+uint32_t DuplexAudio::periodFrames() const { return impl_->deviceOpen ? impl_->device.playback.internalPeriodSizeInFrames : 0; }
 
 uint32_t DuplexAudio::sampleRate() const { return impl_->deviceOpen ? impl_->device.sampleRate : 0; }
 

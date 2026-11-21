@@ -1,8 +1,11 @@
 #include <doctest.h>
 
 #include <cmath>
+#include <filesystem>
+#include <fstream>
 #include <vector>
 
+#include "audionode/desktop/audio_session.hpp"
 #include "audionode/desktop/duplex_bridge.hpp"
 #include "audionode/desktop/rate_adapter.hpp"
 
@@ -189,4 +192,27 @@ TEST_CASE("the converter is a bypass when the device runs at the node rate") {
     REQUIRE(adapter.prepare(48000, 48000, 1));
     CHECK_FALSE(adapter.active());
     CHECK_FALSE(adapter.prepare(48000, 47999, 1));
+}
+
+TEST_CASE("the audio device choice survives a round trip through its file and garbage is ignored") {
+    const std::string path = (std::filesystem::temp_directory_path() / "audionode-test-audio-devices.settings").string();
+    AudioDeviceChoice c{"Scarlett 2i2 USB", "Scarlett 2i2 USB", true, 1};
+    REQUIRE(saveAudioDeviceChoice(path, c));
+    AudioDeviceChoice read;
+    REQUIRE(loadAudioDeviceChoice(path, read));
+    CHECK(read == c);
+    c.capture = false;
+    c.output.clear();
+    REQUIRE(saveAudioDeviceChoice(path, c));
+    REQUIRE(loadAudioDeviceChoice(path, read));
+    CHECK(read == c);
+    {
+        std::ofstream f(path, std::ios::trunc);
+        f << "garbage\ninput_channel=900\n";
+    }
+    AudioDeviceChoice untouched{"x", "y", true, 0};
+    CHECK_FALSE(loadAudioDeviceChoice(path, untouched));
+    CHECK(untouched.output == "x");
+    CHECK_FALSE(loadAudioDeviceChoice(path + ".missing", untouched));
+    std::filesystem::remove(path);
 }

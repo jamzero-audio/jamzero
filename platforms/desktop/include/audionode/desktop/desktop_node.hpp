@@ -67,7 +67,8 @@ public:
     // The first channel of the capture device the node listens to; call before the device starts
     void setInputChannel(uint32_t channel) { firstChannel_ = channel; }
     // Rate the audio device runs at; another rate than the node's puts a converter (dsp::RateConverter) on both directions.
-    // Call after start() and before the device starts. False when the rate cannot be converted.
+    // Call after start() and before the device starts (also before a device switch: the rings start empty again). False when
+    // the rate cannot be converted.
     bool setDeviceRate(uint32_t rate, std::string* error);
     uint32_t deviceRate() const { return deviceRate_; }
     // Round trip delay of the conversion in seconds (0 when the device runs at the node rate)

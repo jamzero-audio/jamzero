@@ -11,9 +11,10 @@ namespace audionode::ui {
 // Effects (the editable chain) only exists when the device reports effects, Player when the card has tracks
 // Tuner has no tab: it opens from a button on Home (guitar modes) and any tab leaves it
 // Library has no tab either: it opens from the model or cabinet of the Effects screen and lists the files to choose from
-enum class Screen : uint8_t { Home, Presets, Effects, Player, Rooms, Volume, Settings, Mix, Tuner, Library };
+// Audio (the devices of a standalone node on a computer) opens from Settings
+enum class Screen : uint8_t { Home, Presets, Effects, Player, Rooms, Volume, Settings, Mix, Tuner, Library, Audio };
 
-inline constexpr int kScreenCount = 10;
+inline constexpr int kScreenCount = 11;
 inline constexpr int kNavCount = 7;  // buttons of the navigation bar; Mix shares the Presets button
 
 const char* screenName(Screen screen) noexcept;
@@ -177,6 +178,15 @@ struct ViewModel {
     // Diameter of the bubble relative to its ring: smaller when the string is flat, larger when it is sharp, 1000 on pitch
     int tunerBubblePermille = 1000;
     Severity tunerSeverity = Severity::Neutral;
+
+    // Audio devices (a standalone node on a computer): the Settings button and its screen
+    bool canSelectAudio = false;
+    std::string audioSummary;       // "MacBook Pro Speakers / MacBook Pro Microphone"
+    bool audioInputTab = false;     // the screen lists the inputs (else the outputs)
+    std::vector<Row> audioRows;
+    std::string audioStatus;        // "MacBook Pro Speakers, 44100 Hz, 64 frames"
+    bool audioChannelVisible = false;
+    std::string audioChannelText;   // "Input channel 1 of 2"
 
     // Settings
     std::vector<Row> modes;

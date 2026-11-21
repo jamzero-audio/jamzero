@@ -31,6 +31,38 @@ ui::DeviceInfo DesktopBackend::info() {
     return i;
 }
 
+ui::AudioSetup DesktopBackend::audioSetup(bool listDevices) {
+    ui::AudioSetup a;
+    if (!audio_) return a;
+    if (listDevices) {
+        std::vector<AudioDeviceInfo> inputs, outputs;
+        if (DuplexAudio::list(inputs, outputs, nullptr)) {
+            for (const auto& d : outputs) a.outputs.push_back({d.name, d.isDefault});
+            for (const auto& d : inputs) a.inputs.push_back({d.name, d.isDefault});
+        }
+    }
+    const AudioDeviceChoice c = audio_->choice();
+    a.output = c.output;
+    a.input = c.input;
+    a.capture = c.capture;
+    a.inputChannel = c.inputChannel;
+    a.running = audio_->running();
+    a.outputOpen = audio_->outputName();
+    a.inputOpen = audio_->inputName();
+    a.inputChannelCount = audio_->inputChannelCount();
+    a.sampleRate = audio_->sampleRate();
+    a.periodFrames = audio_->periodFrames();
+    return a;
+}
+
+bool DesktopBackend::selectAudioDevices(const ui::AudioSelection& selection, std::string* error) {
+    if (!audio_) return ui::IUiBackend::selectAudioDevices(selection, error);
+    const AudioDeviceChoice choice{selection.output, selection.input, selection.capture, selection.inputChannel};
+    if (!audio_->select(choice, error)) return false;
+    if (!choicePath_.empty()) saveAudioDeviceChoice(choicePath_, choice);  // the next launch opens the same devices
+    return true;
+}
+
 bool DesktopBackend::openFolder(const std::string& packageFolder) {
     return openInFileBrowser(packageFolderPath(node_.packageDir(), packageFolder));
 }

@@ -291,7 +291,14 @@ Real audio in `ui-sim` (window mode only, miniaudio duplex device like `audio-no
 - `platforms/desktop`: `DuplexAudio` (miniaudio, vendored in `third_party/miniaudio`), `DuplexBridge` (device callback of any size -> node blocks, unit-tested),
   `DesktopNode` (threads and wiring), `RateAdapter` (device rate <-> node rate, below), `runWindow` (window loop shared with `ui-sim`). `apps/desktop/desktop_backend` is its `ui::IUiBackend`.
 - Tests: `test_duplex_bridge`, `test_desktop_node` (two nodes over loopback UDP with a fake device thread; guitar -> bass audio, 0 starved frames).
-- The Windows port is not started (Winsock in `udp_socket.hpp`, MSVC, WASAPI, CI) and nothing Windows is verified. The device picker UI is not built.
+- Audio devices: Settings has an "Audio devices" button (`IUiBackend::canSelectAudioDevices`, only `DesktopBackend` with a device) that opens
+  `Screen::Audio` (no tab): Output and Input lists (System default, each device; No input), the input channel (- / +) of a multichannel input.
+  A choice applies at once through `desktop::AudioSession::select` (old device stopped and closed, new one opened at its own rate, rings reset;
+  a device that cannot be opened brings the previous one back) and is saved to `~/.config/audio-node/audio-devices.settings` (`--audio-settings`);
+  the next launch opens it, the device options of the command line win over it, and a saved device that is gone falls back to the system defaults.
+  Devices are listed when the screen opens (reopen it after plugging a card in). Checked on a MacBook: speakers -> BlackHole -> speakers and a
+  missing device, 0 frames starved. Not wired in `ui-sim` (its `--audio-*` options stay).
+- The Windows port is not started (Winsock in `udp_socket.hpp`, MSVC, WASAPI, CI) and nothing Windows is verified.
 - Measured on macOS with BlackHole (virtual, so timing says nothing about hardware): 64-frame buffers, callback mean 13-23 us, worst 43-64 us. The latency
   printed at startup is computed from buffer sizes (ASSUMED).
 - Sample rate: the node always runs at the package rate (48 kHz: the rate the models, IRs and measurements use). The device opens at its own rate

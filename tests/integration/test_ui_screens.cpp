@@ -862,3 +862,32 @@ TEST_CASE("the folder buttons are hidden on the device") {
     h.tapAt(x + w / 2, y + hh / 2);
     CHECK(h.backend.openedFolders.empty());
 }
+
+TEST_CASE("the audio devices of a standalone node are chosen from Settings") {
+    Harness h;
+    h.backend.audioSelectable = true;
+    h.tap("nav_settings");
+    h.step(50);
+    checkScreenshot(h.view, "settings_audio");
+    h.tap("audio_settings");
+    h.step(50);
+    CHECK(h.presenter.view().screen == Screen::Audio);
+    h.tap("audio_tab_input");
+    h.tap("audio_row_3");  // the 4-channel interface
+    h.step(3100);          // the toast is gone
+    checkScreenshot(h.view, "audio_devices");
+    h.tap("audio_channel_up");
+    CHECK(h.backend.lastAudio.inputChannel == 1);
+    CHECK(h.backend.lastAudio.input == "Interface 4x4");
+    h.tap("audio_back");
+    CHECK(h.presenter.view().screen == Screen::Settings);
+}
+
+TEST_CASE("the device itself has no audio device button") {
+    Harness h;
+    h.tap("nav_settings");
+    int x = 0, y = 0, w = 0, hh = 0;
+    REQUIRE(h.view.widgetBounds("audio_settings", x, y, w, hh));
+    h.tapAt(x + w / 2, y + hh / 2);
+    CHECK(h.presenter.view().screen == Screen::Settings);
+}

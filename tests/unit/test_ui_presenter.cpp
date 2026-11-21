@@ -1276,3 +1276,65 @@ TEST_CASE("the library is not a tab and leaves with the chain") {
     p.changeMode(DeviceMode::Audio);
     CHECK(p.view().screen != Screen::Library);
 }
+
+TEST_CASE("a standalone node picks its output, its input and the input channel on the audio screen") {
+    DeviceBackend backend;
+    UiPresenter device(backend);
+    device.refresh(0);
+    CHECK_FALSE(device.view().canSelectAudio);
+    device.openAudioSettings();
+    CHECK(device.view().screen == Screen::Home);
+
+    backend.audioSelectable = true;
+    UiPresenter p(backend);
+    p.refresh(0);
+    CHECK(p.view().canSelectAudio);
+    CHECK(p.view().audioSummary == "Speakers / Microphone");
+    CHECK(backend.audioListings == 0);  // the devices are listed only when the screen opens
+
+    p.showScreen(Screen::Settings);
+    p.openAudioSettings();
+    CHECK(backend.audioListings == 1);
+    CHECK(p.view().screen == Screen::Audio);
+    CHECK(rowTexts(p.view().audioRows) == std::vector<std::string>{"System default", "Speakers", "Interface 4x4", "Broken"});
+    CHECK(p.view().audioRows[0].active);
+    CHECK(p.view().audioRows[0].detail == "Speakers");
+    CHECK(p.view().audioStatus == "Speakers, 44100 Hz, 64 frames");
+
+    p.selectAudioRow(2);
+    CHECK(backend.lastAudio.output == "Interface 4x4");
+    CHECK(p.view().audioRows[2].active);
+    CHECK(p.view().message == "Output: Interface 4x4");
+
+    // A device that cannot be opened: the error shows and the previous choice stays
+    p.selectAudioRow(3);
+    CHECK(p.view().messageSeverity == Severity::Error);
+    CHECK(p.view().message == "cannot open the audio device");
+    CHECK(p.view().audioRows[2].active);
+
+    p.showAudioInputs(true);
+    CHECK(rowTexts(p.view().audioRows) == std::vector<std::string>{"No input", "System default", "Microphone", "Interface 4x4"});
+    CHECK_FALSE(p.view().audioChannelVisible);  // a one-channel microphone
+    p.selectAudioRow(3);
+    CHECK(backend.lastAudio.input == "Interface 4x4");
+    CHECK(backend.lastAudio.output == "Interface 4x4");  // the output stays
+    REQUIRE(p.view().audioChannelVisible);
+    CHECK(p.view().audioChannelText == "Input channel 1 of 4");
+    CHECK(p.view().audioStatus == "Interface 4x4, 44100 Hz, 64 frames");
+    p.stepInputChannel(1);
+    p.stepInputChannel(1);
+    CHECK(p.view().audioChannelText == "Input channel 3 of 4");
+    p.stepInputChannel(5);
+    CHECK(p.view().audioChannelText == "Input channel 4 of 4");
+    const int before = backend.audioSelections;
+    p.stepInputChannel(1);  // already the last one
+    CHECK(backend.audioSelections == before);
+
+    p.selectAudioRow(0);
+    CHECK_FALSE(backend.lastAudio.capture);
+    CHECK(p.view().audioRows[0].active);
+    CHECK(p.view().audioSummary == "Interface 4x4 / no input");
+
+    p.closeAudioSettings();
+    CHECK(p.view().screen == Screen::Settings);
+}

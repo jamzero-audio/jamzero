@@ -207,6 +207,31 @@ public:
 
     domain::Device& device() { return device_; }
 
+    // A standalone node with two outputs and two inputs; a device called "Broken" cannot be opened
+    bool canSelectAudioDevices() override { return audioSelectable; }
+    ui::AudioSetup audioSetup(bool listDevices) override {
+        ui::AudioSetup a = audio;
+        if (!listDevices) a.outputs.clear(), a.inputs.clear();
+        if (listDevices) ++audioListings;
+        return a;
+    }
+    bool selectAudioDevices(const ui::AudioSelection& s, std::string* error) override {
+        if (s.output == "Broken" || s.input == "Broken") {
+            if (error) *error = "cannot open the audio device";
+            return false;
+        }
+        audio.output = s.output;
+        audio.input = s.input;
+        audio.capture = s.capture;
+        audio.inputChannel = s.inputChannel;
+        audio.outputOpen = s.output.empty() ? "Speakers" : s.output;
+        audio.inputOpen = !s.capture ? "" : s.input.empty() ? "Microphone" : s.input;
+        audio.inputChannelCount = !s.capture ? 0 : s.input == "Interface 4x4" ? 4 : 1;
+        lastAudio = s;
+        ++audioSelections;
+        return true;
+    }
+
     bool canOpenFolders() override { return foldersOpenable; }
     bool openFolder(const std::string& packageFolder) override {
         if (!foldersOpenable) return false;
@@ -247,6 +272,13 @@ public:
     bool foldersOpenable = false;            // a computer: the folder buttons exist
     std::vector<std::string> openedFolders;  // what openFolder was asked for
     std::string loadFailsWith;               // SetModel / SetCabinet of this path fails
+    bool audioSelectable = false;
+    ui::AudioSetup audio{{{"Speakers", true}, {"Interface 4x4", false}, {"Broken", false}},
+                         {{"Microphone", true}, {"Interface 4x4", false}},
+                         "", "", true, 0, 1, true, "Speakers", "Microphone", 44100, 64};
+    ui::AudioSelection lastAudio;
+    int audioSelections = 0;
+    int audioListings = 0;
 
 private:
     domain::Device device_;

@@ -138,6 +138,7 @@ bool DesktopNode::setDeviceRate(uint32_t rate, std::string* error) {
         return false;
     }
     deviceRate_ = rate;
+    bridge_->reset();  // a device that starts again starts from empty rings
     return true;
 }
 

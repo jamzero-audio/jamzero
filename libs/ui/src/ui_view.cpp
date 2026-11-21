@@ -23,7 +23,8 @@ constexpr Palette kLight = {0xF2F4F7, 0xFFFFFF, 0xDDE3EA, 0x14181F, 0x5C6675, 0x
 enum class IntentType : uint8_t {
     Screen, PresetRow, PresetConfirm, PresetCancel, Room, Volume, Gain, Mute, Mode, StreamGain, StreamMute,
     EffectToggle, EffectParam, EffectType, EffectDetails, PresetRevert, SaveOverwriteAsk, SaveCloneAsk, SaveConfirm, SaveCancel, CloneText,
-    TrackRow, TrackToggle, TrackGain, TrackSeek, PresetFolderOpen, LibraryOpen, LibraryRow, LibraryClose, LibraryFolderOpen
+    TrackRow, TrackToggle, TrackGain, TrackSeek, PresetFolderOpen, LibraryOpen, LibraryRow, LibraryClose, LibraryFolderOpen,
+    AudioOpen, AudioTab, AudioRow, AudioChannel, AudioClose
 };
 
 // `value` is the row or screen it applies to (effect * 32 + parameter for EffectParam, effect * 32 + type + 1 for EffectType, 0 = remove), `arg` the level or state for the
@@ -190,6 +191,16 @@ struct UiView::Impl {
     lv_obj_t* cloneTextArea = nullptr;
     lv_obj_t* cloneSaveButton = nullptr;
     lv_obj_t* keyboard = nullptr;
+    // Audio devices
+    lv_obj_t* audioButton = nullptr;
+    lv_obj_t* audioSummaryLabel = nullptr;
+    lv_obj_t* audioSection = nullptr;
+    lv_obj_t* audioOutputsButton = nullptr;
+    lv_obj_t* audioInputsButton = nullptr;
+    lv_obj_t* audioStatusLabel = nullptr;
+    lv_obj_t* audioChannelBar = nullptr;
+    lv_obj_t* audioChannelLabel = nullptr;
+    List audioList;
     // Settings
     List modeList;
     lv_obj_t* infoBox = nullptr;
@@ -415,6 +426,7 @@ struct UiView::Impl {
         buildMix(screens[static_cast<int>(Screen::Mix)]);
         buildTuner(screens[static_cast<int>(Screen::Tuner)], w - 32, contentH - 32);
         buildLibrary(screens[static_cast<int>(Screen::Library)]);
+        buildAudio(screens[static_cast<int>(Screen::Audio)]);
         buildNav(root, w, h - navH, navH);
         buildDialogs(root, w, h);
         buildToast(root);
@@ -576,6 +588,39 @@ struct UiView::Impl {
         name("library_open_folder", libraryFolderButton);
         buildListScreen(s, libraryList, "library_list");
         lv_obj_set_style_pad_all(s, 12, 0);
+    }
+
+    // The sound cards of the computer: Outputs and Inputs, the device list, the input channel
+    void buildAudio(lv_obj_t* s) {
+        lv_obj_set_style_pad_all(s, 12, 0);
+        lv_obj_t* bar = box(s, LV_FLEX_FLOW_ROW, 8);
+        lv_obj_set_size(bar, lv_pct(100), LV_SIZE_CONTENT);
+        lv_obj_set_flex_align(bar, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+        name("audio_back", button(bar, LV_SYMBOL_LEFT, false, makeStaticHook(IntentType::AudioClose, 0)));
+        lv_obj_t* title = label(bar, &lv_font_montserrat_20, colors.text, "Audio devices");
+        lv_obj_set_flex_grow(title, 1);
+        audioOutputsButton = button(bar, "Output", true, makeStaticHook(IntentType::AudioTab, 0));
+        audioInputsButton = button(bar, "Input", false, makeStaticHook(IntentType::AudioTab, 1));
+        for (lv_obj_t* b : {audioOutputsButton, audioInputsButton}) {
+            lv_obj_set_style_pad_hor(b, 14, 0);
+            lv_obj_set_style_pad_ver(b, 8, 0);
+        }
+        name("audio_tab_output", audioOutputsButton);
+        name("audio_tab_input", audioInputsButton);
+        audioStatusLabel = label(s, &lv_font_montserrat_14, colors.textDim);
+        lv_obj_set_width(audioStatusLabel, lv_pct(100));
+        lv_label_set_long_mode(audioStatusLabel, LV_LABEL_LONG_MODE_DOTS);
+        name("audio_status", audioStatusLabel);
+        buildListScreen(s, audioList, "audio_list");
+        lv_obj_set_style_pad_all(s, 12, 0);
+        audioChannelBar = card(s);
+        lv_obj_set_width(audioChannelBar, lv_pct(100));
+        lv_obj_set_style_bg_color(audioChannelBar, color(colors.surfaceRaised), 0);
+        audioChannelLabel = label(audioChannelBar, &lv_font_montserrat_16, colors.text);
+        lv_obj_set_flex_grow(audioChannelLabel, 1);
+        name("audio_channel_down", button(audioChannelBar, LV_SYMBOL_MINUS, false, makeStaticHook(IntentType::AudioChannel, -1)));
+        name("audio_channel_up", button(audioChannelBar, LV_SYMBOL_PLUS, false, makeStaticHook(IntentType::AudioChannel, 1)));
+        name("audio_channel", audioChannelLabel);
     }
 
     // The tracks of the card, and under them what is playing: progress, play or stop, level
@@ -883,6 +928,24 @@ struct UiView::Impl {
         modeList.container = box(s, LV_FLEX_FLOW_ROW, 8);
         lv_obj_set_size(modeList.container, lv_pct(100), LV_SIZE_CONTENT);
         name("mode_list", modeList.container);
+
+        // A standalone node on a computer: the sound card it plays through
+        audioSection = box(s, LV_FLEX_FLOW_COLUMN, 12);
+        lv_obj_set_size(audioSection, lv_pct(100), LV_SIZE_CONTENT);
+        label(audioSection, &lv_font_montserrat_12, colors.textDim, "AUDIO DEVICES");
+        audioButton = card(audioSection);
+        lv_obj_set_width(audioButton, lv_pct(100));
+        lv_obj_set_style_bg_color(audioButton, color(colors.surfaceRaised), 0);
+        lv_obj_set_style_bg_opa(audioButton, LV_OPA_70, LV_STATE_PRESSED);
+        lv_obj_set_clickable(audioButton, true);
+        label(audioButton, &lv_font_montserrat_16, colors.text, LV_SYMBOL_AUDIO);
+        audioSummaryLabel = label(audioButton, &lv_font_montserrat_16, colors.text);
+        lv_obj_set_flex_grow(audioSummaryLabel, 1);
+        lv_label_set_long_mode(audioSummaryLabel, LV_LABEL_LONG_MODE_DOTS);
+        label(audioButton, &lv_font_montserrat_16, colors.textDim, LV_SYMBOL_RIGHT);
+        lv_obj_add_event_cb(audioButton, clickCallback, LV_EVENT_CLICKED, makeStaticHook(IntentType::AudioOpen, 0));
+        name("audio_settings", audioButton);
+        name("audio_summary", audioSummaryLabel);
 
         label(s, &lv_font_montserrat_12, colors.textDim, "DEVICE");
         infoBox = card(s);
@@ -1285,6 +1348,7 @@ struct UiView::Impl {
         const int slot = v.screen == Screen::Mix       ? static_cast<int>(Screen::Presets)
                          : v.screen == Screen::Tuner   ? static_cast<int>(Screen::Home)
                          : v.screen == Screen::Library ? static_cast<int>(Screen::Effects)
+                         : v.screen == Screen::Audio   ? static_cast<int>(Screen::Settings)
                                                        : static_cast<int>(v.screen);
         lv_obj_set_hidden(navButtons[static_cast<int>(Screen::Effects)], !v.effectsTab);
         lv_obj_set_hidden(navButtons[static_cast<int>(Screen::Player)], !v.playerTab);
@@ -1361,6 +1425,18 @@ struct UiView::Impl {
         if (v.muted) lv_obj_add_state(muteSwitch, LV_STATE_CHECKED);
         else lv_obj_remove_state(muteSwitch, LV_STATE_CHECKED);
 
+        lv_obj_set_hidden(audioSection, !v.canSelectAudio);
+        setText(audioSummaryLabel, v.audioSummary);
+        for (lv_obj_t* b : {audioOutputsButton, audioInputsButton}) {
+            const bool on = (b == audioInputsButton) == v.audioInputTab;
+            lv_obj_set_style_bg_color(b, color(on ? colors.accent : colors.surfaceRaised), 0);
+            lv_obj_set_style_text_color(lv_obj_get_child(b, 0), color(on ? colors.accentText : colors.text), 0);
+        }
+        setText(audioStatusLabel, v.audioStatus);
+        applyList(audioList, v.audioRows, IntentType::AudioRow, "audio_row_", false);
+        lv_obj_set_hidden(audioChannelBar, !v.audioChannelVisible);
+        setText(audioChannelLabel, v.audioChannelText);
+
         applyList(modeList, v.modes, IntentType::Mode, "mode_", true);
         applyInfo(v);
 
@@ -1416,6 +1492,11 @@ struct UiView::Impl {
             case IntentType::LibraryRow: presenter.selectLibraryRow(i.value); break;
             case IntentType::LibraryClose: presenter.closeLibrary(); break;
             case IntentType::LibraryFolderOpen: presenter.openLibraryFolder(); break;
+            case IntentType::AudioOpen: presenter.openAudioSettings(); break;
+            case IntentType::AudioTab: presenter.showAudioInputs(i.value != 0); break;
+            case IntentType::AudioRow: presenter.selectAudioRow(i.value); break;
+            case IntentType::AudioChannel: presenter.stepInputChannel(i.value); break;
+            case IntentType::AudioClose: presenter.closeAudioSettings(); break;
             case IntentType::Mode: {
                 constexpr domain::DeviceMode modes[] = {domain::DeviceMode::Guitar, domain::DeviceMode::Audio,
                                                         domain::DeviceMode::Monitor, domain::DeviceMode::Jam};

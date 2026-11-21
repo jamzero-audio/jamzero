@@ -1402,7 +1402,7 @@ Status:
 
 - macOS: implemented and tested with loopback UDP between two nodes; latency figures come from the buffer sizes (ASSUMED) until measured.
 - Windows: not a target yet. Known work: Winsock in the UDP socket, MSVC build, WASAPI through miniaudio, CI, optional ASIO.
-- A device picker in the Settings screen is not built yet (devices are chosen on the command line).
+- Devices are chosen in Settings (Audio devices: output, input or none, input channel) and remembered on the computer; the command line can override them.
 
 ## 8.7 ESP32-P4 emulator
 

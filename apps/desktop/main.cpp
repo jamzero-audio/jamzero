@@ -37,6 +37,8 @@ void printUsage() {
                  "  --input-channel <n>    first device channel used as the capture (default 0)\n"
                  "  --input-channels <n>   channels the node reads (default 1)\n"
                  "  --no-input             playback only: the capture is silence\n"
+                 "  --audio-settings <file> devices chosen on the screen (default: ~/.config/audio-node/audio-devices.settings);\n"
+                 "                         the device options above win over it\n"
                  "  --no-audio             no audio device at all (network and UI only)\n"
                  "  --buffer <frames>      device buffer (default: the package's block size)\n"
                  "  --device-rate <hz>     ask the device for this rate (default: its own rate; the node converts to and from the package rate)\n"
@@ -91,6 +93,9 @@ int main(int argc, char** argv) {
     float scale = 1.0f;
     uint32_t exitAfterMs = 0;
     uint32_t buffer = 0;
+    // Devices: the choice saved by the screen, then whatever the command line names on top of it
+    std::string audioChoiceFile;
+    bool cliOutput = false, cliInput = false, cliChannel = false, cliNoInput = false;
 
     for (int i = 1; i < argc; ++i) {
         const std::string arg = argv[i];
@@ -106,11 +111,12 @@ int main(int argc, char** argv) {
         else if (arg == "--port") config.port = static_cast<uint16_t>(number());
         else if (arg == "--settings") config.settingsFile = next();
         else if (arg == "--list-devices") listDevices = true;
-        else if (arg == "--input-device") audio.inputDevice = next();
-        else if (arg == "--output-device") audio.outputDevice = next();
-        else if (arg == "--input-channel") audio.inputChannel = number();
+        else if (arg == "--input-device") audio.inputDevice = next(), cliInput = true;
+        else if (arg == "--output-device") audio.outputDevice = next(), cliOutput = true;
+        else if (arg == "--input-channel") audio.inputChannel = number(), cliChannel = true;
+        else if (arg == "--audio-settings") audioChoiceFile = next();
         else if (arg == "--input-channels") config.inputChannels = number();
-        else if (arg == "--no-input") audio.capture = false;
+        else if (arg == "--no-input") audio.capture = false, cliNoInput = true;
         else if (arg == "--no-audio") noAudio = true;
         else if (arg == "--buffer") buffer = number();
         else if (arg == "--device-rate") audio.sampleRate = number();
@@ -155,20 +161,34 @@ int main(int argc, char** argv) {
                 node.sampleRate(), node.blockFrames());
 
     // The device runs the node from its callback; stop it before the node
-    desktop::DuplexAudio device;
+    if (audioChoiceFile.empty()) audioChoiceFile = desktop::defaultAudioDeviceChoicePath();
+    audio.periodFrames = buffer ? buffer : node.blockFrames();
+    desktop::AudioSession session(node, audio);
     bool deviceRunning = false;
     if (!noAudio) {
-        audio.periodFrames = buffer ? buffer : node.blockFrames();
-        node.setInputChannel(audio.inputChannel);
+        desktop::AudioDeviceChoice choice;
+        const bool saved = desktop::loadAudioDeviceChoice(audioChoiceFile, choice);
+        if (cliOutput) choice.output = audio.outputDevice;
+        if (cliInput) choice.input = audio.inputDevice;
+        if (cliChannel) choice.inputChannel = audio.inputChannel;
+        if (cliNoInput) choice.capture = false;
         // The device runs at its own rate unless asked otherwise; the node converts what differs from the package rate
-        if (!device.open(audio, &desktop::DesktopNode::deviceCallback, &node, &error) || !node.setDeviceRate(device.sampleRate(), &error) ||
-            !device.start(&error)) {
-            std::fprintf(stderr, "%s\n", error.c_str());
-            node.stop();
-            return 1;
+        if (!session.start(choice, &error)) {
+            if (!saved) {
+                std::fprintf(stderr, "%s (--list-devices shows the names)\n", error.c_str());
+                node.stop();
+                return 1;
+            }
+            // A device saved last time may be unplugged: the system defaults then
+            std::fprintf(stderr, "saved audio devices unavailable (%s): using the system defaults\n", error.c_str());
+            if (!session.start(desktop::AudioDeviceChoice{}, &error)) {
+                std::fprintf(stderr, "%s\n", error.c_str());
+                node.stop();
+                return 1;
+            }
         }
         deviceRunning = true;
-        std::fputs(device.describe().c_str(), stdout);
+        std::fputs(session.describe().c_str(), stdout);
         if (node.deviceRate() != node.sampleRate()) {
             std::printf("rate conversion: device %u Hz <-> node %u Hz, adds %.2f ms to the round trip (filters and FIFO, computed)\n", node.deviceRate(),
                         node.sampleRate(), node.conversionLatencySeconds() * 1e3);
@@ -176,7 +196,7 @@ int main(int argc, char** argv) {
     } else {
         std::printf("no audio device\n");
     }
-    const bool hasInput = deviceRunning && audio.capture;
+    const auto hasInput = [&] { return deviceRunning && session.choice().capture; };
 
     int rc = 0;
     using Clock = std::chrono::steady_clock;
@@ -186,7 +206,8 @@ int main(int argc, char** argv) {
 
 #ifdef AUDIONODE_DESKTOP_WINDOW
     if (!headless) {
-        desktop::DesktopBackend backend(node, "UDP port " + std::to_string(node.port()), hardwareName());
+        desktop::DesktopBackend backend(node, "UDP port " + std::to_string(node.port()), hardwareName(), noAudio ? nullptr : &session,
+                                        audioChoiceFile);
         ui::UiPresenter presenter(backend);
         ui::UiConfig uiConfig;
         if (portrait) uiConfig.width = 480, uiConfig.height = 640;
@@ -200,7 +221,7 @@ int main(int argc, char** argv) {
             view.update(dt);
             if (Clock::now() - lastLevels >= std::chrono::seconds(2)) {
                 lastLevels = Clock::now();
-                printLevels(node, hasInput);
+                printLevels(node, hasInput());
             }
         });
     } else
@@ -216,12 +237,12 @@ int main(int argc, char** argv) {
             std::this_thread::sleep_for(std::chrono::milliseconds(100));
             if (Clock::now() - lastLevels >= std::chrono::seconds(2)) {
                 lastLevels = Clock::now();
-                printLevels(node, hasInput);
+                printLevels(node, hasInput());
             }
         }
     }
 
-    device.stop();
+    session.stop();
     node.stop();
     const desktop::DesktopAudioStats stats = node.audioStats();
     std::printf("audio: %llu callbacks, %llu late (mean %.0f us, worst %.0f us), %llu frames starved, input: %llu underruns, %llu frames dropped\n",

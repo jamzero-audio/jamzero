@@ -502,6 +502,67 @@ void UiPresenter::rebuild() {
         }
     }
 
+    v.canSelectAudio = backend_.canSelectAudioDevices();
+    if (v.canSelectAudio) {
+        const AudioSetup now = backend_.audioSetup(false);
+        v.audioSummary = !now.running ? std::string("No audio device")
+                                      : now.outputOpen + " / " + (now.capture ? now.inputOpen : std::string("no input"));
+        audio_.output = now.output;
+        audio_.input = now.input;
+        audio_.capture = now.capture;
+        audio_.inputChannel = now.inputChannel;
+        audio_.inputChannelCount = now.inputChannelCount;
+        audio_.running = now.running;
+        audio_.outputOpen = now.outputOpen;
+        audio_.inputOpen = now.inputOpen;
+        audio_.sampleRate = now.sampleRate;
+        audio_.periodFrames = now.periodFrames;
+        v.audioInputTab = audioInputs_;
+        const auto defaultName = [](const std::vector<AudioDeviceEntry>& list) {
+            for (const auto& d : list) {
+                if (d.isDefault) return d.name;
+            }
+            return std::string();
+        };
+        if (audioInputs_) {
+            Row none;
+            none.text = "No input";
+            none.detail = "playback only";
+            none.active = !audio_.capture;
+            v.audioRows.push_back(std::move(none));
+            Row def;
+            def.text = "System default";
+            def.detail = defaultName(audio_.inputs);
+            def.active = audio_.capture && audio_.input.empty();
+            v.audioRows.push_back(std::move(def));
+            for (const auto& d : audio_.inputs) {
+                Row r;
+                r.text = d.name;
+                r.detail = d.isDefault ? "default" : "";
+                r.active = audio_.capture && audio_.input == d.name;
+                v.audioRows.push_back(std::move(r));
+            }
+        } else {
+            Row def;
+            def.text = "System default";
+            def.detail = defaultName(audio_.outputs);
+            def.active = audio_.output.empty();
+            v.audioRows.push_back(std::move(def));
+            for (const auto& d : audio_.outputs) {
+                Row r;
+                r.text = d.name;
+                r.detail = d.isDefault ? "default" : "";
+                r.active = audio_.output == d.name;
+                v.audioRows.push_back(std::move(r));
+            }
+        }
+        const std::string shown = !audioInputs_ ? audio_.outputOpen : audio_.capture ? audio_.inputOpen : std::string("No input");
+        v.audioStatus = audio_.running ? format("%s, %u Hz, %u frames", shown.c_str(), audio_.sampleRate, audio_.periodFrames)
+                                       : std::string("No audio device is playing");
+        v.audioChannelVisible = audioInputs_ && audio_.capture && audio_.inputChannelCount > 1;
+        v.audioChannelText = format("Input channel %u of %u", audio_.inputChannel + 1, audio_.inputChannelCount);
+    }
+
     for (const DeviceMode m : kModes) {
         Row r;
         r.text = capitalized(domain::deviceModeName(m));
@@ -581,6 +642,10 @@ void UiPresenter::showScreen(Screen screen) {
     if (screen == Screen::Effects && backend_.state()->effects.empty()) return;
     if (screen == Screen::Player && backend_.state()->tracks.empty()) return;
     if (screen == Screen::Library) return;  // opens from an effect card (openLibrary)
+    if (screen == Screen::Audio) {
+        openAudioSettings();
+        return;
+    }
     if (screen == screen_) return;
     if (screen_ == Screen::Tuner) closeTuner();
     if (screen == Screen::Presets) {
@@ -870,6 +935,79 @@ void UiPresenter::setEffectType(int effect, int typeIndex) {
     if (id == e.type) return;
     const std::string what = typeIndex < 0 ? e.name + " removed" : state->effectTypes[static_cast<size_t>(typeIndex)].name + (e.type.empty() ? " added" : " selected");
     send(domain::Command::setEffectType(effect, id), [what] { return what; });
+}
+
+void UiPresenter::openAudioSettings() {
+    if (!backend_.canSelectAudioDevices()) return;
+    if (screen_ == Screen::Tuner) closeTuner();
+    audio_ = backend_.audioSetup(true);
+    screen_ = Screen::Audio;
+    saveDialog_ = SaveDialog::None;
+    rebuild();
+}
+
+void UiPresenter::showAudioInputs(bool inputs) {
+    if (audioInputs_ == inputs) return;
+    audioInputs_ = inputs;
+    rebuild();
+}
+
+void UiPresenter::applyAudio(const AudioSelection& selection, const std::string& what) {
+    std::string error;
+    if (backend_.selectAudioDevices(selection, &error)) {
+        notify(what, Severity::Ok);
+    } else {
+        notify(error.empty() ? std::string("Cannot open that device") : error, Severity::Error);
+    }
+    rebuild();
+}
+
+void UiPresenter::selectAudioRow(int row) {
+    if (screen_ != Screen::Audio || row < 0) return;
+    AudioSelection next{audio_.output, audio_.input, audio_.capture, audio_.inputChannel};
+    std::string what;
+    if (audioInputs_) {
+        if (row == 0) {
+            next.capture = false;
+            what = "No input";
+        } else if (row == 1) {
+            next.capture = true;
+            next.input.clear();
+            what = "Input: system default";
+        } else if (static_cast<size_t>(row - 2) < audio_.inputs.size()) {
+            next.capture = true;
+            next.input = audio_.inputs[static_cast<size_t>(row - 2)].name;
+            what = "Input: " + next.input;
+        } else {
+            return;
+        }
+        if (next.input != audio_.input || !audio_.capture) next.inputChannel = 0;  // another device: its first channel
+    } else {
+        if (row == 0) {
+            next.output.clear();
+            what = "Output: system default";
+        } else if (static_cast<size_t>(row - 1) < audio_.outputs.size()) {
+            next.output = audio_.outputs[static_cast<size_t>(row - 1)].name;
+            what = "Output: " + next.output;
+        } else {
+            return;
+        }
+    }
+    if (next.output == audio_.output && next.input == audio_.input && next.capture == audio_.capture && next.inputChannel == audio_.inputChannel) return;
+    applyAudio(next, what);
+}
+
+void UiPresenter::stepInputChannel(int delta) {
+    if (screen_ != Screen::Audio || !audio_.capture || audio_.inputChannelCount == 0) return;
+    const int target = std::clamp(static_cast<int>(audio_.inputChannel) + delta, 0, static_cast<int>(audio_.inputChannelCount) - 1);
+    if (target == static_cast<int>(audio_.inputChannel)) return;
+    applyAudio(AudioSelection{audio_.output, audio_.input, true, static_cast<uint32_t>(target)}, format("Input channel %d", target + 1));
+}
+
+void UiPresenter::closeAudioSettings() {
+    if (screen_ != Screen::Audio) return;
+    screen_ = Screen::Settings;
+    rebuild();
 }
 
 void UiPresenter::revertPreset() {

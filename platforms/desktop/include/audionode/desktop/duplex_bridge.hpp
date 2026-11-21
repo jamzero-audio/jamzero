@@ -42,6 +42,13 @@ public:
         output_.drain(out, frames);
     }
 
+    // Back to the state of a new bridge (call while no device runs it: before another device starts)
+    void reset() noexcept {
+        input_.reset();
+        output_.clear();
+        started_ = false;
+    }
+
     uint32_t blockFrames() const { return blockFrames_; }
     uint32_t inputPrefillFrames() const { return input_.prefillFrames(); }
     desktop::LiveInputStats inputStats() const { return input_.stats(); }

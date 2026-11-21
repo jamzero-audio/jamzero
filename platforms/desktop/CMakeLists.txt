@@ -20,6 +20,7 @@ if(AUDIONODE_BUILD_DESKTOP)
     add_library(audionode_desktop STATIC
         src/desktop_node.cpp
         src/duplex_audio.cpp
+        src/audio_session.cpp
     )
     add_library(audionode::desktop ALIAS audionode_desktop)
     target_include_directories(audionode_desktop PUBLIC include)

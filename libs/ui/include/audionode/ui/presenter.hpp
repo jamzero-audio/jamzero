@@ -67,6 +67,14 @@ public:
     void closeLibrary();
     // Shows the library folder on screen in the computer's file browser
     void openLibraryFolder();
+    // Settings: opens the audio device screen of a standalone node (lists the computer's devices)
+    void openAudioSettings();
+    // Audio screen: the outputs or the inputs; a row moves the audio to that device at once
+    void showAudioInputs(bool inputs);
+    void selectAudioRow(int row);
+    // Input channel one up or down (within the open input device)
+    void stepInputChannel(int delta);
+    void closeAudioSettings();
     // Drops the edits by loading the saved preset again
     void revertPreset();
     // Save bar: opens the overwrite confirmation (needs edits) or the name dialog for a copy; both need a writable card
@@ -113,6 +121,10 @@ private:
     std::string libraryFolder_;
     std::vector<RowTarget> libraryTargets_;
     uint64_t nextRescanMs_ = 0;
+    AudioSetup audio_;          // devices listed when the audio screen opened, and the choice in use
+    bool audioInputs_ = false;
+    // Moves the audio to `selection` and reports how it went
+    void applyAudio(const AudioSelection& selection, const std::string& what);
     SaveDialog saveDialog_ = SaveDialog::None;
     int dialogPreset_ = -1;  // preset the dialog was opened for
     std::set<std::string> openEffects_;  // ids of the effects that show all their parameters

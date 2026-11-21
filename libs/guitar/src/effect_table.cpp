@@ -118,6 +118,14 @@ const EffectInfo kStages[static_cast<int>(dsp::StageType::Count)] = {
       {"Reverse", "%", 0.0f, 100.0f, 5.0f, "reverse", 0.0f},
       {"Infinity", "", 0.0f, 1.0f, 1.0f, "infinity", 0.0f},
       {"Freeze", "", 0.0f, 1.0f, 1.0f, "freeze", 0.0f}}},
+    {"fuzz_factory", "Fuzz Factory", true, EffectNeeds::Nothing, 7,
+     {{"Volume", "", 0.0f, 10.0f, 0.1f, "volume", 6.0f},
+      {"Gate", "", 0.0f, 10.0f, 0.1f, "gate", 0.0f},
+      {"Comp", "", 0.0f, 10.0f, 0.1f, "comp", 5.0f},
+      {"Drive", "", 0.0f, 10.0f, 0.1f, "drive", 5.0f},
+      {"Stab", "", 0.0f, 10.0f, 0.1f, "stab", 3.7f},
+      {"Input", "dB", -24.0f, 24.0f, 1.0f, "input_db", 0.0f},
+      {"Output", "dB", -36.0f, 12.0f, 1.0f, "output_db", -12.0f}}},
 };
 
 // The amp row with the knobs of the one kind of model that has some

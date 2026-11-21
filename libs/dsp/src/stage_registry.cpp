@@ -3,6 +3,7 @@
 #include <algorithm>
 
 #include "audionode/dsp/delay_effect.hpp"
+#include "audionode/dsp/fuzz_factory_effect.hpp"
 #include "audionode/dsp/pitch_effect.hpp"
 
 namespace audionode::dsp {
@@ -34,6 +35,7 @@ std::unique_ptr<StageEffect> makeStageEffect(StageType type) {
         case StageType::DelayTwoTap: return std::make_unique<DelayEffect>(DelayEffect::Kind::TwoTap);
         case StageType::DelaySerial: return std::make_unique<DelayEffect>(DelayEffect::Kind::Serial);
         case StageType::DelayRhythm: return std::make_unique<DelayEffect>(DelayEffect::Kind::Rhythm);
+        case StageType::FuzzFactory: return std::make_unique<FuzzFactoryEffect>();
         default: return std::make_unique<NullEffect>();
     }
 }

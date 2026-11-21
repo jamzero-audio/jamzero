@@ -104,10 +104,22 @@ TEST_CASE("Schemas and parsers accept exactly the same keys") {
         CHECK(c.parse(example.dump()));
 
         // Same keys on both sides (the example uses every property of its schema)
+        // (stage keys are checked over both zones together: each effect type has keys of its own and a zone holds only four stages)
         std::set<std::string> declared, used;
         schemaKeys(schema, schema, "", declared);
         exampleKeys(example, "", used);
-        CHECK(declared == used);
+        const auto zoneless = [](const std::set<std::string>& in) {
+            std::set<std::string> out;
+            for (std::string k : in) {
+                for (const char* zone : {"/stages/pre/", "/stages/post/"}) {
+                    const size_t at = k.find(zone);
+                    if (at == 0) k.replace(0, std::string(zone).size(), "/stages/zone/");
+                }
+                out.insert(k);
+            }
+            return out;
+        };
+        CHECK(zoneless(declared) == zoneless(used));
 
         // And the parser refuses anything beyond them
         checkUnknownKeysRejected(example, c.parse);

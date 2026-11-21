@@ -20,12 +20,12 @@
       "additionalProperties": false,
       "required": ["type"],
       "properties": {
-        "type": {"enum": ["pitch", "delay_single", "delay_dual", "delay_twotap", "delay_serial", "delay_rhythm"]},
+        "type": {"enum": ["pitch", "delay_single", "delay_dual", "delay_twotap", "delay_serial", "delay_rhythm", "fuzz_factory"]},
         "enabled": {"type": "boolean"},
         "params": {
           "type": "object",
           "additionalProperties": false,
-          "description": "Each effect type accepts its own keys and range (the effect table lists them; pitch: interval_1, level_1, interval_2, level_2, dry; delays: a time and feedback or tap keys, the mix, and the shared low_cut, high_cut, modulation, flutter, flutter_rate, grit, ducking, swell, reverse, infinity, freeze); the parser checks them",
+          "description": "Each effect type accepts its own keys and range (the effect table lists them; pitch: interval_1, level_1, interval_2, level_2, dry; delays: a time and feedback or tap keys, the mix, and the shared low_cut, high_cut, modulation, flutter, flutter_rate, grit, ducking, swell, reverse, infinity, freeze; fuzz_factory: volume, gate, comp, drive, stab, input_db, output_db); the parser checks them",
           "properties": {
             "interval_1": {"type": "number", "minimum": -24, "maximum": 24},
             "level_1": {"type": "number", "minimum": 0, "maximum": 100},
@@ -61,7 +61,14 @@
             "volume_1": {"type": "number", "minimum": 0, "maximum": 100},
             "volume_2": {"type": "number", "minimum": 0, "maximum": 100},
             "volume_3": {"type": "number", "minimum": 0, "maximum": 100},
-            "volume_4": {"type": "number", "minimum": 0, "maximum": 100}
+            "volume_4": {"type": "number", "minimum": 0, "maximum": 100},
+            "volume": {"type": "number", "minimum": 0, "maximum": 10},
+            "gate": {"type": "number", "minimum": 0, "maximum": 10},
+            "comp": {"type": "number", "minimum": 0, "maximum": 10},
+            "drive": {"type": "number", "minimum": 0, "maximum": 10},
+            "stab": {"type": "number", "minimum": 0, "maximum": 10},
+            "input_db": {"type": "number", "minimum": -24, "maximum": 24},
+            "output_db": {"type": "number", "minimum": -36, "maximum": 12}
           }
         }
       }
@@ -151,7 +158,7 @@
           {"type": "delay_dual", "enabled": true, "params": {"time_1_ms": 380, "time_2_ms": 570, "feedback_1": 35, "feedback_2": 35, "cross_feedback": 20, "balance": 50, "mix": 35, "low_cut": 80, "high_cut": 7000, "modulation": 0, "flutter": 0, "flutter_rate": 50, "grit": 0, "ducking": 0, "swell": 0, "reverse": 0, "infinity": 0, "freeze": 0}},
           {"type": "delay_serial", "params": {"time_ms": 400, "tap_2": 75, "serial_time": 50, "feedback": 30, "serial_feedback": 30, "mix": 35, "serial_mix": 30, "low_cut": 80, "high_cut": 7000, "modulation": 0, "flutter": 0, "flutter_rate": 50, "grit": 0, "ducking": 0, "swell": 0, "reverse": 0, "infinity": 0, "freeze": 0}},
           {"type": "delay_rhythm", "params": {"time_ms": 500, "tap_2": 75, "tap_3": 50, "tap_4": 25, "volume_1": 100, "volume_2": 70, "volume_3": 50, "volume_4": 35, "feedback": 30, "mix": 35, "low_cut": 80, "high_cut": 7000, "modulation": 0, "flutter": 0, "flutter_rate": 50, "grit": 0, "ducking": 0, "swell": 0, "reverse": 0, "infinity": 0, "freeze": 0}},
-          {"type": "pitch", "params": {"interval_1": 12, "level_1": 50, "interval_2": -12, "level_2": 0, "dry": 100}}
+          {"type": "fuzz_factory", "params": {"volume": 6, "gate": 0, "comp": 5, "drive": 5, "stab": 3.7, "input_db": 0, "output_db": -12}}
         ]
       },
       "eq": {"bands": [{"freq_hz": 100, "gain_db": 1, "q": 0.7}, {"freq_hz": 800, "gain_db": -1, "q": 1}, {"freq_hz": 6000, "gain_db": 2, "q": 0.7}]},

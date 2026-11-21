@@ -48,6 +48,7 @@ void usage() {
                  "  --whammy <semitones> pitch stage before the amp: one voice (-24..24)\n"
                  "  --whammy-mix <0..1>  share of the shifted voice, the rest is dry (default 1)\n"
                  "  --harmony <semitones> second pitch voice at the same level as the first (-24..24)\n"
+                 "  --fuzz <v,g,c,d,s>   Fuzz Factory before the amp: volume, gate, comp, drive, stab (0..10 each; \"default\" for the pedal defaults)\n"
                  "  --delay <ms>         echo after the EQ (a single delay unless --delay-type says otherwise)\n"
                  "  --delay-type <name>  single (default), dual, twotap, serial or rhythm\n"
                  "  --delay-repeats <percent>  feedback of the echo (default of the type)\n"
@@ -82,6 +83,8 @@ struct Options {
     float whammySemitones = 0.0f, whammyMix = 1.0f;
     bool harmony = false;
     float harmonySemitones = 0.0f;
+    bool fuzz = false;
+    float fuzzKnobs[5] = {6.0f, 0.0f, 5.0f, 5.0f, 3.7f};
     bool delay = false;
     float delayMs = 380.0f, delayRepeats = -1.0f, delayLevel = -1.0f;  // negative = the type's default
     dsp::StageType delayType = dsp::StageType::DelaySingle;
@@ -116,6 +119,14 @@ bool parseArgs(int argc, char** argv, Options& o) {
         else if (a == "--whammy") { o.whammy = true; o.whammySemitones = std::strtof(v, nullptr); }
         else if (a == "--whammy-mix") o.whammyMix = std::strtof(v, nullptr);
         else if (a == "--harmony") { o.harmony = true; o.harmonySemitones = std::strtof(v, nullptr); }
+        else if (a == "--fuzz") {
+            o.fuzz = true;
+            if (std::string(v) != "default" &&
+                std::sscanf(v, "%f,%f,%f,%f,%f", &o.fuzzKnobs[0], &o.fuzzKnobs[1], &o.fuzzKnobs[2], &o.fuzzKnobs[3], &o.fuzzKnobs[4]) != 5) {
+                std::fprintf(stderr, "--fuzz wants volume,gate,comp,drive,stab or default\n");
+                return false;
+            }
+        }
         else if (a == "--delay") { o.delay = true; o.delayMs = std::strtof(v, nullptr); }
         else if (a == "--delay-repeats") o.delayRepeats = std::strtof(v, nullptr);
         else if (a == "--delay-level") o.delayLevel = std::strtof(v, nullptr);
@@ -158,6 +169,11 @@ bool buildChain(const Options& o, uint32_t sampleRate, guitar::GuitarChain& chai
         pitch.params[3] = o.harmony ? 100.0f * (o.whammy ? o.whammyMix : 1.0f) : 0.0f;
         pitch.params[4] = (1.0f - (o.whammy ? o.whammyMix : 0.0f)) * 100.0f;
         guitar::appendStage(preset.pre, pitch);
+    }
+    if (o.fuzz) {
+        guitar::StageSettings fuzz = guitar::defaultStage(dsp::StageType::FuzzFactory);
+        for (size_t i = 0; i < 5; ++i) fuzz.params[i] = o.fuzzKnobs[i];
+        guitar::appendStage(preset.pre, fuzz);
     }
     if (o.delay) {
         guitar::StageSettings echo = guitar::defaultStage(o.delayType);

@@ -3,6 +3,8 @@ audionode_add_test(test_metrics SOURCES test_metrics.cpp LIBS audionode::metrics
 audionode_add_test(test_domain SOURCES test_domain.cpp LIBS audionode::domain)
 audionode_add_test(test_dsp SOURCES test_dsp.cpp LIBS audionode::dsp audionode::testkit)
 audionode_add_test(test_stages SOURCES test_stages.cpp LIBS audionode::dsp audionode::tuner audionode::testkit audionode::alloc_guard)
+audionode_add_test(test_fuzz_factory SOURCES test_fuzz_factory.cpp LIBS audionode::dsp audionode::testkit audionode::alloc_guard)
+target_include_directories(test_fuzz_factory PRIVATE ${CMAKE_SOURCE_DIR}/libs/dsp/src)
 audionode_add_test(test_audiobus SOURCES test_audiobus.cpp LIBS audionode::audiobus audionode::testkit)
 audionode_add_test(test_routing SOURCES test_routing.cpp LIBS audionode::audiobus)
 audionode_add_test(test_wav SOURCES test_wav.cpp LIBS audionode::testkit)

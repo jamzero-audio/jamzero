@@ -183,6 +183,17 @@ Hardware access goes through the interfaces in `libs/audio_core` and `libs/audio
   Not built: tempo sync (the node has no clock), stereo spread and panorama (mono chain), Chorus, Crystal, Quad and Legacy delays, anything with pitch or chromatic voices.
   Measured (host, Apple silicon, 64-frame blocks): about 0.7-0.8 us mean per block plain and 1.0-1.3 us with modulation, flutter, grit, ducking and reverse on, p99 under 1.4 us per 1333 us block.
   Not measured on the ESP32-P4; `estimateStageCost` is ASSUMED. Per-block cost does not depend on the delay time.
+- Fuzz Factory (`FuzzFactoryEffect`, `StageType::FuzzFactory`, key `fuzz_factory`): a transient circuit simulation of the ZVex pedal, vendored from `/Users/baptistejamin/projects/pedal/fuzz-factory`
+  (`cpp/fuzzcore` at commit b8efb76, in `libs/dsp/src/fuzz_factory/`; the only local change is `EngineT::recover()`, so a diverged circuit restarts on the audio thread without allocating).
+  3 transistors (2N3904 + two AC128 germanium), 17 nodes, port-reduced Newton solver in single precision at 2x oversampling, knob laws and parts fitted on the real pedal by that project.
+  Parameters: Volume, Gate, Comp, Drive, Stab (the five knobs, 0..10; defaults 6/0/5/5/3.7 are those of the fuzz-factory `Knobs` except Volume, which is 0 there (silent) and 6 here),
+  then Input and Output levels in dB (the circuit sees 4 V for a digital full scale of 1.0; the output volts are scaled by Output, default -12 dB as in the fuzz-factory app: ASSUMED, set by ear in that project).
+  Knobs glide in the engine (30 ms); the level changes ramp over the block. Not modelled: temperature and battery voltage (fixed at 25 C and 9 V), a stereo pedal chain.
+  The pedal gates and self-oscillates by design (Gate, Stab): a silent input can sound. `guitar-tool process ... --fuzz v,g,c,d,s` renders it before the amp.
+  Measured (host, Apple silicon, 64-frame blocks, `FuzzFactoryEffect` alone, 220 Hz tone at 0.02 to 0.4, all drive and stab settings tried): mean 33-46 us per 1333 us block (about 2.6%), worst 154 us (11.5%), no solver failure.
+  ESP32-P4 emulator figures come from the fuzz-factory project, not from this repository (400 MHz as modelled, about one cycle per instruction: not silicon timing): 95 to 114 % of a block on average
+  and 185 % worst for the committed solver, so the stage does NOT fit one core of the P4 yet and `estimateCost` (ASSUMED 9000 cycles per sample) says so; its uncommitted "light" solver mode was not taken.
+  Not run on the P4 firmware or the board. About 31 KB of state.
 - Preset file: `"stages": {"pre": [...], "post": [...]}`, each stage `{"type", "enabled", "params": {key: value}}` (at most 4 per zone, unknown keys and out-of-range values rejected);
   absent keys take the type's defaults. The older `whammy` and `processors.whammy` keys are gone.
 - Commands: `SetEffectType(row, type id)` puts a type on an empty slot, replaces the type of a used slot (defaults restored) or removes the stage (empty id); the rows then
@@ -190,7 +201,7 @@ Hardware access goes through the interfaces in `libs/audio_core` and `libs/audio
   (no reordering yet).
 - `guitar-tool process ... --whammy <semitones> [--whammy-mix 0..1] [--harmony <semitones>] [--delay <ms> [--delay-type single|dual|twotap|serial|rhythm] [--delay-repeats %] [--delay-level %]]`
   renders offline. The stages are not on the P4 build yet: the library is linked through `dsp`, untested there.
-- Not built: reverb, stage reordering, an expression pedal.
+- Not built: reverb, stage reordering, an expression pedal, other circuit models than the Fuzz Factory.
 
 ## Editing and saving presets
 

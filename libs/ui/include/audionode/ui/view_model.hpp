@@ -55,7 +55,8 @@ struct EffectRow {
     bool slot = false;      // a free stage (or an empty "add" row): its type can be chosen
     std::string type;       // id of the stage type, empty for an "add" row
     std::string zone;       // slot rows: "Before the amp" or "After the amp"
-    std::vector<EffectParamRow> params;
+    std::vector<EffectParamRow> params;  // the ones on screen: only the main ones until the card is opened
+    std::string moreText;   // button that opens or closes the rest of the parameters, empty when the effect has no such split
 };
 
 // A type a free stage can hold

@@ -492,6 +492,61 @@ TEST_CASE("an effect parameter is snapped to its step and clamped") {
     CHECK(backend.submitted == sent);
 }
 
+TEST_CASE("an amp with knobs shows its main ones and opens the others on request") {
+    DeviceBackend backend(testing::makeUiKnobAmpState());
+    UiPresenter p(backend);
+    p.showScreen(Screen::Effects);
+    p.refresh(0);
+    REQUIRE(p.view().effects[kAmp].params.size() == 6);
+    CHECK(p.view().effects[kAmp].params[0].name == "Gain");
+    CHECK(p.view().effects[kAmp].params[0].valueText == "6.5");   // no unit, no trailing space
+    CHECK(p.view().effects[kAmp].params[5].name == "Volume");
+    CHECK(p.view().effects[kAmp].params[5].valueText == "-3.0 dB");
+    CHECK(p.view().effects[kAmp].moreText == "More settings");
+    CHECK(p.view().effects[kGate].moreText.empty());  // no split, no button
+    CHECK(p.view().describe().find("(More settings)") != std::string::npos);
+
+    // The gain: tenths, sent as an effect parameter of the amp row
+    p.setEffectParam(kAmp, 0, 7.26f);
+    CHECK(backend.last.type == CommandType::SetEffectParam);
+    CHECK(backend.last.index == kAmp);
+    CHECK(backend.last.param == 0);
+    CHECK(backend.last.value == doctest::Approx(7.3f));
+    CHECK(p.view().effects[kAmp].params[0].valueText == "7.3");
+    CHECK(p.view().message == "Amp Gain 7.3");
+    CHECK(p.view().presetModified);
+    p.setEffectParam(kAmp, 5, 4.3f);  // the volume moves by half dB
+    CHECK(backend.last.value == 4.5f);
+
+    // Opened: every knob, at the index the device knows it by
+    const uint64_t version = p.version();
+    const int sent = backend.submitted;
+    p.toggleEffectDetails(kAmp);
+    CHECK(backend.submitted == sent);  // a view choice, nothing goes to the device
+    CHECK(p.version() > version);
+    REQUIRE(p.view().effects[kAmp].params.size() == 20);
+    CHECK(p.view().effects[kAmp].moreText == "Fewer settings");
+    CHECK(p.view().effects[kAmp].params[11].name == "Tube shape");
+    p.setEffectParam(kAmp, 11, 5.0f);
+    CHECK(backend.last.param == 11);
+    CHECK(p.view().effects[kAmp].params[11].valueText == "5.0");
+
+    // A hidden knob can still be set (a remote control does not depend on the card being open)
+    p.toggleEffectDetails(kAmp);
+    CHECK(p.view().effects[kAmp].params.size() == 6);
+    CHECK(p.view().effects[kAmp].moreText == "More settings");
+    p.setEffectParam(kAmp, 19, -2.0f);
+    CHECK(backend.last.param == 19);
+    CHECK(backend.device().snapshot()->effects[kAmp].params[19].value == -2.0f);
+
+    // Rows without a split ignore the request
+    p.toggleEffectDetails(kGate);
+    p.toggleEffectDetails(-1);
+    p.toggleEffectDetails(99);
+    CHECK(p.view().effects[kGate].moreText.empty());
+    CHECK(p.view().effects[kAmp].params.size() == 6);
+}
+
 TEST_CASE("a rejected effect command shows the failure") {
     DeviceBackend backend;
     UiPresenter p(backend);

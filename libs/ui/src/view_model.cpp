@@ -49,6 +49,7 @@ std::string ViewModel::describe() const {
             s += "    " + p.name + " | " + p.valueText + " | " + std::to_string(p.value) + " [" + std::to_string(p.min) + ", " + std::to_string(p.max) +
                  " step " + std::to_string(p.step) + "]\n";
         }
+        if (!e.moreText.empty()) s += "    (" + e.moreText + ")\n";
     }
     s += "save dialog: " + std::to_string(static_cast<int>(saveDialog)) + " " + saveDialogText + " | " + cloneName + (cloneNameValid ? " valid" : " invalid") + "\n";
     s += std::string("player: ") + (playerTab ? "tab " : "no tab ") + playerTitle + " | " + playerTimeText + " | " + std::to_string(playerProgressPermille / 10) + "% | " +

@@ -22,7 +22,7 @@ constexpr Palette kLight = {0xF2F4F7, 0xFFFFFF, 0xDDE3EA, 0x14181F, 0x5C6675, 0x
 
 enum class IntentType : uint8_t {
     Screen, PresetRow, PresetConfirm, PresetCancel, Room, Volume, Gain, Mute, Mode, StreamGain, StreamMute,
-    EffectToggle, EffectParam, EffectType, PresetRevert, SaveOverwriteAsk, SaveCloneAsk, SaveConfirm, SaveCancel, CloneText,
+    EffectToggle, EffectParam, EffectType, EffectDetails, PresetRevert, SaveOverwriteAsk, SaveCloneAsk, SaveConfirm, SaveCancel, CloneText,
     TrackRow, TrackToggle, TrackGain, TrackSeek
 };
 
@@ -1055,7 +1055,7 @@ struct UiView::Impl {
     void applyEffects(const ViewModel& v) {
         std::string signature;
         for (const EffectRow& e : v.effects) {
-            signature += e.name + (e.toggleable ? "|t" : "|-") + (e.slot ? "|s" + e.type + "|" + e.zone : "") + "\n";
+            signature += e.name + (e.toggleable ? "|t" : "|-") + (e.slot ? "|s" + e.type + "|" + e.zone : "") + "|" + e.moreText + "\n";
             for (const EffectParamRow& p : e.params) {
                 signature += p.name + "|" + std::to_string(p.min) + "|" + std::to_string(p.max) + "|" + std::to_string(p.step) + "\n";
             }
@@ -1113,6 +1113,14 @@ struct UiView::Impl {
                     lv_obj_add_event_cb(pw.slider, effectSliderCallback, LV_EVENT_VALUE_CHANGED, effectList.hooks.back().get());
                     named["effect_slider_" + std::to_string(i) + "_" + std::to_string(p)] = pw.slider;
                     w.params.push_back(pw);
+                }
+                if (!e.moreText.empty()) {
+                    // Opens or closes the parameters beyond the main ones
+                    effectList.hooks.push_back(std::make_unique<Hook>(Hook{this, IntentType::EffectDetails, idx}));
+                    lv_obj_t* b = button(c, e.moreText.c_str(), false, effectList.hooks.back().get());
+                    lv_obj_set_style_pad_hor(b, 12, 0);
+                    lv_obj_set_style_pad_ver(b, 8, 0);
+                    named["effect_more_" + std::to_string(i)] = b;
                 }
                 if (e.slot) {
                     // The type choices: one button per type (the current one highlighted) and Remove on a stage
@@ -1309,6 +1317,7 @@ struct UiView::Impl {
                 break;
             }
             case IntentType::EffectType: presenter.setEffectType(i.value / 32, i.value % 32 - 1); break;
+            case IntentType::EffectDetails: presenter.toggleEffectDetails(i.value); break;
             case IntentType::PresetRevert: presenter.revertPreset(); break;
             case IntentType::SaveOverwriteAsk: presenter.requestOverwrite(); break;
             case IntentType::SaveCloneAsk: presenter.requestClone(); break;

@@ -72,11 +72,11 @@ std::string volumeText(float db, bool muted) { return muted ? "MUTED" : format("
 // Gain is signed so that +0 and -0 read the same way on screen
 std::string gainText(float db) { return format("%+.0f dB", static_cast<double>(db)); }
 
-// "+3 dB", "120 ms", "0.5 s": decimals follow the parameter step
+// "+3 dB", "120 ms", "0.5 s", "6.5" (no unit): decimals follow the parameter step
 std::string paramText(const domain::EffectParamState& p) {
     const char* sign = p.unit == "dB" ? "+" : "";
-    return p.step >= 1.0f ? format((std::string("%") + sign + ".0f %s").c_str(), static_cast<double>(p.value), p.unit.c_str())
-                          : format((std::string("%") + sign + ".1f %s").c_str(), static_cast<double>(p.value), p.unit.c_str());
+    const std::string number = format((std::string("%") + sign + (p.step >= 1.0f ? ".0f" : ".1f")).c_str(), static_cast<double>(p.value));
+    return p.unit.empty() ? number : number + " " + p.unit;
 }
 
 }  // namespace
@@ -209,7 +209,15 @@ void UiPresenter::rebuild() {
         r.slot = e.slot;
         r.type = e.type;
         if (e.slot) r.zone = i < ampRow ? "Before the amp" : "After the amp";
-        for (const domain::EffectParamState& p : e.params) r.params.push_back({p.name, paramText(p), p.value, p.min, p.max, p.step});
+        // An effect with main parameters shows only those until its card is opened
+        const bool split = e.mainParams > 0 && static_cast<size_t>(e.mainParams) < e.params.size();
+        const bool open = split && openEffects_.count(e.id) != 0;
+        const size_t shown = split && !open ? static_cast<size_t>(e.mainParams) : e.params.size();
+        for (size_t k = 0; k < shown; ++k) {
+            const domain::EffectParamState& p = e.params[k];
+            r.params.push_back({p.name, paramText(p), p.value, p.min, p.max, p.step});
+        }
+        if (split) r.moreText = open ? "Fewer settings" : "More settings";
         v.effects.push_back(std::move(r));
     }
     for (const domain::EffectTypeInfo& t : state->effectTypes) v.effectTypes.push_back({t.id, t.name});
@@ -573,6 +581,16 @@ void UiPresenter::setEffectParam(int effect, int param, float value) {
         const auto now = backend_.state();
         return label + " " + paramText(now->effects[static_cast<size_t>(effect)].params[static_cast<size_t>(param)]);
     });
+}
+
+void UiPresenter::toggleEffectDetails(int effect) {
+    const auto state = backend_.state();
+    if (effect < 0 || effect >= static_cast<int>(state->effects.size())) return;
+    const domain::EffectState& e = state->effects[static_cast<size_t>(effect)];
+    if (e.mainParams <= 0 || static_cast<size_t>(e.mainParams) >= e.params.size()) return;
+    if (openEffects_.erase(e.id) == 0) openEffects_.insert(e.id);
+    dirty_ = true;
+    rebuild();
 }
 
 void UiPresenter::setEffectType(int effect, int typeIndex) {

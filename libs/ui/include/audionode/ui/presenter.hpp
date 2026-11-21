@@ -2,6 +2,7 @@
 
 #include <cstdint>
 #include <functional>
+#include <set>
 #include <string>
 
 #include "audionode/ui/backend.hpp"
@@ -52,6 +53,8 @@ public:
     void setEffectEnabled(int effect, bool enabled);
     void toggleEffect(int effect);
     void setEffectParam(int effect, int param, float value);
+    // Shows or hides the parameters beyond the main ones of an effect that has such a split
+    void toggleEffectDetails(int effect);
     // Puts the stage type `typeIndex` (ViewModel::effectTypes) on a slot row; -1 removes the stage
     void setEffectType(int effect, int typeIndex);
     // Drops the edits by loading the saved preset again
@@ -86,6 +89,7 @@ private:
     int pendingPreset_ = -1;
     SaveDialog saveDialog_ = SaveDialog::None;
     int dialogPreset_ = -1;  // preset the dialog was opened for
+    std::set<std::string> openEffects_;  // ids of the effects that show all their parameters
     std::string cloneName_;
     std::string message_;
     Severity messageSeverity_ = Severity::Neutral;

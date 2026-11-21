@@ -27,6 +27,24 @@ inline std::vector<domain::EffectState> makeUiEffects() {
     };
 }
 
+// The same chain with an amp model that has knobs: six main ones and fourteen behind "More settings" (same table as the amp's)
+inline std::vector<domain::EffectState> makeUiKnobAmpEffects() {
+    using domain::EffectParamState;
+    auto knob = [](const char* name, float lo, float hi, float value) { return EffectParamState{name, "", lo, hi, 0.1f, value}; };
+    std::vector<domain::EffectState> effects = makeUiEffects();
+    domain::EffectState& amp = effects[3];
+    amp.params = {
+        knob("Gain", 0.0f, 10.0f, 6.5f), knob("Bass", -5.0f, 5.0f, 0.0f), knob("Middle", -5.0f, 5.0f, 1.2f), knob("Treble", -5.0f, 5.0f, -0.8f),
+        knob("Presence", -5.0f, 5.0f, 0.0f), EffectParamState{"Volume", "dB", -12.0f, 12.0f, 0.5f, -3.0f},
+        knob("Definition", 0.0f, 10.0f, 5.0f), knob("Clarity", 0.0f, 10.0f, 0.0f), knob("Power sagging", 0.0f, 10.0f, 0.0f), knob("Pick", -5.0f, 5.0f, 0.0f),
+        knob("Compressor", 0.0f, 10.0f, 0.0f), knob("Tube shape", 0.0f, 10.0f, 3.3f), knob("Tube bias", 0.0f, 10.0f, 0.0f), knob("Direct mix", 0.0f, 10.0f, 0.0f),
+        knob("Clean sense", -5.0f, 5.0f, 0.0f), knob("Distortion sense", -5.0f, 5.0f, 0.0f), knob("Noise gate", 0.0f, 10.0f, 0.0f),
+        knob("Cab high shift", -5.0f, 5.0f, 0.0f), knob("Cab low shift", -5.0f, 5.0f, 0.0f), knob("Cab character", -5.0f, 5.0f, 0.0f),
+    };
+    amp.mainParams = 6;
+    return effects;
+}
+
 // The stage types a slot can hold, as the controller reports them
 inline std::vector<domain::EffectTypeInfo> makeUiEffectTypes() {
     return {{"pitch", "Pitch"}, {"delay_single", "Single delay"}, {"delay_dual", "Dual delay"}, {"delay_twotap", "TwoTap delay"}, {"delay_serial", "Serial TwoTap delay"}, {"delay_rhythm", "Rhythm delay"}};
@@ -47,6 +65,14 @@ inline domain::DeviceState makeUiDeviceState() {
     s.effectTypes = makeUiEffectTypes();
     s.presetsWritable = true;
     s.tuner.available = true;
+    return s;
+}
+
+// A guitar node playing the "Crunch" preset, whose amp has knobs
+inline domain::DeviceState makeUiKnobAmpState() {
+    domain::DeviceState s = makeUiDeviceState();
+    s.presetIndex = 1;
+    s.effects = makeUiKnobAmpEffects();
     return s;
 }
 

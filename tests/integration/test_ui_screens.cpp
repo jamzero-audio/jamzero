@@ -452,6 +452,52 @@ TEST_CASE("an effect switch and a slider work by touch") {
     CHECK(h.presenter.view().effectsTitle == "Clean *");
 }
 
+TEST_CASE("an amp with knobs shows six sliders and opens the others with More settings") {
+    Harness h({}, testing::makeUiKnobAmpState());
+    h.tap("nav_effects");
+    int x = 0, y = 0, w = 0, hh = 0;
+    REQUIRE(h.view.widgetBounds("effect_slider_3_5", x, y, w, hh));
+    CHECK_FALSE(h.view.widgetBounds("effect_slider_3_6", x, y, w, hh));
+
+    // The end of the card: the last main knobs and the button that opens the others
+    int sx = 0, sy = 0;
+    scrollEffectsTo(h, "effect_more_3", sx, sy);
+    h.step(300);
+    checkScreenshot(h.view, "effects_amp");
+
+    // The gain by touch: three quarters along 0..10
+    scrollEffectsTo(h, "effect_slider_3_0", sx, sy);
+    REQUIRE(h.view.widgetBounds("effect_slider_3_0", x, y, w, hh));
+    h.tapAt(x + w * 3 / 4, y + hh / 2);
+    CHECK(h.backend.last.type == domain::CommandType::SetEffectParam);
+    CHECK(h.backend.last.index == 3);
+    CHECK(h.backend.last.param == 0);
+    const float gain = h.backend.device().snapshot()->effects[3].params[0].value;
+    CHECK(gain > 7.0f);
+    CHECK(gain < 8.0f);
+    CHECK(h.presenter.view().effectsTitle == "Crunch *");
+
+    // More settings: the fourteen others appear below, the last one works
+    const int sent = h.backend.submitted;
+    tapInEffects(h, "effect_more_3");
+    CHECK(h.backend.submitted == sent);
+    REQUIRE(h.presenter.view().effects[3].params.size() == 20);
+    scrollEffectsTo(h, "effect_slider_3_19", sx, sy);
+    h.step(4000);  // the "Amp Gain" message has gone
+    REQUIRE(h.presenter.view().message.empty());
+    checkScreenshot(h.view, "effects_amp_more");
+    REQUIRE(h.view.widgetBounds("effect_slider_3_19", x, y, w, hh));
+    h.tapAt(x + w - 4, y + hh / 2);  // Cab character fully right
+    CHECK(h.backend.last.param == 19);
+    CHECK(h.backend.device().snapshot()->effects[3].params[19].value > 4.5f);
+
+    // Fewer settings closes them again
+    tapInEffects(h, "effect_more_3");
+    CHECK(h.presenter.view().effects[3].params.size() == 6);
+    CHECK_FALSE(h.view.widgetBounds("effect_slider_3_6", x, y, w, hh));
+    CHECK(h.backend.device().snapshot()->effects[3].params[19].value > 4.5f);
+}
+
 TEST_CASE("the effect list scrolls and the last slider can still be set") {
     Harness h;
     h.tap("nav_effects");

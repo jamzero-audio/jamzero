@@ -10,8 +10,11 @@
 #include <fstream>
 #include <iostream>
 #include <map>
+#include <memory>
 #include <sstream>
 #include <string>
+#include <utility>
+#include <vector>
 
 #include "audionode/guitar/effect_table.hpp"
 #include "audionode/guitar/guitar_chain.hpp"
@@ -53,6 +56,7 @@ void usage() {
                  "  --cpu-mhz <MHz>      core clock for the cycle budget estimate (default 360)\n"
                  "  --accurate           use libm activations instead of the fast approximation\n"
                  "  --engine <name>      native (default) or rtneural (host reference)\n"
+                 "  --knob <key>=<value> knob of a model that has knobs (FIR amp profile), repeatable: gain=6.5, bass=-2, volume=3\n"
                  "  --allow-clip         do not fail when the output exceeds full scale\n");
 }
 
@@ -71,6 +75,7 @@ struct Options {
     guitar::NeuralEngine engine = guitar::NeuralEngine::Native;
     uint32_t irMax = 8192, block = 64;
     float trimDb = 0.0f, outGainDb = 0.0f;
+    std::vector<std::pair<std::string, float>> knobs;  // --knob key=value
     bool gate = false;
     float gateDb = -60.0f;
     bool whammy = false;
@@ -124,6 +129,12 @@ bool parseArgs(int argc, char** argv, Options& o) {
             else { std::fprintf(stderr, "unknown delay type %s\n", v); return false; }
         }
         else if (a == "--cpu-mhz") o.cpuMhz = std::strtod(v, nullptr);
+        else if (a == "--knob") {
+            const std::string kv = v;
+            const size_t eq = kv.find('=');
+            if (eq == std::string::npos || eq == 0) { std::fprintf(stderr, "--knob expects key=value, got %s\n", v); return false; }
+            o.knobs.emplace_back(kv.substr(0, eq), std::strtof(kv.c_str() + eq + 1, nullptr));
+        }
         else { std::fprintf(stderr, "unknown argument %s\n", a.c_str()); return false; }
     }
     return o.block > 0 && !o.model.empty() && !o.out.empty();
@@ -174,6 +185,34 @@ bool buildChain(const Options& o, uint32_t sampleRate, guitar::GuitarChain& chai
                                          o.accurate ? guitar::ActivationMode::Accurate : guitar::ActivationMode::Fast, o.engine,
                                          guitar::WaveNetPrecision::BuildDefault, sampleRate);
     if (!model) { error = "model rejected: " + modelError; return false; }
+    if (!o.knobs.empty()) {
+        // The knobs are set before the first block, so the whole file is rendered with them
+        const std::shared_ptr<guitar::ModelControls> controls = model->controls();
+        if (!controls) { error = "this model has no knobs"; return false; }
+        std::vector<float> values(static_cast<size_t>(controls->count()));
+        for (int i = 0; i < controls->count(); ++i) values[static_cast<size_t>(i)] = controls->value(i);
+        for (const auto& [key, value] : o.knobs) {
+            int index = -1;
+            for (int i = 0; i < controls->count(); ++i) {
+                if (key == controls->info(i).key) index = i;
+            }
+            if (index < 0) {
+                error = "unknown knob " + key + " (known:";
+                for (int i = 0; i < controls->count(); ++i) error += std::string(" ") + controls->info(i).key;
+                error += ")";
+                return false;
+            }
+            const guitar::ModelParamInfo& info = controls->info(index);
+            if (!(value >= info.min && value <= info.max)) {
+                char range[64];
+                std::snprintf(range, sizeof(range), " (%g to %g)", static_cast<double>(info.min), static_cast<double>(info.max));
+                error = "knob " + key + " out of range" + range;
+                return false;
+            }
+            values[static_cast<size_t>(index)] = value;
+        }
+        controls->set(values.data(), controls->count());
+    }
     if (!chain.installModel(std::move(model), &modelError)) { error = "model rejected: " + modelError; return false; }
 
     if (!o.ir.empty()) {

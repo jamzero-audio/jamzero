@@ -37,6 +37,32 @@ struct NeuralModelInfo {
     bool quantized = false;          // WaveNet running on the int16 engine
 };
 
+// One knob of a model that has knobs, as a control surface shows it
+struct ModelParamInfo {
+    const char* key;   // name in files
+    const char* name;
+    const char* unit;
+    float min;
+    float max;
+    float step;
+};
+
+// Control-thread handle to the knobs of a model. It stays usable after the model went to the audio thread and after the
+// model was replaced (the values then go nowhere).
+class ModelControls {
+public:
+    virtual ~ModelControls() = default;
+
+    virtual int count() const noexcept = 0;
+    virtual const ModelParamInfo& info(int index) const noexcept = 0;
+    virtual float value(int index) const noexcept = 0;
+    // Sets the first `count` knobs (clamped to their range). The audio thread takes the change at its next block, without
+    // a gap in the sound; nothing happens when no value differs. Not real-time safe (filters may be designed again).
+    virtual void set(const float* values, int count) = 0;
+    // Frees what the audio thread has finished with and sends a change that could not be queued earlier
+    virtual void reclaim() = 0;
+};
+
 // Streaming mono neural amplifier; one instance holds the recurrent state of one signal path.
 // Created and loaded outside the audio thread; process() never allocates.
 class NeuralModel {
@@ -44,6 +70,9 @@ public:
     virtual ~NeuralModel() = default;
 
     virtual const NeuralModelInfo& info() const noexcept = 0;
+
+    // Control thread: the knobs of the model, nullptr when it has none (the networks)
+    virtual std::shared_ptr<ModelControls> controls() { return nullptr; }
 
     // Clears the recurrent state
     virtual void reset() noexcept = 0;
@@ -66,7 +95,7 @@ constexpr size_t kMaxModelJsonBytes = 1u << 20;
 //     `precision` asks for float32;
 //   - a FIR amp profile ("format": "fir-amp-profile"): gain tables and knobs of an amp + cab, played by the FIR amp engine
 //     (not a network: two designed FIR filters around an oversampled tube stage); native engine only, built for
-//     `sampleRate` (44100 or 48000), the only kind of model that uses it.
+//     `sampleRate` (44100 or 48000), the only kind of model that uses it, and the only kind with knobs (controls()).
 // Every dimension and weight is checked before the network is built; returns nullptr and sets `error` otherwise.
 std::unique_ptr<NeuralModel> loadNeuralModel(std::string_view json, std::string* error = nullptr,
                                              ActivationMode activation = ActivationMode::Fast,

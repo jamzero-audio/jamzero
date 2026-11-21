@@ -30,7 +30,17 @@ public:
     bool installModel(std::unique_ptr<NeuralModel> model, std::string* error = nullptr);
 
     // Control thread: frees replaced models
-    void reclaim() { handoff_.reclaim(); }
+    void reclaim() {
+        handoff_.reclaim();
+        if (controls_) controls_->reclaim();
+    }
+
+    // Control thread: the knobs of the last installed model, nullptr when it has none
+    const std::shared_ptr<ModelControls>& controls() const noexcept { return controls_; }
+    // Control thread: turns the knobs of the last installed model (ignored by a model without knobs); no gap in the sound
+    void setKnobs(const float* values, int count) {
+        if (controls_) controls_->set(values, count);
+    }
 
     // Duration of each fade, applied at the next prepare()
     void setFadeMs(double ms) noexcept { fadeMs_ = ms; }
@@ -43,6 +53,7 @@ public:
 
 private:
     Handoff<NeuralModel> handoff_;
+    std::shared_ptr<ModelControls> controls_;  // control thread only
     NeuralModel* active_ = nullptr;    // audio thread only
     NeuralModel* incoming_ = nullptr;  // audio thread only
     enum class Phase { Idle, Blending, FadingOut, FadingIn };

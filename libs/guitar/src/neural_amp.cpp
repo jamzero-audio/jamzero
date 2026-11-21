@@ -40,7 +40,9 @@ bool NeuralAmp::installModel(std::unique_ptr<NeuralModel> model, std::string* er
     }
     model->reset();
     const NeuralModelInfo installed = info;
+    std::shared_ptr<ModelControls> controls = model->controls();
     if (!handoff_.publish(std::move(model))) return fail("too many pending models");
+    controls_ = std::move(controls);
     estimate_ = estimateNeuralModelCost(installed);
     return true;
 }

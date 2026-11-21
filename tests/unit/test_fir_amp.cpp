@@ -226,6 +226,223 @@ TEST_CASE("FIR amp process never allocates") {
     }
 }
 
+// Index of a knob by its key
+int knobIndex(const ModelControls& c, const std::string& key) {
+    for (int i = 0; i < c.count(); ++i) {
+        if (key == c.info(i).key) return i;
+    }
+    FAIL("no knob " << key);
+    return 0;
+}
+
+// Sets one knob and leaves the others where they are
+void turn(ModelControls& c, const std::string& key, float value) {
+    std::vector<float> values(static_cast<size_t>(c.count()));
+    for (int i = 0; i < c.count(); ++i) values[static_cast<size_t>(i)] = c.value(i);
+    values[static_cast<size_t>(knobIndex(c, key))] = value;
+    c.set(values.data(), c.count());
+}
+
+// A knob in display units and the same setting as the position a profile file holds
+struct KnobCase {
+    const char* key;
+    float value;
+    double position;
+    const char* profile = "crunch";
+};
+
+// One of each kind: a gain, the EQ, the level in dB, stages that switch on and the three that redesign the output filter
+const KnobCase kKnobCases[] = {
+    {"gain", 8.0f, 0.8},           {"bass", 3.0f, 0.8},         {"presence", -2.0f, 0.3},      {"volume", -6.0f, 0.5 - 6.0 / 24.08},
+    {"definition", 6.0f, 0.6},     {"clarity", 5.0f, 0.5},      {"power_sagging", 4.0f, 0.4},  {"pick", 3.0f, 0.8},
+    {"compressor", 5.0f, 0.5},     {"tube_shape", 10.0f, 1.0},  {"tube_bias", 6.0f, 0.6},      {"direct_mix", 4.0f, 0.4},
+    {"distorted_sense", -1.0f, 0.4}, {"noise_gate", 10.0f, 1.0}, {"cab_high_shift", 2.0f, 0.7},  {"cab_low_shift", -2.0f, 0.3},
+    {"cab_character", 3.0f, 0.8},  {"clean_sense", 2.0f, 0.7, "clean"},  // the clean sensitivity does nothing to a driven sound
+};
+
+TEST_CASE("FIR amp has knobs in display units, networks have none") {
+    auto m = loadCase("crunch", 48000);
+    const std::shared_ptr<ModelControls> c = m->controls();
+    REQUIRE(c != nullptr);
+    CHECK(c->count() == 20);
+    CHECK(std::string(c->info(0).key) == "gain");
+    CHECK(c->value(knobIndex(*c, "gain")) == doctest::Approx(4.5));       // position 0.45 of 0..10
+    CHECK(c->value(knobIndex(*c, "bass")) == doctest::Approx(0.0));       // noon of -5..5
+    CHECK(c->value(knobIndex(*c, "volume")) == doctest::Approx(0.0));     // dB
+    CHECK(c->value(knobIndex(*c, "tube_shape")) == doctest::Approx(3.28125));
+    for (int i = 0; i < c->count(); ++i) {
+        CAPTURE(c->info(i).key);
+        CHECK(c->info(i).min < c->info(i).max);
+        CHECK(c->info(i).step > 0.0f);
+        CHECK(c->value(i) >= c->info(i).min);
+        CHECK(c->value(i) <= c->info(i).max);
+    }
+    // Out-of-range and non-finite values: clamped and ignored
+    turn(*c, "gain", 99.0f);
+    CHECK(c->value(knobIndex(*c, "gain")) == 10.0f);
+    turn(*c, "gain", std::nanf(""));
+    CHECK(c->value(knobIndex(*c, "gain")) == 10.0f);
+
+    std::string err;
+    auto network = loadNeuralModel(loadFixtureText("amp_lstm16.json"), &err);
+    REQUIRE_MESSAGE(network != nullptr, err);
+    CHECK(network->controls() == nullptr);
+}
+
+TEST_CASE("A knob turned while playing ends up as the profile loaded with that setting") {
+    // The input is played three times: the knob moves after the first pass and the third pass is compared with a model built
+    // from a profile that holds the setting. Measured: identical samples for the EQ, the gate, DirectMix and the cab knobs,
+    // -141 dB for Volume, -82 to -99 dB for the others. That floor is not the knob: two models with the same settings and
+    // different pasts stay 85 dB apart (float32 one-poles near DC keep a rounding-sized difference, the curve's drive amplifies it)
+    for (const KnobCase& k : kKnobCases) {
+        CAPTURE(std::string(k.key));
+        const Golden g = loadGolden(k.profile);
+        auto live = loadCase(k.profile, 48000);
+        const std::shared_ptr<ModelControls> c = live->controls();
+        run(*live, g.in, 64);
+        turn(*c, k.key, k.value);
+        run(*live, g.in, 64);
+        const Signal turned = run(*live, g.in, 64);
+
+        json doc = json::parse(loadFixtureText(std::string("fir_amp_") + k.profile + ".json"));
+        doc["knobs"][k.key] = k.position;
+        std::string err;
+        auto fresh = loadNeuralModel(doc.dump(), &err, ActivationMode::Fast, NeuralEngine::Native, WaveNetPrecision::BuildDefault, 48000);
+        REQUIRE_MESSAGE(fresh != nullptr, err);
+        run(*fresh, g.in, 64);
+        run(*fresh, g.in, 64);
+        const Signal loaded = run(*fresh, g.in, 64);
+        CHECK(errorDb(loaded, turned, 0) < -75.0);
+
+        // And it is not the sound of before (measured: -1 to -30 dB)
+        auto before = loadCase(k.profile, 48000);
+        run(*before, g.in, 64);
+        run(*before, g.in, 64);
+        const Signal untouched = run(*before, g.in, 64);
+        CHECK(errorDb(untouched, turned, 0) > -40.0);
+        c->reclaim();
+    }
+}
+
+TEST_CASE("Turning a knob back restores the sound, and setting the same values does nothing") {
+    const Golden g = loadGolden("lead");
+    auto m = loadCase("lead", 48000);
+    const std::shared_ptr<ModelControls> c = m->controls();
+    const float gain = c->value(knobIndex(*c, "gain")), character = c->value(knobIndex(*c, "cab_character"));
+    run(*m, g.in, 64);
+    run(*m, g.in, 64);
+    const Signal original = run(*m, g.in, 64);
+
+    turn(*c, "gain", 2.0f);
+    turn(*c, "cab_character", -4.0f);
+    run(*m, g.in, 64);
+    turn(*c, "gain", gain);
+    turn(*c, "cab_character", character);
+    run(*m, g.in, 64);
+    CHECK(errorDb(original, run(*m, g.in, 64), 0) < -75.0);  // measured: identical samples
+
+    // Unchanged values queue nothing: the next block is bit-identical to an undisturbed run
+    auto quiet = loadCase("lead", 48000);
+    auto disturbed = loadCase("lead", 48000);
+    const std::shared_ptr<ModelControls> dc = disturbed->controls();
+    turn(*dc, "gain", dc->value(knobIndex(*dc, "gain")));
+    CHECK(hashSignal(run(*quiet, g.in, 64)) == hashSignal(run(*disturbed, g.in, 64)));
+}
+
+TEST_CASE("Knob changes made while the audio does not run are not lost") {
+    const Golden g = loadGolden("crunch");
+    auto m = loadCase("crunch", 48000);
+    const std::shared_ptr<ModelControls> c = m->controls();
+    // More changes than the queue holds, with no audio block in between
+    for (int i = 0; i <= 40; ++i) turn(*c, "gain", 1.0f + 0.2f * static_cast<float>(i));
+    run(*m, g.in, 64);
+    c->reclaim();  // what could not be queued goes now
+    run(*m, g.in, 64);
+    const Signal late = run(*m, g.in, 64);
+
+    json doc = crunchDocument();
+    doc["knobs"]["gain"] = 0.9;
+    std::string err;
+    auto fresh = loadNeuralModel(doc.dump(), &err, ActivationMode::Fast, NeuralEngine::Native, WaveNetPrecision::BuildDefault, 48000);
+    REQUIRE_MESSAGE(fresh != nullptr, err);
+    run(*fresh, g.in, 64);
+    run(*fresh, g.in, 64);
+    CHECK(errorDb(run(*fresh, g.in, 64), late, 0) < -75.0);  // measured: -82.8 dB (float32 rounding, as above)
+}
+
+TEST_CASE("Knobs set before the first sample are the sound from the first sample") {
+    // A preset sets its knobs on a model that has not played yet: no glide from the profile's own values. Measured: -139 dB (-20 dB with a glide)
+    const Golden g = loadGolden("crunch");
+    auto early = loadCase("crunch", 48000);
+    const std::shared_ptr<ModelControls> controls = early->controls();
+    turn(*controls, "gain", 8.0f);
+    turn(*controls, "volume", -9.0f);
+    turn(*controls, "direct_mix", 4.0f);
+    json doc = crunchDocument();
+    doc["knobs"]["gain"] = 0.8;
+    doc["knobs"]["volume"] = 0.5 - 9.0 / 24.08;
+    doc["knobs"]["direct_mix"] = 0.4;
+    std::string error;
+    auto loaded = loadNeuralModel(doc.dump(), &error, ActivationMode::Fast, NeuralEngine::Native, WaveNetPrecision::BuildDefault, 48000);
+    REQUIRE_MESSAGE(loaded, error);
+    const Signal a = run(*early, g.in, 64), b = run(*loaded, g.in, 64);
+    CHECK(errorDb(b, a, 0) < -120.0);
+
+    // The same after a reset
+    turn(*controls, "volume", 0.0f);
+    run(*early, g.in, 64);
+    early->reset();
+    turn(*controls, "volume", -9.0f);
+    loaded->reset();
+    CHECK(errorDb(run(*loaded, g.in, 64), run(*early, g.in, 64), 0) < -120.0);
+}
+
+TEST_CASE("A turned knob glides: the level does not jump") {
+    // A steady note, the Volume knob dropped by 12 dB at a crest of the wave: without the glide the output would jump by
+    // three quarters of the crest (3.6 times the largest step of the wave). Measured: the largest sample-to-sample step
+    // after the change is 0.80 of the largest one before
+    const Signal in = makeSine(220.0, 0.1, 48000, 48000);
+    auto probe = loadCase("crunch", 48000);
+    const Signal steady = run(*probe, in, 64);
+    size_t crest = 24000;
+    for (size_t i = 24000; i < 24218; ++i) {
+        if (std::fabs(steady[i]) > std::fabs(steady[crest])) crest = i;
+    }
+    double usual = 0.0;
+    for (size_t i = 12001; i < 24000; ++i) usual = std::max(usual, static_cast<double>(std::fabs(steady[i] - steady[i - 1])));
+    REQUIRE(0.75 * std::fabs(steady[crest]) > 3.0 * usual);
+
+    auto m = loadCase("crunch", 48000);
+    const std::shared_ptr<ModelControls> c = m->controls();
+    Signal out(in.size());
+    m->process(in.data(), out.data(), static_cast<uint32_t>(crest));
+    turn(*c, "volume", -12.0f);
+    m->process(in.data() + crest, out.data() + crest, static_cast<uint32_t>(in.size() - crest));
+    double after = 0.0;
+    for (size_t i = crest; i < crest + 4800; ++i) after = std::max(after, static_cast<double>(std::fabs(out[i] - out[i - 1])));
+    CHECK(after < 1.1 * usual);
+    // The new level is reached: a quarter of the old one (12 dB), within 10 ms plus the filter memory
+    CHECK(rms(out, 36000) == doctest::Approx(rms(steady, 36000) * std::pow(10.0, -12.0 / 20.0)).epsilon(0.01));
+}
+
+TEST_CASE("Taking a knob change allocates nothing on the audio thread") {
+    const Golden g = loadGolden("crunch");
+    for (const char* key : {"gain", "clarity", "noise_gate", "cab_character"}) {
+        CAPTURE(key);
+        auto m = loadCase("crunch", 48000);
+        const std::shared_ptr<ModelControls> c = m->controls();
+        Signal out(64);
+        m->process(g.in.data(), out.data(), 64);
+        turn(*c, key, 7.0f);  // the control thread computes and allocates here
+        {
+            AllocGuard guard;
+            for (size_t pos = 64; pos + 64 <= g.in.size(); pos += 64) m->process(g.in.data() + pos, out.data(), 64);
+            CHECK(guard.allocations() == 0);
+        }
+        c->reclaim();
+    }
+}
+
 TEST_CASE("FIR amp profiles outside the format are rejected with a reason") {
     CHECK(rejection(crunchDocument()).empty());
 

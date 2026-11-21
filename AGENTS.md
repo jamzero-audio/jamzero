@@ -55,7 +55,28 @@ Hardware access goes through the interfaces in `libs/audio_core` and `libs/audio
 - FIR amp (`fir_amp.hpp`, `fir_amp_design.hpp`): input FIR -> tube stage (gain computer, saturation curve at 16x, or 8x in two bands
   when Clarity is on) -> output FIR (amp x cab), with EQ, compressor, pick and noise gate stages. A profile is three tables of 256
   gains (bin k at k x 86.13 Hz: `amp_input`, `amp_output`, optional `cab`), 21 knob positions 0..1 and three scalars; unknown keys
-  and out-of-range values are rejected. Knobs are read at load: changing one means loading the profile again.
+  and out-of-range values are rejected.
+  - Knobs are live. A model that has knobs returns a `ModelControls` from `NeuralModel::controls()` (networks return nullptr):
+    values in display units (Gain 0..10, Bass -5..5, Volume in dB), set from the control thread. For the FIR amp the control thread
+    computes the complete settings (`FirAmp::Settings`; the output FIR is designed again only when a cab knob moved) and hands
+    them over through `Handoff`; the audio thread takes the newest at the top of a block (`FirAmp::apply`: taps swapped, no
+    allocation). The three gains glide over 10 ms (a design choice), a stage that switches on starts from a cleared state, and
+    settings that arrive before the first sample are taken as they are. 20 knobs (`kKnobs` in `fir_amp.cpp`); `clean_gain` stays
+    as the profile has it. Measured at 48 kHz: a knob turned while playing ends within -82 dB of a model loaded with that setting
+    (identical samples for the EQ, the gate, DirectMix and the cab knobs), the largest step during a 12 dB Volume change is 0.8 of
+    the wave's own.
+  - In a preset the knobs are `"model": {"path": ..., "knobs": {"gain": 6.5, "bass": -2}}` (display units; unknown keys and
+    out-of-range values are rejected, and so are knobs on a model that has none). `preparePreset` takes the knobs a preset does not
+    set from the model file; a saved preset holds all of them. They live in `GuitarPreset::amp` and are the parameters of the Amp
+    row of the effect table (`ampKnobsInfo()`), so `SetEffectParam`, revert and save work as for any effect. The first six (Gain,
+    Bass, Middle, Treble, Presence, Volume) are the main ones (`EffectInfo::mainParams`, `EffectState::mainParams`): the Effects
+    screen shows those and a "More settings" button for the others (`UiPresenter::toggleEffectDetails`).
+  - `guitar-tool process|report ... --knob gain=6.5 --knob bass=-2` renders with knobs set; `tests/fixtures/packages/guitarist` has
+    a preset on a synthetic profile ("Amp with knobs") to try them on the desktop node.
+  - Limits: the cost estimate is the one of the profile as loaded (turning Clarity on or off changes the oversampling, the estimate
+    does not follow); the profile's cabinet cannot be switched off. Measured on the host control thread: a knob set takes about
+    10 us, a cab knob 3 ms (the output FIR is designed again). ASSUMED: not measured on the ESP32-P4, where a cab knob may be slow
+    enough to lag behind a dragged slider.
   - The two FIR are designed at load on the control thread (256 and 512 taps at 44.1 kHz, the rate of the tables), then converted to
     the device rate in the frequency domain (311 and 590 taps at 48 kHz). `loadNeuralModel(..., sampleRate)` takes the rate;
     44100 and 48000 are supported.

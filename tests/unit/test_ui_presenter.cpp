@@ -1173,7 +1173,7 @@ TEST_CASE("the folder button exists on a computer and opens the folder on screen
     p.selectPresetRow(0);
     p.selectPresetRow(0);
     p.openPresetFolder();
-    CHECK(computer.openedFolders == std::vector<std::string>{"presets/Blues/Live", "presets"});
+    CHECK(computer.openedFolders == std::vector<std::string>{"presets", "presets"});  // the package, with its presets folder selected
 }
 
 TEST_CASE("the amp and the cabinet show their file and open the library on it") {
@@ -1199,7 +1199,7 @@ TEST_CASE("the amp and the cabinet show their file and open the library on it") 
     CHECK(p.view().libraryRows[1].detail == "nam");
 
     p.openLibraryFolder();
-    CHECK(backend.openedFolders == std::vector<std::string>{"models/Marshall"});
+    CHECK(backend.openedFolders == std::vector<std::string>{"models"});
 
     p.selectLibraryRow(0);  // up to the root: folders, None, then the files there
     CHECK(rowTexts(p.view().libraryRows) == std::vector<std::string>{"<Back", "[Fender", "[Marshall", "None", "clean-amp"});
@@ -1262,7 +1262,7 @@ TEST_CASE("an empty library says where the files go") {
     UiPresenter q(computer);
     q.refresh(0);
     q.openLibrary(LibraryKind::Model);
-    CHECK(q.view().libraryHint == "Drop .nam or .json model files into the folder (folder button), they appear here");
+    CHECK(q.view().libraryHint == "Open folder, then drop .nam or .json model files into models, they appear here");
 }
 
 TEST_CASE("the library is not a tab and leaves with the chain") {

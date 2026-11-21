@@ -6,7 +6,7 @@ namespace audionode::uisim {
 
 bool SimBackend::openFolder(const std::string& packageFolder) {
     if (packageDir_.empty()) return false;
-    return desktop::openInFileBrowser(desktop::packageFolderPath(packageDir_, packageFolder));
+    return desktop::showPackageInFileBrowser(packageDir_, packageFolder);
 }
 
 ui::HealthInfo SimBackend::health() {

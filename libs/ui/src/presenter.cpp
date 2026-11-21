@@ -382,7 +382,7 @@ void UiPresenter::rebuild() {
             }
             if (items.empty()) {
                 const std::string kinds = model ? ".nam or .json model files" : ".wav impulse responses";
-                v.libraryHint = backend_.canOpenFolders() ? "Drop " + kinds + " into the folder (folder button), they appear here"
+                v.libraryHint = backend_.canOpenFolders() ? "Open folder, then drop " + kinds + " into " + root + ", they appear here"
                                                           : "Copy " + kinds + " into the " + root + " folder of the card";
             }
         }
@@ -685,9 +685,8 @@ void UiPresenter::selectPresetRow(int row) {
 }
 
 void UiPresenter::openPresetFolder() {
-    const std::string folder = presetFolder_.empty() ? std::string("presets") : "presets/" + presetFolder_;
-    if (!backend_.openFolder(folder)) notify("Cannot open the folder here", Severity::Error);
-    else notify("Drop preset files into the folder", Severity::Neutral);
+    if (!backend_.openFolder("presets")) notify("Cannot open the folder here", Severity::Error);
+    else notify("Drop preset files into the presets folder", Severity::Neutral);
     rebuild();
 }
 
@@ -753,10 +752,9 @@ void UiPresenter::closeLibrary() {
 }
 
 void UiPresenter::openLibraryFolder() {
-    const std::string root = libraryKind_ == LibraryKind::Model ? "models" : "impulses";
-    const std::string folder = libraryFolder_.empty() ? root : root + "/" + libraryFolder_;
-    if (!backend_.openFolder(folder)) notify("Cannot open the folder here", Severity::Error);
-    else notify(libraryKind_ == LibraryKind::Model ? "Drop .nam or .json files into the folder" : "Drop .wav files into the folder", Severity::Neutral);
+    const bool model = libraryKind_ == LibraryKind::Model;
+    if (!backend_.openFolder(model ? "models" : "impulses")) notify("Cannot open the folder here", Severity::Error);
+    else notify(model ? "Drop .nam or .json files into the models folder" : "Drop .wav files into the impulses folder", Severity::Neutral);
     rebuild();
 }
 

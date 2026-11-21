@@ -837,7 +837,7 @@ TEST_CASE("presets in folders and the library are browsed by touch") {
     checkScreenshot(h.view, "presets_folders");
     h.tap("presets_open_folder");
     REQUIRE(h.backend.openedFolders.size() == 1);
-    CHECK(h.backend.openedFolders[0] == "presets/Blues");
+    CHECK(h.backend.openedFolders[0] == "presets");
     CHECK(h.backend.submitted == 0);
 
     h.tap("nav_effects");

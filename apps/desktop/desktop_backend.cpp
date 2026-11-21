@@ -64,7 +64,7 @@ bool DesktopBackend::selectAudioDevices(const ui::AudioSelection& selection, std
 }
 
 bool DesktopBackend::openFolder(const std::string& packageFolder) {
-    return openInFileBrowser(packageFolderPath(node_.packageDir(), packageFolder));
+    return showPackageInFileBrowser(node_.packageDir(), packageFolder);
 }
 
 }  // namespace audionode::desktop

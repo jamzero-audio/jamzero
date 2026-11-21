@@ -35,8 +35,11 @@ public:
     // Streams a big file: the last file read stays open, so sequential chunks need no reopen
     bool readRange(const std::string& path, uint64_t offset, uint32_t size, std::vector<uint8_t>& out, std::string* error) override;
     bool list(const std::string& dir, std::vector<std::string>& names, std::string* error) override;
+    bool listFolders(const std::string& dir, std::vector<std::string>& names, std::string* error) override;
 
 private:
+    // Lists the regular files (or the folders) of a package folder; hidden entries are left out
+    bool listEntries(const std::string& dir, bool folders, std::vector<std::string>& names, std::string* error);
     bool resolve(const std::string& path, std::string& full, std::string* error) const;
     void closeStream();
 

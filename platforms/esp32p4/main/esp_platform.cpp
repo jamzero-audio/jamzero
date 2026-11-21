@@ -123,6 +123,14 @@ bool PosixFileSource::readRange(const std::string& path, uint64_t offset, uint32
 }
 
 bool PosixFileSource::list(const std::string& dir, std::vector<std::string>& names, std::string* error) {
+    return listEntries(dir, false, names, error);
+}
+
+bool PosixFileSource::listFolders(const std::string& dir, std::vector<std::string>& names, std::string* error) {
+    return listEntries(dir, true, names, error);
+}
+
+bool PosixFileSource::listEntries(const std::string& dir, bool folders, std::vector<std::string>& names, std::string* error) {
     names.clear();
     std::string why;
     if (!dir.empty() && !config::validatePackagePath(dir, 128, &why)) {
@@ -139,7 +147,8 @@ bool PosixFileSource::list(const std::string& dir, std::vector<std::string>& nam
         const std::string name = entry->d_name;
         const std::string relative = dir.empty() ? name : dir + "/" + name;
         struct stat st;
-        if (::stat((root_ + "/" + relative).c_str(), &st) != 0 || !S_ISREG(st.st_mode)) continue;
+        if (::stat((root_ + "/" + relative).c_str(), &st) != 0 || (folders ? !S_ISDIR(st.st_mode) : !S_ISREG(st.st_mode))) continue;
+        if (name.empty() || name.front() == '.') continue;
         if (config::validatePackagePath(relative, 128, nullptr)) names.push_back(name);
     }
     ::closedir(d);

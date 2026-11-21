@@ -153,6 +153,8 @@ void DuplexAudio::stop() {
 
 uint32_t DuplexAudio::inputChannels() const { return impl_->deviceInputChannels; }
 
+uint32_t DuplexAudio::sampleRate() const { return impl_->deviceOpen ? impl_->device.sampleRate : 0; }
+
 std::string DuplexAudio::describe() const {
     const Impl& s = *impl_;
     if (!s.deviceOpen) return "audio device closed\n";

@@ -7,6 +7,7 @@
 #include <thread>
 
 #include "audionode/desktop/duplex_bridge.hpp"
+#include "audionode/desktop/rate_adapter.hpp"
 #include "audionode/network/udp_socket.hpp"
 #include "audionode/node/node_controller.hpp"
 #include "audionode/node/node_host.hpp"
@@ -28,7 +29,7 @@ struct DesktopAudioStats {
     uint64_t lateCallbacks = 0;  // callbacks that took longer than the audio they produced
     double meanMicros = 0.0;
     double worstMicros = 0.0;
-    uint64_t starvedFrames = 0;
+    uint64_t starvedFrames = 0;   // node output missing (bridge) plus converter FIFO underruns
     desktop::LiveInputStats input;
 };
 
@@ -51,9 +52,10 @@ public:
     // Audio thread, once per device callback: `in` has `deviceChannels` interleaved channels (null = silence), `out` gets `frames` stereo frames
     void process(const float* in, uint32_t deviceChannels, uint32_t firstChannel, float* out, uint32_t frames) noexcept;
 
-    // The device callback shape of DuplexAudio
+    // The device callback shape of DuplexAudio (reads from the channel set by setInputChannel)
     static void deviceCallback(void* self, const float* in, uint32_t deviceChannels, float* out, uint32_t frames) {
-        static_cast<DesktopNode*>(self)->process(in, deviceChannels, 0, out, frames);
+        auto* node = static_cast<DesktopNode*>(self);
+        node->process(in, deviceChannels, node->firstChannel_, out, frames);
     }
 
     node::NodeController& controller() { return *controller_; }
@@ -61,8 +63,14 @@ public:
     uint32_t sampleRate() const { return sampleRate_; }
     uint32_t blockFrames() const { return blockFrames_; }
     uint16_t port() const { return socket_.port(); }
-    // The first channel of the capture device the node listens to
+    // The first channel of the capture device the node listens to; call before the device starts
     void setInputChannel(uint32_t channel) { firstChannel_ = channel; }
+    // Rate the audio device runs at; another rate than the node's puts a converter (dsp::RateConverter) on both directions.
+    // Call after start() and before the device starts. False when the rate cannot be converted.
+    bool setDeviceRate(uint32_t rate, std::string* error);
+    uint32_t deviceRate() const { return deviceRate_; }
+    // Round trip delay of the conversion in seconds (0 when the device runs at the node rate)
+    double conversionLatencySeconds() const { return rate_.active() ? rate_.latencySeconds() : 0.0; }
 
     DesktopAudioStats audioStats() const;
     // Peaks (linear) since the last call
@@ -79,6 +87,8 @@ private:
     uint32_t sampleRate_ = 48000;
     uint32_t blockFrames_ = 64;
     uint32_t firstChannel_ = 0;
+    uint32_t deviceRate_ = 48000;
+    RateAdapter rate_;
 
     std::unique_ptr<SteadyClock> clock_;
     network::UdpSocket socket_;

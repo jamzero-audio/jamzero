@@ -264,13 +264,20 @@ Real audio in `ui-sim` (window mode only, miniaudio duplex device like `audio-no
 - `build/host/apps/desktop/audio-node --package tests/fixtures/packages/guitarist` runs a real node: miniaudio duplex device (callback = audio thread), a
   `network::UdpSocket` thread with a real monotonic clock, a service thread (player decoder, retired objects) and the LVGL window (or `--headless`).
   Options: `--list-devices`, `--input-device`, `--output-device` (substring), `--input-channel`, `--input-channels`, `--no-input`, `--no-audio`, `--buffer`,
-  `--margin`, `--port`, `--settings`, `--portrait`, `--light`, `--scale`, `--exit-after-ms`. Settings default to `~/.config/audio-node/<package>.settings`.
+  `--device-rate` (default: the device's own rate), `--margin`, `--port`, `--settings`, `--portrait`, `--light`, `--scale`, `--exit-after-ms`. Settings default to `~/.config/audio-node/<package>.settings`.
 - `platforms/desktop`: `DuplexAudio` (miniaudio, vendored in `third_party/miniaudio`), `DuplexBridge` (device callback of any size -> node blocks, unit-tested),
-  `DesktopNode` (threads and wiring), `runSdlWindow` (window loop shared with `ui-sim`). `apps/desktop/desktop_backend` is its `ui::IUiBackend`.
+  `DesktopNode` (threads and wiring), `RateAdapter` (device rate <-> node rate, below), `runWindow` (window loop shared with `ui-sim`). `apps/desktop/desktop_backend` is its `ui::IUiBackend`.
 - Tests: `test_duplex_bridge`, `test_desktop_node` (two nodes over loopback UDP with a fake device thread; guitar -> bass audio, 0 starved frames).
 - The Windows port is not started (Winsock in `udp_socket.hpp`, MSVC, WASAPI, CI) and nothing Windows is verified. The device picker UI is not built.
 - Measured on macOS with BlackHole (virtual, so timing says nothing about hardware): 64-frame buffers, callback mean 13-23 us, worst 43-64 us. The latency
-  printed at startup is computed from buffer sizes (ASSUMED); a device that is not 48 kHz adds miniaudio's resampler on top, not counted.
+  printed at startup is computed from buffer sizes (ASSUMED).
+- Sample rate: the node always runs at the package rate (48 kHz: the rate the models, IRs and measurements use). The device opens at its own rate
+  and `RateAdapter` converts both directions with `dsp::RateConverter` (exact rational polyphase, Kaiser-windowed sinc, float, linear phase; any pair of
+  8-384 kHz rates whose reduced ratio has at most 1024 phases). Measured on the host for 44.1/48/88.2/96/176.4/192 kHz in every direction: tone SNR
+  79-94 dB, flat within 0.03 dB up to 18 kHz, images and aliases above the lower Nyquist under -60 dB, about 0.5 ms per direction (0.25 ms between the
+  high rates), 0.03-0.13% of one Apple-silicon core per direction. The adapter adds a 4-frame FIFO (rounding of the two converters); `audio-node`
+  prints the computed round trip (1.19 ms at 44.1 kHz). Measured on the MacBook Pro speakers (44.1 kHz): 0 frames starved, callback mean 18-26 us.
+  `ui-sim --audio` still asks miniaudio for 48 kHz (its resampler converts if the device differs).
 
 ## UI
 

@@ -16,7 +16,7 @@ struct DuplexConfig {
     std::string inputDevice;     // name or part of it (case-insensitive); empty = system default
     std::string outputDevice;    // same
     bool capture = true;         // false opens a playback-only device
-    uint32_t sampleRate = 48000;
+    uint32_t sampleRate = 0;     // 0 = the device's own rate (no conversion by the OS or miniaudio)
     uint32_t periodFrames = 64;  // the device buffer, and the size of every callback
     uint32_t inputChannel = 0;   // first device channel used as the node's capture
 };
@@ -44,6 +44,7 @@ public:
     void stop();
 
     uint32_t inputChannels() const;  // channels of the capture device, 0 without capture
+    uint32_t sampleRate() const;     // rate of the callbacks
     // Device names, buffers granted by the driver and the software latency they add around the node (ASSUMED: buffer sizes only)
     std::string describe() const;
 

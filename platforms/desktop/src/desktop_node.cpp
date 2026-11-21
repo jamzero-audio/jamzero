@@ -63,6 +63,7 @@ bool DesktopNode::start(std::string* error) {
             return fail("package " + config_.packageDir + ": " + err);
         }
         sampleRate_ = device.audio.sampleRate;
+        deviceRate_ = sampleRate_;
         blockFrames_ = device.audio.blockFrames;
     }
     if (blockFrames_ == 0 || blockFrames_ > kMaxBlockFrames) return fail("block_frames must be between 1 and " + std::to_string(kMaxBlockFrames));
@@ -110,7 +111,13 @@ void DesktopNode::process(const float* in, uint32_t deviceChannels, uint32_t fir
         for (uint32_t i = 0; i < frames; ++i) peak = std::max(peak, std::fabs(in[static_cast<size_t>(i) * deviceChannels + std::min(firstChannel, deviceChannels - 1)]));
         updatePeak(inputPeak_, peak);
     }
-    bridge_->process(in, deviceChannels, firstChannel, out, frames, [this] { host_->processAudioBlock(); });
+    if (rate_.active()) {
+        rate_.process(in, deviceChannels, firstChannel, out, frames, [this](const float* nodeIn, uint32_t channels, float* nodeOut, uint32_t nodeFrames) {
+            bridge_->process(nodeIn, channels, 0, nodeOut, nodeFrames, [this] { host_->processAudioBlock(); });
+        });
+    } else {
+        bridge_->process(in, deviceChannels, firstChannel, out, frames, [this] { host_->processAudioBlock(); });
+    }
 
     float peak = 0.0f;
     for (uint32_t i = 0; i < frames * 2; ++i) peak = std::max(peak, std::fabs(out[i]));
@@ -119,10 +126,19 @@ void DesktopNode::process(const float* in, uint32_t deviceChannels, uint32_t fir
     const uint64_t ns = static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(SteadyNow::now() - begin).count());
     callbacks_.fetch_add(1, std::memory_order_relaxed);
     totalNs_.fetch_add(ns, std::memory_order_relaxed);
-    if (ns > static_cast<uint64_t>(static_cast<double>(frames) * 1e9 / sampleRate_)) late_.fetch_add(1, std::memory_order_relaxed);
+    if (ns > static_cast<uint64_t>(static_cast<double>(frames) * 1e9 / deviceRate_)) late_.fetch_add(1, std::memory_order_relaxed);
     uint64_t worst = worstNs_.load(std::memory_order_relaxed);
     while (ns > worst && !worstNs_.compare_exchange_weak(worst, ns, std::memory_order_relaxed)) {
     }
+}
+
+bool DesktopNode::setDeviceRate(uint32_t rate, std::string* error) {
+    if (!rate_.prepare(rate, sampleRate_, config_.inputChannels)) {
+        if (error) *error = "cannot convert between the device rate " + std::to_string(rate) + " Hz and the node rate " + std::to_string(sampleRate_) + " Hz";
+        return false;
+    }
+    deviceRate_ = rate;
+    return true;
 }
 
 DesktopAudioStats DesktopNode::audioStats() const {
@@ -132,7 +148,7 @@ DesktopAudioStats DesktopNode::audioStats() const {
     if (s.callbacks > 0) s.meanMicros = static_cast<double>(totalNs_.load(std::memory_order_relaxed)) * 1e-3 / static_cast<double>(s.callbacks);
     s.worstMicros = static_cast<double>(worstNs_.load(std::memory_order_relaxed)) * 1e-3;
     if (bridge_) {
-        s.starvedFrames = bridge_->starvedFrames();
+        s.starvedFrames = bridge_->starvedFrames() + (rate_.active() ? rate_.starvedFrames() : 0);
         s.input = bridge_->inputStats();
     }
     return s;

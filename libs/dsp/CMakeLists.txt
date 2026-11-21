@@ -15,6 +15,7 @@ add_library(audionode_dsp STATIC
     src/fuzz_factory_effect.cpp
     src/stage_slot.cpp
     src/stage_registry.cpp
+    src/rate_converter.cpp
 )
 add_library(audionode::dsp ALIAS audionode_dsp)
 target_include_directories(audionode_dsp PUBLIC include)

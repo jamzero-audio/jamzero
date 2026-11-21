@@ -39,6 +39,7 @@ void printUsage() {
                  "  --no-input             playback only: the capture is silence\n"
                  "  --no-audio             no audio device at all (network and UI only)\n"
                  "  --buffer <frames>      device buffer (default: the package's block size)\n"
+                 "  --device-rate <hz>     ask the device for this rate (default: its own rate; the node converts to and from the package rate)\n"
                  "  --margin <frames>      extra capture frames kept against device jitter (default 0)\n"
                  "  --headless             no window: run until Ctrl-C (or --exit-after-ms)\n"
                  "  --portrait --light --scale <f>   window layout\n"
@@ -112,6 +113,7 @@ int main(int argc, char** argv) {
         else if (arg == "--no-input") audio.capture = false;
         else if (arg == "--no-audio") noAudio = true;
         else if (arg == "--buffer") buffer = number();
+        else if (arg == "--device-rate") audio.sampleRate = number();
         else if (arg == "--margin") config.marginFrames = number();
         else if (arg == "--headless") headless = true;
         else if (arg == "--portrait") portrait = true;
@@ -156,16 +158,21 @@ int main(int argc, char** argv) {
     desktop::DuplexAudio device;
     bool deviceRunning = false;
     if (!noAudio) {
-        audio.sampleRate = node.sampleRate();
         audio.periodFrames = buffer ? buffer : node.blockFrames();
-        if (!device.open(audio, &desktop::DesktopNode::deviceCallback, &node, &error) || !device.start(&error)) {
+        node.setInputChannel(audio.inputChannel);
+        // The device runs at its own rate unless asked otherwise; the node converts what differs from the package rate
+        if (!device.open(audio, &desktop::DesktopNode::deviceCallback, &node, &error) || !node.setDeviceRate(device.sampleRate(), &error) ||
+            !device.start(&error)) {
             std::fprintf(stderr, "%s\n", error.c_str());
             node.stop();
             return 1;
         }
-        node.setInputChannel(audio.inputChannel);
         deviceRunning = true;
         std::fputs(device.describe().c_str(), stdout);
+        if (node.deviceRate() != node.sampleRate()) {
+            std::printf("rate conversion: device %u Hz <-> node %u Hz, adds %.2f ms to the round trip (filters and FIFO, computed)\n", node.deviceRate(),
+                        node.sampleRate(), node.conversionLatencySeconds() * 1e3);
+        }
     } else {
         std::printf("no audio device\n");
     }

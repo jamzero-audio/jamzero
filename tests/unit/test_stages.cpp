@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <complex>
 #include <vector>
 
 #include "audionode/dsp/delay_effect.hpp"
@@ -115,54 +116,203 @@ struct Rig {
     Rig(float semitones, float mix = 1.0f) : whammy(WhammyParams{semitones, mix}) { whammy.prepare(kRate, kBlock); }
 };
 
-// Energy of the last second of a signal that is not at the given frequencies, in dB of the whole (whole numbers of Hz only: they are orthogonal over one second)
-double strayDb(const std::vector<float>& x, const std::vector<double>& hz) {
-    const size_t from = x.size() - kRate;
-    double total = 0.0;
-    for (size_t i = from; i < x.size(); ++i) total += static_cast<double>(x[i]) * x[i];
-    double lines = 0.0;
-    for (double f : hz) {
-        REQUIRE(f == std::round(f));
-        const double c = 2.0 * std::cos(2.0 * kPi * f / kRate);
-        double s1 = 0.0, s2 = 0.0;
-        for (size_t i = from; i < x.size(); ++i) {
-            const double s = x[i] + c * s1 - s2;
-            s2 = s1;
-            s1 = s;
-        }
-        lines += 2.0 * (s1 * s1 + s2 * s2 - c * s1 * s2) / kRate;
+// How pure a shifted signal is over its last `seconds`
+struct Purity {
+    double strayDb = 0.0;  // energy that is not at the expected frequencies, in dB of the whole
+    double cents = 0.0;    // how far all of them sit from where they were expected
+};
+
+// Hann-windowed line energies; the lines must be multiples of 1 / seconds and two of those apart, which keeps them orthogonal.
+// A jump of the read head is good to a thousandth of a sample, so the pitch drifts by a hundredth of a cent: the lines are looked for within a cent.
+Purity purity(const std::vector<float>& x, const std::vector<double>& hz, double seconds = 1.0) {
+    const size_t n = static_cast<size_t>(seconds * kRate);
+    REQUIRE(x.size() >= n);
+    double top = 0.0;
+    for (size_t i = 0; i < hz.size(); ++i) {
+        REQUIRE(std::fabs(hz[i] * seconds - std::round(hz[i] * seconds)) < 1.0e-9);
+        for (size_t k = 0; k < i; ++k) REQUIRE(std::fabs(hz[i] - hz[k]) * seconds > 1.5);
+        top = std::max(top, hz[i]);
     }
-    return 10.0 * std::log10(std::max(1.0 - lines / std::max(total, 1.0e-30), 1.0e-12));
+    std::vector<double> w(n);
+    double sumW = 0.0, total = 0.0;
+    for (size_t i = 0; i < n; ++i) {
+        const double hann = 0.5 - 0.5 * std::cos(2.0 * kPi * static_cast<double>(i) / static_cast<double>(n));
+        w[i] = hann * x[x.size() - n + i];
+        sumW += hann;
+        total += w[i] * w[i];
+    }
+    // Energy the lines carry when they are all scaled by 1 + offset (a Hann window squares to 3/8 and averages 1/2)
+    auto lines = [&](double offset) {
+        double energy = 0.0;
+        for (double f : hz) {
+            const double c = 2.0 * std::cos(2.0 * kPi * f * (1.0 + offset) / kRate);
+            double s1 = 0.0, s2 = 0.0;
+            for (size_t i = 0; i < n; ++i) {
+                const double s = w[i] + c * s1 - s2;
+                s2 = s1;
+                s1 = s;
+            }
+            const double amplitude2 = 4.0 * (s1 * s1 + s2 * s2 - c * s1 * s2) / (sumW * sumW);
+            energy += 0.5 * amplitude2 * 0.375 * static_cast<double>(n);
+        }
+        return energy;
+    };
+    // Coarse steps of a quarter of a line width at the highest line, then a ternary search around the best one
+    const double cent = std::pow(2.0, 1.0 / 1200.0) - 1.0;
+    const double step = 0.25 / (seconds * top);
+    double best = 0.0, bestEnergy = -1.0;
+    for (double offset = -cent; offset <= cent; offset += step) {
+        const double e = lines(offset);
+        if (e > bestEnergy) {
+            bestEnergy = e;
+            best = offset;
+        }
+    }
+    double lo = best - step, hi = best + step;
+    for (int i = 0; i < 24; ++i) {
+        const double a = lo + (hi - lo) / 3.0, b = hi - (hi - lo) / 3.0;
+        if (lines(a) < lines(b)) lo = a;
+        else hi = b;
+    }
+    Purity p;
+    p.cents = 1200.0 * std::log2(1.0 + 0.5 * (lo + hi));
+    p.strayDb = 10.0 * std::log10(std::max(1.0 - lines(0.5 * (lo + hi)) / std::max(total, 1.0e-300), 1.0e-12));
+    return p;
 }
 
-// Steady partials of one or more notes, each note given by the pitch it has after a shift by `ratio`
-std::vector<float> steadyNotes(const std::vector<double>& shiftedHz, double ratio, int partials, double seconds, double amplitude = 0.1) {
+// Steady partials (1/h) of one or more notes
+std::vector<float> steadyNotes(const std::vector<double>& notesHz, int partials, double seconds, double amplitude = 0.1) {
     std::vector<float> out(static_cast<size_t>(seconds * kRate));
     for (size_t i = 0; i < out.size(); ++i) {
         const double t = static_cast<double>(i) / kRate;
         double v = 0.0;
-        for (size_t n = 0; n < shiftedHz.size(); ++n) {
-            for (int h = 1; h <= partials; ++h) v += std::sin(2.0 * kPi * shiftedHz[n] / ratio * h * t + 0.7 * static_cast<double>(n) + 0.3 * h) / h;
+        for (size_t n = 0; n < notesHz.size(); ++n) {
+            for (int h = 1; h <= partials; ++h) v += std::sin(2.0 * kPi * notesHz[n] * h * t + 0.7 * static_cast<double>(n) + 0.3 * h) / h;
         }
         out[i] = static_cast<float>(amplitude * v);
     }
     return out;
 }
 
+// Energy of the last 2.7 s of a signal further than 1.2 % + 3 Hz from every partial of the notes once shifted by `ratio`, in dB of the whole.
+// The band leaves room for the few cents by which period-long jumps pull the notes of a chord towards a common period.
+double outsideDb(const std::vector<float>& x, const std::vector<double>& notesHz, int partials, double ratio) {
+    const size_t n = size_t{1} << 17;
+    REQUIRE(x.size() >= n);
+    std::vector<std::complex<double>> bins(n);
+    for (size_t i = 0; i < n; ++i) bins[i] = (0.5 - 0.5 * std::cos(2.0 * kPi * static_cast<double>(i) / static_cast<double>(n))) * x[x.size() - n + i];
+    // In-place radix-2 FFT
+    for (size_t i = 1, j = 0; i < n; ++i) {
+        size_t bit = n >> 1;
+        for (; j & bit; bit >>= 1) j ^= bit;
+        j ^= bit;
+        if (i < j) std::swap(bins[i], bins[j]);
+    }
+    for (size_t len = 2; len <= n; len <<= 1) {
+        const std::complex<double> step = std::polar(1.0, -2.0 * kPi / static_cast<double>(len));
+        for (size_t i = 0; i < n; i += len) {
+            std::complex<double> w = 1.0;
+            for (size_t k = 0; k < len / 2; ++k, w *= step) {
+                const std::complex<double> a = bins[i + k], b = bins[i + k + len / 2] * w;
+                bins[i + k] = a + b;
+                bins[i + k + len / 2] = a - b;
+            }
+        }
+    }
+    const double binHz = static_cast<double>(kRate) / static_cast<double>(n);
+    double total = 0.0, outside = 0.0;
+    for (size_t k = 0; k < n / 2; ++k) {
+        const double f = static_cast<double>(k) * binHz;
+        bool near = false;
+        for (size_t i = 0; i < notesHz.size() && !near; ++i) {
+            for (int h = 1; h <= partials && !near; ++h) near = std::fabs(f - notesHz[i] * h * ratio) < 0.012 * notesHz[i] * h * ratio + 3.0;
+        }
+        const double e = std::norm(bins[k]);
+        total += e;
+        if (!near) outside += e;
+    }
+    return 10.0 * std::log10(std::max(outside / std::max(total, 1.0e-300), 1.0e-12));
+}
+
+// Milliseconds from `at` until the output first reaches `share` of the peak it has in the 100 ms after `at`
+double onsetMs(const std::vector<float>& out, size_t at, float share) {
+    const size_t end = std::min(out.size(), at + kRate / 10);
+    float peak = 0.0f;
+    for (size_t i = at; i < end; ++i) peak = std::max(peak, std::fabs(out[i]));
+    for (size_t i = at; i < end; ++i) {
+        if (std::fabs(out[i]) >= share * peak) return 1000.0 * static_cast<double>(i - at) / kRate;
+    }
+    return 100.0;
+}
+
 }  // namespace
 
 TEST_CASE("whammy holds a pure tone exactly on the shifted pitch") {
-    for (double hz : {220.0, 880.0}) {
-        for (float semis : {-24.0f, -12.0f, -5.0f, 7.0f, 12.0f, 24.0f}) {
-            const double ratio = std::pow(2.0, semis / 12.0);
-            const double shifted = std::round(hz * ratio);
-            Rig rig(semis);
-            const auto out = render(rig.whammy, steadyNotes({shifted}, ratio, 1, 2.0, 0.3));
-            CAPTURE(hz);
-            CAPTURE(semis);
-            // Measured: -44 to -90 dB; 0 to -33 dB when a jump dropped the fraction of the head position, which left the tone sharp
-            CHECK(strayDb(out, {shifted}) < -40.0);
+    // The second level is -70 dBFS: a quiet tail is shifted like a loud note
+    for (double amplitude : {0.3, 0.0003}) {
+        for (double hz : {220.0, 880.0}) {
+            for (float semis : {-24.0f, -12.0f, -5.0f, 7.0f, 12.0f, 24.0f}) {
+                const double ratio = std::pow(2.0, semis / 12.0);
+                const double shifted = std::round(hz * ratio);
+                Rig rig(semis);
+                const auto out = render(rig.whammy, steadyNotes({shifted / ratio}, 1, 2.0, amplitude));
+                const Purity p = purity(out, {shifted});
+                CAPTURE(amplitude);
+                CAPTURE(hz);
+                CAPTURE(semis);
+                // Measured: -56 to -120 dB, within 0.012 cent. A jump that drops the fraction of the head position leaves the tone 0.13 cent or more off.
+                CHECK(p.strayDb < -50.0);
+                CHECK(std::fabs(p.cents) < 0.05);
+            }
         }
+    }
+}
+
+TEST_CASE("whammy keeps the notes of a chord apart") {
+    const std::vector<double> fifth = {82.41, 123.47};                                    // E2 B2
+    const std::vector<double> sixStrings = {82.41, 123.47, 164.81, 207.65, 246.94, 329.63};  // E major, equal temperament
+    for (float semis : {-12.0f, -5.0f, 7.0f, 12.0f}) {
+        const double ratio = std::pow(2.0, semis / 12.0);
+        CAPTURE(semis);
+        // Measured: -55.6 to -57.0 dB. A head that jumps as soon as one of the two notes matches gives -2.8 dB a fourth down;
+        // a fade over a quarter of the time between jumps -45.3 to -47.5 dB.
+        Rig a(semis);
+        CHECK(outsideDb(render(a.whammy, steadyNotes(fifth, 8, 4.0)), fifth, 8, ratio) < -52.0);
+        // Measured: -35.8 to -39.3 dB; -4.1 dB a fourth down and -7.8 dB an octave down in the first case, -27.2 to -29.0 dB in the second
+        Rig b(semis);
+        CHECK(outsideDb(render(b.whammy, steadyNotes(sixStrings, 6, 4.0, 0.05)), sixStrings, 6, ratio) < -33.0);
+    }
+}
+
+TEST_CASE("whammy plays a note that starts after a pause without the delay of the last one") {
+    // A low E, a pause, then a G: the read head must not sit a period of the E behind when the G starts
+    std::vector<float> in = note(82.41, 1.0);
+    in.resize(in.size() + 3 * kRate / 10, 0.0f);
+    const size_t at = in.size();
+    const auto second = note(196.0, 0.5);
+    in.insert(in.end(), second.begin(), second.end());
+    for (float semis : {-24.0f, -12.0f, -5.0f, 7.0f, 12.0f, 24.0f}) {
+        Rig rig(semis);
+        const auto out = render(rig.whammy, in);
+        CAPTURE(semis);
+        // Measured: 0.1 to 3.1 ms; 6 to 10.5 ms without the attack detection (0.2 ms two octaves up)
+        CHECK(onsetMs(out, at, 0.25f) < 5.0);
+    }
+}
+
+TEST_CASE("whammy brings a hard attack out over a ringing note") {
+    // A low E rings, then a G is picked five times as loud
+    std::vector<float> in = note(82.41, 2.0);
+    for (float& v : in) v *= 0.2f;
+    const size_t at = kRate;
+    const auto second = note(196.0, 1.0);
+    for (size_t i = 0; i < second.size(); ++i) in[at + i] += second[i];
+    for (float semis : {-24.0f, -12.0f, -5.0f, 7.0f, 12.0f, 24.0f}) {
+        Rig rig(semis);
+        const auto out = render(rig.whammy, in);
+        CAPTURE(semis);
+        // Measured: 0.7 to 8.5 ms; 9.1 to 22.7 ms without the attack detection
+        CHECK(onsetMs(out, at, 0.5f) < 10.0);
     }
 }
 
@@ -198,15 +348,20 @@ TEST_CASE("whammy at unison and with the mix at zero passes the input through") 
     }
 }
 
-TEST_CASE("whammy keeps its latency bounded") {
-    for (float semis : {12.0f, -12.0f, 5.0f}) {
-        Rig wRig(semis);
-        auto& w = wRig.whammy;
-        float worst = 0.0f;
-        const auto in = note(110.0, 2.0);
-        render(w, in, [&](size_t) { worst = std::max(worst, w.shiftedDelaySamples()); });
-        CAPTURE(semis);
-        CHECK(worst < 0.04f * kRate);
+TEST_CASE("whammy plays a ringing note about one period late") {
+    for (double hz : {82.41, 196.0}) {
+        for (float semis : {-24.0f, -12.0f, -5.0f, 7.0f, 12.0f, 24.0f}) {
+            Rig rig(semis);
+            auto& w = rig.whammy;
+            float worst = 0.0f;
+            render(w, note(hz, 2.0), [&](size_t offset) {
+                if (offset > kRate / 10) worst = std::max(worst, w.shiftedDelaySamples());
+            });
+            CAPTURE(hz);
+            CAPTURE(semis);
+            // Measured: the period plus 0.1 to 1.1 ms (E2 12.2 to 13.2 ms, G3 5.2 to 6.2 ms)
+            CHECK(worst < kRate / hz + 0.002 * kRate);
+        }
     }
 }
 

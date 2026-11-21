@@ -98,7 +98,7 @@ CostEstimate PitchEffect::estimateCost() const {
     c.macsPerSample = 40.0 * kVoices;  // ASSUMED: lowpass, cubic read, crossfade, decimation and the amortized splice search, per voice
     c.otherOpsPerSample = 8.0 * kVoices;
     c.stateBytes = 40 * 1024 * kVoices;  // delay line, decimated copy and search scores of each voice
-    c.latencySamples = 0;                // the dry path has none; the shifted one is 4-18 ms depending on the note
+    c.latencySamples = 0;                // the dry path has none; a shifted voice is one period of the note behind (12 ms on E2)
     return c;
 }
 

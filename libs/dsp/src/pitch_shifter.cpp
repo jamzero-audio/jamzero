@@ -9,11 +9,16 @@ namespace {
 
 constexpr float kQ32 = 4294967296.0f;
 constexpr int64_t kOne = int64_t{1} << 32;
-constexpr int kMinDelay = 3;          // the cubic read needs two samples on each side of the head
+constexpr int kMinDelay = 3;             // the cubic read needs two samples on each side of the head
 constexpr int kFadeSteps = 256;
-constexpr float kPoorScore = 0.5f;    // below this the match is not trusted: wait for a better spot when the head moves away
+constexpr float kPoorScore = 0.5f;       // below this the match is not trusted: the period of the last good match stands in
 constexpr float kPeakTolerance = 0.05f;  // the first peak within this of the best one wins, so the jump is one period, not several
-constexpr int kRetryDelay = 128;      // samples between two searches that found nothing
+constexpr int kRetryDelay = 64;          // shortest wait after a period measurement while the head lags (one block)
+constexpr int kLongestWait = 1024;       // a period measured longer ago than this is measured again
+constexpr int kSearchSlack = 8;          // samples around the measured period searched for the matching spot
+constexpr float kFadeShare = 1.0f;       // share of the time between two jumps spent fading: 1 leaves no step at the splice rate
+constexpr float kAttackRatio = 8.0f;     // fast over slow input power that makes a pick attack (a step of about 12 dB)
+constexpr float kAttackFloor = 1.0e-9f;  // mean square under -90 dBFS is never an attack
 
 int powerOfTwoAtLeast(int n) {
     int p = 1;
@@ -44,17 +49,21 @@ bool PitchShifter::prepare(uint32_t sampleRate, float minHz) {
     const float sr = static_cast<float>(sampleRate);
     maxPeriod_ = static_cast<int>(std::ceil(sr / minHz));
     minCrossfade_ = static_cast<int>(std::lround(sr * 0.001f));
-    maxCrossfade_ = static_cast<int>(std::lround(sr * 0.012f));
+    maxCrossfade_ = static_cast<int>(std::lround(sr * 0.100f));
     corrLength_ = static_cast<int>(std::lround(sr * 0.010f));
+    shortestJump_ = static_cast<int>(sampleRate / 400);
+    // Input power over 1 ms against 30 ms: the first rises with a pick attack, the second still holds what was ringing
+    fastCoeff_ = 1.0f - std::exp(-1.0f / (0.001f * sr));
+    slowCoeff_ = 1.0f - std::exp(-1.0f / (0.030f * sr));
     jumpGuess_ = static_cast<int>(std::lround(sr * 0.006f));
 
-    // The head never goes further than one search range plus a crossfade, and a search needs a window beyond it
-    capacity_ = powerOfTwoAtLeast(2 * (maxPeriod_ + maxCrossfade_ + corrLength_ + 600));
+    // While it fades out the old head is up to two jumps from the write head, and a search needs a window beyond it
+    capacity_ = powerOfTwoAtLeast(2 * (maxPeriod_ + shortestJump_) + corrLength_ + 4 * minCrossfade_ + 64);
     mask_ = capacity_ - 1;
     buffer_.assign(static_cast<size_t>(capacity_), 0.0f);
     coarse_.assign(static_cast<size_t>(capacity_ / kDecimation), 0.0f);
     coarseMask_ = capacity_ / kDecimation - 1;
-    scores_.assign(static_cast<size_t>((maxPeriod_ + maxCrossfade_ + 700) / kDecimation + 16), 0.0f);
+    scores_.assign(static_cast<size_t>((maxPeriod_ + shortestJump_) / kDecimation + 16), 0.0f);
 
     fadeTable_.resize(kFadeSteps + 2);
     for (int i = 0; i <= kFadeSteps + 1; ++i) fadeTable_[static_cast<size_t>(i)] = 0.5f - 0.5f * std::cos(3.14159265f * static_cast<float>(i) / kFadeSteps);
@@ -75,6 +84,9 @@ void PitchShifter::reset() {
     current_ = previous_ = static_cast<int64_t>(kMinDelay) * kOne;
     fadeLength_ = fadePos_ = 0;
     cooldown_ = 0;
+    measured_ = trusted_ = false;
+    attackHold_ = 0;
+    fastPower_ = slowPower_ = 0.0f;
     jumpGuess_ = static_cast<int>(std::lround(static_cast<float>(sampleRate_) * 0.006f));
 }
 
@@ -130,6 +142,11 @@ void PitchShifter::process(float* samples, uint32_t frames, float ratioStart, fl
             phase_ = 0;
         }
         if (cooldown_ > 0) --cooldown_;
+        const float power = v * v;
+        fastPower_ += fastCoeff_ * (power - fastPower_);
+        slowPower_ += slowCoeff_ * (power - slowPower_);
+        if (attackHold_ > 0) --attackHold_;
+        else if (fastPower_ > kAttackRatio * slowPower_ && fastPower_ > kAttackFloor) attack(speed, upward);
 
         if (fadePos_ >= fadeLength_) maybeSplice(speed, upward);
 
@@ -150,42 +167,82 @@ void PitchShifter::process(float* samples, uint32_t frames, float ratioStart, fl
     }
 }
 
-// Jump the read head by about a period before it meets the write head (pitch up) or lags too far behind (pitch down)
+// Jump the read head by a period before it meets the write head (pitch up) or once it lags a period behind (pitch down)
 void PitchShifter::maybeSplice(float speed, bool upward) noexcept {
     const int cur = static_cast<int>(current_ >> 32);
-    const int fade = std::clamp(static_cast<int>(std::lround(static_cast<float>(jumpGuess_) * 0.5f)), minCrossfade_, maxCrossfade_);
-    const int wideLo = std::max(static_cast<int>(speed * static_cast<float>(fade)) + 1, static_cast<int>(sampleRate_ / 400));  // 2.5 ms
-    const int wideHi = wideLo + maxPeriod_;
-
-    int minJump = wideLo;
-    int maxJump = wideHi;
-    bool forced = false;
-    if (upward) {
-        if (cur > kMinDelay + static_cast<int>(speed * static_cast<float>(fade)) + 1) return;
-    } else {
-        // Lagging: wait until the head is about one jump behind, then look for a spot that matches
-        if (cooldown_ > 0) return;
-        const int trigger = std::max(wideLo, jumpGuess_ + jumpGuess_ / 4);
-        forced = cur >= kMinDelay + wideHi + 1;
-        if (cur < kMinDelay + trigger && !forced) return;
-        maxJump = std::min(wideHi, cur - kMinDelay - 2);
-        if (maxJump < minJump) return;
-    }
-
+    const int shortest = shortestJump_;
     float score = 0.0f;
-    const float target = findJump(cur, upward, minJump, maxJump, corrLength_, score);
-    if (!upward && !forced && score < kPoorScore) {
-        cooldown_ = kRetryDelay;
+    // Length of a fade that lasts while the heads move by `distance`
+    auto fadeOver = [&](float distance) {
+        return static_cast<int>(std::clamp(distance / std::max(speed, 1.0e-6f), static_cast<float>(minCrossfade_), static_cast<float>(maxCrossfade_)));
+    };
+
+    if (upward) {
+        // The head closes in on the write head: it jumps back one period while it still has room to fade out
+        const int room = cur - kMinDelay - 1;
+        const int least = static_cast<int>(speed * static_cast<float>(minCrossfade_)) + 1;  // room the shortest fade needs
+        if (room > std::max(least, static_cast<int>(kFadeShare * static_cast<float>(jumpGuess_)))) return;
+        float target = findJump(cur, true, shortest, shortest + maxPeriod_, corrLength_, score);
+        // Nothing matches (a pick attack, noise): the period of the last good match stands in
+        if (score < kPoorScore) target = findJump(cur, true, std::max(shortest, jumpGuess_ - kSearchSlack), jumpGuess_ + kSearchSlack, corrLength_, score);
+        const int jump = static_cast<int>(std::lround(target - static_cast<float>(cur)));
+        if (score >= kPoorScore) jumpGuess_ = std::clamp(jump, shortest, shortest + maxPeriod_);
+        // The fade lasts a share of the time to the next jump, and no longer than the old head can still play
+        splice(target, fadeOver(std::min(kFadeShare * static_cast<float>(jump), static_cast<float>(room))));
         return;
     }
 
+    // Lagging: the head can only jump as far forward as it is behind, so it waits for one period of what is played now
+    if (cooldown_ > 0) return;
+    const int room = cur - kMinDelay - 2;
+    if (room < shortest) return;
+    const int longest = shortest + maxPeriod_;
+    if (!measured_ || room < jumpGuess_ - kSearchSlack) {
+        // The period is read on the newest signal; the jump comes at a later call, which keeps the two searches in different blocks
+        const float period = findJump(kMinDelay + 1, true, shortest, longest, corrLength_, score);
+        trusted_ = score >= kPoorScore;
+        if (trusted_) jumpGuess_ = std::clamp(static_cast<int>(std::lround(period)), shortest, longest);
+        measured_ = true;
+        const float wait = static_cast<float>(jumpGuess_ - room) / std::max(speed, 1.0e-6f) + 1.0f;
+        cooldown_ = static_cast<int>(std::clamp(wait, static_cast<float>(kRetryDelay), static_cast<float>(kLongestWait)));
+        return;
+    }
+    measured_ = false;
+    float target = findJump(cur, false, std::max(shortest, jumpGuess_ - kSearchSlack), std::min(room, jumpGuess_ + kSearchSlack), corrLength_, score);
+    if (score < kPoorScore && trusted_) {
+        // That period does not hold where the head is: the best spot within reach, or a new measurement
+        target = findJump(cur, false, shortest, std::min(room, longest), corrLength_, score);
+        if (score < kPoorScore && room < longest) {
+            cooldown_ = kRetryDelay;
+            return;
+        }
+    }
+    const int jump = static_cast<int>(std::lround(static_cast<float>(cur) - target));
+    // The fade ends when the next jump is due: a share of this jump's time, sooner when the head is further behind than one period
+    splice(target, fadeOver(std::min(kFadeShare * static_cast<float>(jump), static_cast<float>(2 * jump - room))));
+}
+
+// A pick attack well above what was ringing: the head goes next to the write head, what it was playing is masked
+void PitchShifter::attack(float speed, bool upward) noexcept {
+    attackHold_ = corrLength_;
+    const int cur = static_cast<int>(current_ >> 32);
+    // Going up the head needs room for this fade and for a first stretch of the note
+    const int near = upward ? kMinDelay + 1 + static_cast<int>(speed * static_cast<float>(minCrossfade_)) + shortestJump_ : kMinDelay;
+    if (cur <= near + shortestJump_) return;
+    if (upward) jumpGuess_ = shortestJump_;
+    cooldown_ = 0;
+    measured_ = false;
+    splice(static_cast<float>(near), minCrossfade_);
+}
+
+// Starts the fade from the current head to a head at the delay `target`
+void PitchShifter::splice(float target, int fade) noexcept {
     previous_ = current_;
     // The search starts from the whole-sample part of the head: its fraction stays in the jump, or every jump would shorten the delay a little
     const int64_t jumped = static_cast<int64_t>(target * kQ32) + (current_ & (kOne - 1));
     current_ = std::clamp(jumped, static_cast<int64_t>(kMinDelay) * kOne, static_cast<int64_t>(capacity_ - 8) * kOne);
     fadeLength_ = fade;
     fadePos_ = 0;
-    if (score > 0.6f) jumpGuess_ = std::clamp(static_cast<int>(std::lround(std::fabs(target - static_cast<float>(cur)))), 16, maxPeriod_);
 }
 
 // Normalized correlation of the window around `from` with the one around `delay`
@@ -216,8 +273,6 @@ float PitchShifter::findJump(int from, bool backwards, int minJump, int maxJump,
         const float r = at(from - m);
         refEnergy += r * r;
     }
-    if (refEnergy < 1.0e-9f * static_cast<float>(length)) return std::clamp(centre, static_cast<float>(lo), static_cast<float>(hi));
-
     // Coarse pass on the decimated copy: group D covers the full-rate delays around phase + 4 D - 1.5
     auto toCoarse = [&](int full) { return (full - phase_ + 4) >> 2; };
     const int refD = toCoarse(from);

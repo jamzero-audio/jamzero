@@ -212,10 +212,33 @@ Hardware access goes through the interfaces in `libs/audio_core` and `libs/audio
  (new preset, empty name = next numbered name). `DeviceState::presetModified` marks unsaved edits; selecting a preset again reverts, a mode
  change drops them.
 - Files: `config/authoring.hpp` serializes a preset, adds it to `config.json` and writes through `IFileSource::write` (temp file + rename on
- `DirectoryFileSource`). The preset file is written before `config.json`, so an interrupted save leaves at worst an unused file.
+ `DirectoryFileSource`). The preset file is written before `config.json`, so an interrupted save leaves a file that the next load finds in the
+ presets folder (see below).
  A read-only source (the emulator mount) refuses saves; `DeviceState::presetsWritable` tells the UI.
 - The Effects tab shows only when the device reports effects; the clone name dialog uses `lv_keyboard` (ASCII, 64 characters). Tests drive the
  keyboard through `UiView::keyboardKeyBounds`.
+
+## Library and preset folders
+
+- The package folders `models/` (`.nam`, `.json`), `impulses/` (`.wav`) and `presets/` (`.json`) are listed with their subfolders (up to 4 levels,
+  `config/library.hpp`, `IFileSource::listFolders`; hidden files are left out). `LoadedPackage::models` / `cabinets` and `DeviceState::models` /
+  `cabinets` hold them (at most `limits.maxLibraryFiles` = 256 each); `DeviceState::modelPath` / `cabinetPath` are the files of the edited preset.
+- Presets: the ones `config.json` lists come first (validated with a dry run at load, as before), then `presets/**.json` it does not list
+  (`PresetRef::discovered`, `folder`). Found presets are only parsed at load: a broken model shows when the preset is chosen (`SelectPreset` fails,
+  the sound stays). A found file that does not parse, or whose id is taken, is skipped with a warning. `maxPresets` is 128.
+- Commands: `SetModel(path)` and `SetCabinet(path)` put a library file (or none: empty path) in the edited preset (prepared on the control thread,
+  installed like a preset; the amp knobs take the new model's values; a broken file is `Failed` and nothing changes); `RescanLibrary` lists the
+  folders again (new files appear, found presets whose file is gone leave the list, except the active one). `NodeController::working_` is the edited
+  document (model, cabinet, knob count); the other edits live in the effect rows. Overwrite and Clone save the chosen files; Clone writes into the
+  folder of the preset it was made from.
+- UI: the Presets screen shows one folder (Back, subfolders with their preset count, presets with their number in the whole list) and opens where
+  the active preset is. The Amp and Cabinet cards of the Effects screen show their file and a Change button that opens `Screen::Library` (no tab:
+  Back, subfolders, None at the root, files; choosing one applies it and returns to Effects). Both screens send `RescanLibrary` when they open and
+  every 2 s while shown. `IUiBackend::canOpenFolders` / `openFolder` (desktop node and ui-sim: `desktop::openInFileBrowser`, Finder / Explorer /
+  xdg-open, no shell) show the "Open folder" button: drop files into the folder and they appear. The device has no such button.
+- Package paths accept ASCII letters, digits, space and `._-/()[]+,'&#!~@=` (model file names); nothing beyond ASCII yet.
+- Limits: a found preset's model and IR are not checked before it is chosen, and it is not counted in the memory estimate of the package; files
+  are not watched (the screens poll); dropping files into the folders of the card while the P4 runs is not a use case (no screen button there).
 
 ## Real-time rules (SPECS 6.4)
 

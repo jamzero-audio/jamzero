@@ -47,7 +47,7 @@
       }
     },
     "preset": {"$ref": "#/$defs/presetRef"},
-    "presets": {"type": "array", "maxItems": 64, "items": {"$ref": "#/$defs/presetRef"}},
+    "presets": {"type": "array", "maxItems": 128, "items": {"$ref": "#/$defs/presetRef"}},
     "aoo": {
       "type": "object",
       "additionalProperties": false,

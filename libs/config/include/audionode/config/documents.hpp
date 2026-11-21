@@ -29,6 +29,8 @@ struct AudioSettings {
 struct PresetRef {
     std::string id;
     std::string path;
+    std::string folder;       // subfolder of presets/ the file sits in ("" at its root); set when the package is loaded
+    bool discovered = false;  // found in the presets folder, not listed in config.json
 };
 
 // One remote participant of a room: where our audio goes and which local sink receives theirs

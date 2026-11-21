@@ -822,6 +822,11 @@ At boot or during explicit import:
 8. Activate atomically.
 9. Retain previous configuration on failure.
 
+The `models/`, `impulses/` and `presets/` folders may hold subfolders (up to 4 levels). Every model and impulse response found there can be
+chosen for the edited preset; presets found under `presets/` that `config.json` does not list join the preset list after the listed ones, grouped by
+folder on the screen (only parsed at load; a broken one fails when chosen). On a computer the UI opens these folders in the file browser so files
+can be dropped into them; the screens list them again every 2 s while shown.
+
 There is no manifest and no hash check: the package is a plain, editable folder (a hobby device, so corruption is
 reported by the strict parsers and decoders, not by checksums).
 

@@ -1,6 +1,7 @@
 #include "audionode/config/package.hpp"
 
 #include <algorithm>
+#include <string>
 #include <string_view>
 
 #include "audionode/config/paths.hpp"
@@ -31,6 +32,83 @@ bool readPackageFile(IFileSource& source, const PackageLimits& limits, const std
     std::string err;
     if (!source.read(path, maxBytes, out, &err)) return fail(err.empty() ? "cannot read file" : err);
     return true;
+}
+
+namespace {
+
+// The model and impulse response files of the library
+void listModelsAndCabinets(IFileSource& source, LoadedPackage& pkg, std::vector<std::string>& warnings) {
+    bool cut = false;
+    pkg.models = listLibrary(source, kModelsFolder, {".nam", ".json"}, pkg.limits.maxLibraryFiles, &cut);
+    if (cut) warnings.push_back("models: only the first " + std::to_string(pkg.limits.maxLibraryFiles) + " files are listed");
+    pkg.cabinets = listLibrary(source, kImpulsesFolder, {".wav"}, pkg.limits.maxLibraryFiles, &cut);
+    if (cut) warnings.push_back("impulses: only the first " + std::to_string(pkg.limits.maxLibraryFiles) + " files are listed");
+}
+
+bool sameFiles(const std::vector<LibraryFile>& a, const std::vector<LibraryFile>& b) {
+    if (a.size() != b.size()) return false;
+    for (size_t i = 0; i < a.size(); ++i) {
+        if (a[i].path != b[i].path) return false;
+    }
+    return true;
+}
+
+}  // namespace
+
+size_t discoverPresets(IFileSource& source, LoadedPackage& pkg, std::vector<std::string>& warnings) {
+    const std::vector<LibraryFile> files = listLibrary(source, kPresetsFolder, {".json"}, pkg.limits.maxPresets * 2);
+    size_t added = 0;
+    std::vector<uint8_t> bytes;
+    std::string err;
+    for (const LibraryFile& f : files) {
+        const bool known = std::any_of(pkg.config.presets.begin(), pkg.config.presets.end(), [&](const PresetRef& r) { return r.path == f.path; });
+        if (known) continue;
+        if (pkg.config.presets.size() >= pkg.limits.maxPresets) {
+            warnings.push_back("presets: only " + std::to_string(pkg.limits.maxPresets) + " presets are loaded");
+            break;
+        }
+        PresetDoc doc;
+        if (!readPackageFile(source, pkg.limits, f.path, pkg.limits.maxJsonBytes, bytes, &err)) {
+            warnings.push_back(err);
+            continue;
+        }
+        if (!parsePreset(std::string_view(reinterpret_cast<const char*>(bytes.data()), bytes.size()), pkg.limits, doc, &err)) {
+            warnings.push_back(f.path + ": " + err);
+            continue;
+        }
+        if (pkg.config.presetIndex(doc.id) >= 0) {
+            warnings.push_back(f.path + ": preset id '" + doc.id + "' is already used, file skipped");
+            continue;
+        }
+        PresetRef ref;
+        ref.id = doc.id;
+        ref.path = f.path;
+        ref.folder = f.folder;
+        ref.discovered = true;
+        pkg.config.presets.push_back(std::move(ref));
+        pkg.presets.push_back(std::move(doc));
+        ++added;
+    }
+    return added;
+}
+
+bool refreshLibrary(IFileSource& source, LoadedPackage& pkg, const std::string& keepId, std::vector<std::string>& warnings) {
+    bool changed = false;
+    const std::vector<LibraryFile> models = pkg.models, cabinets = pkg.cabinets;
+    listModelsAndCabinets(source, pkg, warnings);
+    changed = !sameFiles(models, pkg.models) || !sameFiles(cabinets, pkg.cabinets);
+
+    // Found presets whose file is gone; the active one stays until another is chosen
+    for (size_t i = pkg.config.presets.size(); i-- > 0;) {
+        const PresetRef& ref = pkg.config.presets[i];
+        uint64_t size = 0;
+        if (!ref.discovered || ref.id == keepId || source.fileSize(ref.path, size)) continue;
+        pkg.config.presets.erase(pkg.config.presets.begin() + static_cast<std::ptrdiff_t>(i));
+        pkg.presets.erase(pkg.presets.begin() + static_cast<std::ptrdiff_t>(i));
+        changed = true;
+    }
+    if (discoverPresets(source, pkg, warnings) > 0) changed = true;
+    return changed;
 }
 
 bool loadPackage(IFileSource& source, const PackageLimits& limits, LoadedPackage& out, PackageReport& report) {
@@ -69,6 +147,9 @@ bool loadPackage(IFileSource& source, const PackageLimits& limits, LoadedPackage
         pkg.presets.push_back(std::move(doc));
     }
     if (!report.ok()) return false;
+    for (PresetRef& ref : pkg.config.presets) ref.folder = libraryFolderOf(ref.path, kPresetsFolder);
+    discoverPresets(source, pkg, report.warnings);
+    listModelsAndCabinets(source, pkg, report.warnings);
 
     // Backing tracks are only listed here; the player reads and decodes them when asked
     {
@@ -96,6 +177,7 @@ bool loadPackage(IFileSource& source, const PackageLimits& limits, LoadedPackage
     const AudioSettings& audio = pkg.config.audio;
     std::vector<uint64_t> sizes;
     for (size_t i = 0; i < pkg.presets.size(); ++i) {
+        if (pkg.config.presets[i].discovered) continue;  // checked when chosen
         PreparedPreset prepared;
         if (!preparePreset(source, pkg, i, prepared, &err)) {
             report.errors.push_back(pkg.presets[i].id + ": " + err);

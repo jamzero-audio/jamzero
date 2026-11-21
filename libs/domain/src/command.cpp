@@ -46,6 +46,9 @@ const char* commandTypeName(CommandType type) noexcept {
         case CommandType::StopTrack: return "StopTrack";
         case CommandType::SeekTrack: return "SeekTrack";
         case CommandType::SetTuner: return "SetTuner";
+        case CommandType::SetModel: return "SetModel";
+        case CommandType::SetCabinet: return "SetCabinet";
+        case CommandType::RescanLibrary: return "RescanLibrary";
     }
     return "Unknown";
 }
@@ -164,6 +167,26 @@ Command Command::setTuner(bool active) {
     Command c;
     c.type = CommandType::SetTuner;
     c.flag = active;
+    return c;
+}
+
+Command Command::setModel(std::string path) {
+    Command c;
+    c.type = CommandType::SetModel;
+    c.text = std::move(path);
+    return c;
+}
+
+Command Command::setCabinet(std::string path) {
+    Command c;
+    c.type = CommandType::SetCabinet;
+    c.text = std::move(path);
+    return c;
+}
+
+Command Command::rescanLibrary() {
+    Command c;
+    c.type = CommandType::RescanLibrary;
     return c;
 }
 

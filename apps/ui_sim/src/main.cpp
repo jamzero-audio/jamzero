@@ -280,7 +280,11 @@ int main(int argc, char** argv) {
         return 1;
     }
 
-    uisim::SimBackend backend(simulator, nodeName);
+    std::string controlledPackage;
+    for (const auto& n : spec.nodes) {
+        if (n.name == nodeName) controlledPackage = n.packageDir;
+    }
+    uisim::SimBackend backend(simulator, nodeName, controlledPackage);
     ui::UiPresenter presenter(backend);
     ui::UiView view(presenter, config);
     Session session{simulator, view};

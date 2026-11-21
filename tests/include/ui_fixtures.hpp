@@ -1,5 +1,7 @@
 #pragma once
 
+#include <algorithm>
+
 #include <memory>
 #include <optional>
 #include <string>
@@ -55,7 +57,7 @@ inline domain::DeviceState makeUiDeviceState() {
     domain::DeviceState s;
     s.name = "Guitar Node";
     s.mode = domain::DeviceMode::Guitar;
-    s.presets = {{"clean", "Clean"}, {"crunch", "Crunch"}, {"lead", "Lead"}, {"ambient", "Ambient"}};
+    s.presets = {{"clean", "Clean", ""}, {"crunch", "Crunch", ""}, {"lead", "Lead", ""}, {"ambient", "Ambient", ""}};
     s.presetIndex = 0;
     s.rooms = {{"studio", "Studio"}, {"garage", "Garage"}};
     s.roomIndex = 0;
@@ -65,6 +67,20 @@ inline domain::DeviceState makeUiDeviceState() {
     s.effectTypes = makeUiEffectTypes();
     s.presetsWritable = true;
     s.tuner.available = true;
+    return s;
+}
+
+// A guitar node whose presets sit in folders and whose card has a library of models and impulse responses
+inline domain::DeviceState makeUiLibraryState() {
+    domain::DeviceState s = makeUiDeviceState();
+    s.presets = {{"clean", "Clean", ""}, {"crunch", "Crunch", ""}, {"slow", "Slow blues", "Blues"}, {"shuffle", "Shuffle", "Blues"},
+                 {"encore", "Encore", "Blues/Live"}, {"ambient", "Ambient", "Pads"}};
+    s.presetIndex = 4;  // Encore, in Blues/Live
+    s.models = {{"models/clean-amp.json", "clean-amp", ""}, {"models/Fender/Twin.nam", "Twin", "Fender"},
+                {"models/Marshall/JCM800 (crunch).nam", "JCM800 (crunch)", "Marshall"}, {"models/Marshall/Plexi.nam", "Plexi", "Marshall"}};
+    s.cabinets = {{"impulses/clean-cab.wav", "clean-cab", ""}};
+    s.modelPath = "models/Marshall/Plexi.nam";
+    s.cabinetPath = "impulses/clean-cab.wav";
     return s;
 }
 
@@ -109,9 +125,26 @@ public:
     ui::HealthInfo health() override { return health_; }
     ui::DeviceInfo info() override { return info_; }
     domain::CommandStatus submit(const domain::Command& command) override {
+        // The screens that list files ask for a fresh list now and then; counted apart so the tests see the user's commands
+        if (command.type == domain::CommandType::RescanLibrary) {
+            ++rescans;
+            return domain::CommandStatus::Ok;
+        }
         ++submitted;
         last = command;
         if (forcedStatus) return *forcedStatus;
+        // Choosing a library file as the node controller does it: the path is kept and the preset is modified
+        if (command.type == domain::CommandType::SetModel || command.type == domain::CommandType::SetCabinet) {
+            const auto state = device_.snapshot();
+            const bool model = command.type == domain::CommandType::SetModel;
+            const auto& items = model ? state->models : state->cabinets;
+            const bool known = command.text.empty() ||
+                               std::any_of(items.begin(), items.end(), [&](const domain::LibraryItem& i) { return i.path == command.text; });
+            if (!known) return domain::CommandStatus::InvalidArgument;
+            if (!loadFailsWith.empty() && command.text == loadFailsWith) return domain::CommandStatus::Failed;
+            device_.setChainFiles(model ? command.text : state->modelPath, model ? state->cabinetPath : command.text, state->effects, true);
+            return domain::CommandStatus::Ok;
+        }
         // Saving as the node controller does it: the edits become the saved state, a clone is appended and selected
         if (command.type == domain::CommandType::SavePreset || command.type == domain::CommandType::ClonePreset) {
             const auto state = device_.snapshot();
@@ -119,7 +152,7 @@ public:
             if (command.type == domain::CommandType::ClonePreset) {
                 auto presets = state->presets;
                 const std::string name = command.text.empty() ? "Copy" : command.text;
-                presets.push_back({"clone-" + std::to_string(presets.size()), name});
+                presets.push_back({"clone-" + std::to_string(presets.size()), name, ""});
                 device_.setPresets(presets, static_cast<int32_t>(presets.size() - 1));
             }
             device_.setEffects(state->effects, false);
@@ -174,6 +207,13 @@ public:
 
     domain::Device& device() { return device_; }
 
+    bool canOpenFolders() override { return foldersOpenable; }
+    bool openFolder(const std::string& packageFolder) override {
+        if (!foldersOpenable) return false;
+        openedFolders.push_back(packageFolder);
+        return true;
+    }
+
     // Puts a stage on a slot row (a new empty slot follows it), or empties the row; parameters are one generic slider
     domain::CommandStatus setEffectType(const domain::Command& command) {
         std::vector<domain::EffectState> rows = device_.snapshot()->effects;
@@ -202,7 +242,11 @@ public:
     std::optional<domain::CommandStatus> forcedStatus;
     std::string playFailsWith;  // when set, PlayTrack fails and the player state carries this error
     int submitted = 0;
+    int rescans = 0;
     domain::Command last;
+    bool foldersOpenable = false;            // a computer: the folder buttons exist
+    std::vector<std::string> openedFolders;  // what openFolder was asked for
+    std::string loadFailsWith;               // SetModel / SetCabinet of this path fails
 
 private:
     domain::Device device_;

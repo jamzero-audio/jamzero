@@ -53,6 +53,25 @@ bool MemoryFileSource::list(const std::string& dir, std::vector<std::string>& na
     return any;
 }
 
+bool MemoryFileSource::listFolders(const std::string& dir, std::vector<std::string>& names, std::string* error) {
+    const std::string prefix = dir.empty() ? std::string() : dir + "/";
+    names.clear();
+    bool any = false;
+    for (const auto& [path, bytes] : files_) {
+        (void)bytes;
+        if (path.compare(0, prefix.size(), prefix) != 0) continue;
+        any = true;
+        const std::string rest = path.substr(prefix.size());
+        const size_t slash = rest.find('/');
+        if (slash == std::string::npos) continue;
+        const std::string folder = rest.substr(0, slash);
+        if (std::find(names.begin(), names.end(), folder) == names.end()) names.push_back(folder);
+    }
+    std::sort(names.begin(), names.end());
+    if (!any && error) *error = dir + ": folder not found";
+    return any;
+}
+
 bool MemoryFileSource::write(const std::string& path, const std::vector<uint8_t>& data, std::string* error) {
     if (failWrites_) {
         if (error) *error = path + ": write failed";

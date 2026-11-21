@@ -1,5 +1,7 @@
 #include "audionode/node/node_controller.hpp"
 
+#include <algorithm>
+
 #include "audionode/config/authoring.hpp"
 #include "audionode/config/prepared_preset.hpp"
 #include "audionode/domain/preset_name.hpp"
@@ -80,8 +82,14 @@ void applyEffectStates(const std::vector<domain::EffectState>& effects, guitar::
 std::vector<domain::PresetInfo> makePresetList(const config::LoadedPackage& package) {
     std::vector<domain::PresetInfo> list;
     for (size_t i = 0; i < package.config.presets.size() && i < package.presets.size(); ++i) {
-        list.push_back({package.config.presets[i].id, package.presets[i].name});
+        list.push_back({package.config.presets[i].id, package.presets[i].name, package.config.presets[i].folder});
     }
+    return list;
+}
+
+std::vector<domain::LibraryItem> makeLibraryList(const std::vector<config::LibraryFile>& files) {
+    std::vector<domain::LibraryItem> list;
+    for (const auto& f : files) list.push_back({f.path, f.name, f.folder});
     return list;
 }
 
@@ -286,9 +294,21 @@ bool NodeController::importPackage(std::shared_ptr<config::IFileSource> source, 
         trackIndex_ = -1;
     }
     if (track) publishPlayer(instance->node->device(), track);
+    resetWorking(instance->node->device());
     host_.activate(instance);
     host_.collectRetired();
     return true;
+}
+
+void NodeController::resetWorking(domain::Device& device) {
+    const auto state = device.snapshot();
+    device.setLibrary(makeLibraryList(package_->models), makeLibraryList(package_->cabinets));
+    if (state->presetIndex < 0 || static_cast<size_t>(state->presetIndex) >= package_->presets.size()) {
+        working_ = config::PresetDoc{};
+        return;
+    }
+    working_ = package_->presets[static_cast<size_t>(state->presetIndex)];
+    if (!state->effects.empty()) device.setChainFiles(working_.modelPath, working_.impulsePath, makeEffectStates(working_), false);
 }
 
 CommandStatus NodeController::rebuild(domain::DeviceMode mode, const std::string& room) {
@@ -312,6 +332,7 @@ CommandStatus NodeController::rebuild(domain::DeviceMode mode, const std::string
     mode_ = mode;
     room_ = room;
     lastError_.clear();
+    resetWorking(instance->node->device());
     host_.activate(instance);
     host_.collectRetired();
     return CommandStatus::Ok;
@@ -325,8 +346,10 @@ CommandStatus NodeController::selectPreset(const Command& command) {
     if (current->chain) {
         std::string err;
         config::PreparedPreset prepared;
-        if (!config::preparePreset(*source_, *package_, static_cast<size_t>(command.index), prepared, &err) ||
-            !config::installPreset(*current->chain, std::move(prepared), package_->config.audio.sampleRate, &err)) {
+        const bool ok = config::preparePreset(*source_, *package_, static_cast<size_t>(command.index), prepared, &err);
+        // A preset found in the folder gets the knobs of its model file here (the ones listed in config.json got them at load)
+        if (ok) package_->presets[static_cast<size_t>(command.index)].settings.amp = prepared.settings.amp;
+        if (!ok || !config::installPreset(*current->chain, std::move(prepared), package_->config.audio.sampleRate, &err)) {
             lastError_ = err;
             ++stats_.failedCommands;
             return CommandStatus::Failed;
@@ -334,9 +357,7 @@ CommandStatus NodeController::selectPreset(const Command& command) {
     }
     ++stats_.presetChanges;
     const CommandStatus status = current->node->device().apply(command);
-    if (current->chain && domain::isAccepted(status)) {
-        current->node->device().setEffects(makeEffectStates(package_->presets[static_cast<size_t>(command.index)]));
-    }
+    if (current->chain && domain::isAccepted(status)) resetWorking(current->node->device());
     return status;
 }
 
@@ -346,7 +367,7 @@ CommandStatus NodeController::editEffect(const Command& command, const std::shar
     if (!domain::isAccepted(status)) return status;
     const auto state = current->node->device().snapshot();
     if (state->presetIndex < 0 || static_cast<size_t>(state->presetIndex) >= package_->presets.size()) return status;
-    guitar::GuitarPreset working = package_->presets[static_cast<size_t>(state->presetIndex)].settings;
+    guitar::GuitarPreset working = working_.settings;
     applyEffectStates(state->effects, working);
     current->chain->applyPreset(working);
     return status;
@@ -360,7 +381,7 @@ CommandStatus NodeController::editEffectType(const Command& command, const std::
     const dsp::StageType type = guitar::stageTypeFromId(command.text);
     if (!command.text.empty() && type == dsp::StageType::None) return CommandStatus::InvalidArgument;
 
-    config::PresetDoc doc = package_->presets[static_cast<size_t>(state->presetIndex)];
+    config::PresetDoc doc = working_;
     applyEffectStates(state->effects, doc.settings);
     if (!guitar::setEffectType(doc.settings, command.index, type)) return CommandStatus::Unsupported;
     current->chain->applyPreset(doc.settings);
@@ -381,25 +402,77 @@ CommandStatus NodeController::savePreset(const Command& command, const std::shar
     if (state->presetIndex < 0 || static_cast<size_t>(state->presetIndex) >= package_->presets.size()) return CommandStatus::InvalidArgument;
     const size_t index = static_cast<size_t>(state->presetIndex);
 
-    config::PresetDoc doc = package_->presets[index];
+    config::PresetDoc doc = working_;
     applyEffectStates(state->effects, doc.settings);
 
     std::string err;
     if (command.type == CommandType::SavePreset) {
         if (!config::savePresetOver(*source_, *package_, index, doc, &err)) return fail(CommandStatus::Failed, err);
-        device.setEffects(makeEffectStates(package_->presets[index]), false);
+        resetWorking(device);
     } else {
         std::string name;
         if (command.text.empty()) name = autoCloneName(doc.name, *package_);
         else if (!domain::normalizePresetName(command.text, name)) return fail(CommandStatus::InvalidArgument, "invalid preset name");
         size_t created = 0;
-        if (!config::savePresetAsNew(*source_, *package_, doc, name, created, &err)) return fail(CommandStatus::Failed, err);
+        // The copy goes into the folder of the preset it was made from
+        const std::string folder = package_->config.presets[index].folder;
+        if (!config::savePresetAsNew(*source_, *package_, doc, name, created, &err, folder)) return fail(CommandStatus::Failed, err);
         device.setPresets(makePresetList(*package_), static_cast<int32_t>(created));
-        device.setEffects(makeEffectStates(package_->presets[created]), false);
+        resetWorking(device);
         saveSettings();
     }
     lastError_.clear();
     ++stats_.presetsSaved;
+    return CommandStatus::Ok;
+}
+
+CommandStatus NodeController::setChainFile(const Command& command, const std::shared_ptr<NodeInstance>& current) {
+    if (!current->chain) return CommandStatus::Unsupported;
+    const bool model = command.type == CommandType::SetModel;
+    const std::vector<config::LibraryFile>& files = model ? package_->models : package_->cabinets;
+    const bool known = std::any_of(files.begin(), files.end(), [&](const config::LibraryFile& f) { return f.path == command.text; });
+    if (!command.text.empty() && !known) return CommandStatus::InvalidArgument;
+
+    domain::Device& device = current->node->device();
+    const auto state = device.snapshot();
+    config::PresetDoc doc = working_;
+    applyEffectStates(state->effects, doc.settings);
+    if (model) {
+        if (doc.modelPath == command.text) return CommandStatus::Ok;
+        doc.modelPath = command.text;
+        doc.settings.amp = guitar::AmpKnobs{};  // the knobs of the new model, as its file sets them
+        doc.settings.ampEnabled = !command.text.empty();
+    } else {
+        if (doc.impulsePath == command.text) return CommandStatus::Ok;
+        if (doc.impulsePath.empty()) doc.impulseNormalize = true;  // a cabinet added to a preset that had none
+        doc.impulsePath = command.text;
+        doc.settings.cabEnabled = !command.text.empty();
+    }
+
+    std::string err;
+    config::PreparedPreset prepared;
+    const bool ok = config::preparePresetDoc(*source_, *package_, doc, prepared, &err);
+    if (ok) doc.settings.amp = prepared.settings.amp;
+    if (!ok || !config::installPreset(*current->chain, std::move(prepared), package_->config.audio.sampleRate, &err)) {
+        lastError_ = err;
+        ++stats_.failedCommands;
+        return CommandStatus::Failed;
+    }
+    working_ = doc;
+    lastError_.clear();
+    device.setChainFiles(doc.modelPath, doc.impulsePath, makeEffectStates(doc), true);
+    return CommandStatus::Ok;
+}
+
+CommandStatus NodeController::rescanLibrary(const std::shared_ptr<NodeInstance>& current) {
+    domain::Device& device = current->node->device();
+    const auto state = device.snapshot();
+    const bool hasPreset = state->presetIndex >= 0 && static_cast<size_t>(state->presetIndex) < state->presets.size();
+    const std::string activeId = hasPreset ? state->presets[static_cast<size_t>(state->presetIndex)].id : std::string();
+    std::vector<std::string> warnings;
+    const bool changed = config::refreshLibrary(*source_, *package_, activeId, warnings);
+    device.setLibrary(makeLibraryList(package_->models), makeLibraryList(package_->cabinets));
+    if (changed) device.setPresets(makePresetList(*package_), activeId.empty() ? state->presetIndex : package_->config.presetIndex(activeId));
     return CommandStatus::Ok;
 }
 
@@ -570,6 +643,11 @@ CommandStatus NodeController::submit(const Command& command) {
             return stopTrack();
         case CommandType::SeekTrack:
             return seekTrack(command);
+        case CommandType::SetModel:
+        case CommandType::SetCabinet:
+            return setChainFile(command, current);
+        case CommandType::RescanLibrary:
+            return rescanLibrary(current);
         default:
             return current->node->device().apply(command);
     }

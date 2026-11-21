@@ -2,6 +2,7 @@
 
 #include <limits>
 #include <string>
+#include <vector>
 
 #include "ui_fixtures.hpp"
 #include "audionode/ui/presenter.hpp"
@@ -629,7 +630,7 @@ TEST_CASE("a clone is available without edits and trims the typed name") {
 
 TEST_CASE("the proposed clone name skips names that exist") {
     domain::DeviceState s = testing::makeUiDeviceState();
-    s.presets = {{"a", "Lead"}, {"b", "Lead 2"}, {"c", "Lead 3"}};
+    s.presets = {{"a", "Lead", ""}, {"b", "Lead 2", ""}, {"c", "Lead 3", ""}};
     DeviceBackend backend(s);
     UiPresenter p(backend);
     p.refresh(0);
@@ -1064,4 +1065,214 @@ TEST_CASE("the tuner screen is left when the device stops listening or loses its
     p.refresh(20);
     CHECK(p.view().screen == Screen::Home);
     CHECK_FALSE(p.view().tunerAvailable);
+}
+
+namespace {
+
+// Texts of the rows, with a mark for folders and Back
+std::vector<std::string> rowTexts(const std::vector<Row>& rows) {
+    std::vector<std::string> out;
+    for (const Row& r : rows) out.push_back((r.icon == RowIcon::Folder ? "[" : r.icon == RowIcon::Back ? "<" : "") + r.text);
+    return out;
+}
+
+int rowOf(const std::vector<Row>& rows, const std::string& text) {
+    for (size_t i = 0; i < rows.size(); ++i) {
+        if (rows[i].text == text) return static_cast<int>(i);
+    }
+    return -1;
+}
+
+}  // namespace
+
+TEST_CASE("presets are shown one folder at a time, starting where the active preset is") {
+    DeviceBackend backend(testing::makeUiLibraryState());
+    UiPresenter p(backend);
+    p.refresh(0);
+    p.showScreen(Screen::Presets);
+    // Encore is active, in Blues/Live
+    CHECK(p.view().presetFolderText == "Presets / Blues / Live");
+    CHECK(rowTexts(p.view().presets) == std::vector<std::string>{"<Back", "Encore"});
+    CHECK(p.view().presets[0].detail == "Blues");
+    CHECK(p.view().presets[1].active);
+
+    p.selectPresetRow(0);  // up to Blues
+    CHECK(p.view().presetFolderText == "Presets / Blues");
+    CHECK(rowTexts(p.view().presets) == std::vector<std::string>{"<Back", "[Live", "Slow blues", "Shuffle"});
+    CHECK(p.view().presets[1].active);  // the folder that holds the active preset
+    CHECK(p.view().presets[1].detail == "1 preset");
+    CHECK(p.view().presets[2].detail == "03");  // presets keep their number in the whole list
+
+    p.selectPresetRow(0);  // up to the root
+    CHECK(p.view().presetFolderText == "Presets");
+    CHECK(rowTexts(p.view().presets) == std::vector<std::string>{"[Blues", "[Pads", "Clean", "Crunch"});
+    CHECK(p.view().presets[0].detail == "3 presets");
+    CHECK(backend.submitted == 0);  // moving between folders applies nothing
+
+    // A preset of a folder is chosen and confirmed with its index in the whole list
+    p.selectPresetRow(1);
+    REQUIRE(rowTexts(p.view().presets) == std::vector<std::string>{"<Back", "Ambient"});
+    p.selectPresetRow(1);
+    CHECK(p.view().confirmText == "Activate Ambient?");
+    p.confirmPreset();
+    CHECK(backend.last.type == CommandType::SelectPreset);
+    CHECK(backend.last.index == 5);
+}
+
+TEST_CASE("a chosen preset follows its line when the list changes under it") {
+    DeviceBackend backend(testing::makeUiLibraryState());
+    UiPresenter p(backend);
+    p.refresh(0);
+    p.showScreen(Screen::Presets);
+    p.selectPresetRow(0);  // Blues
+    p.selectPresetRow(rowOf(p.view().presets, "Shuffle"));
+    REQUIRE(p.view().confirmVisible);
+    // A preset dropped into the card lands before it
+    auto presets = backend.state()->presets;
+    presets.insert(presets.begin() + 2, domain::PresetInfo{"boogie", "Boogie", "Blues"});
+    backend.device().setPresets(presets, 5);
+    p.refresh(10);
+    CHECK(p.view().confirmText == "Activate Shuffle?");
+    p.confirmPreset();
+    CHECK(backend.last.index == 4);
+}
+
+TEST_CASE("the screens that list files ask for a fresh list when they open and every two seconds") {
+    DeviceBackend backend(testing::makeUiLibraryState());
+    UiPresenter p(backend);
+    p.refresh(0);
+    p.refresh(5000);
+    CHECK(backend.rescans == 0);  // not from Home
+    p.showScreen(Screen::Presets);
+    p.refresh(5001);
+    CHECK(backend.rescans == 1);
+    p.refresh(6000);
+    CHECK(backend.rescans == 1);
+    p.refresh(7001);
+    CHECK(backend.rescans == 2);
+    p.showScreen(Screen::Home);
+    p.refresh(20000);
+    CHECK(backend.rescans == 2);
+}
+
+TEST_CASE("the folder button exists on a computer and opens the folder on screen") {
+    DeviceBackend device(testing::makeUiLibraryState());
+    UiPresenter onDevice(device);
+    onDevice.refresh(0);
+    CHECK_FALSE(onDevice.view().canOpenFolders);
+    onDevice.openPresetFolder();
+    CHECK(onDevice.view().messageSeverity == Severity::Error);
+
+    DeviceBackend computer(testing::makeUiLibraryState());
+    computer.foldersOpenable = true;
+    UiPresenter p(computer);
+    p.refresh(0);
+    CHECK(p.view().canOpenFolders);
+    p.showScreen(Screen::Presets);
+    p.openPresetFolder();
+    p.selectPresetRow(0);
+    p.selectPresetRow(0);
+    p.openPresetFolder();
+    CHECK(computer.openedFolders == std::vector<std::string>{"presets/Blues/Live", "presets"});
+}
+
+TEST_CASE("the amp and the cabinet show their file and open the library on it") {
+    DeviceBackend backend(testing::makeUiLibraryState());
+    backend.foldersOpenable = true;
+    UiPresenter p(backend);
+    p.refresh(0);
+    p.showScreen(Screen::Effects);
+    const EffectRow& amp = p.view().effects[3];
+    CHECK(amp.file == LibraryKind::Model);
+    CHECK(amp.fileText == "Plexi");
+    CHECK(p.view().effects[4].file == LibraryKind::Cabinet);
+    CHECK(p.view().effects[4].fileText == "clean-cab");
+    CHECK(p.view().effects[0].file == LibraryKind::None);
+
+    p.openLibrary(LibraryKind::Model);
+    CHECK(p.view().screen == Screen::Library);
+    CHECK(p.view().libraryTitle == "Amp model");
+    // Opens in the folder of the model in use
+    CHECK(p.view().libraryPathText == "models / Marshall");
+    CHECK(rowTexts(p.view().libraryRows) == std::vector<std::string>{"<Back", "JCM800 (crunch)", "Plexi"});
+    CHECK(p.view().libraryRows[2].active);
+    CHECK(p.view().libraryRows[1].detail == "nam");
+
+    p.openLibraryFolder();
+    CHECK(backend.openedFolders == std::vector<std::string>{"models/Marshall"});
+
+    p.selectLibraryRow(0);  // up to the root: folders, None, then the files there
+    CHECK(rowTexts(p.view().libraryRows) == std::vector<std::string>{"<Back", "[Fender", "[Marshall", "None", "clean-amp"});
+    CHECK(p.view().libraryRows[2].active);
+    CHECK(p.view().libraryRows[0].detail == "Effects");
+
+    p.selectLibraryRow(1);  // Fender
+    p.selectLibraryRow(1);  // Twin
+    CHECK(backend.last.type == CommandType::SetModel);
+    CHECK(backend.last.text == "models/Fender/Twin.nam");
+    CHECK(p.view().screen == Screen::Effects);
+    CHECK(p.view().effects[3].fileText == "Twin");
+    CHECK(p.view().presetModified);
+    CHECK(p.view().message == "Amp model: Twin");
+}
+
+TEST_CASE("the library offers None, refuses quietly the file in use and reports a file that cannot be loaded") {
+    DeviceBackend backend(testing::makeUiLibraryState());
+    UiPresenter p(backend);
+    p.refresh(0);
+    p.showScreen(Screen::Effects);
+    p.openLibrary(LibraryKind::Cabinet);
+    CHECK(rowTexts(p.view().libraryRows) == std::vector<std::string>{"<Back", "None", "clean-cab"});
+    // The file in use closes the library without a command
+    p.selectLibraryRow(2);
+    CHECK(p.view().screen == Screen::Effects);
+    CHECK(backend.submitted == 0);
+
+    p.openLibrary(LibraryKind::Cabinet);
+    p.selectLibraryRow(1);  // None
+    CHECK(backend.last.type == CommandType::SetCabinet);
+    CHECK(backend.last.text.empty());
+    CHECK(p.view().effects[4].fileText == "None");
+
+    backend.loadFailsWith = "models/clean-amp.json";
+    p.openLibrary(LibraryKind::Model);
+    p.selectLibraryRow(0);  // root
+    p.selectLibraryRow(rowOf(p.view().libraryRows, "clean-amp"));
+    CHECK(p.view().screen == Screen::Library);
+    CHECK(p.view().message == "Cannot load clean-amp");
+    CHECK(p.view().messageSeverity == Severity::Error);
+
+    // Back at the root closes the library
+    p.selectLibraryRow(0);
+    CHECK(p.view().screen == Screen::Effects);
+}
+
+TEST_CASE("an empty library says where the files go") {
+    domain::DeviceState s = testing::makeUiLibraryState();
+    s.models.clear();
+    s.modelPath.clear();
+    DeviceBackend device(s);
+    UiPresenter p(device);
+    p.refresh(0);
+    p.openLibrary(LibraryKind::Model);
+    CHECK(rowTexts(p.view().libraryRows) == std::vector<std::string>{"<Back", "None"});
+    CHECK(p.view().libraryHint == "Copy .nam or .json model files into the models folder of the card");
+    DeviceBackend computer(s);
+    computer.foldersOpenable = true;
+    UiPresenter q(computer);
+    q.refresh(0);
+    q.openLibrary(LibraryKind::Model);
+    CHECK(q.view().libraryHint == "Drop .nam or .json model files into the folder (folder button), they appear here");
+}
+
+TEST_CASE("the library is not a tab and leaves with the chain") {
+    DeviceBackend backend(testing::makeUiLibraryState());
+    UiPresenter p(backend);
+    p.refresh(0);
+    p.showScreen(Screen::Library);
+    CHECK(p.view().screen == Screen::Home);
+    p.openLibrary(LibraryKind::Model);
+    REQUIRE(p.view().screen == Screen::Library);
+    p.changeMode(DeviceMode::Audio);
+    CHECK(p.view().screen != Screen::Library);
 }

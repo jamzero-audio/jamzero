@@ -74,7 +74,7 @@ std::string serializePreset(const PresetDoc& doc) {
     return j.dump(2) + "\n";
 }
 
-std::string makePresetId(std::string_view name, const LoadedPackage& package, IFileSource& source) {
+std::string makePresetId(std::string_view name, const LoadedPackage& package, IFileSource& source, const std::string& folder) {
     std::string base;
     for (const char c : name) {
         const bool alnum = (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9');
@@ -90,7 +90,7 @@ std::string makePresetId(std::string_view name, const LoadedPackage& package, IF
     auto taken = [&](const std::string& id) {
         if (package.config.presetIndex(id) >= 0) return true;
         uint64_t size = 0;
-        return source.fileSize("presets/" + id + ".json", size);
+        return source.fileSize("presets/" + id + ".json", size) || (!folder.empty() && source.fileSize("presets/" + folder + "/" + id + ".json", size));
     };
     std::string id = base;
     for (int n = 2; taken(id); ++n) id = base + "-" + std::to_string(n);
@@ -130,7 +130,7 @@ bool savePresetOver(IFileSource& source, LoadedPackage& package, size_t index, c
 }
 
 bool savePresetAsNew(IFileSource& source, LoadedPackage& package, const PresetDoc& base, std::string_view name, size_t& newIndex,
-                     std::string* error) {
+                     std::string* error, const std::string& folder) {
     std::string clean;
     if (!domain::normalizePresetName(name, clean)) {
         if (error) *error = "the name must be 1 to 64 printable characters";
@@ -141,9 +141,14 @@ bool savePresetAsNew(IFileSource& source, LoadedPackage& package, const PresetDo
         return false;
     }
     PresetDoc doc = base;
-    doc.id = makePresetId(clean, package, source);
+    doc.id = makePresetId(clean, package, source, folder);
     doc.name = clean;
-    PresetRef ref{doc.id, "presets/" + doc.id + ".json"};
+    PresetRef ref{doc.id, "presets/" + (folder.empty() ? std::string() : folder + "/") + doc.id + ".json", folder, false};
+    std::string why;
+    if (!validatePackagePath(ref.path, package.limits.maxPathLength, &why)) {
+        if (error) *error = ref.path + ": " + why;
+        return false;
+    }
 
     std::vector<uint8_t> configBytes;
     if (!readPackageFile(source, package.limits, "config.json", package.limits.maxJsonBytes, configBytes, error)) return false;

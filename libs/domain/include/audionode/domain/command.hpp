@@ -33,7 +33,10 @@ enum class CommandType : uint8_t {
     PlayTrack,
     StopTrack,
     SeekTrack,
-    SetTuner
+    SetTuner,
+    SetModel,
+    SetCabinet,
+    RescanLibrary
 };
 
 const char* commandTypeName(CommandType type) noexcept;
@@ -44,7 +47,8 @@ struct Command {
     DeviceMode mode = DeviceMode::Guitar;  // ChangeMode
     int32_t index = 0;                     // SelectPreset / SelectRoom / PlayTrack / effect index / SeekTrack position in ms
     int32_t param = 0;                     // SetEffectParam: parameter of the effect
-    std::string text;                      // ClonePreset: name of the new preset (empty = automatic); SetEffectType: effect type id (empty = none)
+    std::string text;                      // ClonePreset: name of the new preset (empty = automatic); SetEffectType: effect type id (empty = none);
+                                           // SetModel / SetCabinet: package path of the file (empty = none)
     StreamId streamId = 0;                 // SetStreamGain / SetStreamMute
     float value = 0.0f;                    // dB for SetVolume / SetGain / SetStreamGain, parameter value for SetEffectParam
     bool flag = false;                     // SetMute / SetStreamMute / SetEffectEnabled / SetTuner
@@ -72,6 +76,12 @@ struct Command {
     static Command seekTrack(int32_t positionMs);
     // Starts or stops the tuner: while it listens the output and the stream sent to the room are silent
     static Command setTuner(bool active);
+    // Puts another amp model (a file of DeviceState::models) or none in the edited preset; the knobs take the new model's values
+    static Command setModel(std::string path);
+    // Puts another cabinet impulse response (a file of DeviceState::cabinets) or none in the edited preset
+    static Command setCabinet(std::string path);
+    // Lists the models, impulse responses and preset files again (files dropped into the package folders appear)
+    static Command rescanLibrary();
 };
 
 }  // namespace audionode::domain

@@ -187,7 +187,10 @@ void AudioNode::applyCommand(const domain::Command& command, const domain::Devic
         case CommandType::SetEffectType:
         case CommandType::SavePreset:
         case CommandType::ClonePreset:
-            break;  // the node controller applies these to the guitar chain
+        case CommandType::SetModel:
+        case CommandType::SetCabinet:
+        case CommandType::RescanLibrary:
+            break;  // the node controller applies these to the guitar chain and the package
         case CommandType::PlayTrack:
         case CommandType::StopTrack:
         case CommandType::SeekTrack:

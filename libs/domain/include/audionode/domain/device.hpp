@@ -18,6 +18,14 @@ const char* connectionStateName(ConnectionState state) noexcept;
 struct PresetInfo {
     std::string id;
     std::string name;
+    std::string folder;  // subfolder of the presets folder, "Blues/Live"; "" at its root
+};
+
+// A file of the library (amp models, cabinet impulse responses) the edited preset can use
+struct LibraryItem {
+    std::string path;    // package path, the value of SetModel / SetCabinet
+    std::string name;    // file name without its extension
+    std::string folder;  // subfolder of the library folder; "" at its root
 };
 
 struct RoomInfo {
@@ -63,7 +71,7 @@ struct StreamState {
 // Static limits of the device; commands are validated against them
 struct DeviceCapabilities {
     uint32_t supportedModes = 0xF;  // bitmask of 1 << DeviceMode
-    uint32_t maxPresets = 64;
+    uint32_t maxPresets = 128;
     uint32_t maxRooms = 16;
     uint32_t maxStreams = 32;
     float minVolumeDb = -60.0f;
@@ -136,6 +144,10 @@ struct DeviceState {
     std::vector<EffectTypeInfo> effectTypes;  // what a free stage can hold
     bool presetModified = false;       // effects were edited and not saved yet
     bool presetsWritable = false;      // saving and cloning presets is possible (the package is on a writable card)
+    std::vector<LibraryItem> models;   // amp models found in the package (empty without a guitar chain)
+    std::vector<LibraryItem> cabinets; // cabinet impulse responses found in the package
+    std::string modelPath;             // model of the edited preset; "" = none
+    std::string cabinetPath;           // impulse response of the edited preset; "" = none
     std::vector<TrackInfo> tracks;     // backing tracks on the card; empty hides the player
     PlayerState player;
     TunerState tuner;
@@ -181,6 +193,10 @@ public:
     void setTunerReading(const TunerState& reading);
     // Thread-safe; replaces the preset list after one was added, and the selected index
     void setPresets(std::vector<PresetInfo> presets, int32_t presetIndex);
+    // Thread-safe; replaces the model and impulse response lists (nothing published when they are the same)
+    void setLibrary(std::vector<LibraryItem> models, std::vector<LibraryItem> cabinets);
+    // Thread-safe; the model and impulse response the edited preset uses, with its effects (a changed model changes the knobs)
+    void setChainFiles(std::string modelPath, std::string cabinetPath, std::vector<EffectState> effects, bool modified);
 
     // Thread-safe immutable snapshot of the current state
     std::shared_ptr<const DeviceState> snapshot() const;

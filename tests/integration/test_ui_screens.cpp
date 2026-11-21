@@ -251,7 +251,7 @@ TEST_CASE("feedback is shown after a command and goes away by itself") {
 TEST_CASE("many presets scroll and every row can still be reached") {
     domain::DeviceState s = testing::makeUiDeviceState();
     s.presets.clear();
-    for (int i = 0; i < 20; ++i) s.presets.push_back({"p" + std::to_string(i), "Preset " + std::to_string(i + 1)});
+    for (int i = 0; i < 20; ++i) s.presets.push_back({"p" + std::to_string(i), "Preset " + std::to_string(i + 1), ""});
     Harness h({}, s);
     h.tap("nav_presets");
     int x = 0, y = 0, w = 0, hgt = 0;
@@ -824,4 +824,41 @@ TEST_CASE("the tuner fits the portrait panel and has no button in the audio mode
     if (audio.view.widgetBounds("home_tuner", x, y, w, hgt)) audio.tapAt(x + w / 2, y + hgt / 2);
     CHECK(audio.presenter.view().screen == Screen::Home);
     CHECK(audio.backend.submitted == 0);
+}
+
+TEST_CASE("presets in folders and the library are browsed by touch") {
+    Harness h({}, testing::makeUiLibraryState());
+    h.backend.foldersOpenable = true;
+    h.step(50);
+    h.tap("nav_presets");
+    // Starts in Blues/Live, where the active preset is; Back goes up to Blues
+    h.tap("preset_row_0");
+    h.step(50);
+    checkScreenshot(h.view, "presets_folders");
+    h.tap("presets_open_folder");
+    REQUIRE(h.backend.openedFolders.size() == 1);
+    CHECK(h.backend.openedFolders[0] == "presets/Blues");
+    CHECK(h.backend.submitted == 0);
+
+    h.tap("nav_effects");
+    tapInEffects(h, "effect_file_3");
+    h.step(3100);  // the toast of the folder button is gone
+    CHECK(h.presenter.view().screen == Screen::Library);
+    checkScreenshot(h.view, "library");
+    // Back to the root of the models, then the Fender folder and its model
+    h.tap("library_row_0");
+    h.tap("library_row_1");
+    h.tap("library_row_1");
+    CHECK(h.backend.last.type == domain::CommandType::SetModel);
+    CHECK(h.backend.last.text == "models/Fender/Twin.nam");
+    CHECK(h.presenter.view().screen == Screen::Effects);
+}
+
+TEST_CASE("the folder buttons are hidden on the device") {
+    Harness h({}, testing::makeUiLibraryState());
+    h.tap("nav_presets");
+    int x = 0, y = 0, w = 0, hh = 0;
+    REQUIRE(h.view.widgetBounds("presets_open_folder", x, y, w, hh));
+    h.tapAt(x + w / 2, y + hh / 2);
+    CHECK(h.backend.openedFolders.empty());
 }

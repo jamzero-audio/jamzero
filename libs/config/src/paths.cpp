@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cstring>
 
 namespace audionode::config {
 
@@ -20,7 +21,7 @@ bool validatePackagePath(std::string_view path, size_t maxLength, std::string* r
         if (c == '\\') return fail("backslash in path");
         if (c == ':') return fail("drive or stream separator in path");
         if (c < 0x20 || c == 0x7F) return fail("control character in path");
-        const bool ok = std::isalnum(c) != 0 || c == '.' || c == '_' || c == '-' || c == '/' || c == ' ';
+        const bool ok = std::isalnum(c) != 0 || std::strchr("._-/ ()[]+,'&#!~@=", static_cast<char>(c)) != nullptr;
         if (!ok) return fail("unsupported character in path");
     }
 

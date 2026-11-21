@@ -1,6 +1,13 @@
 #include "sim_backend.hpp"
 
+#include "audionode/desktop/file_browser.hpp"
+
 namespace audionode::uisim {
+
+bool SimBackend::openFolder(const std::string& packageFolder) {
+    if (packageDir_.empty()) return false;
+    return desktop::openInFileBrowser(desktop::packageFolderPath(packageDir_, packageFolder));
+}
 
 ui::HealthInfo SimBackend::health() {
     node::AudioNode& n = sim_.node(node_);

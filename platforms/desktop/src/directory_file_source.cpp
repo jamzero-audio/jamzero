@@ -86,6 +86,19 @@ bool DirectoryFileSource::readRange(const std::string& path, uint64_t offset, ui
 }
 
 bool DirectoryFileSource::list(const std::string& dir, std::vector<std::string>& names, std::string* error) {
+    return listEntries(dir, false, names, error);
+}
+
+bool DirectoryFileSource::listFolders(const std::string& dir, std::vector<std::string>& names, std::string* error) {
+    return listEntries(dir, true, names, error);
+}
+
+std::string DirectoryFileSource::folderPath(const std::string& dir) const {
+    if (!dir.empty() && !config::validatePackagePath(dir, 256)) return {};
+    return (dir.empty() ? fs::path(root_) : fs::path(root_) / dir).string();
+}
+
+bool DirectoryFileSource::listEntries(const std::string& dir, bool folders, std::vector<std::string>& names, std::string* error) {
     names.clear();
     std::string why;
     if (!dir.empty() && !config::validatePackagePath(dir, 256, &why)) {
@@ -110,10 +123,15 @@ bool DirectoryFileSource::list(const std::string& dir, std::vector<std::string>&
     for (const auto& entry : fs::directory_iterator(current, ec)) {
         std::error_code entryEc;
         const fs::file_status st = entry.symlink_status(entryEc);
-        if (entryEc || !fs::is_regular_file(st)) continue;
+        if (entryEc || (folders ? !fs::is_directory(st) : !fs::is_regular_file(st))) continue;
         const std::string name = entry.path().filename().string();
+        if (name.empty() || name.front() == '.') continue;  // hidden files and folders (.DS_Store, temporary saves)
         const std::string full = dir.empty() ? name : dir + "/" + name;
         if (config::validatePackagePath(full, 256)) names.push_back(name);
+    }
+    if (ec) {
+        if (error) *error = dir + ": cannot list";
+        return false;
     }
     std::sort(names.begin(), names.end());
     return true;

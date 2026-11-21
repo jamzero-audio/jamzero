@@ -60,13 +60,14 @@ PackageBuilder packageWithPreset(const std::string& from, const std::string& to)
 }  // namespace
 
 TEST_CASE("Package paths must be plain relative paths") {
-    for (const char* ok : {"config.json", "presets/clean.json", "impulses/a b-c_d.wav", "a/b/c/d.json"}) {
+    for (const char* ok : {"config.json", "presets/clean.json", "impulses/a b-c_d.wav", "a/b/c/d.json",
+                           "models/Blues/JCM800 (crunch) [v2] +6dB, Tom's #1 & co!.nam"}) {
         CAPTURE(ok);
         CHECK(validatePackagePath(ok, 128));
     }
     for (const char* bad : {"", "/etc/passwd", "../x.json", "a/../b.json", "a/./b.json", "a//b.json", "a\\b.json",
                             "C:/x.json", "dir/", "a/b/..", " lead.json", "trail.json.", "ctl\x01.json", "uni\xC3\xA9.json",
-                            "semi;colon.json", "stream:name.json"}) {
+                            "semi;colon.json", "stream:name.json", "star*.json", "q?.json", "pct%20.json", "pipe|.json", "quote\".json"}) {
         CAPTURE(bad);
         CHECK_FALSE(validatePackagePath(bad, 128));
     }
@@ -582,4 +583,88 @@ TEST_CASE("Impulse WAV decoder handles every PCM format and rejects damage") {
     CHECK_FALSE(decodeImpulseWav(bytes.data(), bytes.size(), 100, ir, &err));
     CHECK(err.find("non-finite") != std::string::npos);
     CHECK_FALSE(decodeImpulseWav(bytes.data(), 6, 100, ir, &err));
+}
+
+TEST_CASE("the library lists files by folder, in subfolders up to a depth, with the wanted extensions only") {
+    MemoryFileSource src;
+    src.add("models/b.nam", "x");
+    src.add("models/A.JSON", "x");
+    src.add("models/notes.txt", "x");
+    src.add("models/.nam", "x");  // nothing before the extension
+    src.add("models/Marshall/Plexi.nam", "x");
+    src.add("models/Marshall/Live/JCM.nam", "x");
+    src.add("models/a/b/c/d/deep.nam", "x");
+    src.add("models/a/b/c/d/e/too deep.nam", "x");
+    src.add("impulses/x.nam", "x");
+    const std::vector<LibraryFile> files = listLibrary(src, "models", {".nam", ".json"}, 100);
+    std::vector<std::string> paths;
+    for (const auto& f : files) paths.push_back(f.path);
+    CHECK(paths == std::vector<std::string>{"models/A.JSON", "models/b.nam", "models/Marshall/Plexi.nam", "models/Marshall/Live/JCM.nam",
+                                            "models/a/b/c/d/deep.nam"});
+    CHECK(files[0].name == "A");
+    CHECK(files[3].name == "JCM");
+    CHECK(files[3].folder == "Marshall/Live");
+
+    bool truncated = false;
+    CHECK(listLibrary(src, "models", {".nam"}, 2, &truncated).size() == 2);
+    CHECK(truncated);
+    CHECK(listLibrary(src, "missing", {".nam"}, 10).empty());
+
+    CHECK(libraryFolderOf("presets/Blues/Live/x.json", "presets") == "Blues/Live");
+    CHECK(libraryFolderOf("presets/x.json", "presets") == "");
+    CHECK(libraryFolderOf("models/x.json", "presets") == "");
+}
+
+TEST_CASE("presets found in the presets folder join the package; broken ones are skipped with a warning") {
+    PackageBuilder b;
+    makeStandardPackage(b);
+    b.add("presets/Blues/slow.json", replaceOnce(testing::kCleanPreset, "\"id\": \"clean\", \"name\": \"Clean\"", "\"id\": \"slow\", \"name\": \"Slow\""));
+    b.add("presets/Blues/broken.json", "{\"schema_version\": 1");
+    b.add("presets/Blues/same id.json", testing::kCleanPreset);
+    // A found preset is only parsed at load: a missing model shows when it is chosen, not before
+    b.add("presets/Later/no model.json", replaceOnce(replaceOnce(testing::kCleanPreset, "models/clean-amp.json", "models/missing.json"),
+                                                      "\"id\": \"clean\", \"name\": \"Clean\"", "\"id\": \"later\", \"name\": \"Later\""));
+    PackageReport report;
+    LoadedPackage pkg;
+    REQUIRE_MESSAGE(load(b, report, &pkg), report.message());
+    REQUIRE(pkg.config.presets.size() == 4);
+    CHECK(pkg.config.presets[0].folder == "");
+    CHECK_FALSE(pkg.config.presets[0].discovered);
+    CHECK(pkg.config.presets[2].id == "slow");
+    CHECK(pkg.config.presets[2].folder == "Blues");
+    CHECK(pkg.config.presets[2].discovered);
+    CHECK(pkg.presets[2].name == "Slow");
+    CHECK(pkg.config.presets[3].id == "later");
+    CHECK(report.warnings.size() == 2);
+    PreparedPreset prepared;
+    std::string err;
+    CHECK_FALSE(preparePreset(b.source, pkg, 3, prepared, &err));
+    CHECK(err.find("models/missing.json") != std::string::npos);
+    // The library of models and impulse responses
+    REQUIRE(pkg.models.size() == 2);
+    CHECK(pkg.models[0].path == "models/clean-amp.json");
+    REQUIRE(pkg.cabinets.size() == 2);
+}
+
+TEST_CASE("refreshing the library adds new files and forgets found presets that are gone, except the active one") {
+    PackageBuilder b;
+    makeStandardPackage(b);
+    b.add("presets/Live/a.json", replaceOnce(testing::kCleanPreset, "\"id\": \"clean\", \"name\": \"Clean\"", "\"id\": \"a\", \"name\": \"A\""));
+    b.add("presets/Live/b.json", replaceOnce(testing::kCleanPreset, "\"id\": \"clean\", \"name\": \"Clean\"", "\"id\": \"b\", \"name\": \"B\""));
+    PackageReport report;
+    LoadedPackage pkg;
+    REQUIRE_MESSAGE(load(b, report, &pkg), report.message());
+    REQUIRE(pkg.presets.size() == 4);
+    std::vector<std::string> warnings;
+    CHECK_FALSE(refreshLibrary(b.source, pkg, "clean", warnings));  // nothing moved
+
+    b.source.remove("presets/Live/a.json");
+    b.source.remove("presets/Live/b.json");
+    b.source.remove("presets/clean.json");  // listed in config.json: stays in the list (and fails when chosen)
+    b.add("models/new.nam", "x");
+    CHECK(refreshLibrary(b.source, pkg, "b", warnings));
+    REQUIRE(pkg.presets.size() == 3);
+    CHECK(pkg.config.presets[2].id == "b");
+    CHECK(pkg.presets.size() == pkg.config.presets.size());
+    CHECK(pkg.models.size() == 3);
 }

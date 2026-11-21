@@ -120,7 +120,7 @@ bool buildModePlan(const config::LoadedPackage& package, const ModeOptions& opti
         for (size_t i = 0; i < package.presets.size(); ++i) {
             if (package.presets[i].id == ref.id) name = package.presets[i].name;
         }
-        nc.presets.push_back({ref.id, name});
+        nc.presets.push_back({ref.id, name, ref.folder});
     }
     nc.presetIndex = cfg.presetIndex(cfg.activePresetId);
     for (const auto& r : cfg.rooms) nc.rooms.push_back({r.id, r.name});

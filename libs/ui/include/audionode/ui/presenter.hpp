@@ -4,6 +4,7 @@
 #include <functional>
 #include <set>
 #include <string>
+#include <vector>
 
 #include "audionode/ui/backend.hpp"
 #include "audionode/ui/view_model.hpp"
@@ -25,8 +26,10 @@ public:
 
     // --- Intents ---
     void showScreen(Screen screen);
-    // Marks a preset row as chosen; nothing is applied until confirmPreset()
+    // A preset row is chosen (nothing is applied until confirmPreset()), a folder row opens that folder, Back goes up
     void selectPresetRow(int row);
+    // Shows the folder on screen in the computer's file browser (preset files dropped there appear in the list)
+    void openPresetFolder();
     void confirmPreset();
     void cancelPreset();
     // Joins the room of a row immediately
@@ -57,6 +60,13 @@ public:
     void toggleEffectDetails(int effect);
     // Puts the stage type `typeIndex` (ViewModel::effectTypes) on a slot row; -1 removes the stage
     void setEffectType(int effect, int typeIndex);
+    // Effects screen: opens the Library screen on the amp models or the cabinet impulse responses
+    void openLibrary(LibraryKind kind);
+    // Library screen: a file (or None) is put in the preset at once and the Effects screen comes back; a folder opens, Back goes up
+    void selectLibraryRow(int row);
+    void closeLibrary();
+    // Shows the library folder on screen in the computer's file browser
+    void openLibraryFolder();
     // Drops the edits by loading the saved preset again
     void revertPreset();
     // Save bar: opens the overwrite confirmation (needs edits) or the name dialog for a copy; both need a writable card
@@ -69,7 +79,16 @@ public:
     void cancelSaveDialog();
 
 private:
+    // What a line of the Presets or Library list leads to
+    struct RowTarget {
+        enum class Kind : uint8_t { Back, Folder, Item, None } kind = Kind::None;
+        int index = -1;      // preset index, or file index in the library list
+        std::string folder;  // Folder: the folder to open
+    };
+
     void rebuild();
+    // Asks the device to list its files again, at most every two seconds while a screen that lists them is shown
+    void rescanWhenDue();
     void closeTuner();
     // Submits the command; the success text is built only if the device accepted it
     // `failureText` replaces the generic message of a Failed command when given
@@ -87,6 +106,13 @@ private:
 
     Screen screen_ = Screen::Home;
     int pendingPreset_ = -1;
+    std::string pendingPresetId_;     // the chosen preset survives a list that changed under it
+    std::string presetFolder_;        // folder the Presets screen shows
+    std::vector<RowTarget> presetTargets_;
+    LibraryKind libraryKind_ = LibraryKind::None;
+    std::string libraryFolder_;
+    std::vector<RowTarget> libraryTargets_;
+    uint64_t nextRescanMs_ = 0;
     SaveDialog saveDialog_ = SaveDialog::None;
     int dialogPreset_ = -1;  // preset the dialog was opened for
     std::set<std::string> openEffects_;  // ids of the effects that show all their parameters

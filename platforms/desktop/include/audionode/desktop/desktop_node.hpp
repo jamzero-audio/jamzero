@@ -63,6 +63,7 @@ public:
     uint32_t sampleRate() const { return sampleRate_; }
     uint32_t blockFrames() const { return blockFrames_; }
     uint16_t port() const { return socket_.port(); }
+    const std::string& packageDir() const { return config_.packageDir; }
     // The first channel of the capture device the node listens to; call before the device starts
     void setInputChannel(uint32_t channel) { firstChannel_ = channel; }
     // Rate the audio device runs at; another rate than the node's puts a converter (dsp::RateConverter) on both directions.

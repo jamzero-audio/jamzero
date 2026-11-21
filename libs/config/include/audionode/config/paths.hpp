@@ -6,7 +6,8 @@
 namespace audionode::config {
 
 // Accepts only plain package-relative paths: no leading '/', no "." or ".." segments, no backslashes,
-// drive letters or control characters, bounded length, lowercase/uppercase letters, digits and "._-/ " only.
+// drive letters or control characters, bounded length; ASCII letters, digits, "._-/ " and the punctuation common in model and
+// preset file names ("()[]+,'&#!~@=") only (no ';', ':', '*', '?', '"', '<', '>', '|' or '%', nothing beyond ASCII).
 // On failure `reason` explains why.
 bool validatePackagePath(std::string_view path, size_t maxLength, std::string* reason = nullptr);
 

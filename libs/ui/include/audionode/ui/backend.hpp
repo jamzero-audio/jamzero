@@ -38,6 +38,14 @@ public:
     virtual DeviceInfo info() = 0;
     // Single entry point for every touch action; may take a while (a preset or mode switch prepares first)
     virtual domain::CommandStatus submit(const domain::Command& command) = 0;
+    // A computer can show a package folder ("presets/Blues", "models") in its file browser, so files can be dropped into it;
+    // the device itself cannot
+    virtual bool canOpenFolders() { return false; }
+    // Opens that folder (created when missing); false when it cannot
+    virtual bool openFolder(const std::string& packageFolder) {
+        (void)packageFolder;
+        return false;
+    }
 };
 
 }  // namespace audionode::ui

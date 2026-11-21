@@ -16,7 +16,10 @@ bool fail(std::string* error, const std::string& msg) {
 
 bool preparePreset(IFileSource& source, const LoadedPackage& package, size_t index, PreparedPreset& out, std::string* error) {
     if (index >= package.presets.size()) return fail(error, "preset index out of range");
-    const PresetDoc& doc = package.presets[index];
+    return preparePresetDoc(source, package, package.presets[index], out, error);
+}
+
+bool preparePresetDoc(IFileSource& source, const LoadedPackage& package, const PresetDoc& doc, PreparedPreset& out, std::string* error) {
     const uint32_t rate = package.config.audio.sampleRate;
 
     PreparedPreset p;

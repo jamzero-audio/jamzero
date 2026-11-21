@@ -77,6 +77,12 @@ private:
     domain::CommandStatus editEffect(const domain::Command& command, const std::shared_ptr<NodeInstance>& current);
     // Puts another effect type on a stage row, adds or removes a stage
     domain::CommandStatus editEffectType(const domain::Command& command, const std::shared_ptr<NodeInstance>& current);
+    // Puts another model or cabinet file (or none) in the edited preset
+    domain::CommandStatus setChainFile(const domain::Command& command, const std::shared_ptr<NodeInstance>& current);
+    // Lists the library and the preset files again
+    domain::CommandStatus rescanLibrary(const std::shared_ptr<NodeInstance>& current);
+    // The edited preset becomes the saved one at the device's preset index; publishes the library and the chain files
+    void resetWorking(domain::Device& device);
     // Writes the edited settings over the selected preset or as a new one
     domain::CommandStatus savePreset(const domain::Command& command, const std::shared_ptr<NodeInstance>& current);
     // Starts or stops the backing track
@@ -106,6 +112,9 @@ private:
     std::unique_ptr<config::LoadedPackage> package_;
     domain::DeviceMode mode_ = domain::DeviceMode::Guitar;
     std::string room_;
+    // The preset being edited: the saved document with the model, cabinet and amp knobs chosen since (the other edits live
+    // in the device's effect rows)
+    config::PresetDoc working_;
     config::PackageReport report_;
     std::string lastError_;
     ControllerStats stats_;

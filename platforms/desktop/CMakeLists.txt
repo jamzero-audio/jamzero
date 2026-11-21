@@ -5,6 +5,7 @@
 find_package(ZLIB REQUIRED)
 add_library(audionode_desktop_io STATIC
     src/directory_file_source.cpp
+    src/file_browser.cpp
     src/file_settings_store.cpp
     src/live_audio.cpp
     src/png_io.cpp

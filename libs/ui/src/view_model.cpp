@@ -13,6 +13,7 @@ const char* screenName(Screen screen) noexcept {
         case Screen::Settings: return "Settings";
         case Screen::Mix: return "Mix";
         case Screen::Tuner: return "Tuner";
+        case Screen::Library: return "Library";
     }
     return "?";
 }
@@ -27,7 +28,11 @@ void addRows(std::string& out, const char* title, const std::vector<Row>& rows) 
         out += r.active ? 'A' : '-';
         out += r.selected ? 'S' : '-';
         out += r.enabled ? 'E' : '-';
-        out += "] " + r.text + " | " + r.detail + "\n";
+        out += "] ";
+        if (r.icon == RowIcon::Folder) out += "(folder) ";
+        if (r.icon == RowIcon::Back) out += "(back) ";
+        if (r.icon == RowIcon::File) out += "(file) ";
+        out += r.text + " | " + r.detail + "\n";
     }
 }
 
@@ -40,6 +45,7 @@ std::string ViewModel::describe() const {
     s += "home: " + presetNumber + " | " + presetName + " | " + roomName + " | " + volumeText + " | " + std::to_string(volumePercent) + "% | gain " + inputGainText + "\n";
     s += "health: " + audioHealthText + " (" + std::to_string(static_cast<int>(audioHealthSeverity)) + ") | " + networkHealthText + " (" +
          std::to_string(static_cast<int>(networkHealthSeverity)) + ")\n";
+    s += "preset folder: " + presetFolderText + (canOpenFolders ? " (can open)" : "") + "\n";
     addRows(s, "presets", presets);
     s += std::string("confirm: ") + (confirmVisible ? "yes " : "no ") + confirmText + "\n";
     s += std::string("effects: ") + (effectsTab ? "tab " : "no tab ") + effectsTitle + (presetModified ? " modified" : "") + (canSave ? " writable" : " read-only") + "\n";
@@ -50,7 +56,10 @@ std::string ViewModel::describe() const {
                  " step " + std::to_string(p.step) + "]\n";
         }
         if (!e.moreText.empty()) s += "    (" + e.moreText + ")\n";
+        if (e.file != LibraryKind::None) s += "    file: " + e.fileText + "\n";
     }
+    s += "library: " + std::to_string(static_cast<int>(libraryKind)) + " " + libraryTitle + " | " + libraryPathText + " | " + libraryHint + "\n";
+    addRows(s, "library rows", libraryRows);
     s += "save dialog: " + std::to_string(static_cast<int>(saveDialog)) + " " + saveDialogText + " | " + cloneName + (cloneNameValid ? " valid" : " invalid") + "\n";
     s += std::string("player: ") + (playerTab ? "tab " : "no tab ") + playerTitle + " | " + playerTimeText + " | " + std::to_string(playerProgressPermille / 10) + "% | " +
          (playerPlaying ? "playing " : "idle ") + playerButtonText + " | " + playerStatus + " (" + std::to_string(static_cast<int>(playerStatusSeverity)) +

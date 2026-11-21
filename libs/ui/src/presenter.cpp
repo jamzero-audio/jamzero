@@ -5,6 +5,7 @@
 #include <cmath>
 #include <cstdio>
 #include <functional>
+#include <set>
 
 #include "audionode/domain/preset_name.hpp"
 
@@ -79,12 +80,67 @@ std::string paramText(const domain::EffectParamState& p) {
     return p.unit.empty() ? number : number + " " + p.unit;
 }
 
+// Immediate subfolders of `folder` among the folders that hold items (a folder "a/b" also makes "a" exist)
+std::vector<std::string> subfolders(const std::vector<std::string>& itemFolders, const std::string& folder) {
+    std::set<std::string> out;
+    const std::string prefix = folder.empty() ? std::string() : folder + "/";
+    for (const std::string& f : itemFolders) {
+        if (f.size() <= prefix.size() || f.compare(0, prefix.size(), prefix) != 0) continue;
+        const std::string rest = f.substr(prefix.size());
+        out.insert(prefix + rest.substr(0, rest.find('/')));
+    }
+    return {out.begin(), out.end()};
+}
+
+// True when `f` is `folder` or below it
+bool within(const std::string& f, const std::string& folder) {
+    return folder.empty() || f == folder || (f.size() > folder.size() && f.compare(0, folder.size(), folder) == 0 && f[folder.size()] == '/');
+}
+
+std::string parentOf(const std::string& folder) {
+    const size_t slash = folder.rfind('/');
+    return slash == std::string::npos ? std::string() : folder.substr(0, slash);
+}
+
+std::string lastName(const std::string& folder) {
+    const size_t slash = folder.rfind('/');
+    return slash == std::string::npos ? folder : folder.substr(slash + 1);
+}
+
+// "Presets / Blues / Live"
+std::string folderTitle(const std::string& root, const std::string& folder) {
+    std::string out = root;
+    size_t start = 0;
+    while (!folder.empty() && start <= folder.size()) {
+        size_t end = folder.find('/', start);
+        if (end == std::string::npos) end = folder.size();
+        out += " / " + folder.substr(start, end - start);
+        start = end + 1;
+    }
+    return out;
+}
+
+// Name of a library file from its package path, for a file the list does not hold (any more)
+std::string fileName(const std::vector<domain::LibraryItem>& items, const std::string& path) {
+    if (path.empty()) return "None";
+    for (const auto& item : items) {
+        if (item.path == path) return item.name;
+    }
+    const size_t slash = path.rfind('/');
+    const std::string base = slash == std::string::npos ? path : path.substr(slash + 1);
+    const size_t dot = base.rfind('.');
+    return dot == std::string::npos || dot == 0 ? base : base.substr(0, dot);
+}
+
+constexpr uint64_t kRescanPeriodMs = 2000;
+
 }  // namespace
 
 UiPresenter::UiPresenter(IUiBackend& backend, uint32_t messageDurationMs) : backend_(backend), messageDurationMs_(messageDurationMs) {}
 
 void UiPresenter::refresh(uint64_t nowMs) {
     nowMs_ = nowMs;
+    rescanWhenDue();
     if (!message_.empty() && nowMs_ >= messageUntilMs_) {
         message_.clear();
         dirty_ = true;
@@ -98,15 +154,25 @@ void UiPresenter::rebuild() {
     const HealthInfo health = backend_.health();
     const DeviceInfo info = backend_.info();
 
-    // A pending choice dies when it is applied elsewhere or no longer exists
+    // A pending choice follows its preset when the list changes, and dies when it is applied elsewhere or no longer exists
     const int presetCount = static_cast<int>(state->presets.size());
-    if (pendingPreset_ >= presetCount || pendingPreset_ == state->presetIndex) pendingPreset_ = -1;
+    if (pendingPreset_ >= 0) {
+        const bool same = pendingPreset_ < presetCount && state->presets[static_cast<size_t>(pendingPreset_)].id == pendingPresetId_;
+        if (!same) {
+            pendingPreset_ = -1;
+            for (int i = 0; i < presetCount; ++i) {
+                if (state->presets[static_cast<size_t>(i)].id == pendingPresetId_) pendingPreset_ = i;
+            }
+        }
+    }
+    if (pendingPreset_ == state->presetIndex) pendingPreset_ = -1;
+    if (screen_ == Screen::Library && (state->effects.empty() || libraryKind_ == LibraryKind::None)) screen_ = Screen::Effects;
 
     // The second tab follows the mode: a mode switch moves the screen with it
     const bool guitarChain = hasGuitarChain(state->mode);
     if (guitarChain && screen_ == Screen::Mix) screen_ = Screen::Presets;
     if (!guitarChain && screen_ == Screen::Presets) screen_ = Screen::Mix;
-    if (state->effects.empty() && screen_ == Screen::Effects) screen_ = guitarChain ? Screen::Presets : Screen::Mix;
+    if (state->effects.empty() && (screen_ == Screen::Effects || screen_ == Screen::Library)) screen_ = guitarChain ? Screen::Presets : Screen::Mix;
     if (state->tracks.empty() && screen_ == Screen::Player) screen_ = Screen::Home;
     // The tuner screen needs a listening tuner: a mode without a guitar input, or a stopped tuner, sends it home
     if (screen_ == Screen::Tuner && !(state->tuner.available && state->tuner.active)) screen_ = Screen::Home;
@@ -182,13 +248,45 @@ void UiPresenter::rebuild() {
             break;
     }
 
-    for (int i = 0; i < presetCount; ++i) {
-        Row r;
-        r.text = state->presets[static_cast<size_t>(i)].name;
-        r.detail = format("%02d", i + 1);
-        r.active = i == state->presetIndex;
-        r.selected = i == pendingPreset_;
-        v.presets.push_back(std::move(r));
+    {
+        // The Presets screen shows one folder: Back, its subfolders, then its presets
+        std::vector<std::string> folders;
+        for (const auto& p : state->presets) folders.push_back(p.folder);
+        const bool exists = presetFolder_.empty() ||
+                            std::any_of(folders.begin(), folders.end(), [&](const std::string& f) { return within(f, presetFolder_); });
+        if (!exists) presetFolder_.clear();
+        presetTargets_.clear();
+        if (!presetFolder_.empty()) {
+            Row r;
+            r.text = "Back";
+            r.detail = parentOf(presetFolder_).empty() ? "Presets" : lastName(parentOf(presetFolder_));
+            r.icon = RowIcon::Back;
+            v.presets.push_back(std::move(r));
+            presetTargets_.push_back({RowTarget::Kind::Back, -1, parentOf(presetFolder_)});
+        }
+        const std::string activeFolder = hasPreset ? state->presets[static_cast<size_t>(state->presetIndex)].folder : std::string("\n");
+        for (const std::string& sub : subfolders(folders, presetFolder_)) {
+            const auto count = std::count_if(folders.begin(), folders.end(), [&](const std::string& f) { return within(f, sub); });
+            Row r;
+            r.text = lastName(sub);
+            r.detail = format("%d preset%s", static_cast<int>(count), count == 1 ? "" : "s");
+            r.active = within(activeFolder, sub);
+            r.icon = RowIcon::Folder;
+            v.presets.push_back(std::move(r));
+            presetTargets_.push_back({RowTarget::Kind::Folder, -1, sub});
+        }
+        for (int i = 0; i < presetCount; ++i) {
+            if (state->presets[static_cast<size_t>(i)].folder != presetFolder_) continue;
+            Row r;
+            r.text = state->presets[static_cast<size_t>(i)].name;
+            r.detail = format("%02d", i + 1);
+            r.active = i == state->presetIndex;
+            r.selected = i == pendingPreset_;
+            v.presets.push_back(std::move(r));
+            presetTargets_.push_back({RowTarget::Kind::Item, i, {}});
+        }
+        v.presetFolderText = folderTitle("Presets", presetFolder_);
+        v.canOpenFolders = backend_.canOpenFolders();
     }
     v.confirmVisible = pendingPreset_ >= 0;
     if (v.confirmVisible) {
@@ -218,7 +316,76 @@ void UiPresenter::rebuild() {
             r.params.push_back({p.name, paramText(p), p.value, p.min, p.max, p.step});
         }
         if (split) r.moreText = open ? "Fewer settings" : "More settings";
+        if (!e.slot && e.id == "amp") {
+            r.file = LibraryKind::Model;
+            r.fileText = fileName(state->models, state->modelPath);
+        } else if (!e.slot && e.id == "cab") {
+            r.file = LibraryKind::Cabinet;
+            r.fileText = fileName(state->cabinets, state->cabinetPath);
+        }
         v.effects.push_back(std::move(r));
+    }
+    {
+        // The Library screen: one folder of the models or impulse responses
+        const bool model = libraryKind_ == LibraryKind::Model;
+        const std::vector<domain::LibraryItem>& items = model ? state->models : state->cabinets;
+        const std::string& current = model ? state->modelPath : state->cabinetPath;
+        const char* root = model ? "models" : "impulses";
+        std::vector<std::string> folders;
+        for (const auto& item : items) folders.push_back(item.folder);
+        const bool exists = libraryFolder_.empty() ||
+                            std::any_of(folders.begin(), folders.end(), [&](const std::string& f) { return within(f, libraryFolder_); });
+        if (!exists) libraryFolder_.clear();
+        libraryTargets_.clear();
+        if (libraryKind_ != LibraryKind::None) {
+            v.libraryKind = libraryKind_;
+            v.libraryTitle = model ? "Amp model" : "Cabinet";
+            v.libraryPathText = folderTitle(root, libraryFolder_);
+            std::string currentFolder = "\n";
+            for (const auto& item : items) {
+                if (item.path == current) currentFolder = item.folder;
+            }
+            Row back;
+            back.text = "Back";
+            back.detail = libraryFolder_.empty() ? "Effects" : (parentOf(libraryFolder_).empty() ? root : lastName(parentOf(libraryFolder_)));
+            back.icon = RowIcon::Back;
+            v.libraryRows.push_back(std::move(back));
+            libraryTargets_.push_back({RowTarget::Kind::Back, -1, parentOf(libraryFolder_)});
+            for (const std::string& sub : subfolders(folders, libraryFolder_)) {
+                const auto count = std::count_if(folders.begin(), folders.end(), [&](const std::string& f) { return within(f, sub); });
+                Row r;
+                r.text = lastName(sub);
+                r.detail = format("%d file%s", static_cast<int>(count), count == 1 ? "" : "s");
+                r.active = within(currentFolder, sub);
+                r.icon = RowIcon::Folder;
+                v.libraryRows.push_back(std::move(r));
+                libraryTargets_.push_back({RowTarget::Kind::Folder, -1, sub});
+            }
+            if (libraryFolder_.empty()) {
+                Row none;
+                none.text = "None";
+                none.detail = model ? "no amp" : "no cabinet";
+                none.active = current.empty();
+                v.libraryRows.push_back(std::move(none));
+                libraryTargets_.push_back({RowTarget::Kind::Item, -1, {}});
+            }
+            for (size_t i = 0; i < items.size(); ++i) {
+                if (items[i].folder != libraryFolder_) continue;
+                Row r;
+                r.text = items[i].name;
+                const size_t dot = items[i].path.rfind('.');
+                r.detail = dot == std::string::npos ? std::string() : items[i].path.substr(dot + 1);
+                r.active = items[i].path == current;
+                r.icon = RowIcon::File;
+                v.libraryRows.push_back(std::move(r));
+                libraryTargets_.push_back({RowTarget::Kind::Item, static_cast<int>(i), {}});
+            }
+            if (items.empty()) {
+                const std::string kinds = model ? ".nam or .json model files" : ".wav impulse responses";
+                v.libraryHint = backend_.canOpenFolders() ? "Drop " + kinds + " into the folder (folder button), they appear here"
+                                                          : "Copy " + kinds + " into the " + root + " folder of the card";
+            }
+        }
     }
     for (const domain::EffectTypeInfo& t : state->effectTypes) v.effectTypes.push_back({t.id, t.name});
     v.effectsTab = !state->effects.empty();
@@ -413,18 +580,118 @@ void UiPresenter::showScreen(Screen screen) {
     if (screen == Screen::Mix && guitarChain) screen = Screen::Presets;
     if (screen == Screen::Effects && backend_.state()->effects.empty()) return;
     if (screen == Screen::Player && backend_.state()->tracks.empty()) return;
+    if (screen == Screen::Library) return;  // opens from an effect card (openLibrary)
     if (screen == screen_) return;
     if (screen_ == Screen::Tuner) closeTuner();
+    if (screen == Screen::Presets) {
+        // The list opens where the active preset is, and lists the files again at once
+        const auto state = backend_.state();
+        const bool has = state->presetIndex >= 0 && state->presetIndex < static_cast<int>(state->presets.size());
+        presetFolder_ = has ? state->presets[static_cast<size_t>(state->presetIndex)].folder : std::string();
+        nextRescanMs_ = 0;
+    }
     screen_ = screen;
     pendingPreset_ = -1;  // leaving the list abandons an unconfirmed choice
     saveDialog_ = SaveDialog::None;  // so does leaving the Effects screen with a dialog open
     rebuild();
 }
 
+void UiPresenter::rescanWhenDue() {
+    if (screen_ != Screen::Presets && screen_ != Screen::Library) return;
+    if (nowMs_ < nextRescanMs_) return;
+    nextRescanMs_ = nowMs_ + kRescanPeriodMs;
+    backend_.submit(domain::Command::rescanLibrary());  // quiet: nothing to report when nothing changed
+}
+
 void UiPresenter::selectPresetRow(int row) {
+    if (row < 0 || row >= static_cast<int>(presetTargets_.size())) return;
+    const RowTarget target = presetTargets_[static_cast<size_t>(row)];
+    if (target.kind == RowTarget::Kind::Back || target.kind == RowTarget::Kind::Folder) {
+        presetFolder_ = target.folder;
+        pendingPreset_ = -1;
+        rebuild();
+        return;
+    }
     const auto state = backend_.state();
-    if (row < 0 || row >= static_cast<int>(state->presets.size())) return;
-    pendingPreset_ = row == state->presetIndex ? -1 : row;
+    if (target.index < 0 || target.index >= static_cast<int>(state->presets.size())) return;
+    pendingPreset_ = target.index == state->presetIndex ? -1 : target.index;
+    pendingPresetId_ = pendingPreset_ >= 0 ? state->presets[static_cast<size_t>(pendingPreset_)].id : std::string();
+    rebuild();
+}
+
+void UiPresenter::openPresetFolder() {
+    const std::string folder = presetFolder_.empty() ? std::string("presets") : "presets/" + presetFolder_;
+    if (!backend_.openFolder(folder)) notify("Cannot open the folder here", Severity::Error);
+    else notify("Drop preset files into the folder", Severity::Neutral);
+    rebuild();
+}
+
+void UiPresenter::openLibrary(LibraryKind kind) {
+    const auto state = backend_.state();
+    if (kind == LibraryKind::None || state->effects.empty()) return;
+    libraryKind_ = kind;
+    // Opens where the file in use is
+    const std::string& current = kind == LibraryKind::Model ? state->modelPath : state->cabinetPath;
+    libraryFolder_.clear();
+    for (const auto& item : kind == LibraryKind::Model ? state->models : state->cabinets) {
+        if (item.path == current) libraryFolder_ = item.folder;
+    }
+    screen_ = Screen::Library;
+    saveDialog_ = SaveDialog::None;
+    nextRescanMs_ = 0;
+    rescanWhenDue();
+    rebuild();
+}
+
+void UiPresenter::selectLibraryRow(int row) {
+    if (screen_ != Screen::Library || row < 0 || row >= static_cast<int>(libraryTargets_.size())) return;
+    const RowTarget target = libraryTargets_[static_cast<size_t>(row)];
+    if (target.kind == RowTarget::Kind::Back) {
+        if (libraryFolder_.empty()) {
+            closeLibrary();
+            return;
+        }
+        libraryFolder_ = target.folder;
+        rebuild();
+        return;
+    }
+    if (target.kind == RowTarget::Kind::Folder) {
+        libraryFolder_ = target.folder;
+        rebuild();
+        return;
+    }
+    const auto state = backend_.state();
+    const bool model = libraryKind_ == LibraryKind::Model;
+    const std::vector<domain::LibraryItem>& items = model ? state->models : state->cabinets;
+    if (target.index >= static_cast<int>(items.size())) return;
+    const std::string path = target.index < 0 ? std::string() : items[static_cast<size_t>(target.index)].path;
+    const std::string name = target.index < 0 ? std::string("None") : items[static_cast<size_t>(target.index)].name;
+    const std::string what = model ? "Amp model" : "Cabinet";
+    if (path == (model ? state->modelPath : state->cabinetPath)) {
+        closeLibrary();
+        return;
+    }
+    const domain::CommandStatus status = backend_.submit(model ? domain::Command::setModel(path) : domain::Command::setCabinet(path));
+    if (isAccepted(status)) {
+        notify(what + ": " + name, Severity::Ok);
+        screen_ = Screen::Effects;
+    } else {
+        notify(status == CommandStatus::Failed ? "Cannot load " + name : std::string("Not supported on this device"), Severity::Error);
+    }
+    rebuild();
+}
+
+void UiPresenter::closeLibrary() {
+    if (screen_ != Screen::Library) return;
+    screen_ = Screen::Effects;
+    rebuild();
+}
+
+void UiPresenter::openLibraryFolder() {
+    const std::string root = libraryKind_ == LibraryKind::Model ? "models" : "impulses";
+    const std::string folder = libraryFolder_.empty() ? root : root + "/" + libraryFolder_;
+    if (!backend_.openFolder(folder)) notify("Cannot open the folder here", Severity::Error);
+    else notify(libraryKind_ == LibraryKind::Model ? "Drop .nam or .json files into the folder" : "Drop .wav files into the folder", Severity::Neutral);
     rebuild();
 }
 

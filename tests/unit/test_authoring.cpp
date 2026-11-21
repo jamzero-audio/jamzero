@@ -189,7 +189,7 @@ TEST_CASE("makePresetId derives a unique identifier") {
 TEST_CASE("addPresetToConfig keeps the other settings and the preset order") {
     std::string out;
     std::string error;
-    REQUIRE(addPresetToConfig(testing::kStandardConfig, {"lead", "presets/lead.json"}, out, &error));
+    REQUIRE(addPresetToConfig(testing::kStandardConfig, {"lead", "presets/lead.json", "", false}, out, &error));
     DeviceConfig cfg;
     REQUIRE_MESSAGE(parseDeviceConfig(out, PackageLimits{}, cfg, &error), error);
     REQUIRE(cfg.presets.size() == 3);
@@ -201,14 +201,14 @@ TEST_CASE("addPresetToConfig keeps the other settings and the preset order") {
 
     // A config with only the active preset gets a list that starts with it
     const std::string minimal = R"({"schema_version":1,"preset":{"id":"clean","path":"presets/clean.json"}})";
-    REQUIRE(addPresetToConfig(minimal, {"lead", "presets/lead.json"}, out, &error));
+    REQUIRE(addPresetToConfig(minimal, {"lead", "presets/lead.json", "", false}, out, &error));
     REQUIRE_MESSAGE(parseDeviceConfig(out, PackageLimits{}, cfg, &error), error);
     REQUIRE(cfg.presets.size() == 2);
     CHECK(cfg.presets[0].id == "clean");
     CHECK(cfg.presets[1].id == "lead");
 
-    CHECK_FALSE(addPresetToConfig("[1,2]", {"lead", "presets/lead.json"}, out, &error));
-    CHECK_FALSE(addPresetToConfig(R"({"presets": 3})", {"lead", "presets/lead.json"}, out, &error));
+    CHECK_FALSE(addPresetToConfig("[1,2]", {"lead", "presets/lead.json", "", false}, out, &error));
+    CHECK_FALSE(addPresetToConfig(R"({"presets": 3})", {"lead", "presets/lead.json", "", false}, out, &error));
 }
 
 TEST_CASE("savePresetAsNew adds a preset that loads back") {
@@ -312,11 +312,13 @@ TEST_CASE("a save interrupted between the two files leaves a loadable package") 
     CHECK(pkg.presets.size() == 2);
     CHECK(pkg.config.presets.size() == 2);
 
+    // The file config.json does not list is found in the presets folder on the next load
     LoadedPackage reloaded;
     REQUIRE(loadOk(builder.source, reloaded));
-    CHECK(reloaded.presets.size() == 2);
-    uint64_t size = 0;
-    CHECK(builder.source.fileSize("presets/half-saved.json", size));  // orphan file, ignored
+    REQUIRE(reloaded.presets.size() == 3);
+    CHECK(reloaded.config.presets[2].path == "presets/half-saved.json");
+    CHECK(reloaded.config.presets[2].discovered);
+    CHECK(reloaded.presets[2].name == "Half saved");
 
     // Saving again works and does not collide with the orphan
     REQUIRE_MESSAGE(savePresetAsNew(builder.source, pkg, pkg.presets[0], "Half saved", index, &error), error);

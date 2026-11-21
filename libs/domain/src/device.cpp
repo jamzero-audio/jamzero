@@ -151,6 +151,37 @@ void Device::setPresets(std::vector<PresetInfo> presets, int32_t presetIndex) {
     publish(std::move(next));
 }
 
+namespace {
+
+bool sameItems(const std::vector<LibraryItem>& a, const std::vector<LibraryItem>& b) {
+    if (a.size() != b.size()) return false;
+    for (size_t i = 0; i < a.size(); ++i) {
+        if (a[i].path != b[i].path || a[i].name != b[i].name || a[i].folder != b[i].folder) return false;
+    }
+    return true;
+}
+
+}  // namespace
+
+void Device::setLibrary(std::vector<LibraryItem> models, std::vector<LibraryItem> cabinets) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (sameItems(state_->models, models) && sameItems(state_->cabinets, cabinets)) return;
+    DeviceState next = *state_;
+    next.models = std::move(models);
+    next.cabinets = std::move(cabinets);
+    publish(std::move(next));
+}
+
+void Device::setChainFiles(std::string modelPath, std::string cabinetPath, std::vector<EffectState> effects, bool modified) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    DeviceState next = *state_;
+    next.modelPath = std::move(modelPath);
+    next.cabinetPath = std::move(cabinetPath);
+    next.effects = std::move(effects);
+    next.presetModified = modified;
+    publish(std::move(next));
+}
+
 CommandStatus Device::apply(const Command& command) {
     std::lock_guard<std::mutex> lock(mutex_);
     DeviceState next = *state_;
@@ -230,6 +261,9 @@ CommandStatus Device::apply(const Command& command) {
         case CommandType::PlayTrack:
         case CommandType::StopTrack:
         case CommandType::SeekTrack:
+        case CommandType::SetModel:
+        case CommandType::SetCabinet:
+        case CommandType::RescanLibrary:
             return CommandStatus::Unsupported;  // reading files belongs to the node controller too
     }
 

@@ -10,14 +10,18 @@ namespace audionode::ui {
 // Mix replaces Presets in the navigation bar when the mode has no guitar chain (Audio, Monitor)
 // Effects (the editable chain) only exists when the device reports effects, Player when the card has tracks
 // Tuner has no tab: it opens from a button on Home (guitar modes) and any tab leaves it
-enum class Screen : uint8_t { Home, Presets, Effects, Player, Rooms, Volume, Settings, Mix, Tuner };
+// Library has no tab either: it opens from the model or cabinet of the Effects screen and lists the files to choose from
+enum class Screen : uint8_t { Home, Presets, Effects, Player, Rooms, Volume, Settings, Mix, Tuner, Library };
 
-inline constexpr int kScreenCount = 9;
+inline constexpr int kScreenCount = 10;
 inline constexpr int kNavCount = 7;  // buttons of the navigation bar; Mix shares the Presets button
 
 const char* screenName(Screen screen) noexcept;
 
 enum class Severity : uint8_t { Neutral, Ok, Warning, Error };
+
+// What a list line leads to, drawn as a symbol in front of its text
+enum class RowIcon : uint8_t { None, Folder, Back, File };
 
 // One selectable line of a list screen
 struct Row {
@@ -26,7 +30,11 @@ struct Row {
     bool active = false;    // what the device is using now
     bool selected = false;  // chosen on screen, not applied yet
     bool enabled = true;
+    RowIcon icon = RowIcon::None;
 };
+
+// Which file of the library an effect card or the Library screen deals with
+enum class LibraryKind : uint8_t { None, Model, Cabinet };
 
 // One remote stream of the Mix screen
 struct StreamRow {
@@ -57,6 +65,8 @@ struct EffectRow {
     std::string zone;       // slot rows: "Before the amp" or "After the amp"
     std::vector<EffectParamRow> params;  // the ones on screen: only the main ones until the card is opened
     std::string moreText;   // button that opens or closes the rest of the parameters, empty when the effect has no such split
+    LibraryKind file = LibraryKind::None;  // the amp and the cabinet show the file they use and a button to choose another
+    std::string fileText;   // that file's name, or "None"
 };
 
 // A type a free stage can hold
@@ -94,8 +104,10 @@ struct ViewModel {
     std::string networkHealthText;
     Severity networkHealthSeverity = Severity::Neutral;
 
-    // Presets
+    // Presets: the content of one folder (a Back line, its subfolders, then its presets)
     std::vector<Row> presets;
+    std::string presetFolderText;  // "Presets", "Presets / Blues"
+    bool canOpenFolders = false;   // the folder buttons exist (a computer: files can be dropped into the package folders)
     bool confirmVisible = false;
     std::string confirmText;
 
@@ -110,6 +122,13 @@ struct ViewModel {
     std::string saveDialogText;
     std::string cloneName;        // text of the name field
     bool cloneNameValid = false;
+
+    // Library: the models or impulse responses of one folder (a Back line, its subfolders, "None" at the root, then its files)
+    LibraryKind libraryKind = LibraryKind::None;
+    std::string libraryTitle;     // "Amp model", "Cabinet"
+    std::string libraryPathText;  // "models / Blues"
+    std::vector<Row> libraryRows;
+    std::string libraryHint;      // what to do when the folder is empty
 
     // Player (the tab exists only when the card has tracks)
     bool playerTab = false;

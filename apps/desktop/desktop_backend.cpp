@@ -1,5 +1,7 @@
 #include "desktop_backend.hpp"
 
+#include "audionode/desktop/file_browser.hpp"
+
 namespace audionode::desktop {
 
 std::shared_ptr<const domain::DeviceState> DesktopBackend::state() { return current().device().snapshot(); }
@@ -27,6 +29,10 @@ ui::DeviceInfo DesktopBackend::info() {
     i.sampleRate = node_.sampleRate();
     i.blockFrames = node_.blockFrames();
     return i;
+}
+
+bool DesktopBackend::openFolder(const std::string& packageFolder) {
+    return openInFileBrowser(packageFolderPath(node_.packageDir(), packageFolder));
 }
 
 }  // namespace audionode::desktop

@@ -23,7 +23,7 @@ constexpr Palette kLight = {0xF2F4F7, 0xFFFFFF, 0xDDE3EA, 0x14181F, 0x5C6675, 0x
 enum class IntentType : uint8_t {
     Screen, PresetRow, PresetConfirm, PresetCancel, Room, Volume, Gain, Mute, Mode, StreamGain, StreamMute,
     EffectToggle, EffectParam, EffectType, EffectDetails, PresetRevert, SaveOverwriteAsk, SaveCloneAsk, SaveConfirm, SaveCancel, CloneText,
-    TrackRow, TrackToggle, TrackGain, TrackSeek
+    TrackRow, TrackToggle, TrackGain, TrackSeek, PresetFolderOpen, LibraryOpen, LibraryRow, LibraryClose, LibraryFolderOpen
 };
 
 // `value` is the row or screen it applies to (effect * 32 + parameter for EffectParam, effect * 32 + type + 1 for EffectType, 0 = remove), `arg` the level or state for the
@@ -110,6 +110,8 @@ struct UiView::Impl {
     lv_obj_t* tunerFrequencyLabel = nullptr;
     lv_obj_t* tunerReferenceLabel = nullptr;
     // Presets / Rooms
+    lv_obj_t* presetFolderLabel = nullptr;
+    lv_obj_t* presetFolderButton = nullptr;
     List presetList;
     lv_obj_t* confirmBar = nullptr;
     lv_obj_t* confirmLabel = nullptr;
@@ -165,8 +167,15 @@ struct UiView::Impl {
     struct EffectWidgets {
         lv_obj_t* title = nullptr;
         lv_obj_t* toggle = nullptr;
+        lv_obj_t* file = nullptr;  // name of the model or impulse response file
         std::vector<ParamWidgets> params;
     };
+    // Library
+    lv_obj_t* libraryTitleLabel = nullptr;
+    lv_obj_t* libraryPathLabel = nullptr;
+    lv_obj_t* libraryFolderButton = nullptr;
+    lv_obj_t* libraryHintLabel = nullptr;
+    List libraryList;
     List effectList;
     lv_obj_t* effectsTitleLabel = nullptr;
     lv_obj_t* revertButton = nullptr;
@@ -405,6 +414,7 @@ struct UiView::Impl {
         buildSettings(screens[static_cast<int>(Screen::Settings)]);
         buildMix(screens[static_cast<int>(Screen::Mix)]);
         buildTuner(screens[static_cast<int>(Screen::Tuner)], w - 32, contentH - 32);
+        buildLibrary(screens[static_cast<int>(Screen::Library)]);
         buildNav(root, w, h - navH, navH);
         buildDialogs(root, w, h);
         buildToast(root);
@@ -499,7 +509,25 @@ struct UiView::Impl {
         name(listName, list.container);
     }
 
+    // A title line with a folder button on its right (the button opens the folder in the computer's file browser)
+    lv_obj_t* folderBar(lv_obj_t* s, lv_obj_t** titleOut, Hook* hook, lv_obj_t** buttonOut) {
+        lv_obj_t* bar = box(s, LV_FLEX_FLOW_ROW, 8);
+        lv_obj_set_size(bar, lv_pct(100), LV_SIZE_CONTENT);
+        lv_obj_set_flex_align(bar, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+        *titleOut = label(bar, &lv_font_montserrat_20, colors.text);
+        lv_obj_set_flex_grow(*titleOut, 1);
+        lv_label_set_long_mode(*titleOut, LV_LABEL_LONG_MODE_DOTS);
+        *buttonOut = button(bar, LV_SYMBOL_DIRECTORY "  Open folder", false, hook);
+        lv_obj_set_style_pad_hor(*buttonOut, 12, 0);
+        lv_obj_set_style_pad_ver(*buttonOut, 8, 0);
+        return bar;
+    }
+
     void buildPresets(lv_obj_t* s) {
+        lv_obj_set_style_pad_all(s, 12, 0);
+        folderBar(s, &presetFolderLabel, makeStaticHook(IntentType::PresetFolderOpen, 0), &presetFolderButton);
+        name("preset_folder", presetFolderLabel);
+        name("presets_open_folder", presetFolderButton);
         buildListScreen(s, presetList, "preset_list");
         confirmBar = card(s);
         lv_obj_set_size(confirmBar, lv_pct(100), LV_SIZE_CONTENT);
@@ -530,6 +558,23 @@ struct UiView::Impl {
         name("effects_clone", cloneButton);
         name("effects_overwrite", overwriteButton);
         buildListScreen(s, effectList, "effects_list");
+        lv_obj_set_style_pad_all(s, 12, 0);
+    }
+
+    // The files of one folder of the models or impulse responses, with the folder button and a hint when there are none
+    void buildLibrary(lv_obj_t* s) {
+        lv_obj_set_style_pad_all(s, 12, 0);
+        lv_obj_t* bar = folderBar(s, &libraryTitleLabel, makeStaticHook(IntentType::LibraryFolderOpen, 0), &libraryFolderButton);
+        lv_obj_move_to_index(button(bar, LV_SYMBOL_LEFT, false, makeStaticHook(IntentType::LibraryClose, 0)), 0);
+        libraryPathLabel = label(s, &lv_font_montserrat_14, colors.textDim);
+        libraryHintLabel = label(s, &lv_font_montserrat_16, colors.warning);
+        lv_obj_set_width(libraryHintLabel, lv_pct(100));
+        lv_label_set_long_mode(libraryHintLabel, LV_LABEL_LONG_MODE_WRAP);
+        name("library_title", libraryTitleLabel);
+        name("library_path", libraryPathLabel);
+        name("library_hint", libraryHintLabel);
+        name("library_open_folder", libraryFolderButton);
+        buildListScreen(s, libraryList, "library_list");
         lv_obj_set_style_pad_all(s, 12, 0);
     }
 
@@ -901,14 +946,25 @@ struct UiView::Impl {
         lv_obj_set_style_text_color(r.text, color(textColor), 0);
         lv_obj_set_style_text_color(r.detail, color(row.active ? colors.accent : colors.textDim), 0);
         lv_obj_set_clickable(r.box, row.enabled);
-        setText(r.text, row.text);
+        setText(r.text, rowText(row));
         setText(r.detail, row.detail);
+    }
+
+    // The row text behind the symbol of what it leads to
+    static std::string rowText(const Row& row) {
+        switch (row.icon) {
+            case RowIcon::Folder: return LV_SYMBOL_DIRECTORY "  " + row.text;
+            case RowIcon::Back: return LV_SYMBOL_LEFT "  " + row.text;
+            case RowIcon::File: return LV_SYMBOL_FILE "  " + row.text;
+            case RowIcon::None: break;
+        }
+        return row.text;
     }
 
     // `horizontal` lays the rows out as equal buttons (modes), otherwise as full-width list lines
     void applyList(List& list, const std::vector<Row>& rows, IntentType type, const std::string& prefix, bool horizontal) {
         std::string signature;
-        for (const Row& r : rows) signature += r.text + "\n" + r.detail + "\n" + (r.enabled ? "1" : "0") + "\n";
+        for (const Row& r : rows) signature += rowText(r) + "\n" + r.detail + "\n" + (r.enabled ? "1" : "0") + "\n";
         if (signature != list.signature || list.rows.size() != rows.size()) {
             for (auto it = named.begin(); it != named.end();) it = it->first.compare(0, prefix.size(), prefix) == 0 ? named.erase(it) : std::next(it);
             lv_obj_clean(list.container);
@@ -1055,7 +1111,8 @@ struct UiView::Impl {
     void applyEffects(const ViewModel& v) {
         std::string signature;
         for (const EffectRow& e : v.effects) {
-            signature += e.name + (e.toggleable ? "|t" : "|-") + (e.slot ? "|s" + e.type + "|" + e.zone : "") + "|" + e.moreText + "\n";
+            signature += e.name + (e.toggleable ? "|t" : "|-") + (e.slot ? "|s" + e.type + "|" + e.zone : "") + "|" + e.moreText + "|f" +
+                         std::to_string(static_cast<int>(e.file)) + "\n";
             for (const EffectParamRow& p : e.params) {
                 signature += p.name + "|" + std::to_string(p.min) + "|" + std::to_string(p.max) + "|" + std::to_string(p.step) + "\n";
             }
@@ -1093,6 +1150,21 @@ struct UiView::Impl {
                     lv_obj_set_style_bg_color(w.toggle, color(colors.text), LV_PART_KNOB);
                     lv_obj_add_event_cb(w.toggle, effectSwitchCallback, LV_EVENT_VALUE_CHANGED, effectList.hooks.back().get());
                     named["effect_switch_" + std::to_string(i)] = w.toggle;
+                }
+                if (e.file != LibraryKind::None) {
+                    // The file the amp or the cabinet uses, and the button that opens the library on it
+                    lv_obj_t* line = box(c, LV_FLEX_FLOW_ROW, 8);
+                    lv_obj_set_size(line, lv_pct(100), LV_SIZE_CONTENT);
+                    lv_obj_set_flex_align(line, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+                    label(line, &lv_font_montserrat_14, colors.textDim, LV_SYMBOL_FILE);
+                    w.file = label(line, &lv_font_montserrat_16, colors.text);
+                    lv_obj_set_flex_grow(w.file, 1);
+                    lv_label_set_long_mode(w.file, LV_LABEL_LONG_MODE_DOTS);
+                    effectList.hooks.push_back(std::make_unique<Hook>(Hook{this, IntentType::LibraryOpen, static_cast<int>(e.file)}));
+                    lv_obj_t* b = button(line, "Change", false, effectList.hooks.back().get());
+                    lv_obj_set_style_pad_hor(b, 12, 0);
+                    lv_obj_set_style_pad_ver(b, 8, 0);
+                    named["effect_file_" + std::to_string(i)] = b;
                 }
                 for (size_t p = 0; p < e.params.size(); ++p) {
                     ParamWidgets pw;
@@ -1155,6 +1227,7 @@ struct UiView::Impl {
             EffectWidgets& w = effectWidgets[i];
             const bool off = e.toggleable && !e.enabled;
             lv_obj_set_style_text_color(w.title, color(off ? colors.textDim : colors.text), 0);
+            if (w.file) setText(w.file, e.fileText);
             if (w.toggle) {
                 if (e.enabled) lv_obj_add_state(w.toggle, LV_STATE_CHECKED);
                 else lv_obj_remove_state(w.toggle, LV_STATE_CHECKED);
@@ -1209,8 +1282,10 @@ struct UiView::Impl {
     void apply(const ViewModel& v) {
         for (int i = 0; i < kScreenCount; ++i) lv_obj_set_hidden(screens[i], i != static_cast<int>(v.screen));
         // Mix shares the Presets tab; the tuner opens from Home, which keeps its highlight
-        const int slot = v.screen == Screen::Mix ? static_cast<int>(Screen::Presets)
-                         : v.screen == Screen::Tuner ? static_cast<int>(Screen::Home) : static_cast<int>(v.screen);
+        const int slot = v.screen == Screen::Mix       ? static_cast<int>(Screen::Presets)
+                         : v.screen == Screen::Tuner   ? static_cast<int>(Screen::Home)
+                         : v.screen == Screen::Library ? static_cast<int>(Screen::Effects)
+                                                       : static_cast<int>(v.screen);
         lv_obj_set_hidden(navButtons[static_cast<int>(Screen::Effects)], !v.effectsTab);
         lv_obj_set_hidden(navButtons[static_cast<int>(Screen::Player)], !v.playerTab);
         for (int i = 0; i < kNavCount; ++i) {
@@ -1237,7 +1312,15 @@ struct UiView::Impl {
         setText(networkLabel, v.networkHealthText);
         setDot(networkDot, v.networkHealthSeverity);
 
+        setText(presetFolderLabel, v.presetFolderText);
+        lv_obj_set_hidden(presetFolderButton, !v.canOpenFolders);
         applyList(presetList, v.presets, IntentType::PresetRow, "preset_row_", false);
+        setText(libraryTitleLabel, v.libraryTitle);
+        setText(libraryPathLabel, v.libraryPathText);
+        setText(libraryHintLabel, v.libraryHint);
+        lv_obj_set_hidden(libraryHintLabel, v.libraryHint.empty());
+        lv_obj_set_hidden(libraryFolderButton, !v.canOpenFolders);
+        applyList(libraryList, v.libraryRows, IntentType::LibraryRow, "library_row_", false);
         lv_obj_set_hidden(confirmBar, !v.confirmVisible);
         setText(confirmLabel, v.confirmText);
 
@@ -1328,6 +1411,11 @@ struct UiView::Impl {
             case IntentType::TrackToggle: presenter.togglePlayback(); break;
             case IntentType::TrackGain: presenter.setTrackGainDb(static_cast<float>(i.value)); break;
             case IntentType::TrackSeek: presenter.seekTrackPermille(i.value); break;
+            case IntentType::PresetFolderOpen: presenter.openPresetFolder(); break;
+            case IntentType::LibraryOpen: presenter.openLibrary(static_cast<LibraryKind>(i.value)); break;
+            case IntentType::LibraryRow: presenter.selectLibraryRow(i.value); break;
+            case IntentType::LibraryClose: presenter.closeLibrary(); break;
+            case IntentType::LibraryFolderOpen: presenter.openLibraryFolder(); break;
             case IntentType::Mode: {
                 constexpr domain::DeviceMode modes[] = {domain::DeviceMode::Guitar, domain::DeviceMode::Audio,
                                                         domain::DeviceMode::Monitor, domain::DeviceMode::Jam};

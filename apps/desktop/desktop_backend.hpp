@@ -18,6 +18,8 @@ public:
     ui::HealthInfo health() override;
     ui::DeviceInfo info() override;
     domain::CommandStatus submit(const domain::Command& command) override { return node_.controller().submit(command); }
+    bool canOpenFolders() override { return true; }
+    bool openFolder(const std::string& packageFolder) override;
 
 private:
     node::AudioNode& current() const { return *node_.host().current()->node; }

@@ -13,7 +13,7 @@ DeviceState makeState() {
     DeviceState s;
     s.name = "Guitar Node A";
     s.mode = DeviceMode::Guitar;
-    s.presets = {{"clean", "Clean"}, {"crunch", "Crunch"}};
+    s.presets = {{"clean", "Clean", ""}, {"crunch", "Crunch", ""}};
     s.presetIndex = 0;
     s.rooms = {{"studio", "Studio"}};
     s.streams = {{1, "guitar", 0.0f, false, false}, {2, "bass", -3.0f, false, true}};
@@ -171,7 +171,7 @@ TEST_CASE("effect commands fail without effects and save commands need the contr
 
 TEST_CASE("setPresets replaces the preset list") {
     Device d(makeState());
-    d.setPresets({{"clean", "Clean"}, {"crunch", "Crunch"}, {"lead", "Lead"}}, 2);
+    d.setPresets({{"clean", "Clean", ""}, {"crunch", "Crunch", ""}, {"lead", "Lead", ""}}, 2);
     CHECK(d.snapshot()->presets.size() == 3);
     CHECK(d.snapshot()->presetIndex == 2);
 }

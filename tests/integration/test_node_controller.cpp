@@ -1,5 +1,6 @@
 #include <doctest.h>
 
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <filesystem>
@@ -1228,4 +1229,211 @@ TEST_CASE("The tuner follows the node through a preset change and is refused wit
     CHECK_FALSE(state->tuner.available);
     CHECK_FALSE(state->tuner.active);
     CHECK(rig.controller.submit(Command::setTuner(true)) == CommandStatus::Unsupported);
+}
+
+namespace {
+
+constexpr int kEffectCab = 4;
+
+const char* kEncorePreset = R"({
+  "schema_version": 1, "id": "encore", "name": "Encore",
+  "model": {"path": "models/clean-amp.json"},
+  "output_gain_db": -4
+})";
+
+bool hasModel(const domain::DeviceState& s, const std::string& path) {
+    return std::any_of(s.models.begin(), s.models.end(), [&](const domain::LibraryItem& i) { return i.path == path; });
+}
+
+int presetIndexOf(const domain::DeviceState& s, const std::string& id) {
+    for (size_t i = 0; i < s.presets.size(); ++i) {
+        if (s.presets[i].id == id) return static_cast<int>(i);
+    }
+    return -1;
+}
+
+}  // namespace
+
+TEST_CASE("The device lists the models and impulse responses of the package, subfolders included") {
+    PackageBuilder b = standardPackage();
+    b.add("models/Blues/JCM (v2).json", audionode::testing::loadFixtureText("amp_lstm8.json"));
+    b.addBytes("impulses/Rooms/small room.wav", audionode::testing::loadFixtureBytes("cab_ir_short.wav"));
+    b.add("models/readme.txt", "not a model");
+    Rig rig(b);
+    REQUIRE_MESSAGE(rig.import(), rig.error);
+    const auto s = stateOf(rig);
+    REQUIRE(s->models.size() == 3);
+    CHECK(s->models[0].path == "models/clean-amp.json");
+    CHECK(s->models[2].path == "models/Blues/JCM (v2).json");
+    CHECK(s->models[2].name == "JCM (v2)");
+    CHECK(s->models[2].folder == "Blues");
+    REQUIRE(s->cabinets.size() == 3);
+    CHECK(s->cabinets[2].folder == "Rooms");
+    CHECK(s->modelPath == "models/clean-amp.json");
+    CHECK(s->cabinetPath == "impulses/clean-cab.wav");
+}
+
+TEST_CASE("Choosing another model or cabinet changes the sound, marks the preset modified and Overwrite keeps it") {
+    PackageBuilder b = standardPackage();
+    Rig rig(b);
+    REQUIRE_MESSAGE(rig.import(), rig.error);
+    rig.run(300);
+    const uint64_t before = rig.hash();
+
+    REQUIRE(rig.controller.submit(Command::setModel("models/crunch-amp.json")) == CommandStatus::Ok);
+    auto s = stateOf(rig);
+    CHECK(s->modelPath == "models/crunch-amp.json");
+    CHECK(s->presetModified);
+    rig.run(300);
+    CHECK(rig.hash() != before);
+    // The same file again changes nothing
+    CHECK(rig.controller.submit(Command::setModel("models/crunch-amp.json")) == CommandStatus::Ok);
+
+    REQUIRE(rig.controller.submit(Command::setCabinet("impulses/crunch-cab.wav")) == CommandStatus::Ok);
+    CHECK(stateOf(rig)->cabinetPath == "impulses/crunch-cab.wav");
+
+    // An edit of another effect keeps the chosen files
+    REQUIRE(rig.controller.submit(Command::setEffectParam(kEffectOutput, 0, -8.0f)) == CommandStatus::Ok);
+    CHECK(stateOf(rig)->modelPath == "models/crunch-amp.json");
+
+    REQUIRE(rig.controller.submit(Command::savePreset()) == CommandStatus::Ok);
+    CHECK_FALSE(stateOf(rig)->presetModified);
+    const auto* file = rig.source->find("presets/clean.json");
+    REQUIRE(file);
+    const std::string saved(file->begin(), file->end());
+    CHECK(saved.find("models/crunch-amp.json") != std::string::npos);
+    CHECK(saved.find("impulses/crunch-cab.wav") != std::string::npos);
+
+    // After a restart the preset loads with them
+    Rig again(b);
+    again.source = rig.source;
+    REQUIRE_MESSAGE(again.import(), again.error);
+    CHECK(stateOf(again)->modelPath == "models/crunch-amp.json");
+    CHECK(stateOf(again)->cabinetPath == "impulses/crunch-cab.wav");
+}
+
+TEST_CASE("Selecting the preset again drops a model change") {
+    PackageBuilder b = standardPackage();
+    Rig rig(b);
+    REQUIRE_MESSAGE(rig.import(), rig.error);
+    REQUIRE(rig.controller.submit(Command::setModel("models/crunch-amp.json")) == CommandStatus::Ok);
+    REQUIRE(rig.controller.submit(Command::selectPreset(0)) == CommandStatus::Ok);
+    CHECK(stateOf(rig)->modelPath == "models/clean-amp.json");
+    CHECK_FALSE(stateOf(rig)->presetModified);
+}
+
+TEST_CASE("A model with knobs fills the amp row from its file, a network empties it again") {
+    PackageBuilder b;
+    audionode::testing::makeKnobAmpPackage(b);
+    Rig rig(b);
+    REQUIRE_MESSAGE(rig.import(), rig.error);
+    CHECK(stateOf(rig)->effects[kEffectAmp].params.empty());
+    REQUIRE(rig.controller.submit(Command::setModel("models/crunch-amp.json")) == CommandStatus::Ok);
+    auto s = stateOf(rig);
+    REQUIRE(s->effects[kEffectAmp].params.size() == 20);
+    CHECK(s->effects[kEffectAmp].params[1].value == doctest::Approx(0.0f));  // Bass as the model file has it
+    // A knob turned on the new model sounds and is saved with it
+    REQUIRE(rig.controller.submit(Command::setEffectParam(kEffectAmp, 0, 7.0f)) == CommandStatus::Ok);
+    rig.run(200);
+    REQUIRE(rig.controller.submit(Command::setModel("models/clean-amp.json")) == CommandStatus::Ok);
+    CHECK(stateOf(rig)->effects[kEffectAmp].params.empty());
+}
+
+TEST_CASE("None takes the amp or the cabinet out, unknown and broken files are refused and the sound stays") {
+    PackageBuilder b = standardPackage();
+    b.add("models/broken.json", "{\"not\": \"a model\"}");
+    Rig rig(b);
+    REQUIRE_MESSAGE(rig.import(), rig.error);
+    CHECK(rig.controller.submit(Command::setModel("models/nope.json")) == CommandStatus::InvalidArgument);
+    CHECK(rig.controller.submit(Command::setModel("presets/clean.json")) == CommandStatus::InvalidArgument);
+    rig.run(200);
+    REQUIRE(rig.controller.submit(Command::setModel("models/broken.json")) == CommandStatus::Failed);
+    CHECK_FALSE(rig.controller.lastError().empty());
+    auto s = stateOf(rig);
+    CHECK(s->modelPath == "models/clean-amp.json");
+    CHECK_FALSE(s->presetModified);
+    rig.run(200);
+    CHECK(steadyStep(rig) > 0.0f);
+
+    REQUIRE(rig.controller.submit(Command::setCabinet("")) == CommandStatus::Ok);
+    s = stateOf(rig);
+    CHECK(s->cabinetPath.empty());
+    CHECK_FALSE(s->effects[kEffectCab].toggleable);
+    REQUIRE(rig.controller.submit(Command::setModel("")) == CommandStatus::Ok);
+    s = stateOf(rig);
+    CHECK(s->modelPath.empty());
+    CHECK_FALSE(s->effects[kEffectAmp].toggleable);
+    rig.run(200);
+    CHECK(steadyStep(rig) > 0.0f);  // the dry guitar still comes through
+    REQUIRE(rig.controller.submit(Command::savePreset()) == CommandStatus::Ok);
+    const auto* file = rig.source->find("presets/clean.json");
+    const std::string saved(file->begin(), file->end());
+    CHECK(saved.find("models/") == std::string::npos);
+    CHECK(saved.find("impulses/") == std::string::npos);
+    Rig again(b);
+    again.source = rig.source;
+    REQUIRE_MESSAGE(again.import(), again.error);
+    CHECK(stateOf(again)->modelPath.empty());
+}
+
+TEST_CASE("Files dropped into the package folders appear after a rescan, presets in subfolders included") {
+    PackageBuilder b = standardPackage();
+    b.add("presets/Live/encore.json", kEncorePreset);
+    Rig rig(b);
+    REQUIRE_MESSAGE(rig.import(), rig.error);
+    auto s = stateOf(rig);
+    REQUIRE(s->presets.size() == 3);  // two listed in config.json, one found in presets/Live
+    CHECK(s->presets[2].id == "encore");
+    CHECK(s->presets[2].folder == "Live");
+    CHECK(s->presets[0].folder.empty());
+
+    // Dropped while running: a model, a preset in a new folder, a file that is not a preset and one whose id is taken
+    rig.source->add("models/Dropped/new amp.json", audionode::testing::loadFixtureText("amp_lstm8.json"));
+    rig.source->add("presets/Blues/Slow/slow.json", replaceOnce(kEncorePreset, "\"encore\", \"name\": \"Encore\"", "\"slow\", \"name\": \"Slow blues\""));
+    rig.source->add("presets/Blues/garbage.json", "{");
+    rig.source->add("presets/Blues/again.json", kEncorePreset);
+    REQUIRE(rig.controller.submit(Command::rescanLibrary()) == CommandStatus::Ok);
+    s = stateOf(rig);
+    CHECK(hasModel(*s, "models/Dropped/new amp.json"));
+    REQUIRE(s->presets.size() == 4);
+    const int slow = presetIndexOf(*s, "slow");
+    REQUIRE(slow >= 0);
+    CHECK(s->presets[static_cast<size_t>(slow)].folder == "Blues/Slow");
+    CHECK(s->presetIndex == 0);
+
+    // A found preset plays, and a found model can be chosen
+    REQUIRE(rig.controller.submit(Command::selectPreset(slow)) == CommandStatus::Ok);
+    REQUIRE(rig.controller.submit(Command::setModel("models/Dropped/new amp.json")) == CommandStatus::Ok);
+    rig.run(100);
+
+    // A removed file leaves the list at the next rescan, except the active preset
+    rig.source->remove("presets/Live/encore.json");
+    rig.source->remove("presets/Blues/Slow/slow.json");
+    REQUIRE(rig.controller.submit(Command::rescanLibrary()) == CommandStatus::Ok);
+    s = stateOf(rig);
+    // encore.json is gone; again.json, which was skipped for using the same id, now takes it
+    REQUIRE(presetIndexOf(*s, "encore") >= 0);
+    CHECK(s->presets[static_cast<size_t>(presetIndexOf(*s, "encore"))].folder == "Blues");
+    CHECK(presetIndexOf(*s, "slow") == s->presetIndex);
+    CHECK(s->presets[static_cast<size_t>(s->presetIndex)].id == "slow");
+}
+
+TEST_CASE("Clone saves the copy into the folder of the preset it was made from") {
+    PackageBuilder b = standardPackage();
+    b.add("presets/Live/encore.json", kEncorePreset);
+    Rig rig(b);
+    REQUIRE_MESSAGE(rig.import(), rig.error);
+    REQUIRE(rig.controller.submit(Command::selectPreset(2)) == CommandStatus::Ok);
+    REQUIRE(rig.controller.submit(Command::clonePreset("Encore Loud")) == CommandStatus::Ok);
+    const auto s = stateOf(rig);
+    REQUIRE(s->presets.size() == 4);
+    CHECK(s->presets[3].folder == "Live");
+    CHECK(rig.source->find("presets/Live/encore-loud.json") != nullptr);
+    // A restart finds it in config.json, still in its folder
+    Rig again(b);
+    again.source = rig.source;
+    REQUIRE_MESSAGE(again.import(), again.error);
+    const auto reloaded = stateOf(again);
+    REQUIRE(presetIndexOf(*reloaded, "encore-loud") >= 0);
+    CHECK(reloaded->presets[static_cast<size_t>(presetIndexOf(*reloaded, "encore-loud"))].folder == "Live");
 }

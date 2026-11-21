@@ -33,8 +33,9 @@ Hardware access goes through the interfaces in `libs/audio_core` and `libs/audio
 
 ## Neural models
 
-- `libs/guitar` runs two kinds of models on native engines: RTNeural-format LSTM (8/12/16/32) and Neural Amp Modeler A2-Lite
-  WaveNet (`.nam`, 3 channels; a SlimmableContainer selects its smallest submodel). Every supported shape is validated explicitly.
+- `libs/guitar` runs three kinds of models on native engines: RTNeural-format LSTM (8/12/16/32), Neural Amp Modeler A2-Lite
+  WaveNet (`.nam`, 3 channels; a SlimmableContainer selects its smallest submodel) and FIR amp profiles (`.json` with
+  `"format": "fir-amp-profile"`). Every supported shape is validated explicitly.
 - The NAM engine (`native_wavenet.hpp`) is checked against NeuralAmpModelerCore via `tests/fixtures/guitar/golden_nam_a2_lite.f32`
   (input then output, float32; generated with NAMCore commit 0b3d3c97, generic path).
 - NAM models run on the portable int16 engine (`wavenet_int16.hpp`, power-of-two requantization, scales calibrated at load from the
@@ -51,6 +52,22 @@ Hardware access goes through the interfaces in `libs/audio_core` and `libs/audio
   compare variants on the same build and quote p99 from `run_emu.sh`; it is not silicon timing.
 - With `CONFIG_SPIRAM_MALLOC_ALWAYSINTERNAL=4096` the WaveNet history (about 110 KiB) lands in PSRAM on the board; place it in
   internal RAM before judging real timing.
+- FIR amp (`fir_amp.hpp`, `fir_amp_design.hpp`): input FIR -> tube stage (gain computer, saturation curve at 16x, or 8x in two bands
+  when Clarity is on) -> output FIR (amp x cab), with EQ, compressor, pick and noise gate stages. A profile is three tables of 256
+  gains (bin k at k x 86.13 Hz: `amp_input`, `amp_output`, optional `cab`), 21 knob positions 0..1 and three scalars; unknown keys
+  and out-of-range values are rejected. Knobs are read at load: changing one means loading the profile again.
+  - The two FIR are designed at load on the control thread (256 and 512 taps at 44.1 kHz, the rate of the tables), then converted to
+    the device rate in the frequency domain (311 and 590 taps at 48 kHz). `loadNeuralModel(..., sampleRate)` takes the rate;
+    44100 and 48000 are supported.
+  - Samples are processed in groups of four (the envelopes look at the last sample of each group), so the output is 3 samples late
+    at any block size (`FirAmp::kLatencySamples`); the rate conversion adds about one sample of delay per FIR at 48 kHz.
+  - `tests/fixtures/guitar/fir_amp_*.json` are synthetic profiles (tables from formulas) and `golden_fir_amp_*.f32` hold the input
+    then the output (float32, 44.1 kHz) of the double precision reference model for them. They are generated outside this
+    repository, not by `guitar-fixture-gen`. Measured: -70 dB error against the reference at 44.1 kHz, harmonics of a steady note
+    within 0.08 dB between 44.1 and 48 kHz.
+  - Cost: 1090 multiply-accumulates per sample for the crunch fixture (the two FIR are 901 of them), host p50 7.4 us per 64-sample
+    block. ASSUMED on the ESP32-P4: the cost model of `guitar-tool report` gives 32% of one core; not measured on the emulator or
+    the board, and the FIR runs as a plain float dot product (no PIE kernel).
 
 ## Backing track player
 

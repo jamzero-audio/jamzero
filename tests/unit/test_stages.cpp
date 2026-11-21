@@ -115,7 +115,56 @@ struct Rig {
     Rig(float semitones, float mix = 1.0f) : whammy(WhammyParams{semitones, mix}) { whammy.prepare(kRate, kBlock); }
 };
 
+// Energy of the last second of a signal that is not at the given frequencies, in dB of the whole (whole numbers of Hz only: they are orthogonal over one second)
+double strayDb(const std::vector<float>& x, const std::vector<double>& hz) {
+    const size_t from = x.size() - kRate;
+    double total = 0.0;
+    for (size_t i = from; i < x.size(); ++i) total += static_cast<double>(x[i]) * x[i];
+    double lines = 0.0;
+    for (double f : hz) {
+        REQUIRE(f == std::round(f));
+        const double c = 2.0 * std::cos(2.0 * kPi * f / kRate);
+        double s1 = 0.0, s2 = 0.0;
+        for (size_t i = from; i < x.size(); ++i) {
+            const double s = x[i] + c * s1 - s2;
+            s2 = s1;
+            s1 = s;
+        }
+        lines += 2.0 * (s1 * s1 + s2 * s2 - c * s1 * s2) / kRate;
+    }
+    return 10.0 * std::log10(std::max(1.0 - lines / std::max(total, 1.0e-30), 1.0e-12));
+}
+
+// Steady partials of one or more notes, each note given by the pitch it has after a shift by `ratio`
+std::vector<float> steadyNotes(const std::vector<double>& shiftedHz, double ratio, int partials, double seconds, double amplitude = 0.1) {
+    std::vector<float> out(static_cast<size_t>(seconds * kRate));
+    for (size_t i = 0; i < out.size(); ++i) {
+        const double t = static_cast<double>(i) / kRate;
+        double v = 0.0;
+        for (size_t n = 0; n < shiftedHz.size(); ++n) {
+            for (int h = 1; h <= partials; ++h) v += std::sin(2.0 * kPi * shiftedHz[n] / ratio * h * t + 0.7 * static_cast<double>(n) + 0.3 * h) / h;
+        }
+        out[i] = static_cast<float>(amplitude * v);
+    }
+    return out;
+}
+
 }  // namespace
+
+TEST_CASE("whammy holds a pure tone exactly on the shifted pitch") {
+    for (double hz : {220.0, 880.0}) {
+        for (float semis : {-24.0f, -12.0f, -5.0f, 7.0f, 12.0f, 24.0f}) {
+            const double ratio = std::pow(2.0, semis / 12.0);
+            const double shifted = std::round(hz * ratio);
+            Rig rig(semis);
+            const auto out = render(rig.whammy, steadyNotes({shifted}, ratio, 1, 2.0, 0.3));
+            CAPTURE(hz);
+            CAPTURE(semis);
+            // Measured: -44 to -90 dB; 0 to -33 dB when a jump dropped the fraction of the head position, which left the tone sharp
+            CHECK(strayDb(out, {shifted}) < -40.0);
+        }
+    }
+}
 
 TEST_CASE("whammy shifts a sustained note to the requested pitch") {
     struct Case { double hz; float semis; };

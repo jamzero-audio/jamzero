@@ -180,7 +180,9 @@ void PitchShifter::maybeSplice(float speed, bool upward) noexcept {
     }
 
     previous_ = current_;
-    current_ = std::clamp(static_cast<int64_t>(target * kQ32), static_cast<int64_t>(kMinDelay) * kOne, static_cast<int64_t>(capacity_ - 8) * kOne);
+    // The search starts from the whole-sample part of the head: its fraction stays in the jump, or every jump would shorten the delay a little
+    const int64_t jumped = static_cast<int64_t>(target * kQ32) + (current_ & (kOne - 1));
+    current_ = std::clamp(jumped, static_cast<int64_t>(kMinDelay) * kOne, static_cast<int64_t>(capacity_ - 8) * kOne);
     fadeLength_ = fade;
     fadePos_ = 0;
     if (score > 0.6f) jumpGuess_ = std::clamp(static_cast<int>(std::lround(std::fabs(target - static_cast<float>(cur)))), 16, maxPeriod_);

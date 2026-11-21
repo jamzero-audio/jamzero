@@ -47,7 +47,7 @@ bool PitchDetector::prepare(const PitchConfig& config) {
 
     const size_t coarseNeeded = window_ + tauMax_;
     const size_t fineLagMax = (tauMax_ + 2) * decimation_ + 2;
-    history_.assign(powerOfTwoAtLeast(std::max(coarseNeeded * decimation_, kFineWindowMax + fineLagMax) + 1), 0.0f);
+    history_.assign(powerOfTwoAtLeast(std::max<size_t>(coarseNeeded * decimation_, kFineWindowMax + fineLagMax) + 1), 0.0f);
     historyMask_ = history_.size() - 1;
     decimated_.assign(powerOfTwoAtLeast(coarseNeeded + 1), 0.0f);
     decimatedMask_ = decimated_.size() - 1;

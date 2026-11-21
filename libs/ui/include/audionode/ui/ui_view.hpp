@@ -44,6 +44,9 @@ public:
     // Screen position of a key of the on-screen keyboard as it is labeled now ("a", "ABC", "1#", or "<backspace>", "<ok>", "<close>"); false when no keyboard is shown
     bool keyboardKeyBounds(const std::string& key, int& x, int& y, int& w, int& h) const;
 
+    // LVGL memory pool: total size and the most that was ever in use at once (bytes); an exhausted pool halts LVGL
+    static void poolUsage(size_t& totalBytes, size_t& peakUsedBytes);
+
 private:
     struct Impl;
     std::unique_ptr<Impl> impl_;

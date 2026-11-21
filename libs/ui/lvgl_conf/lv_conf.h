@@ -7,7 +7,7 @@
 #define LV_USE_STDLIB_MALLOC LV_STDLIB_BUILTIN
 #define LV_USE_STDLIB_STRING LV_STDLIB_BUILTIN
 #define LV_USE_STDLIB_SPRINTF LV_STDLIB_BUILTIN
-#define LV_MEM_SIZE (192 * 1024)
+#define LV_MEM_SIZE (512 * 1024)  // a 60-preset package with an effects list peaked at 164 KiB and halted LVGL at 192 KiB
 
 // The UI task is the only LVGL caller
 #define LV_USE_OS LV_OS_NONE
@@ -19,6 +19,11 @@
 #define LV_USE_DRAW_SW 1
 #define LV_USE_DRAW_SW_ASM LV_DRAW_SW_ASM_NONE
 #define LV_DRAW_SW_COMPLEX 1
+
+// A failed assert (e.g. an exhausted memory pool) stops the process with a message instead of the default endless loop
+#include <stdio.h>
+#include <stdlib.h>
+#define LV_ASSERT_HANDLER do { fputs("LVGL assert failed (memory pool exhausted?)\n", stderr); abort(); } while(0);
 
 // Diagnostics: asserts on, log off (errors would go through the UI task)
 #define LV_USE_LOG 0

@@ -1391,6 +1391,13 @@ void UiView::setPointer(int x, int y, bool pressed) {
     impl_->pointerDown = pressed;
 }
 
+void UiView::poolUsage(size_t& totalBytes, size_t& peakUsedBytes) {
+    lv_mem_monitor_t m;
+    lv_mem_monitor(&m);
+    totalBytes = m.total_size;
+    peakUsedBytes = m.max_used;
+}
+
 bool UiView::keyboardKeyBounds(const std::string& key, int& x, int& y, int& w, int& h) const {
     lv_obj_t* kb = impl_->keyboard;
     if (!kb || lv_obj_is_hidden(impl_->cloneDialog)) return false;

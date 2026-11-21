@@ -427,6 +427,11 @@ TEST_CASE("stage types are chosen by touch") {
     tapInEffects(h, "effect_remove_2");
     CHECK(h.presenter.view().effects.size() == 8);
     CHECK(h.presenter.view().effects[2].type.empty());
+
+    // The pool must keep a wide margin: an exhausted LVGL pool halts the UI
+    size_t total = 0, peak = 0;
+    UiView::poolUsage(total, peak);
+    CHECK(peak < total / 2);
 }
 
 TEST_CASE("an effect switch and a slider work by touch") {

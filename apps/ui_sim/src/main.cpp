@@ -91,6 +91,9 @@ bool saveScreenshot(const ui::UiView& view, const std::string& path) {
         return false;
     }
     std::printf("screenshot written to %s\n", path.c_str());
+    size_t total = 0, peak = 0;
+    ui::UiView::poolUsage(total, peak);
+    std::printf("LVGL pool: peak %zu of %zu KiB\n", peak / 1024, total / 1024);
     return true;
 }
 

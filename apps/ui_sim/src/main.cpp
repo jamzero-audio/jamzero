@@ -18,8 +18,8 @@
 #include "audionode/ui/ui_view.hpp"
 #include "sim_backend.hpp"
 
-#ifdef AUDIONODE_HAVE_SDL2
-#include "audionode/desktop/sdl_window.hpp"
+#ifdef AUDIONODE_HAVE_WINDOW
+#include "audionode/desktop/window.hpp"
 #include "audionode/desktop/duplex_audio.hpp"
 #include "sim_audio.hpp"
 #endif
@@ -97,16 +97,16 @@ bool saveScreenshot(const ui::UiView& view, const std::string& path) {
     return true;
 }
 
-#ifdef AUDIONODE_HAVE_SDL2
+#ifdef AUDIONODE_HAVE_WINDOW
 // The window of the UI simulator; with real audio a level line every two seconds shows whether the capture and the output carry a signal
-int runWindow(Session& session, ui::UiView& view, float scale, uint32_t exitAfterMs, sim::LivePump* pump) {
-    desktop::SdlWindowOptions options;
+int runUiWindow(Session& session, ui::UiView& view, float scale, uint32_t exitAfterMs, sim::LivePump* pump) {
+    desktop::WindowOptions options;
     options.title = "Audio Node UI simulator";
     options.scale = scale;
     options.exitAfterMs = exitAfterMs;
     options.screenshotPrefix = "ui-sim";
     auto lastLevels = std::chrono::steady_clock::now();
-    return desktop::runSdlWindow(view, options, [&](uint32_t dt) {
+    return desktop::runWindow(view, options, [&](uint32_t dt) {
         // The node runs at the speed of the wall clock (or of the audio device when there is one)
         session.advance(dt);
         const auto now = std::chrono::steady_clock::now();
@@ -144,7 +144,7 @@ int main(int argc, char** argv) {
     bool audioList = false;
     bool audioPeers = false;
     uint32_t audioMargin = 0;
-#ifdef AUDIONODE_HAVE_SDL2
+#ifdef AUDIONODE_HAVE_WINDOW
     desktop::DuplexConfig audioConfig;
 #endif
 
@@ -169,7 +169,7 @@ int main(int argc, char** argv) {
         else if (arg == "--audio-list") audioList = true;
         else if (arg == "--audio-peers") audioPeers = true;
         else if (arg == "--audio-margin") audioMargin = static_cast<uint32_t>(std::strtoul(next("--audio-margin"), nullptr, 10));
-#ifdef AUDIONODE_HAVE_SDL2
+#ifdef AUDIONODE_HAVE_WINDOW
         else if (arg == "--audio-out-device") audioConfig.outputDevice = next("--audio-out-device");
         else if (arg == "--audio-in-device") audioConfig.inputDevice = next("--audio-in-device");
         else if (arg == "--audio-in-channel") audioConfig.inputChannel = static_cast<uint32_t>(std::strtoul(next("--audio-in-channel"), nullptr, 10));
@@ -186,7 +186,7 @@ int main(int argc, char** argv) {
     }
 
     if (audioList) {
-#ifdef AUDIONODE_HAVE_SDL2
+#ifdef AUDIONODE_HAVE_WINDOW
         std::vector<desktop::AudioDeviceInfo> ins, outs;
         std::string listError;
         if (!desktop::DuplexAudio::list(ins, outs, &listError)) {
@@ -199,7 +199,7 @@ int main(int argc, char** argv) {
         for (const auto& d : outs) std::printf("  %s%s\n", d.name.c_str(), d.isDefault ? "  (default)" : "");
         return 0;
 #else
-        std::fprintf(stderr, "built without SDL2: no audio\n");
+        std::fprintf(stderr, "built without the window: no audio\n");
         return 1;
 #endif
     }
@@ -207,9 +207,9 @@ int main(int argc, char** argv) {
         std::fprintf(stderr, "--audio needs the window: it cannot be combined with --tap, --wait or --screenshot\n");
         return 2;
     }
-#ifndef AUDIONODE_HAVE_SDL2
+#ifndef AUDIONODE_HAVE_WINDOW
     if (audio) {
-        std::fprintf(stderr, "built without SDL2: no audio\n");
+        std::fprintf(stderr, "built without the window: no audio\n");
         return 1;
     }
 #endif
@@ -308,8 +308,8 @@ int main(int argc, char** argv) {
         return 0;
     }
 
-#ifdef AUDIONODE_HAVE_SDL2
-    if (!pump) return runWindow(session, view, scale, exitAfterMs, nullptr);
+#ifdef AUDIONODE_HAVE_WINDOW
+    if (!pump) return runUiWindow(session, view, scale, exitAfterMs, nullptr);
 
     // Real audio: let the node connect to its peers at once, then hand the clock to the audio device
     simulator.runFor(1.5);
@@ -321,7 +321,7 @@ int main(int argc, char** argv) {
         return 1;
     }
     std::fputs(simAudio.describe().c_str(), stdout);
-    const int rc = runWindow(session, view, scale, exitAfterMs, pump.get());
+    const int rc = runUiWindow(session, view, scale, exitAfterMs, pump.get());
     simAudio.stop();
     const sim::LivePumpStats stats = pump->stats();
     const desktop::LiveInputStats in = pump->inputStats();
@@ -333,7 +333,7 @@ int main(int argc, char** argv) {
 #else
     (void)scale;
     (void)exitAfterMs;
-    std::fprintf(stderr, "built without SDL2: use --screenshot and --tap for headless runs\n");
+    std::fprintf(stderr, "built without the window: use --screenshot and --tap for headless runs\n");
     return 1;
 #endif
 }

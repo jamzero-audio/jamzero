@@ -1,5 +1,5 @@
 # Desktop platform (macOS first): the adapters of a real computer, shared by the standalone node and the simulators.
-# The portable libraries do not know about it; the SDL window helper is built only with SDL2 and the UI.
+# The portable libraries do not know about it; the window helper (Pugl + OpenGL, vendored) is built with the UI.
 
 # Files on disk, the settings file, PNG files and the live audio rings (no audio device, no window)
 find_package(ZLIB REQUIRED)
@@ -31,14 +31,16 @@ if(AUDIONODE_BUILD_DESKTOP)
     endif()
     audionode_target_defaults(audionode_desktop)
 
-    if(AUDIONODE_BUILD_UI)
-        find_package(SDL2 CONFIG QUIET)
-        if(TARGET SDL2::SDL2)
-            add_library(audionode_desktop_window STATIC src/sdl_window.cpp)
-            add_library(audionode::desktop_window ALIAS audionode_desktop_window)
-            target_include_directories(audionode_desktop_window PUBLIC include)
-            target_link_libraries(audionode_desktop_window PUBLIC audionode::ui PRIVATE audionode::desktop_io SDL2::SDL2)
-            audionode_target_defaults(audionode_desktop_window)
+    if(AUDIONODE_BUILD_UI AND TARGET audionode_pugl)
+        add_library(audionode_desktop_window STATIC src/window.cpp)
+        add_library(audionode::desktop_window ALIAS audionode_desktop_window)
+        target_include_directories(audionode_desktop_window PUBLIC include)
+        target_link_libraries(audionode_desktop_window PUBLIC audionode::ui PRIVATE audionode::desktop_io audionode_pugl)
+        audionode_target_defaults(audionode_desktop_window)
+        if(WIN32)
+            target_compile_definitions(audionode_desktop_window PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX)
+        elseif(APPLE)
+            target_compile_definitions(audionode_desktop_window PRIVATE GL_SILENCE_DEPRECATION)
         endif()
     endif()
 endif()

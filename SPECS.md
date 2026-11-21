@@ -1361,7 +1361,7 @@ Application:
 Use:
 
 - LVGL 9.
-- SDL desktop backend.
+- Desktop window backend (Pugl).
 - Same screens as embedded firmware.
 
 Support:
@@ -1389,7 +1389,8 @@ A real node on a computer, without the virtual scheduler or the simulator:
 - Audio: one duplex device (miniaudio: CoreAudio on macOS) whose callback is the audio thread; capture and playback share one clock.
 - Network: a real UDP socket driven by its own network thread, with a real monotonic clock.
 - Control: the UI thread submits commands; a service thread runs the card player's decoder and the tuner analysis, and collects retired objects.
-- UI: the same LVGL screens in an SDL2 window (touch = mouse), or headless.
+- UI: the same LVGL screens in a native window (Pugl + OpenGL, resizable, touch = mouse), or headless. The same window layer is meant to
+  host the UI inside a plugin view later (Pugl embeds a view in a host window).
 - Package, presets, settings and metrics are the same as on the device; `ui-sim` stays the multi-node simulator and uses the same audio backend.
 
 Status:
@@ -1953,7 +1954,7 @@ Modes are changed through configuration without rebuilding the firmware.
 Deliver:
 
 - LVGL 9 interface.
-- SDL desktop simulator.
+- Desktop window simulator (Pugl).
 - Home screen.
 - Preset list.
 - Room selection.

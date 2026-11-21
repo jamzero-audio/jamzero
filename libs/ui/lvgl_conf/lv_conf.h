@@ -12,7 +12,7 @@
 // The UI task is the only LVGL caller
 #define LV_USE_OS LV_OS_NONE
 
-// 32-bit framebuffer; the SDL window and the screenshot tests use the same format
+// 32-bit framebuffer; the desktop window and the screenshot tests use the same format
 #define LV_COLOR_FORMAT_DEFAULT LV_COLOR_FORMAT_XRGB8888
 
 // Software renderer only, no assembly or vendor GPU back ends

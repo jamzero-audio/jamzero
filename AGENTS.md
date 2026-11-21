@@ -22,7 +22,7 @@ Audio Node firmware: a low-latency guitar/audio node (ESP32-P4 + custom ES8388 s
   `ui` (`ui_core`: presenter and view model without LVGL; `ui`: LVGL 9 screens rendered into a framebuffer).
 - `platforms/sim/`: simulation only, no real I/O (virtual audio devices, virtual time, simulated network, ES8388 + analog board model in `board/`); namespace `audionode::sim`, target `audionode::sim_platform`.
 - `platforms/desktop/`: a real computer. `audionode::desktop_io` = files, settings file, PNG and live audio rings (shared by the simulators and the node);
-  `audionode::desktop` = the standalone node (miniaudio duplex device, UDP network thread, service thread); `desktop_window` = the SDL2 window loop.
+  `audionode::desktop` = the standalone node (miniaudio duplex device, UDP network thread, service thread); `desktop_window` = the window loop (Pugl + OpenGL, vendored in `third_party/pugl`, no system dependency).
 - `platforms/esp32p4/`: ESP-IDF project (platform layer only; the portable libs are pulled in by its CMake).
 - `apps/`: `node_sim` (scenario simulator), `ui_sim` (touchscreen UI controlling a simulated node), `desktop` (`audio-node`: the standalone node), `udp_peer` (remote node process), `config_tool`, `guitar_tool`.
 - `tests/`: `unit`, `integration`, `scenarios` (JSON for the simulator), `fixtures`.
@@ -236,7 +236,7 @@ Sanitizers (run over new tests before committing): `cmake --preset asan && cmake
 
 Scenario simulator: `build/host/apps/node_sim/audio-node-sim <scenario.json>` (examples in `tests/scenarios/`).
 
-UI simulator (needs SDL2 for the window, `brew install sdl2`), run from the repository root:
+UI simulator, run from the repository root:
 
 ```sh
 build/host/apps/ui_sim/ui-sim                      # 640x480 window, touch = mouse, S saves a screenshot
@@ -251,10 +251,10 @@ Real audio in `ui-sim` (window mode only, miniaudio duplex device like `audio-no
 `--audio-margin` tune it. The other simulated nodes are silent unless `--audio-peers` (otherwise the bass peer's 110 Hz sine is heard through AoO).
 - `sim::LivePump` (`apps/node_sim`) runs one node from the device output callback: it advances the simulation by exactly the blocks the callback
   needs, so the node adds about one block (1.33 ms); `desktop::LiveInput` (device thread -> audio thread ring, silence while priming or starved, oldest
-  frames dropped when the device runs ahead) and `desktop::LiveOutput` are SDL-free and unit-tested. The card player is serviced by its own thread.
+  frames dropped when the device runs ahead) and `desktop::LiveOutput` are window-free and unit-tested. The card player is serviced by its own thread.
 - The scheduler and `SimNetwork` are mutex-protected so the UI thread can submit commands while the audio callback runs the simulation.
 - One duplex callback pushes the capture and renders the output (`apps/ui_sim/src/sim_audio.cpp`), so there is a single clock; miniaudio asks CoreAudio for the
-  64-frame buffer itself (the old SDL2 audio path left macOS at 512 frames and needed a CoreAudio workaround).
+  64-frame buffer itself (an earlier SDL2 audio path left macOS at 512 frames).
 - The startup text and the end summary report buffers, callback time, underruns and drops; a `levels:` line every 2 s shows input and output peaks.
   Round-trip numbers there are computed from buffer sizes (ASSUMED); converter and driver latency are not measured. Virtual drivers such as BlackHole
   have unrealistic capture timing and say nothing about hardware.

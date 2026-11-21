@@ -14,7 +14,7 @@
 #include "audionode/desktop/duplex_audio.hpp"
 
 #ifdef AUDIONODE_DESKTOP_WINDOW
-#include "audionode/desktop/sdl_window.hpp"
+#include "audionode/desktop/window.hpp"
 #include "audionode/ui/ui_view.hpp"
 #include "desktop_backend.hpp"
 #endif
@@ -185,11 +185,11 @@ int main(int argc, char** argv) {
         if (portrait) uiConfig.width = 480, uiConfig.height = 640;
         if (light) uiConfig.theme = ui::Theme::Light;
         ui::UiView view(presenter, uiConfig);
-        desktop::SdlWindowOptions options;
+        desktop::WindowOptions options;
         options.title = "Audio Node";
         options.scale = scale;
         options.exitAfterMs = exitAfterMs;
-        rc = desktop::runSdlWindow(view, options, [&](uint32_t dt) {
+        rc = desktop::runWindow(view, options, [&](uint32_t dt) {
             view.update(dt);
             if (Clock::now() - lastLevels >= std::chrono::seconds(2)) {
                 lastLevels = Clock::now();

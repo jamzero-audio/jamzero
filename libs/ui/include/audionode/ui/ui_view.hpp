@@ -17,7 +17,7 @@ struct UiConfig {
 };
 
 // LVGL 9 view of a UiPresenter, rendered by software into an in-memory framebuffer. The platform shows the pixels
-// (SDL window, DSI panel) and feeds the touch position; nothing here knows about the audio or network code.
+// (desktop window, DSI panel) and feeds the touch position; nothing here knows about the audio or network code.
 // LVGL is a process-wide singleton: only one UiView can exist at a time, and all calls come from one thread.
 class UiView {
 public:

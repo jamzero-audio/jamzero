@@ -19,8 +19,9 @@ void PitchEffect::prepare(uint32_t sampleRate, uint32_t maxBlockSize) {
     wet_.assign(maxBlockSize, 0.0f);
     shift_.assign(maxBlockSize, 0.0f);
     dry_.prepare(sampleRate, 0.010);
+    tracker_.prepare(sampleRate);
     for (Voice& v : voice_) {
-        v.shifter.prepare(sampleRate);
+        v.shifter.prepare(sampleRate, 40.0f, false);
         v.level.prepare(sampleRate, 0.010);
         v.direct.prepare(sampleRate, 0.003);
     }
@@ -29,6 +30,8 @@ void PitchEffect::prepare(uint32_t sampleRate, uint32_t maxBlockSize) {
 
 void PitchEffect::reset() noexcept {
     first_ = true;
+    tracker_.reset();
+    tracking_ = false;
     for (Voice& v : voice_) {
         v.shifter.reset();
         v.ratio = 1.0f;
@@ -52,6 +55,7 @@ void PitchEffect::process(const ConstAudioBlock& input, AudioBlock& output, cons
     // The dry path and the voices are summed into a scratch copy so the input stays intact for in-place use
     for (uint32_t i = 0; i < frames; ++i) wet_[i] = in[i] * dry_.next();
 
+    bool tracked = false;
     for (int k = 0; k < kVoices; ++k) {
         Voice& v = voice_[k];
         const float semitones = std::clamp(params[k == 0 ? kInterval1 : kInterval2], -kMaxSemitones, kMaxSemitones);
@@ -78,8 +82,14 @@ void PitchEffect::process(const ConstAudioBlock& input, AudioBlock& output, cons
         // A new interval is reached within one block: the ratio ramps linearly across it
         const float previousRatio = v.ratio;
         v.ratio = clampedRatio(semitones);
+        // Both voices shift the same input: its period and its pick attacks are followed once
+        if (!tracked) {
+            if (!tracking_) tracker_.reset();
+            tracker_.push(in, frames);
+            tracked = tracking_ = true;
+        }
         for (uint32_t i = 0; i < frames; ++i) shift_[i] = in[i];
-        v.shifter.process(shift_.data(), frames, previousRatio, v.ratio);
+        v.shifter.process(shift_.data(), frames, previousRatio, v.ratio, &tracker_);
         for (uint32_t i = 0; i < frames; ++i) {
             const float d = v.direct.next();
             const float shifted = shift_[i] * (1.0f - d) + in[i] * d;
@@ -87,6 +97,7 @@ void PitchEffect::process(const ConstAudioBlock& input, AudioBlock& output, cons
         }
     }
     first_ = false;
+    if (!tracked) tracking_ = false;
 
     for (uint32_t i = 0; i < frames; ++i) out0[i] = wet_[i];
     for (uint32_t c = 1; c < channels; ++c) std::copy(out0, out0 + frames, output.channels[c]);
@@ -95,9 +106,11 @@ void PitchEffect::process(const ConstAudioBlock& input, AudioBlock& output, cons
 CostEstimate PitchEffect::estimateCost() const {
     CostEstimate c;
     c.name = "pitch";
-    c.macsPerSample = 40.0 * kVoices;  // ASSUMED: lowpass, cubic read, crossfade, decimation and the amortized splice search, per voice
-    c.otherOpsPerSample = 8.0 * kVoices;
-    c.stateBytes = 40 * 1024 * kVoices;  // delay line, decimated copy and search scores of each voice
+    // Per voice: two biquads, two cubic reads and the fade (about 35), plus a match of 17 windows of 240 samples at each jump,
+    // up to one jump every 55 samples (a high note two octaves up). The tracker scores one 120-sample window per sample.
+    c.macsPerSample = (35.0 + 4800.0 / 55.0) * kVoices + 120.0;
+    c.otherOpsPerSample = 8.0 * kVoices + 8.0;
+    c.stateBytes = 20 * 1024 * kVoices + 5 * 1024;  // delay line and match windows of each voice, decimated copy and scores of the tracker
     c.latencySamples = 0;                // the dry path has none; a shifted voice is one period of the note behind (12 ms on E2)
     return c;
 }

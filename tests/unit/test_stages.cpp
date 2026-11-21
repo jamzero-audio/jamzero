@@ -247,6 +247,129 @@ double onsetMs(const std::vector<float>& out, size_t at, float share) {
 
 }  // namespace
 
+namespace {
+
+// What a period tracker reports block by block over a signal
+struct Tracked {
+    std::vector<int> period;        // period after each block, 0 while it is not trusted
+    std::vector<size_t> attacks;    // sample index of every pick attack
+};
+
+Tracked track(const std::vector<float>& in, uint32_t rate = kRate) {
+    dsp::PeriodTracker tracker;
+    REQUIRE(tracker.prepare(rate));
+    Tracked out;
+    for (size_t offset = 0; offset + kBlock <= in.size(); offset += kBlock) {
+        tracker.push(in.data() + offset, kBlock);
+        out.period.push_back(tracker.trusted() ? tracker.period() : 0);
+        if (tracker.attackAt() >= 0) out.attacks.push_back(offset + static_cast<size_t>(tracker.attackAt()));
+    }
+    return out;
+}
+
+}  // namespace
+
+TEST_CASE("period tracker measures one period of a note and the common period of a fifth") {
+    struct Case { std::vector<double> notes; double period; };
+    // A period under 2.5 ms is followed over its first multiple that is not; the fifth repeats every two periods of the E, three of the B
+    const Case cases[] = {{{82.41}, kRate / 82.41}, {{196.0}, kRate / 196.0}, {{880.0}, 3.0 * kRate / 880.0}, {{82.41, 123.47}, 2.0 * kRate / 82.41}};
+    for (const auto& c : cases) {
+        const Tracked t = track(steadyNotes(c.notes, 8, 4.0));
+        double worst = 0.0;
+        size_t untrusted = 0;
+        for (size_t b = kRate / 10 / kBlock; b < t.period.size(); ++b) {
+            if (t.period[b] == 0) ++untrusted;
+            else worst = std::max(worst, std::fabs(t.period[b] - c.period));
+        }
+        CAPTURE(c.period);
+        CHECK(untrusted == 0);
+        // Measured: 0.1 to 1.1 samples off (the matching spot of a jump is searched 8 samples around it)
+        CHECK(worst < 3.0);
+    }
+}
+
+TEST_CASE("period tracker keeps the common period of a plucked fifth") {
+    // Two plucked strings: partials a little sharper than multiples (stiffness), the high ones fading first. Lags shorter than
+    // the common period then score within a hair of the tolerance of the best one.
+    for (uint32_t rate : {44100u, 48000u}) {
+        for (double cents : {-12.0, -8.0, -4.0, 0.0, 4.0, 8.0, 12.0}) {
+            std::vector<float> in(3 * rate);
+            for (size_t i = 0; i < in.size(); ++i) {
+                const double t = static_cast<double>(i) / rate;
+                double v = 0.0;
+                for (double hz : {82.41, 123.47 * std::pow(2.0, cents / 1200.0)}) {
+                    for (int h = 1; h <= 24; ++h) v += std::sin(2.0 * kPi * hz * h * std::sqrt(1.0 + 1.0e-4 * h * h) * t + h) / h * std::exp(-t * (1.2 + 0.25 * h));
+                }
+                in[i] = static_cast<float>(0.03 * v * std::min(t / 0.002, 1.0));
+            }
+            const Tracked t = track(in, rate);
+            // After the first 100 ms: how often the period moves by more than the matching range of a jump
+            size_t moves = 0;
+            for (size_t b = rate / 10 / kBlock + 1; b < t.period.size(); ++b) {
+                if (std::abs(t.period[b] - t.period[b - 1]) > 8) ++moves;
+            }
+            CAPTURE(rate);
+            CAPTURE(cents);
+            // Measured: none. When any peak within the tolerance of the best may take over: 2 to 6 at five of these fourteen tunings.
+            CHECK(moves == 0);
+        }
+    }
+}
+
+TEST_CASE("period tracker flags a pick attack and nothing in a ringing note") {
+    // A low E rings, then a G is picked five times as loud
+    std::vector<float> in = note(82.41, 2.0);
+    for (float& v : in) v *= 0.2f;
+    const size_t at = kRate;
+    const auto second = note(196.0, 1.0);
+    for (size_t i = 0; i < second.size(); ++i) in[at + i] += second[i];
+    const Tracked t = track(in);
+    // The first one is the E coming out of silence
+    REQUIRE(t.attacks.size() == 2);
+    CHECK(t.attacks[0] < kRate / 500);
+    CHECK(t.attacks[1] >= at);
+    CHECK(t.attacks[1] < at + kRate / 500);
+    // The period of the E is dropped at the attack and the G is followed soon after
+    const size_t block = at / kBlock;
+    size_t found = t.period.size();
+    for (size_t b = block; b < t.period.size() && found == t.period.size(); ++b) {
+        if (std::fabs(t.period[b] - kRate / 196.0) < 4.0) found = b;
+    }
+    CHECK(t.period[block] == 0);
+    // Measured: 21.3 ms (the E still rings under the G)
+    CHECK((found + 1) * kBlock - at < 3 * kRate / 100);
+}
+
+TEST_CASE("period tracker follows a note slurred into another") {
+    // No pick attack: one note fades into the next over 20 ms
+    const double notes[] = {82.41, 98.0, 164.81, 110.0, 220.0, 146.83};
+    const size_t length = 6 * kRate / 10, fade = kRate / 50;
+    std::vector<float> in(length * 6 + fade, 0.0f);
+    for (size_t n = 0; n < 6; ++n) {
+        const auto one = steadyNotes({notes[n]}, 8, static_cast<double>(length + fade) / kRate);
+        for (size_t i = 0; i < one.size(); ++i) {
+            const float g = i < fade ? static_cast<float>(i) / fade : (i >= length ? static_cast<float>(length + fade - i) / fade : 1.0f);
+            in[n * length + i] += g * one[i];
+        }
+    }
+    const Tracked t = track(in);
+    CHECK(t.attacks.size() == 1);
+    for (size_t n = 1; n < 6; ++n) {
+        // From the end of the fade: blocks until the new period is reported, and nothing else after it
+        const size_t from = (n * length + fade) / kBlock;
+        size_t found = from;
+        while (found < t.period.size() && std::fabs(t.period[found] - kRate / notes[n]) >= 4.0) ++found;
+        size_t wrong = 0;
+        for (size_t b = found; b < ((n + 1) * length) / kBlock; ++b) {
+            if (std::fabs(t.period[b] - kRate / notes[n]) >= 4.0) ++wrong;
+        }
+        CAPTURE(notes[n]);
+        // Measured: 8.0 to 16.0 ms after the fade; 9.3 to 18.7 ms when a measurement scores one lag every two samples
+        CHECK((found + 1) * kBlock - (n * length + fade) < 18 * kRate / 1000);
+        CHECK(wrong == 0);
+    }
+}
+
 TEST_CASE("whammy holds a pure tone exactly on the shifted pitch") {
     // The second level is -70 dBFS: a quiet tail is shifted like a loud note
     for (double amplitude : {0.3, 0.0003}) {
@@ -260,7 +383,7 @@ TEST_CASE("whammy holds a pure tone exactly on the shifted pitch") {
                 CAPTURE(amplitude);
                 CAPTURE(hz);
                 CAPTURE(semis);
-                // Measured: -56 to -120 dB, within 0.012 cent. A jump that drops the fraction of the head position leaves the tone 0.13 cent or more off.
+                // Measured: -67 to -120 dB, within 0.017 cent. A jump that drops the fraction of the head position leaves the tone 0.13 cent or more off.
                 CHECK(p.strayDb < -50.0);
                 CHECK(std::fabs(p.cents) < 0.05);
             }
@@ -274,11 +397,11 @@ TEST_CASE("whammy keeps the notes of a chord apart") {
     for (float semis : {-12.0f, -5.0f, 7.0f, 12.0f}) {
         const double ratio = std::pow(2.0, semis / 12.0);
         CAPTURE(semis);
-        // Measured: -55.6 to -57.0 dB. A head that jumps as soon as one of the two notes matches gives -2.8 dB a fourth down;
-        // a fade over a quarter of the time between jumps -45.3 to -47.5 dB.
+        // Measured: -55.0 to -57.8 dB. On the shifter before this one, a head that jumped as soon as one of the two notes matched gave
+        // -2.8 dB a fourth down; a fade over a quarter of the time between jumps -45.3 to -47.5 dB.
         Rig a(semis);
         CHECK(outsideDb(render(a.whammy, steadyNotes(fifth, 8, 4.0)), fifth, 8, ratio) < -52.0);
-        // Measured: -35.8 to -39.3 dB; -4.1 dB a fourth down and -7.8 dB an octave down in the first case, -27.2 to -29.0 dB in the second
+        // Measured: -35.8 to -39.5 dB; -4.1 dB a fourth down and -7.8 dB an octave down in the first case, -27.2 to -29.0 dB in the second
         Rig b(semis);
         CHECK(outsideDb(render(b.whammy, steadyNotes(sixStrings, 6, 4.0, 0.05)), sixStrings, 6, ratio) < -33.0);
     }
@@ -295,8 +418,28 @@ TEST_CASE("whammy plays a note that starts after a pause without the delay of th
         Rig rig(semis);
         const auto out = render(rig.whammy, in);
         CAPTURE(semis);
-        // Measured: 0.1 to 3.1 ms; 6 to 10.5 ms without the attack detection (0.2 ms two octaves up)
+        // Measured: 0.4 to 2.1 ms; 8.3 to 14.5 ms without the attack detection
         CHECK(onsetMs(out, at, 0.25f) < 5.0);
+    }
+}
+
+TEST_CASE("whammy plays a note after a pause of any length without delay") {
+    // In the pause the head keeps jumping; wherever it is and whatever fade runs when the note starts, the note comes out at once
+    const auto first = note(82.41, 0.5);
+    const auto second = note(196.0, 0.3);
+    for (float semis : {-24.0f, -12.0f, -5.0f, 7.0f, 12.0f, 24.0f}) {
+        double worst = 0.0;
+        for (size_t pause = kRate / 5; pause < kRate / 5 + kRate / 20; pause += 97) {
+            std::vector<float> in = first;
+            in.resize(in.size() + pause, 0.0f);
+            const size_t at = in.size();
+            in.insert(in.end(), second.begin(), second.end());
+            Rig rig(semis);
+            worst = std::max(worst, onsetMs(render(rig.whammy, in), at, 0.25f));
+        }
+        CAPTURE(semis);
+        // Measured: 0.4 to 2.1 ms; 9.9 ms an octave down when a long fade that started in the pause is left to run
+        CHECK(worst < 5.0);
     }
 }
 
@@ -311,7 +454,7 @@ TEST_CASE("whammy brings a hard attack out over a ringing note") {
         Rig rig(semis);
         const auto out = render(rig.whammy, in);
         CAPTURE(semis);
-        // Measured: 0.7 to 8.5 ms; 9.1 to 22.7 ms without the attack detection
+        // Measured: 0.7 to 8.6 ms; 9.6 to 30.6 ms without the attack detection
         CHECK(onsetMs(out, at, 0.5f) < 10.0);
     }
 }
@@ -359,8 +502,8 @@ TEST_CASE("whammy plays a ringing note about one period late") {
             });
             CAPTURE(hz);
             CAPTURE(semis);
-            // Measured: the period plus 0.1 to 1.1 ms (E2 12.2 to 13.2 ms, G3 5.2 to 6.2 ms)
-            CHECK(worst < kRate / hz + 0.002 * kRate);
+            // Measured: the period plus 0.1 to 0.2 ms (E2 12.2 to 12.3 ms, G3 5.2 to 5.3 ms)
+            CHECK(worst < kRate / hz + 0.001 * kRate);
         }
     }
 }

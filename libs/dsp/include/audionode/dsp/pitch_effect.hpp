@@ -35,6 +35,8 @@ private:
     };
 
     Voice voice_[kVoices];
+    PeriodTracker tracker_;     // period of what is played and pick attacks, for both voices
+    bool tracking_ = false;     // false while no voice runs: the tracker starts afresh with the next one
     SmoothedValue dry_;
     std::vector<float> wet_;    // dry path plus the voices
     std::vector<float> shift_;  // the voice being shifted

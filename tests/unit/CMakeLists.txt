@@ -21,6 +21,8 @@ audionode_add_test(test_neural SOURCES test_neural.cpp LIBS audionode::guitar au
 audionode_add_test(test_nam SOURCES test_nam.cpp LIBS audionode::guitar audionode::testkit audionode::alloc_guard audionode_json)
 audionode_add_test(test_wavenet_int16 SOURCES test_wavenet_int16.cpp LIBS audionode::guitar audionode::testkit)
 target_include_directories(test_wavenet_int16 PRIVATE ${CMAKE_SOURCE_DIR}/libs/guitar/src)
+audionode_add_test(test_fir_amp SOURCES test_fir_amp.cpp LIBS audionode::guitar audionode::testkit audionode::alloc_guard audionode_json)
+target_include_directories(test_fir_amp PRIVATE ${CMAKE_SOURCE_DIR}/libs/guitar/src)
 audionode_add_test(test_guitar_chain SOURCES test_guitar_chain.cpp LIBS audionode::guitar audionode::testkit)
 audionode_add_test(test_guitar_realtime SOURCES test_guitar_realtime.cpp
     LIBS audionode::guitar audionode::testkit audionode::alloc_guard)
@@ -29,7 +31,7 @@ audionode_add_test(test_authoring SOURCES test_authoring.cpp LIBS audionode::con
 audionode_add_test(test_tuner SOURCES test_tuner.cpp LIBS audionode::tuner audionode::testkit audionode::alloc_guard)
 audionode_add_test(test_player SOURCES test_player.cpp LIBS audionode::player)
 target_compile_definitions(test_player PRIVATE AUDIONODE_PLAYER_FIXTURE_DIR="${CMAKE_SOURCE_DIR}/tests/fixtures/player")
-foreach(t test_tuner test_stages test_neural test_nam test_wavenet_int16 test_guitar_chain test_guitar_realtime test_config test_authoring)
+foreach(t test_tuner test_stages test_neural test_nam test_wavenet_int16 test_fir_amp test_guitar_chain test_guitar_realtime test_config test_authoring)
     target_compile_definitions(${t} PRIVATE ${AUDIONODE_FIXTURE_DEF})
 endforeach()
 audionode_add_test(test_schemas SOURCES test_schemas.cpp LIBS audionode::config audionode_json

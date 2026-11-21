@@ -171,7 +171,8 @@ bool buildChain(const Options& o, uint32_t sampleRate, guitar::GuitarChain& chai
     if (!readFile(o.model, json)) { error = "cannot read model " + o.model; return false; }
     std::string modelError;
     auto model = guitar::loadNeuralModel(json, &modelError,
-                                         o.accurate ? guitar::ActivationMode::Accurate : guitar::ActivationMode::Fast, o.engine);
+                                         o.accurate ? guitar::ActivationMode::Accurate : guitar::ActivationMode::Fast, o.engine,
+                                         guitar::WaveNetPrecision::BuildDefault, sampleRate);
     if (!model) { error = "model rejected: " + modelError; return false; }
     if (!chain.installModel(std::move(model), &modelError)) { error = "model rejected: " + modelError; return false; }
 

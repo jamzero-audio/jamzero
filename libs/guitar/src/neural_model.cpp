@@ -11,6 +11,7 @@
 #endif
 
 #include "audionode/guitar/fast_math.hpp"
+#include "fir_amp.hpp"
 #include "nam_model.hpp"
 #include "native_lstm.hpp"
 #include "native_wavenet.hpp"
@@ -295,7 +296,7 @@ const std::vector<uint32_t>& supportedHiddenUnits() {
 bool rtneuralEngineAvailable() noexcept { return AUDIONODE_WITH_RTNEURAL != 0; }
 
 std::unique_ptr<NeuralModel> loadNeuralModel(std::string_view text, std::string* error, ActivationMode activation,
-                                             NeuralEngine engine, WaveNetPrecision precision) {
+                                             NeuralEngine engine, WaveNetPrecision precision, uint32_t sampleRate) {
     if (text.size() > kMaxModelJsonBytes) {
         fail(error, "model file is larger than " + std::to_string(kMaxModelJsonBytes) + " bytes");
         return nullptr;
@@ -311,6 +312,15 @@ std::unique_ptr<NeuralModel> loadNeuralModel(std::string_view text, std::string*
             return nullptr;
         }
         NeuralModelInfo info;
+        if (root.is_object() && root.contains("format") && root["format"].is_string() &&
+            root["format"].get<std::string>() == kFirAmpFormat) {
+            // FIR amp profile
+            if (engine != NeuralEngine::Native) {
+                fail(error, "FIR amp profiles run on the native engine only");
+                return nullptr;
+            }
+            return makeFirAmpModel(text, sampleRate, error);
+        }
         if (root.is_object() && root.contains("architecture")) {
             // Neural Amp Modeler document
             if (engine != NeuralEngine::Native) {
@@ -361,7 +371,7 @@ std::unique_ptr<NeuralModel> loadNeuralModel(std::string_view text, std::string*
 }
 
 CostEstimate estimateNeuralModelCost(const NeuralModelInfo& info) {
-    if (info.architecture == "wavenet") return info.engineCost;
+    if (info.architecture == "wavenet" || info.architecture == "fir_amp") return info.engineCost;
     CostEstimate c;
     c.name = std::string(info.engine == NeuralEngine::Native ? "native_lstm" : "rtneural_lstm") + std::to_string(info.hiddenUnits);
     const double h = info.hiddenUnits;

@@ -63,12 +63,16 @@ constexpr size_t kMaxModelJsonBytes = 1u << 20;
 //     "audionode" metadata {"name": str, "residual": bool, "sample_rate": int};
 //   - a Neural Amp Modeler (.nam) A2 WaveNet with 3 channels ("A2-Lite"), plain or inside a SlimmableContainer (the smallest
 //     submodel is used); native engine only, int16 arithmetic unless the build option AUDIONODE_WAVENET_INT16 is off or
-//     `precision` asks for float32.
+//     `precision` asks for float32;
+//   - a FIR amp profile ("format": "fir-amp-profile"): gain tables and knobs of an amp + cab, played by the FIR amp engine
+//     (not a network: two designed FIR filters around an oversampled tube stage); native engine only, built for
+//     `sampleRate` (44100 or 48000), the only kind of model that uses it.
 // Every dimension and weight is checked before the network is built; returns nullptr and sets `error` otherwise.
 std::unique_ptr<NeuralModel> loadNeuralModel(std::string_view json, std::string* error = nullptr,
                                              ActivationMode activation = ActivationMode::Fast,
                                              NeuralEngine engine = NeuralEngine::Native,
-                                             WaveNetPrecision precision = WaveNetPrecision::BuildDefault);
+                                             WaveNetPrecision precision = WaveNetPrecision::BuildDefault,
+                                             uint32_t sampleRate = 48000);
 
 // True when the RTNeural engine was compiled in (AUDIONODE_WITH_RTNEURAL)
 bool rtneuralEngineAvailable() noexcept;

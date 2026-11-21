@@ -139,24 +139,39 @@ Hardware access goes through the interfaces in `libs/audio_core` and `libs/audio
 - Pitch (the whammy, ported from the motp project; `PitchShifter` is a variable-speed delay line whose read head jumps by one period of what is played): two
   independent voices (interval -24..24 semitones, fractional allowed, level 0..100%) plus the dry level, so one stage gives a double voice such as -12 and +24. A voice
   at level 0 is not run. No glide: a new interval is reached within one block. Unison goes straight through the dry path. Single precision only (the P4 has no double FPU).
-  - Jumps: going up the head jumps back one period (first strong correlation peak, searched from the head) when it is one period from the write head. Going down it
-    reads the period on the newest signal, waits until it is that far behind, then jumps to the matching spot near that distance; if the spot does not match where the
-    head is, it takes the best one within reach or measures again. A match under 0.5 is not trusted: the period of the last good match stands in.
+  - Period: one `PeriodTracker` per stage, shared by the two voices, follows the period of the input: the correlation of the newest 10 ms with the signal before
+    them on a four-times decimated copy, one lag per input sample, so a full measurement takes 6 ms and no block pays for it alone. The first strong peak wins
+    (one period, not several) and the measurement ends there when nothing can beat it. The period measured last is kept while it still matches, unless a shorter
+    one comes within 0.02 of the best (ASSUMED figure: a plucked fifth has shorter peaks at 0.945 to 0.951 against 0.999, which a plain 0.05 rule takes now and then).
+  - Jumps: going up the head jumps back one period when it is one period from the write head; going down it jumps forward once it lags one period plus 4 samples.
+    Either way the matching spot is searched at the head, only within 8 samples of the tracked period (17 windows of 10 ms, every second sample). A match under 0.5
+    is not trusted: going down the head waits for the next measurement as long as the line allows, going up it jumps anyway.
   - Fade: the old and the new head are crossfaded until the next jump is due (at most 100 ms), so two heads always play and nothing steps at the jump rate.
-  - Pick attack: when the input power over 1 ms exceeds 8 times the power over 30 ms (a step of about 12 dB), the head goes next to the write head with a 1 ms fade.
-    These three figures and the fade length are ASSUMED (set from measurements, not tuned by ear).
-  - Measured (host, 48 kHz, 64-frame blocks, `test_stages`): a pure tone lands within 0.012 cent with -56 to -120 dB elsewhere, also at -70 dBFS; a steady E2+B2
-    fifth has -55.6 to -57.0 dB outside its partials (1.2 % + 3 Hz bands) and a six-string E major -35.8 to -39.3 dB, from an octave down to an octave up; a note
-    after a pause comes out after 0.1 to 3.1 ms, a hard attack over a ringing note after 0.7 to 8.5 ms; a ringing note is one period plus 0.1 to 1.1 ms late at
-    every interval (E2 12.2 to 13.2 ms, G3 5.2 to 6.2 ms). The dry path has no latency.
+  - Pick attack: when the input power over 1 ms exceeds 8 times the power over 30 ms (a step of about 12 dB), the head goes next to the write head with a 1 ms fade
+    (going down, a fade still running from an earlier jump is cut to 1 ms instead when the head is already there) and the tracker measures afresh from 2.5 ms later.
+    For 10 ms the long average then follows the short one up, so the crests of the new note do not pass for further attacks. These figures and the fade length are
+    ASSUMED (set from measurements, not tuned by ear).
+  - Measured (host, 48 kHz, 64-frame blocks, `test_stages`): a pure tone lands within 0.017 cent with -67 to -120 dB elsewhere, also at -70 dBFS; a steady E2+B2
+    fifth has -55.0 to -57.8 dB outside its partials (1.2 % + 3 Hz bands) and a six-string E major -35.8 to -39.5 dB, from an octave down to an octave up; a note
+    after a pause comes out after 0.4 to 2.1 ms whatever the length of the pause, a hard attack over a ringing note after 0.7 to 8.6 ms; a ringing note is one
+    period plus 0.1 to 0.2 ms late at every interval (E2 12.2 to 12.3 ms, G3 5.2 to 5.3 ms). The tracker is within 1.1 samples of the period, has the note 21 ms
+    after a pick attack over a ringing one and 8 to 16 ms after a 20 ms slur. The dry path has no latency.
   - Limits: a chord is one common period late (24 ms for E2+B2) and its notes are pulled towards that period (a few cents, by construction of a period-long
     jump, not measured note by note); an attack less than about 12 dB above what rings is played by both heads, one period apart; the search covers periods
-    up to 27.5 ms (chords with a longer common period were not measured).
-  - Cost per voice (host, Apple silicon, E2 test note): up an octave mean 3.6-4.3 us, p99 31-37 us, worst 56-88 us per 1333 us block; down an octave mean 2.4-2.6 us,
-    p99 29-31 us, worst 36-47 us; two octaves up mean 9.8 us. The delay line is 4096 samples per voice at 48 kHz.
-  - ESP32-P4 emulator (one voice, 400 MHz as modelled, 533k cycles per block; a throw-away harness, not `run_emu.sh`): a block without a jump takes 11.8% of the
-    budget, a block with one wide search (about 49k multiply-adds, one per jump going up) 111% and with two 214%. The stage is over budget at every jump: it does
-    not run on the P4 as it is.
+    up to 27.5 ms (chords with a longer common period were not measured). Until the tracker has a new note (after a slur, or the first 20 ms after an attack) the
+    jumps still use the period of the note before: in the 50 ms after a slur the energy outside the new note's partials is up to 3.3 dB above what a search at
+    every jump gave, and the same from then on (throw-away measurement, not in the tests).
+  - Cost on the host (Apple silicon, one voice on 10 s of recorded DI guitar at 44.1 kHz, 1451 us blocks, throw-away harness): median 1.9 to 2.1 us, p99 3.1 to
+    4.0 us, worst 13 to 20 us; with a search at every jump it was median 0.5 us, p99 25 to 32 us, worst 49 to 126 us. At 48 kHz a voice holds a 4096-sample
+    delay line and two match windows (20 KB), the tracker 5 KB.
+  - ESP32-P4 emulator (400 MHz as modelled, 533k cycles per 64-frame block, about one cycle per instruction: not silicon timing; a throw-away harness, not
+    `run_emu.sh`; 0.5 s decaying E2, G3, A5 and E2+B2): the stage with one voice takes 10.1 to 11.6% of the block on average and 15.4% at worst; with two voices
+    12.5 to 16.2% on average, p99 15.6 to 23.1%, 23.1% at worst once it runs and 28.5% in its very first block (both voices jump twice into the empty line). On
+    their own: the tracker 6.5% on E2, 4.2% on G3, 2.3% on A5 on average (a measurement ends early on a short period) and 7.2% at worst; a voice 2.1% at
+    unison and 2.9% an octave up between jumps; a jump about 4.7%. With a search of every period at every jump the same emulator gave 11.8% without a jump
+    and 111% with one. What it took: the search spread over blocks and shared, windows
+    copied out of the ring before the dot products (12 cycles per term in the ring, 3.75 on a plain array with four running sums), and no 64-bit to float
+    conversion nor division per sample in the read (531 to 196 cycles per sample at unison). Not measured on silicon; the stages are not in the P4 build yet.
 - Delays (`DelayEffect`, five kinds, one shared character block): Single (one tap), Dual (two lines with cross feedback and a balance), TwoTap (two taps of one line),
   Serial TwoTap (two taps, then a second line fed by the first tap) and Rhythm (four taps with their own ratios and volumes). The parameter vocabulary comes from
   `/Users/baptistejamin/projects/pedal/kemper/analysis_effects` (names and grouping only: that folder has no ranges and no algorithm), the sound is our own model.

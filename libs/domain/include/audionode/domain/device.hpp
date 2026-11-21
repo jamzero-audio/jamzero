@@ -99,6 +99,7 @@ struct EffectState {
     bool toggleable = false;
     bool enabled = true;
     std::vector<EffectParamState> params;
+    int mainParams = 0;  // a control surface shows this many parameters first and the rest on request (0 = no such split)
 };
 
 // The guitar tuner: `available` when the node has a guitar input to listen to, `active` while it listens

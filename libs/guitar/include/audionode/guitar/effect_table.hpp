@@ -30,12 +30,16 @@ struct EffectInfo {
     EffectNeeds needs;
     int paramCount;
     EffectParamInfo params[kMaxEffectParams];
+    int mainParams = 0;  // a control surface shows this many first and the rest on request (0 = no such split)
 };
 
 // The fixed stages of the chain; the stages around the amp are free (see StageType)
 enum class CoreEffect : int { Trim, Gate, Amp, Cab, Eq, Output, Count };
 
 const EffectInfo& coreInfo(CoreEffect effect) noexcept;
+// The amp row of a preset whose model has knobs: the knobs with their keys in the preset file (`def` is not used: a knob
+// the preset does not set takes the value of the model file)
+const EffectInfo& ampKnobsInfo() noexcept;
 // -1 when the id is not a core effect
 int coreEffectFromId(std::string_view id) noexcept;
 bool coreEnabled(const GuitarPreset& preset, CoreEffect effect) noexcept;

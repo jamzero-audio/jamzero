@@ -662,6 +662,84 @@ TEST_CASE("Editing an effect changes the sound and marks the preset modified") {
     CHECK(rig.controller.submit(Command::setEffectEnabled(0, false)) == CommandStatus::Unsupported);  // trim
 }
 
+TEST_CASE("The amp row holds the knobs of a model that has knobs, and turning one changes the sound without a gap") {
+    PackageBuilder b;
+    audionode::testing::makeKnobAmpPackage(b);
+    Rig rig(b);
+    REQUIRE_MESSAGE(rig.import(), rig.error);
+    CHECK(stateOf(rig)->effects[kEffectAmp].params.empty());  // the first preset runs a network
+    REQUIRE(rig.controller.submit(Command::selectPreset(1)) == CommandStatus::Ok);
+
+    constexpr int kGain = 0, kVolume = 5;
+    const auto state = stateOf(rig);
+    const domain::EffectState& amp = state->effects[kEffectAmp];
+    REQUIRE(amp.params.size() == 20);
+    CHECK(amp.mainParams == 6);
+    CHECK(amp.params[kGain].name == "Gain");
+    CHECK(amp.params[kGain].value == 3.0f);       // the preset file
+    CHECK(amp.params[kVolume].name == "Volume");
+    CHECK(amp.params[kVolume].unit == "dB");
+    CHECK(amp.params[kVolume].value == -6.0f);
+    CHECK(amp.params[1].value == doctest::Approx(0.0f));  // Bass: the model file
+
+    // Volume 6 dB down: half the level, reached without a step larger than the wave already has
+    rig.run(400);
+    const size_t before = rig.output.frames();
+    const float stepBefore = steadyStep(rig);
+    const double levelBefore = testkit::rms(rig.output.channel(0), before - kBlock * 100, before);
+    REQUIRE(levelBefore > 0.001);
+    CHECK(rig.controller.submit(Command::setEffectParam(kEffectAmp, kVolume, -12.0f)) == CommandStatus::Ok);
+    CHECK(stateOf(rig)->presetModified);
+    rig.run(400);
+    const size_t after = rig.output.frames();
+    CHECK(testkit::rms(rig.output.channel(0), after - kBlock * 100, after) == doctest::Approx(levelBefore * 0.5012).epsilon(0.01));
+    CHECK(rig.maxStep(before, after) <= 1.05f * stepBefore);
+    // No gap: the quietest block of the transition is not quieter than the new level
+    double quietest = 1.0;
+    for (size_t at = before; at + kBlock * 4 <= after; at += kBlock * 4) quietest = std::min(quietest, testkit::rms(rig.output.channel(0), at, at + kBlock * 4));
+    CHECK(quietest > levelBefore * 0.45);
+
+    // Gain up: a different, more driven sound
+    const double cleanCrest = testkit::peak(rig.output.channel(0), after - kBlock * 100, after) / testkit::rms(rig.output.channel(0), after - kBlock * 100, after);
+    CHECK(rig.controller.submit(Command::setEffectParam(kEffectAmp, kGain, 9.0f)) == CommandStatus::Ok);
+    rig.run(400);
+    const size_t driven = rig.output.frames();
+    const double drivenCrest = testkit::peak(rig.output.channel(0), driven - kBlock * 100, driven) / testkit::rms(rig.output.channel(0), driven - kBlock * 100, driven);
+    CHECK(drivenCrest != doctest::Approx(cleanCrest).epsilon(0.02));
+    CHECK(rig.controller.submit(Command::setEffectParam(kEffectAmp, kGain, 99.0f)) == CommandStatus::Clamped);
+    CHECK(rig.controller.submit(Command::setEffectParam(kEffectAmp, 20, 1.0f)) == CommandStatus::InvalidArgument);
+
+    // Saved: the knobs are in the preset file and come back after a restart
+    REQUIRE(rig.controller.submit(Command::setEffectParam(kEffectAmp, kGain, 7.5f)) == CommandStatus::Ok);
+    REQUIRE(rig.controller.submit(Command::savePreset()) == CommandStatus::Ok);
+    const auto* saved = rig.source->find("presets/crunch.json");
+    REQUIRE(saved != nullptr);
+    const std::string savedText(saved->begin(), saved->end());
+    CHECK(savedText.find("\"knobs\"") != std::string::npos);
+    CHECK(savedText.find("\"gain\": 7.5") != std::string::npos);
+    CHECK(savedText.find("\"volume\": -12") != std::string::npos);
+
+    Rig again(b);
+    again.source = rig.source;
+    REQUIRE_MESSAGE(again.import(), again.error);
+    REQUIRE(again.controller.submit(Command::selectPreset(1)) == CommandStatus::Ok);
+    CHECK(stateOf(again)->effects[kEffectAmp].params[kGain].value == 7.5f);
+    CHECK(stateOf(again)->effects[kEffectAmp].params[kVolume].value == -12.0f);
+
+    // An unsaved turn is dropped by selecting the preset again, and the sound goes back with it
+    again.run(400);
+    const size_t savedEnd = again.output.frames();
+    const double savedLevel = testkit::rms(again.output.channel(0), savedEnd - kBlock * 100, savedEnd);
+    REQUIRE(again.controller.submit(Command::setEffectParam(kEffectAmp, kVolume, 0.0f)) == CommandStatus::Ok);
+    again.run(400);
+    REQUIRE(again.controller.submit(Command::selectPreset(1)) == CommandStatus::Ok);
+    CHECK(stateOf(again)->effects[kEffectAmp].params[kVolume].value == -12.0f);
+    CHECK_FALSE(stateOf(again)->presetModified);
+    again.run(400);
+    const size_t revertedEnd = again.output.frames();
+    CHECK(testkit::rms(again.output.channel(0), revertedEnd - kBlock * 100, revertedEnd) == doctest::Approx(savedLevel).epsilon(0.01));
+}
+
 TEST_CASE("Stages are added, edited, replaced and removed around the amp") {
     PackageBuilder b = standardPackage();
     Rig rig(b);

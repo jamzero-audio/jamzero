@@ -37,6 +37,11 @@ std::string serializePreset(const PresetDoc& doc) {
     if (!doc.modelPath.empty()) {
         j["model"]["path"] = doc.modelPath;
         j["model"]["activation"] = doc.activation == guitar::ActivationMode::Accurate ? "accurate" : "fast";
+        // Every knob of a loaded model, else the ones the file had
+        const guitar::EffectInfo& knobs = guitar::ampKnobsInfo();
+        for (int i = 0; i < knobs.paramCount; ++i) {
+            if (i < s.amp.count || (s.amp.fromPreset >> i & 1u)) j["model"]["knobs"][knobs.params[i].key] = shortNumber(s.amp.values[static_cast<size_t>(i)]);
+        }
     }
     if (!doc.impulsePath.empty()) {
         j["cabinet"]["path"] = doc.impulsePath;

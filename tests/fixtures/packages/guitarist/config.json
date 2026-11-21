@@ -5,7 +5,8 @@
   "preset": {"id": "clean", "path": "presets/clean.json"},
   "presets": [
     {"id": "clean", "path": "presets/clean.json"},
-    {"id": "crunch", "path": "presets/crunch.json"}
+    {"id": "crunch", "path": "presets/crunch.json"},
+    {"id": "knobs", "path": "presets/knobs.json"}
   ],
   "aoo": {"room": "studio", "auto_join": true, "latency_ms": 10},
   "monitor": {"local": true, "remote": true},

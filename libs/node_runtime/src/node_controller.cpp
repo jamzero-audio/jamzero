@@ -33,6 +33,7 @@ std::vector<domain::EffectState> makeEffectStates(const config::PresetDoc& doc) 
                                (info.needs == guitar::EffectNeeds::Cabinet && !doc.impulsePath.empty());
         state.toggleable = info.toggleable && available;
         state.enabled = guitar::effectEnabled(doc.settings, e);
+        state.mainParams = info.mainParams;
         for (int i = 0; i < info.paramCount; ++i) {
             const guitar::EffectParamInfo& p = info.params[i];
             state.params.push_back({p.name, p.unit, p.min, p.max, p.step, guitar::effectParam(doc.settings, e, i)});

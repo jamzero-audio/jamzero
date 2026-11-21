@@ -3,6 +3,8 @@
 #include <algorithm>
 #include <cstring>
 
+#include "fir_amp.hpp"
+
 namespace audionode::guitar {
 
 namespace {
@@ -118,6 +120,24 @@ const EffectInfo kStages[static_cast<int>(dsp::StageType::Count)] = {
       {"Freeze", "", 0.0f, 1.0f, 1.0f, "freeze", 0.0f}}},
 };
 
+// The amp row with the knobs of the one kind of model that has some
+EffectInfo makeAmpKnobs() {
+    EffectInfo info = kCore[static_cast<int>(CoreEffect::Amp)];
+    info.paramCount = std::min(firAmpKnobCount(), kMaxEffectParams);
+    for (int i = 0; i < info.paramCount; ++i) {
+        const ModelParamInfo& k = firAmpKnobInfo(i);
+        info.params[i] = {k.name, k.unit, k.min, k.max, k.step, k.key, 0.0f};
+    }
+    info.mainParams = kFirAmpMainKnobs;
+    return info;
+}
+
+// Parameter count of a fixed stage for this preset (the amp has the knobs of its model)
+int coreParamCount(const GuitarPreset& p, CoreEffect e) noexcept {
+    if (e == CoreEffect::Amp) return std::clamp(p.amp.count, 0, ampKnobsInfo().paramCount);
+    return kCore[static_cast<int>(e)].paramCount;
+}
+
 bool validCore(CoreEffect e) noexcept { return e >= CoreEffect::Trim && e < CoreEffect::Count; }
 
 StageList& zone(GuitarPreset& p, EntryKind kind) noexcept { return kind == EntryKind::PreStage || kind == EntryKind::AddPre ? p.pre : p.post; }
@@ -147,6 +167,11 @@ const StageSettings* stageOf(const GuitarPreset& p, const EffectEntry& e) noexce
 
 const EffectInfo& coreInfo(CoreEffect effect) noexcept { return kCore[validCore(effect) ? static_cast<int>(effect) : 0]; }
 
+const EffectInfo& ampKnobsInfo() noexcept {
+    static const EffectInfo info = makeAmpKnobs();
+    return info;
+}
+
 int coreEffectFromId(std::string_view id) noexcept {
     for (int i = 0; i < static_cast<int>(CoreEffect::Count); ++i) {
         if (id == kCore[i].id) return i;
@@ -175,9 +200,10 @@ void setCoreEnabled(GuitarPreset& p, CoreEffect effect, bool enabled) noexcept {
 }
 
 float coreParam(const GuitarPreset& p, CoreEffect effect, int param) noexcept {
-    if (!validCore(effect) || param < 0 || param >= kCore[static_cast<int>(effect)].paramCount) return 0.0f;
+    if (!validCore(effect) || param < 0 || param >= coreParamCount(p, effect)) return 0.0f;
     switch (effect) {
         case CoreEffect::Trim: return p.inputTrimDb;
+        case CoreEffect::Amp: return p.amp.values[static_cast<size_t>(param)];
         case CoreEffect::Gate: return param == 0 ? p.gate.thresholdDb : p.gate.releaseMs;
         case CoreEffect::Eq: return p.eq[static_cast<size_t>(param)].gainDb;
         case CoreEffect::Output: return p.outputGainDb;
@@ -186,9 +212,10 @@ float coreParam(const GuitarPreset& p, CoreEffect effect, int param) noexcept {
 }
 
 void setCoreParam(GuitarPreset& p, CoreEffect effect, int param, float value) noexcept {
-    if (!validCore(effect) || param < 0 || param >= kCore[static_cast<int>(effect)].paramCount) return;
+    if (!validCore(effect) || param < 0 || param >= coreParamCount(p, effect)) return;
     switch (effect) {
         case CoreEffect::Trim: p.inputTrimDb = value; break;
+        case CoreEffect::Amp: p.amp.values[static_cast<size_t>(param)] = value; break;
         case CoreEffect::Gate:
             if (param == 0) p.gate.thresholdDb = value;
             else p.gate.releaseMs = value;
@@ -255,7 +282,10 @@ const EffectInfo& effectInfo(const GuitarPreset& p, int effect) {
     bool exists = false;
     const EffectEntry e = entryAt(p, effect, &exists);
     if (!exists) return kStages[0];
-    if (e.kind == EntryKind::Core) return coreInfo(static_cast<CoreEffect>(e.index));
+    if (e.kind == EntryKind::Core) {
+        const auto core = static_cast<CoreEffect>(e.index);
+        return core == CoreEffect::Amp && p.amp.count > 0 ? ampKnobsInfo() : coreInfo(core);
+    }
     return stageTypeInfo(effectType(p, effect));
 }
 

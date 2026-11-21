@@ -412,8 +412,22 @@ bool parsePreset(std::string_view text, const PackageLimits& limits, PresetDoc& 
 
         if (root.has("model")) {
             const Node model = root.child("model");
-            model.expectObject({"path", "activation"});
+            model.expectObject({"path", "activation", "knobs"});
             p.modelPath = checkedModelPath(model, "path", limits);
+            if (model.has("knobs")) {
+                // Knob values of a model that has knobs; whether this model has them is checked when it is loaded
+                const Node knobs = model.child("knobs");
+                const guitar::EffectInfo& info = guitar::ampKnobsInfo();
+                std::vector<const char*> keys;
+                for (int i = 0; i < info.paramCount; ++i) keys.push_back(info.params[i].key);
+                knobs.expectObject(keys);
+                for (int i = 0; i < info.paramCount; ++i) {
+                    const guitar::EffectParamInfo& k = info.params[i];
+                    if (!knobs.has(k.key)) continue;
+                    p.settings.amp.values[static_cast<size_t>(i)] = knobs.f32(k.key, 0.0f, k.min, k.max);
+                    p.settings.amp.fromPreset |= 1u << i;
+                }
+            }
             const std::string act = model.str("activation", "fast", 16);
             if (act == "fast") p.activation = guitar::ActivationMode::Fast;
             else if (act == "accurate") p.activation = guitar::ActivationMode::Accurate;

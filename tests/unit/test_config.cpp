@@ -3,11 +3,13 @@
 #include <cstring>
 #include <string>
 
+#include "audionode/config/authoring.hpp"
 #include "audionode/config/documents.hpp"
 #include "audionode/config/package.hpp"
 #include "audionode/config/paths.hpp"
 #include "audionode/config/prepared_preset.hpp"
 #include "audionode/config/wav_ir.hpp"
+#include "audionode/guitar/effect_table.hpp"
 #include "audionode/guitar/offline.hpp"
 #include "audionode/testkit/analysis.hpp"
 #include "audionode/testkit/reference_models.hpp"
@@ -274,6 +276,80 @@ TEST_CASE("Preset values are validated") {
     // A preset without model or cabinet is valid: it only trims and attenuates
     PackageBuilder bare = packageWith("presets/clean.json", R"({"schema_version":1,"id":"clean","output_gain_db":-3})");
     CHECK_MESSAGE(load(bare, report), report.message());
+}
+
+TEST_CASE("A preset sets the knobs of a model that has knobs and takes the others from the model file") {
+    PackageBuilder b;
+    testing::makeKnobAmpPackage(b);
+    PackageReport report;
+    LoadedPackage pkg;
+    REQUIRE_MESSAGE(load(b, report, &pkg), report.message());
+
+    // The networks have no knobs: their amp row stays empty
+    CHECK(pkg.presets[0].settings.amp.count == 0);
+    const guitar::GuitarPreset& s = pkg.presets[1].settings;
+    const guitar::EffectInfo& info = guitar::ampKnobsInfo();
+    REQUIRE(s.amp.count == info.paramCount);
+    CHECK(info.paramCount == 20);
+    CHECK(info.mainParams == 6);
+    auto knob = [&](const std::string& key) {
+        for (int i = 0; i < info.paramCount; ++i) {
+            if (key == info.params[i].key) return s.amp.values[static_cast<size_t>(i)];
+        }
+        FAIL("no knob " << key);
+        return 0.0f;
+    };
+    CHECK(knob("gain") == 3.0f);                         // the preset
+    CHECK(knob("volume") == -6.0f);
+    CHECK(knob("bass") == doctest::Approx(0.0f));        // the profile: noon
+    CHECK(knob("tube_shape") == doctest::Approx(3.28125f));
+
+    // The amp row of the effect list is the knobs, in the order of the table
+    const std::vector<guitar::EffectEntry> layout = guitar::effectLayout(s);
+    int ampRow = -1;
+    for (size_t i = 0; i < layout.size(); ++i) {
+        if (layout[i].kind == guitar::EntryKind::Core && layout[i].index == static_cast<int>(guitar::CoreEffect::Amp)) ampRow = static_cast<int>(i);
+    }
+    REQUIRE(ampRow >= 0);
+    CHECK(guitar::effectInfo(s, ampRow).paramCount == 20);
+    CHECK(std::string(guitar::effectInfo(s, ampRow).params[0].name) == "Gain");
+    CHECK(guitar::effectParam(s, ampRow, 0) == 3.0f);
+    CHECK(guitar::effectInfo(pkg.presets[0].settings, ampRow).paramCount == 0);
+
+    // Saved, every knob is in the file and reads back
+    const std::string text = serializePreset(pkg.presets[1]);
+    PresetDoc back;
+    std::string error;
+    REQUIRE_MESSAGE(parsePreset(text, PackageLimits{}, back, &error), error);
+    CHECK(back.settings.amp.fromPreset == (1u << 20) - 1u);
+    for (int i = 0; i < info.paramCount; ++i) CHECK(back.settings.amp.values[static_cast<size_t>(i)] == doctest::Approx(s.amp.values[static_cast<size_t>(i)]));
+    CHECK(serializePreset(pkg.presets[0]).find("knobs") == std::string::npos);
+
+    // Bad knobs are refused with their location
+    struct Case {
+        const char* knobs;
+        const char* expect;
+    };
+    const Case cases[] = {
+        {R"({"gain": 11})", "/model/knobs/gain"},
+        {R"({"volume": -40})", "/model/knobs/volume"},
+        {R"({"reverb": 1})", "unknown key"},
+        {R"({"gain": "high"})", "/model/knobs/gain"},
+        {R"([3])", "/model/knobs"},
+    };
+    for (const Case& c : cases) {
+        CAPTURE(c.knobs);
+        PackageBuilder bad;
+        testing::makeKnobAmpPackage(bad);
+        bad.add("presets/crunch.json", replaceOnce(testing::kKnobAmpPreset, R"({"gain": 3, "volume": -6})", c.knobs));
+        CHECK_FALSE(load(bad, report));
+        CHECK_MESSAGE(errorMentions(report, c.expect), report.message());
+    }
+
+    // Knobs on a model that has none
+    PackageBuilder network = packageWithPreset("\"model\": {\"path\": \"models/clean-amp.json\"}", "\"model\": {\"path\": \"models/clean-amp.json\", \"knobs\": {\"gain\": 5}}");
+    CHECK_FALSE(load(network, report));
+    CHECK_MESSAGE(errorMentions(report, "this model has none"), report.message());
 }
 
 TEST_CASE("Models and impulse responses are validated against the device") {

@@ -1,5 +1,6 @@
 #include "audionode/config/prepared_preset.hpp"
 
+#include <algorithm>
 #include <string_view>
 
 namespace audionode::config {
@@ -35,6 +36,15 @@ bool preparePreset(IFileSource& source, const LoadedPackage& package, size_t ind
             return fail(error, doc.modelPath + ": model was trained at " + std::to_string(trained) + " Hz, device runs at " +
                                    std::to_string(rate) + " Hz");
         }
+        // Knobs: the preset's values where it sets them, the model file's values elsewhere
+        guitar::AmpKnobs& amp = p.settings.amp;
+        const std::shared_ptr<guitar::ModelControls> controls = p.model->controls();
+        if (!controls && amp.fromPreset != 0) return fail(error, doc.modelPath + ": the preset sets knobs, this model has none");
+        amp.count = controls ? std::min(controls->count(), guitar::kMaxAmpKnobs) : 0;
+        for (int i = 0; i < amp.count; ++i) {
+            if (!(amp.fromPreset >> i & 1u)) amp.values[static_cast<size_t>(i)] = controls->value(i);
+        }
+        amp.fromPreset |= (1u << amp.count) - 1u;  // every knob now has its value: preparing these settings again keeps them
     }
     if (!doc.impulsePath.empty()) {
         if (!readPackageFile(source, package.limits, doc.impulsePath, package.limits.maxImpulseBytes, bytes, &err)) return fail(error, err);

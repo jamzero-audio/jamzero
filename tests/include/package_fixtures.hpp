@@ -53,6 +53,13 @@ inline const char* kCrunchPreset = R"({
   "processors": {"gate": true}
 })";
 
+// A preset on a model that has knobs (the synthetic FIR amp profile): two knobs set here, the others as the profile has them
+inline const char* kKnobAmpPreset = R"({
+  "schema_version": 1, "id": "crunch", "name": "Crunch",
+  "model": {"path": "models/crunch-amp.json", "knobs": {"gain": 3, "volume": -6}},
+  "output_gain_db": -12
+})";
+
 // Two presets built from the shipped guitar fixtures
 inline void makeStandardPackage(PackageBuilder& pkg) {
     pkg.add("config.json", kStandardConfig);
@@ -62,6 +69,13 @@ inline void makeStandardPackage(PackageBuilder& pkg) {
     pkg.add("models/crunch-amp.json", loadFixtureText("amp_lstm16.json"));
     pkg.addBytes("impulses/clean-cab.wav", loadFixtureBytes("cab_ir_short.wav"));
     pkg.addBytes("impulses/crunch-cab.wav", loadFixtureBytes("cab_ir_long.wav"));
+}
+
+// The standard package with its second preset on the FIR amp profile (no separate cabinet: the profile has its own)
+inline void makeKnobAmpPackage(PackageBuilder& pkg) {
+    makeStandardPackage(pkg);
+    pkg.add("presets/crunch.json", kKnobAmpPreset);
+    pkg.add("models/crunch-amp.json", loadFixtureText("fir_amp_crunch.json"));
 }
 
 }  // namespace audionode::testing

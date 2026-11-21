@@ -1,0 +1,8 @@
+{
+  "schema_version": 1,
+  "id": "knobs",
+  "name": "Amp with knobs",
+  "model": {"path": "models/knob-amp.json", "knobs": {"gain": 5, "volume": -3}},
+  "input_trim_db": -6,
+  "output_gain_db": -12
+}

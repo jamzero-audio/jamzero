@@ -101,6 +101,7 @@ bool loadPackage(IFileSource& source, const PackageLimits& limits, LoadedPackage
             report.errors.push_back(pkg.presets[i].id + ": " + err);
             continue;
         }
+        pkg.presets[i].settings.amp = prepared.settings.amp;  // the knobs the preset does not set now hold the model file's values
         guitar::GuitarChain scratch;
         scratch.prepare(audio.sampleRate, audio.blockFrames);
         if (!installPreset(scratch, std::move(prepared), audio.sampleRate, &err)) {

@@ -62,6 +62,7 @@ void GuitarChain::applyPreset(const GuitarPreset& preset) {
     gate_.setParams(preset.gate);
     gateBypass_.setBypassed(!preset.gateEnabled);
     ampBypass_.setBypassed(!preset.ampEnabled);
+    if (preset.amp.count > 0) amp_.setKnobs(preset.amp.values.data(), preset.amp.count);
     cabBypass_.setBypassed(!preset.cabEnabled);
     for (size_t band = 0; band < preset.eq.size(); ++band) eq_.setBand(band, preset.eq[band]);
     eqBypass_.setBypassed(!preset.eqEnabled);

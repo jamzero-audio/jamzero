@@ -60,13 +60,13 @@ ctest --preset host
 Run the standalone app with the example package:
 
 ```sh
-build/host/apps/desktop/audio-node --package tests/fixtures/packages/guitarist
+build/host/apps/desktop/jamzero --package tests/fixtures/packages/guitarist
 ```
 
-Build the plugins (they land in `build/host/plugins/`; add `-DAUDIONODE_PLUGIN_INSTALL=ON` to copy them into your plugin folders):
+Build the plugins (they land in `build/host/plugins/`; add `-DJAMZERO_PLUGIN_INSTALL=ON` to copy them into your plugin folders):
 
 ```sh
-cmake --build --preset host --target audio_node_plugin_all
+cmake --build --preset host --target jamzero_plugin_all
 ```
 
 Try the touch UI against simulated band members:
@@ -83,7 +83,7 @@ ESP32-P4 firmware in the emulator (needs ESP-IDF 6.1 and `esp-emu`):
 cd platforms/esp32p4 && ./run_emu.sh
 ```
 
-The plugin and the standalone app share a user package (presets, models, impulses, tracks) in `~/Library/Application Support/Audio Node`
+The plugin and the standalone app share a user package (presets, models, impulses, tracks) in `~/Library/Application Support/JamZero`
 on macOS.
 
 ## Repository
@@ -115,4 +115,5 @@ Generation Structures for Spring Reverb Emulation*, EURASIP Journal on Advances 
 
 ## License
 
-No license has been chosen yet.
+JamZero is released under the [MIT License](LICENSE). The libraries in `third_party/` keep their own licenses (BSD, MIT, ISC, Apache 2.0,
+CC0 or public domain; see `third_party/VERSIONS.txt` and each folder).

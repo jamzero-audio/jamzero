@@ -100,6 +100,8 @@ struct UiView::Impl {
     lv_obj_t* audioLabel = nullptr;
     lv_obj_t* networkDot = nullptr;
     lv_obj_t* networkLabel = nullptr;
+    lv_obj_t* roomField = nullptr;
+    lv_obj_t* networkCard = nullptr;
     lv_obj_t* tunerButton = nullptr;
     // Tuner
     int32_t tunerRingSize = 0;
@@ -474,7 +476,7 @@ struct UiView::Impl {
 
         lv_obj_t* fields = box(s, LV_FLEX_FLOW_ROW, 24);
         lv_obj_set_size(fields, lv_pct(100), LV_SIZE_CONTENT);
-        lv_obj_t* roomField = field(fields, "ROOM", &lv_font_montserrat_20, &roomLabel);
+        roomField = field(fields, "ROOM", &lv_font_montserrat_20, &roomLabel);
         lv_obj_set_flex_grow(roomField, 1);
         lv_obj_set_style_pad_gap(fields, 28, 0);
         field(fields, "INPUT GAIN", &lv_font_montserrat_20, &homeGainLabel);
@@ -503,7 +505,7 @@ struct UiView::Impl {
         lv_obj_set_flex_grow(audioCard, 1);
         audioDot = dot(audioCard, 12);
         audioLabel = label(audioCard, &lv_font_montserrat_14, colors.text);
-        lv_obj_t* networkCard = card(health);
+        networkCard = card(health);
         lv_obj_set_flex_grow(networkCard, 2);
         networkDot = dot(networkCard, 12);
         networkLabel = label(networkCard, &lv_font_montserrat_14, colors.text);
@@ -1356,6 +1358,7 @@ struct UiView::Impl {
                                                        : static_cast<int>(v.screen);
         lv_obj_set_hidden(navButtons[static_cast<int>(Screen::Effects)], !v.effectsTab);
         lv_obj_set_hidden(navButtons[static_cast<int>(Screen::Player)], !v.playerTab);
+        lv_obj_set_hidden(navButtons[static_cast<int>(Screen::Rooms)], !v.networked);
         for (int i = 0; i < kNavCount; ++i) {
             const bool current = i == slot;
             lv_obj_set_style_bg_color(navButtons[i], color(current ? colors.accent : colors.surfaceRaised), 0);
@@ -1367,6 +1370,10 @@ struct UiView::Impl {
         setText(modeLabel, v.modeText);
         setText(connectionLabel, v.connectionText);
         setDot(connectionDot, v.connectionSeverity);
+        lv_obj_set_hidden(connectionDot, v.connectionText.empty());
+        lv_obj_set_hidden(connectionLabel, v.connectionText.empty());
+        lv_obj_set_hidden(roomField, !v.networked);
+        lv_obj_set_hidden(networkCard, !v.networked);
 
         setText(presetNumberLabel, v.presetNumber);
         lv_obj_set_hidden(presetNumberLabel, v.presetNumber.empty());

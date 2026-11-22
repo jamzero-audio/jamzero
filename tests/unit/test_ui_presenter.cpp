@@ -45,7 +45,29 @@ TEST_CASE("without a preset or a room the home view says so") {
     CHECK(p.view().presetName == "No preset");
     CHECK(p.view().roomName == "No room");
     CHECK(p.view().roomStatus == "Not in a room");
-    CHECK(p.view().networkHealthText == "Network: no peers");
+    CHECK(p.view().networkHealthText == "Network: not in a room");
+    CHECK(p.view().connectionText == "No room");  // rooms exist, none is joined: nothing is wrong
+    CHECK(p.view().connectionSeverity == Severity::Neutral);
+    CHECK(p.view().networked);
+}
+
+TEST_CASE("a node without rooms (a plugin, a package for playing alone) shows no network at all") {
+    domain::DeviceState s = testing::makeUiDeviceState();
+    s.rooms.clear();
+    s.roomIndex = -1;
+    s.connection = domain::ConnectionState::Disconnected;
+    DeviceBackend backend(s);
+    UiPresenter p(backend);
+    p.refresh(0);
+    CHECK_FALSE(p.view().networked);
+    CHECK(p.view().connectionText.empty());
+    p.showScreen(Screen::Rooms);
+    CHECK(p.view().screen == Screen::Home);  // no Rooms tab
+    bool found = false;
+    for (const auto& kv : p.view().info) {
+        if (kv.first == "Network") found = kv.second == "No rooms configured";
+    }
+    CHECK(found);
 }
 
 TEST_CASE("the version only changes when the view changes") {

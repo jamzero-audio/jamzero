@@ -71,6 +71,7 @@ std::string ViewModel::describe() const {
     s += "input gain: " + std::to_string(inputGainDb) + " [" + std::to_string(minGainDb) + ", " + std::to_string(maxGainDb) + "]\n";
     s += "volume: " + std::to_string(volumeDb) + " [" + std::to_string(minVolumeDb) + ", " + std::to_string(maxVolumeDb) + "] " +
          (muted ? "muted" : "on") + "\n";
+    s += std::string("network: ") + (networked ? "rooms" : "none") + "\n";
     s += std::string("nav: ") + secondTabText + (guitarChain ? " (guitar chain)" : " (no guitar chain)") + "\n";
     s += "mix: " + mixStatus + " [" + std::to_string(minStreamGainDb) + ", " + std::to_string(maxStreamGainDb) + "]\n";
     for (const StreamRow& r : streams) s += "  " + r.name + " | " + r.gainText + " | " + std::to_string(r.gainDb) + (r.muted ? " muted" : " on") + (r.remote ? " remote" : " local") + "\n";

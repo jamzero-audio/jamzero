@@ -87,7 +87,10 @@ struct ViewModel {
     bool guitarChain = true;
     std::string secondTabText = "Presets";
 
-    // Header, visible on every screen
+    // Rooms are configured: the header shows the connection, Home the room and the network, and the Rooms tab exists
+    bool networked = true;
+
+    // Header, visible on every screen (the connection is empty without rooms)
     std::string deviceName;
     std::string modeText;
     std::string connectionText;

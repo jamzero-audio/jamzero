@@ -891,3 +891,16 @@ TEST_CASE("the device itself has no audio device button") {
     h.tapAt(x + w / 2, y + hh / 2);
     CHECK(h.presenter.view().screen == Screen::Settings);
 }
+
+TEST_CASE("without rooms the header, Home and the tabs leave the network out") {
+    domain::DeviceState s = testing::makeUiDeviceState();
+    s.rooms.clear();
+    s.roomIndex = -1;
+    s.connection = domain::ConnectionState::Disconnected;
+    Harness h({}, s);
+    checkScreenshot(h.view, "home_no_rooms");
+    int x = 0, y = 0, w = 0, hh = 0;
+    REQUIRE(h.view.widgetBounds("nav_rooms", x, y, w, hh));
+    h.tapAt(x + w / 2, y + hh / 2);
+    CHECK(h.presenter.view().screen == Screen::Home);
+}

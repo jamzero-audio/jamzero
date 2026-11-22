@@ -174,6 +174,7 @@ void UiPresenter::rebuild() {
     if (!guitarChain && screen_ == Screen::Presets) screen_ = Screen::Mix;
     if (state->effects.empty() && (screen_ == Screen::Effects || screen_ == Screen::Library)) screen_ = guitarChain ? Screen::Presets : Screen::Mix;
     if (state->tracks.empty() && screen_ == Screen::Player) screen_ = Screen::Home;
+    if (state->rooms.empty() && screen_ == Screen::Rooms) screen_ = Screen::Home;
     // The tuner screen needs a listening tuner: a mode without a guitar input, or a stopped tuner, sends it home
     if (screen_ == Screen::Tuner && !(state->tuner.available && state->tuner.active)) screen_ = Screen::Home;
 
@@ -190,8 +191,18 @@ void UiPresenter::rebuild() {
 
     v.deviceName = state->name;
     v.modeText = capitalized(domain::deviceModeName(state->mode));
-    v.connectionText = capitalized(domain::connectionStateName(state->connection));
-    v.connectionSeverity = connectionSeverity(state->connection);
+    // A node without rooms (a plugin, a package for playing alone) has no network to report; one that has rooms but sits in none
+    // is not in trouble either
+    const bool hasRoom = state->roomIndex >= 0 && state->roomIndex < static_cast<int>(state->rooms.size());
+    v.networked = !state->rooms.empty();
+    if (!v.networked) {
+        v.connectionText.clear();
+    } else if (!hasRoom) {
+        v.connectionText = "No room";
+    } else {
+        v.connectionText = capitalized(domain::connectionStateName(state->connection));
+        v.connectionSeverity = connectionSeverity(state->connection);
+    }
 
     const bool hasPreset = state->presetIndex >= 0 && state->presetIndex < presetCount;
     if (guitarChain) {
@@ -202,7 +213,6 @@ void UiPresenter::rebuild() {
         v.presetNumber = "";
         v.presetName = state->mode == DeviceMode::Monitor ? "Monitor mix" : "Audio interface";
     }
-    const bool hasRoom = state->roomIndex >= 0 && state->roomIndex < static_cast<int>(state->rooms.size());
     v.roomName = hasRoom ? state->rooms[static_cast<size_t>(state->roomIndex)].name : "No room";
     v.volumeText = volumeText(state->volumeDb, state->muted);
     const float span = caps.maxVolumeDb - caps.minVolumeDb;
@@ -246,6 +256,10 @@ void UiPresenter::rebuild() {
             v.networkHealthText = "Network: no peers";
             v.networkHealthSeverity = Severity::Neutral;
             break;
+    }
+    if (!hasRoom) {
+        v.networkHealthText = "Network: not in a room";
+        v.networkHealthSeverity = Severity::Neutral;
     }
 
     {
@@ -573,7 +587,7 @@ void UiPresenter::rebuild() {
     v.info = {{"Firmware", info.firmwareVersion},
               {"Hardware", info.hardware},
               {"Device", state->name},
-              {"Network", v.connectionText},
+              {"Network", v.networked ? v.connectionText : std::string("No rooms configured")},
               {"Address", info.address.empty() ? std::string("-") : info.address},
               {"Audio", format("%u Hz, %u frames", info.sampleRate, info.blockFrames)}};
 
@@ -641,6 +655,7 @@ void UiPresenter::showScreen(Screen screen) {
     if (screen == Screen::Mix && guitarChain) screen = Screen::Presets;
     if (screen == Screen::Effects && backend_.state()->effects.empty()) return;
     if (screen == Screen::Player && backend_.state()->tracks.empty()) return;
+    if (screen == Screen::Rooms && backend_.state()->rooms.empty()) return;
     if (screen == Screen::Library) return;  // opens from an effect card (openLibrary)
     if (screen == Screen::Audio) {
         openAudioSettings();

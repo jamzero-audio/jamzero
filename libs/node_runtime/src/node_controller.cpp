@@ -35,7 +35,14 @@ std::vector<domain::EffectState> makeEffectStates(const config::PresetDoc& doc) 
                                (info.needs == guitar::EffectNeeds::Cabinet && !doc.impulsePath.empty());
         state.toggleable = info.toggleable && available;
         state.enabled = guitar::effectEnabled(doc.settings, e);
-        state.mainParams = info.mainParams;
+        state.mainParams = state.slot ? guitar::stageMainParams(guitar::effectType(doc.settings, e)) : info.mainParams;
+        const guitar::EffectEntry entry = layout[static_cast<size_t>(e)];
+        if (entry.kind == guitar::EntryKind::PreStage || entry.kind == guitar::EntryKind::AddPre) state.zone = domain::EffectZone::BeforeAmp;
+        if (entry.kind == guitar::EntryKind::PostStage || entry.kind == guitar::EntryKind::AddPost) state.zone = domain::EffectZone::AfterAmp;
+        state.position = entry.kind == guitar::EntryKind::AddPre    ? doc.settings.pre.count
+                         : entry.kind == guitar::EntryKind::AddPost ? doc.settings.post.count
+                         : state.slot                               ? entry.index
+                                                                    : 0;
         for (int i = 0; i < info.paramCount; ++i) {
             const guitar::EffectParamInfo& p = info.params[i];
             state.params.push_back({p.name, p.unit, p.min, p.max, p.step, guitar::effectParam(doc.settings, e, i)});
@@ -45,12 +52,16 @@ std::vector<domain::EffectState> makeEffectStates(const config::PresetDoc& doc) 
     return out;
 }
 
-// What a free stage can hold
+// What a free stage can hold, grouped by category in the table's order of categories
 std::vector<domain::EffectTypeInfo> makeEffectTypes() {
     std::vector<domain::EffectTypeInfo> out;
-    for (int t = 1; t < static_cast<int>(dsp::StageType::Count); ++t) {
-        const guitar::EffectInfo& info = guitar::stageTypeInfo(static_cast<dsp::StageType>(t));
-        out.push_back({info.id, info.name});
+    for (const guitar::StageCategory& category : guitar::stageCategories()) {
+        for (int t = 1; t < static_cast<int>(dsp::StageType::Count); ++t) {
+            const auto type = static_cast<dsp::StageType>(t);
+            if (std::string(guitar::stageCategory(type).id) != category.id) continue;
+            const guitar::EffectInfo& info = guitar::stageTypeInfo(type);
+            out.push_back({info.id, info.name, category.id, category.name, guitar::stageModelName(type)});
+        }
     }
     return out;
 }
@@ -423,6 +434,18 @@ CommandStatus NodeController::editEffectType(const Command& command, const std::
     return CommandStatus::Ok;
 }
 
+CommandStatus NodeController::moveEffect(const Command& command, const std::shared_ptr<NodeInstance>& current) {
+    if (!current->chain) return CommandStatus::Unsupported;
+    const auto state = current->node->device().snapshot();
+    if (command.index < 0 || static_cast<size_t>(command.index) >= state->effects.size()) return CommandStatus::InvalidArgument;
+    config::PresetDoc doc = working_;
+    applyEffectStates(state->effects, doc.settings);
+    if (guitar::moveStage(doc.settings, command.index, command.param) < 0) return CommandStatus::Unsupported;
+    current->chain->applyPreset(doc.settings);
+    current->node->device().setEffects(makeEffectStates(doc), true);
+    return CommandStatus::Ok;
+}
+
 CommandStatus NodeController::savePreset(const Command& command, const std::shared_ptr<NodeInstance>& current) {
     auto fail = [&](CommandStatus status, const std::string& why) {
         lastError_ = why;
@@ -682,6 +705,8 @@ CommandStatus NodeController::submit(const Command& command) {
             return setChainFile(command, current);
         case CommandType::RescanLibrary:
             return rescanLibrary(current);
+        case CommandType::MoveEffect:
+            return moveEffect(command, current);
         default:
             return current->node->device().apply(command);
     }

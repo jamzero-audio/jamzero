@@ -354,4 +354,87 @@ bool setEffectType(GuitarPreset& p, int effect, dsp::StageType type) {
     return true;
 }
 
+namespace {
+
+constexpr int kDelayCommonParams = 11;  // the character block every delay kind ends with
+
+const std::vector<StageCategory> kCategories = {{"drive", "Drive"}, {"delay", "Delay"}, {"pitch", "Pitch"}};
+
+// Row of the stage at `index` of a zone, in effectLayout()
+int rowOf(const GuitarPreset& p, EntryKind kind, int index) {
+    const std::vector<EffectEntry> layout = effectLayout(p);
+    for (size_t r = 0; r < layout.size(); ++r) {
+        if (layout[r].kind == kind && layout[r].index == index) return static_cast<int>(r);
+    }
+    return -1;
+}
+
+}  // namespace
+
+const std::vector<StageCategory>& stageCategories() noexcept { return kCategories; }
+
+const StageCategory& stageCategory(dsp::StageType type) noexcept {
+    switch (type) {
+        case dsp::StageType::FuzzFactory: return kCategories[0];
+        case dsp::StageType::DelaySingle:
+        case dsp::StageType::DelayDual:
+        case dsp::StageType::DelayTwoTap:
+        case dsp::StageType::DelaySerial:
+        case dsp::StageType::DelayRhythm: return kCategories[1];
+        default: return kCategories[2];
+    }
+}
+
+const char* stageModelName(dsp::StageType type) noexcept {
+    switch (type) {
+        case dsp::StageType::Pitch: return "Pitch shifter";
+        case dsp::StageType::DelaySingle: return "Single";
+        case dsp::StageType::DelayDual: return "Dual";
+        case dsp::StageType::DelayTwoTap: return "TwoTap";
+        case dsp::StageType::DelaySerial: return "Serial TwoTap";
+        case dsp::StageType::DelayRhythm: return "Rhythm";
+        case dsp::StageType::FuzzFactory: return "Fuzz Factory";
+        default: return "";
+    }
+}
+
+int stageMainParams(dsp::StageType type) noexcept {
+    switch (type) {
+        case dsp::StageType::DelaySingle:
+        case dsp::StageType::DelayDual:
+        case dsp::StageType::DelayTwoTap:
+        case dsp::StageType::DelaySerial:
+        case dsp::StageType::DelayRhythm: return stageTypeInfo(type).paramCount - kDelayCommonParams;  // the kind's own; the character block on request
+        case dsp::StageType::FuzzFactory: return 5;  // the five knobs; the levels on request
+        default: return 0;
+    }
+}
+
+int moveStage(GuitarPreset& p, int effect, int delta) {
+    const EffectEntry e = entryAt(p, effect);
+    if ((delta != 1 && delta != -1) || (e.kind != EntryKind::PreStage && e.kind != EntryKind::PostStage)) return -1;
+    StageList& own = zone(p, e.kind);
+    const int target = e.index + delta;
+    if (target >= 0 && target < own.count) {
+        std::swap(own.items[static_cast<size_t>(e.index)], own.items[static_cast<size_t>(target)]);
+        return rowOf(p, e.kind, target);
+    }
+    // Across the amp: the last stage before it becomes the first after it, and the other way round
+    const bool toPost = e.kind == EntryKind::PreStage && delta == 1;
+    const bool toPre = e.kind == EntryKind::PostStage && delta == -1;
+    if (!toPost && !toPre) return -1;
+    StageList& other = toPost ? p.post : p.pre;
+    if (other.count >= kMaxStagesPerZone) return -1;
+    const StageSettings moved = own.items[static_cast<size_t>(e.index)];
+    removeStage(own, e.index);
+    if (toPost) {
+        for (int i = other.count; i > 0; --i) other.items[static_cast<size_t>(i)] = other.items[static_cast<size_t>(i - 1)];
+        other.items[0] = moved;
+        ++other.count;
+        return rowOf(p, EntryKind::PostStage, 0);
+    }
+    appendStage(other, moved);
+    return rowOf(p, EntryKind::PreStage, other.count - 1);
+}
+
 }  // namespace audionode::guitar

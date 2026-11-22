@@ -83,6 +83,8 @@ private:
     domain::CommandStatus editEffect(const domain::Command& command, const std::shared_ptr<NodeInstance>& current);
     // Puts another effect type on a stage row, adds or removes a stage
     domain::CommandStatus editEffectType(const domain::Command& command, const std::shared_ptr<NodeInstance>& current);
+    // Moves a stage one place towards the input or the output
+    domain::CommandStatus moveEffect(const domain::Command& command, const std::shared_ptr<NodeInstance>& current);
     // Puts another model or cabinet file (or none) in the edited preset
     domain::CommandStatus setChainFile(const domain::Command& command, const std::shared_ptr<NodeInstance>& current);
     // Lists the library and the preset files again

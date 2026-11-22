@@ -12,12 +12,27 @@
 
 namespace audionode::testing {
 
+// Zone and place of every slot row, as the controller numbers them: before the amp row, then after it; an "add" row follows the stages
+inline void numberSlots(std::vector<domain::EffectState>& rows) {
+    domain::EffectZone zone = domain::EffectZone::BeforeAmp;
+    int position = 0;
+    for (auto& r : rows) {
+        if (!r.slot && r.id == "amp") {
+            zone = domain::EffectZone::AfterAmp;
+            position = 0;
+        }
+        if (!r.slot) continue;
+        r.zone = zone;
+        r.position = position++;
+    }
+}
+
 // The effects of a guitar preset as the controller reports them (same ranges as the effect table)
 inline std::vector<domain::EffectState> makeUiEffects() {
     using domain::EffectParamState;
     using domain::EffectState;
     auto level = [](const char* name, float lo, float hi, float value) { return EffectParamState{name, "dB", lo, hi, 1.0f, value}; };
-    return {
+    std::vector<EffectState> rows = {
         EffectState{"trim", "Input trim", "", false, false, true, {level("Level", -24.0f, 24.0f, -2.0f)}},
         EffectState{"gate", "Noise gate", "", false, true, false, {level("Threshold", -100.0f, 0.0f, -50.0f), EffectParamState{"Release", "ms", 10.0f, 1000.0f, 10.0f, 100.0f}}},
         EffectState{"", "", "", true, false, true, {}},  // empty slot before the amp
@@ -27,6 +42,8 @@ inline std::vector<domain::EffectState> makeUiEffects() {
         EffectState{"", "", "", true, false, true, {}},  // empty slot after the amp
         EffectState{"output", "Output level", "", false, false, true, {level("Level", -60.0f, 12.0f, -3.0f)}},
     };
+    numberSlots(rows);
+    return rows;
 }
 
 // The same chain with an amp model that has knobs: six main ones and fourteen behind "More settings" (same table as the amp's)
@@ -49,7 +66,13 @@ inline std::vector<domain::EffectState> makeUiKnobAmpEffects() {
 
 // The stage types a slot can hold, as the controller reports them
 inline std::vector<domain::EffectTypeInfo> makeUiEffectTypes() {
-    return {{"pitch", "Pitch"}, {"delay_single", "Single delay"}, {"delay_dual", "Dual delay"}, {"delay_twotap", "TwoTap delay"}, {"delay_serial", "Serial TwoTap delay"}, {"delay_rhythm", "Rhythm delay"}};
+    return {{"fuzz_factory", "Fuzz Factory", "drive", "Drive", "Fuzz Factory"},
+            {"delay_single", "Single delay", "delay", "Delay", "Single"},
+            {"delay_dual", "Dual delay", "delay", "Delay", "Dual"},
+            {"delay_twotap", "TwoTap delay", "delay", "Delay", "TwoTap"},
+            {"delay_serial", "Serial TwoTap delay", "delay", "Delay", "Serial TwoTap"},
+            {"delay_rhythm", "Rhythm delay", "delay", "Delay", "Rhythm"},
+            {"pitch", "Pitch", "pitch", "Pitch", "Pitch shifter"}};
 }
 
 // Device state used by the UI tests: a connected guitar node with four presets and two rooms
@@ -192,6 +215,7 @@ public:
             return domain::CommandStatus::Ok;
         }
         if (command.type == domain::CommandType::SetEffectType) return setEffectType(command);
+        if (command.type == domain::CommandType::MoveEffect) return moveEffect(command);
         const domain::CommandStatus status = device_.apply(command);
         // Selecting a preset loads its saved effects, which drops any edits
         if (command.type == domain::CommandType::SelectPreset && domain::isAccepted(status) && !device_.snapshot()->effects.empty()) {
@@ -258,6 +282,40 @@ public:
             rows[at] = domain::EffectState{info->id, info->name, info->id, true, true, true, {domain::EffectParamState{"Level", "%", 0.0f, 100.0f, 1.0f, 35.0f}}};
             if (wasEmpty) rows.insert(rows.begin() + static_cast<std::ptrdiff_t>(at) + 1, domain::EffectState{"", "", "", true, false, true, {}});
         }
+        numberSlots(rows);
+        device_.setEffects(std::move(rows), true);
+        return domain::CommandStatus::Ok;
+    }
+
+    // Moves a stage as the node controller does: within its zone, or across the amp at the edge (the other zone has room)
+    domain::CommandStatus moveEffect(const domain::Command& command) {
+        std::vector<domain::EffectState> rows = device_.snapshot()->effects;
+        if (command.index < 0 || command.index >= static_cast<int>(rows.size())) return domain::CommandStatus::InvalidArgument;
+        const auto isStage = [&](int i) { return i >= 0 && i < static_cast<int>(rows.size()) && rows[static_cast<size_t>(i)].slot && !rows[static_cast<size_t>(i)].type.empty(); };
+        if (!isStage(command.index)) return domain::CommandStatus::Unsupported;
+        const int next = command.index + command.param;
+        if (isStage(next)) {
+            std::swap(rows[static_cast<size_t>(command.index)], rows[static_cast<size_t>(next)]);
+        } else {
+            // Across the amp: past the "add" row (or the last stage) and the amp, cabinet and EQ rows
+            const domain::EffectState moved = rows[static_cast<size_t>(command.index)];
+            const bool forward = command.param > 0;
+            int stagesThere = 0;
+            for (const auto& r : rows) {
+                if (r.slot && !r.type.empty() && r.zone == (forward ? domain::EffectZone::AfterAmp : domain::EffectZone::BeforeAmp)) ++stagesThere;
+            }
+            if (stagesThere >= 4 || (forward && moved.zone != domain::EffectZone::BeforeAmp) || (!forward && moved.zone != domain::EffectZone::AfterAmp)) {
+                return domain::CommandStatus::Unsupported;
+            }
+            rows.erase(rows.begin() + command.index);
+            size_t at = 0;
+            for (size_t i = 0; i < rows.size(); ++i) {
+                if (forward && !rows[i].slot && rows[i].id == "eq") at = i + 1;  // first after the EQ
+                if (!forward && rows[i].slot && rows[i].zone == domain::EffectZone::BeforeAmp) at = rows[i].type.empty() ? i : i + 1;  // before the "add" row
+            }
+            rows.insert(rows.begin() + static_cast<std::ptrdiff_t>(at), moved);
+        }
+        numberSlots(rows);
         device_.setEffects(std::move(rows), true);
         return domain::CommandStatus::Ok;
     }

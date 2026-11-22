@@ -133,6 +133,58 @@ std::string fileName(const std::vector<domain::LibraryItem>& items, const std::s
 }
 
 constexpr uint64_t kRescanPeriodMs = 2000;
+constexpr int guitarZoneSize = 4;  // stages before or after the amp (guitar::kMaxStagesPerZone; the UI does not link the guitar library)
+
+const domain::EffectTypeInfo* typeOf(const domain::DeviceState& state, const std::string& id) {
+    for (const auto& t : state.effectTypes) {
+        if (t.id == id) return &t;
+    }
+    return nullptr;
+}
+
+BlockTone categoryTone(const std::string& category) {
+    if (category == "drive") return BlockTone::Drive;
+    if (category == "delay") return BlockTone::Delay;
+    if (category == "pitch") return BlockTone::Pitch;
+    return BlockTone::Other;
+}
+
+BlockTone toneOf(const domain::DeviceState& state, const domain::EffectState& e) {
+    if (e.slot) {
+        const auto* t = typeOf(state, e.type);
+        return t ? categoryTone(t->category) : BlockTone::Utility;
+    }
+    if (e.id == "gate") return BlockTone::Gate;
+    if (e.id == "amp") return BlockTone::Amp;
+    if (e.id == "cab") return BlockTone::Cab;
+    if (e.id == "eq") return BlockTone::Eq;
+    return BlockTone::Utility;
+}
+
+std::string upper(std::string s) {
+    for (char& c : s) c = static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
+    return s;
+}
+
+bool isStage(const domain::EffectState& e) { return e.slot && !e.type.empty(); }
+
+// Stages in a zone
+int stageCount(const domain::DeviceState& state, domain::EffectZone zone) {
+    int n = 0;
+    for (const auto& e : state.effects) {
+        if (isStage(e) && e.zone == zone) ++n;
+    }
+    return n;
+}
+
+// Row of the stage at `position` of a zone, -1 when there is none
+int stageRow(const domain::DeviceState& state, domain::EffectZone zone, int position) {
+    for (size_t i = 0; i < state.effects.size(); ++i) {
+        const auto& e = state.effects[i];
+        if (isStage(e) && e.zone == zone && e.position == position) return static_cast<int>(i);
+    }
+    return -1;
+}
 
 }  // namespace
 
@@ -167,12 +219,26 @@ void UiPresenter::rebuild() {
     }
     if (pendingPreset_ == state->presetIndex) pendingPreset_ = -1;
     if (screen_ == Screen::Library && (state->effects.empty() || libraryKind_ == LibraryKind::None)) screen_ = Screen::Effects;
+    // The page, the picker and the move bar follow rows that still exist
+    const int effectCount = static_cast<int>(state->effects.size());
+    if (pageEffect_ >= effectCount || (pageEffect_ >= 0 && state->effects[static_cast<size_t>(pageEffect_)].slot &&
+                                       state->effects[static_cast<size_t>(pageEffect_)].type.empty())) {
+        pageEffect_ = -1;
+    }
+    if (screen_ == Screen::EffectPage && pageEffect_ < 0) screen_ = Screen::Effects;
+    if (pickerEffect_ >= effectCount || (pickerEffect_ >= 0 && !state->effects[static_cast<size_t>(pickerEffect_)].slot)) pickerEffect_ = -1;
+    if (screen_ == Screen::EffectPicker && pickerEffect_ < 0) screen_ = Screen::Effects;
+    if (moveEffect_ >= effectCount || (moveEffect_ >= 0 && !isStage(state->effects[static_cast<size_t>(moveEffect_)])) || screen_ != Screen::Effects) {
+        moveEffect_ = -1;
+    }
 
     // The second tab follows the mode: a mode switch moves the screen with it
     const bool guitarChain = hasGuitarChain(state->mode);
     if (guitarChain && screen_ == Screen::Mix) screen_ = Screen::Presets;
     if (!guitarChain && screen_ == Screen::Presets) screen_ = Screen::Mix;
-    if (state->effects.empty() && (screen_ == Screen::Effects || screen_ == Screen::Library)) screen_ = guitarChain ? Screen::Presets : Screen::Mix;
+    if (state->effects.empty() && (screen_ == Screen::Effects || screen_ == Screen::Library || screen_ == Screen::EffectPage || screen_ == Screen::EffectPicker)) {
+        screen_ = guitarChain ? Screen::Presets : Screen::Mix;
+    }
     if (state->tracks.empty() && screen_ == Screen::Player) screen_ = Screen::Home;
     if (state->rooms.empty() && screen_ == Screen::Rooms) screen_ = Screen::Home;
     // The tuner screen needs a listening tuner: a mode without a guitar input, or a stopped tuner, sends it home
@@ -338,6 +404,79 @@ void UiPresenter::rebuild() {
             r.fileText = fileName(state->cabinets, state->cabinetPath);
         }
         v.effects.push_back(std::move(r));
+    }
+    {
+        // The chain: everything before the amp row on the first line, the amp and the rest on the second
+        bool afterAmp = false;
+        for (size_t i = 0; i < state->effects.size(); ++i) {
+            const domain::EffectState& e = state->effects[i];
+            if (!e.slot && e.id == "amp") afterAmp = true;
+            ChainBlock b;
+            b.effect = static_cast<int>(i);
+            b.tone = toneOf(*state, e);
+            if (e.slot && e.type.empty()) {
+                b.title = "+";
+                b.caption = "ADD";
+                b.add = true;
+            } else if (e.slot) {
+                const auto* t = typeOf(*state, e.type);
+                b.title = t ? t->model : e.name;
+                b.caption = t ? upper(t->categoryName) : std::string();
+                b.enabled = e.enabled;
+            } else {
+                const EffectRow& row = v.effects[i];
+                b.title = e.id == "trim" ? "Input" : e.id == "output" ? "Output" : e.id == "gate" ? "Gate" : e.id == "eq" ? "EQ" : row.fileText;
+                b.caption = e.id == "trim" ? "IN" : e.id == "output" ? "OUT" : upper(e.id);
+                // An amp or a cabinet without a file does nothing; a switched off block neither
+                b.enabled = e.toggleable ? e.enabled : !(row.file != LibraryKind::None && row.fileText == "None");
+            }
+            b.moving = static_cast<int>(i) == moveEffect_;
+            (afterAmp ? v.chainAfterAmp : v.chainBeforeAmp).push_back(std::move(b));
+        }
+        if (moveEffect_ >= 0) {
+            const domain::EffectState& e = state->effects[static_cast<size_t>(moveEffect_)];
+            const int pre = stageCount(*state, domain::EffectZone::BeforeAmp), post = stageCount(*state, domain::EffectZone::AfterAmp);
+            const bool before = e.zone == domain::EffectZone::BeforeAmp;
+            v.moving = true;
+            v.moveText = "Move " + e.name;
+            v.canMoveBack = e.position > 0 || (!before && pre < guitarZoneSize);
+            v.canMoveForward = before ? (e.position < pre - 1 || post < guitarZoneSize) : e.position < post - 1;
+        }
+        if (pageEffect_ >= 0) {
+            const domain::EffectState& e = state->effects[static_cast<size_t>(pageEffect_)];
+            const auto* t = e.slot ? typeOf(*state, e.type) : nullptr;
+            v.pageEffect = pageEffect_;
+            v.pageTitle = t ? t->categoryName + " - " + t->model : e.name;
+            v.pageTone = toneOf(*state, e);
+            v.pageCanChangeType = isStage(e);
+            v.pageCanRemove = isStage(e);
+        }
+        if (pickerEffect_ >= 0) {
+            const domain::EffectState& e = state->effects[static_cast<size_t>(pickerEffect_)];
+            const auto* current = typeOf(*state, e.type);
+            v.pickerTitle = e.type.empty() ? std::string("Add an effect ") + (e.zone == domain::EffectZone::BeforeAmp ? "before the amp" : "after the amp")
+                                           : "Replace " + e.name;
+            const std::vector<std::string> cats = categories(*state);
+            for (size_t c = 0; c < cats.size(); ++c) {
+                Row r;
+                for (const auto& t : state->effectTypes) {
+                    if (t.category == cats[c]) r.text = t.categoryName;
+                }
+                r.selected = static_cast<int>(c) == pickerCategory_;
+                r.active = current && current->category == cats[c];
+                v.pickerCategories.push_back(std::move(r));
+                v.pickerTones.push_back(categoryTone(cats[c]));
+            }
+            if (pickerCategory_ >= 0 && static_cast<size_t>(pickerCategory_) < cats.size()) {
+                for (const auto& t : state->effectTypes) {
+                    if (t.category != cats[static_cast<size_t>(pickerCategory_)]) continue;
+                    Row r;
+                    r.text = t.model;
+                    r.active = current && current->id == t.id;
+                    v.pickerModels.push_back(std::move(r));
+                }
+            }
+        }
     }
     {
         // The Library screen: one folder of the models or impulse responses
@@ -656,7 +795,7 @@ void UiPresenter::showScreen(Screen screen) {
     if (screen == Screen::Effects && backend_.state()->effects.empty()) return;
     if (screen == Screen::Player && backend_.state()->tracks.empty()) return;
     if (screen == Screen::Rooms && backend_.state()->rooms.empty()) return;
-    if (screen == Screen::Library) return;  // opens from an effect card (openLibrary)
+    if (screen == Screen::Library || screen == Screen::EffectPage || screen == Screen::EffectPicker) return;  // open from the chain
     if (screen == Screen::Audio) {
         openAudioSettings();
         return;
@@ -753,7 +892,7 @@ void UiPresenter::selectLibraryRow(int row) {
     const domain::CommandStatus status = backend_.submit(model ? domain::Command::setModel(path) : domain::Command::setCabinet(path));
     if (isAccepted(status)) {
         notify(what + ": " + name, Severity::Ok);
-        screen_ = Screen::Effects;
+        screen_ = pageEffect_ >= 0 ? Screen::EffectPage : Screen::Effects;
     } else {
         notify(status == CommandStatus::Failed ? "Cannot load " + name : std::string("Not supported on this device"), Severity::Error);
     }
@@ -762,7 +901,7 @@ void UiPresenter::selectLibraryRow(int row) {
 
 void UiPresenter::closeLibrary() {
     if (screen_ != Screen::Library) return;
-    screen_ = Screen::Effects;
+    screen_ = pageEffect_ >= 0 ? Screen::EffectPage : Screen::Effects;
     rebuild();
 }
 
@@ -1020,6 +1159,145 @@ void UiPresenter::stepInputChannel(int delta) {
 void UiPresenter::closeAudioSettings() {
     if (screen_ != Screen::Audio) return;
     screen_ = Screen::Settings;
+    rebuild();
+}
+
+std::vector<std::string> UiPresenter::categories(const domain::DeviceState& state) const {
+    std::vector<std::string> out;
+    for (const auto& t : state.effectTypes) {
+        if (std::find(out.begin(), out.end(), t.category) == out.end()) out.push_back(t.category);
+    }
+    return out;
+}
+
+void UiPresenter::openEffectBlock(int effect) {
+    const auto state = backend_.state();
+    if (effect < 0 || effect >= static_cast<int>(state->effects.size())) return;
+    moveEffect_ = -1;
+    const domain::EffectState& e = state->effects[static_cast<size_t>(effect)];
+    if (e.slot && e.type.empty()) {
+        pickerEffect_ = effect;
+        pickerCategory_ = -1;
+        pageEffect_ = -1;
+        screen_ = Screen::EffectPicker;
+    } else {
+        pageEffect_ = effect;
+        screen_ = Screen::EffectPage;
+    }
+    rebuild();
+}
+
+void UiPresenter::holdEffectBlock(int effect) {
+    const auto state = backend_.state();
+    if (screen_ != Screen::Effects || effect < 0 || effect >= static_cast<int>(state->effects.size())) return;
+    if (!isStage(state->effects[static_cast<size_t>(effect)])) return;  // only the free stages move
+    moveEffect_ = effect;
+    rebuild();
+}
+
+void UiPresenter::moveHeldEffect(int delta) {
+    const auto state = backend_.state();
+    if (moveEffect_ < 0 || moveEffect_ >= static_cast<int>(state->effects.size()) || (delta != 1 && delta != -1)) return;
+    const domain::EffectState& e = state->effects[static_cast<size_t>(moveEffect_)];
+    // Where the stage will be: one place over in its zone, or across the amp at the edge
+    domain::EffectZone zone = e.zone;
+    int position = e.position + delta;
+    const int pre = stageCount(*state, domain::EffectZone::BeforeAmp);
+    if (zone == domain::EffectZone::BeforeAmp && position >= pre) zone = domain::EffectZone::AfterAmp, position = 0;
+    else if (zone == domain::EffectZone::AfterAmp && position < 0) zone = domain::EffectZone::BeforeAmp, position = pre;
+    const std::string name = e.name;
+    const CommandStatus status = backend_.submit(domain::Command::moveEffect(moveEffect_, delta));
+    if (isAccepted(status)) {
+        moveEffect_ = stageRow(*backend_.state(), zone, position);
+    } else {
+        notify(name + " cannot move further", Severity::Warning);
+    }
+    rebuild();
+}
+
+void UiPresenter::endMove() {
+    moveEffect_ = -1;
+    rebuild();
+}
+
+void UiPresenter::closeEffectPage() {
+    if (screen_ != Screen::EffectPage) return;
+    screen_ = Screen::Effects;
+    pageEffect_ = -1;
+    rebuild();
+}
+
+void UiPresenter::removePageEffect() {
+    const auto state = backend_.state();
+    if (screen_ != Screen::EffectPage || pageEffect_ < 0 || !isStage(state->effects[static_cast<size_t>(pageEffect_)])) return;
+    const int effect = pageEffect_;
+    const std::string name = state->effects[static_cast<size_t>(effect)].name;
+    screen_ = Screen::Effects;
+    pageEffect_ = -1;
+    send(domain::Command::setEffectType(effect, std::string()), [name] { return name + " removed"; });
+}
+
+void UiPresenter::openTypePicker() {
+    const auto state = backend_.state();
+    if (screen_ != Screen::EffectPage || pageEffect_ < 0 || !isStage(state->effects[static_cast<size_t>(pageEffect_)])) return;
+    pickerEffect_ = pageEffect_;
+    // Opens on the category of the effect it replaces
+    const auto* current = typeOf(*state, state->effects[static_cast<size_t>(pageEffect_)].type);
+    const std::vector<std::string> cats = categories(*state);
+    pickerCategory_ = -1;
+    for (size_t c = 0; current && c < cats.size(); ++c) {
+        if (cats[c] == current->category) pickerCategory_ = static_cast<int>(c);
+    }
+    screen_ = Screen::EffectPicker;
+    rebuild();
+}
+
+void UiPresenter::pickCategory(int index) {
+    if (screen_ != Screen::EffectPicker || index < 0 || index >= static_cast<int>(categories(*backend_.state()).size())) return;
+    pickerCategory_ = index;
+    rebuild();
+}
+
+void UiPresenter::pickModel(int index) {
+    const auto state = backend_.state();
+    if (screen_ != Screen::EffectPicker || pickerEffect_ < 0 || pickerCategory_ < 0) return;
+    const std::vector<std::string> cats = categories(*state);
+    if (static_cast<size_t>(pickerCategory_) >= cats.size()) return;
+    const domain::EffectTypeInfo* chosen = nullptr;
+    int n = 0;
+    for (const auto& t : state->effectTypes) {
+        if (t.category != cats[static_cast<size_t>(pickerCategory_)]) continue;
+        if (n++ == index) chosen = &t;
+    }
+    if (!chosen) return;
+    const int effect = pickerEffect_;
+    const std::string id = chosen->id, name = chosen->name;
+    const bool adding = state->effects[static_cast<size_t>(effect)].type.empty();
+    if (state->effects[static_cast<size_t>(effect)].type == id) {
+        closePicker();
+        return;
+    }
+    const CommandStatus status = backend_.submit(domain::Command::setEffectType(effect, id));
+    if (isAccepted(status)) {
+        // The new stage takes the place of the "add" row (or of the stage it replaces): its page opens there
+        notify(name + (adding ? " added" : " selected"), Severity::Ok);
+        pickerEffect_ = -1;
+        pageEffect_ = effect;
+        screen_ = Screen::EffectPage;
+    } else {
+        notify(status == CommandStatus::Unsupported ? std::string("No room for another effect here") : std::string("Could not apply, previous setting kept"),
+               Severity::Error);
+    }
+    rebuild();
+}
+
+void UiPresenter::closePicker() {
+    if (screen_ != Screen::EffectPicker) return;
+    const auto state = backend_.state();
+    const bool replacing = pickerEffect_ >= 0 && isStage(state->effects[static_cast<size_t>(pickerEffect_)]);
+    screen_ = replacing ? Screen::EffectPage : Screen::Effects;
+    if (replacing) pageEffect_ = pickerEffect_;
+    pickerEffect_ = -1;
     rebuild();
 }
 

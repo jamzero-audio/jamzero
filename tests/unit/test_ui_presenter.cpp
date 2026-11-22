@@ -394,8 +394,8 @@ TEST_CASE("the effects screen offers stage types on the empty slots") {
     p.showScreen(Screen::Effects);
     p.refresh(0);
     const ViewModel& v = p.view();
-    REQUIRE(v.effectTypes.size() == 6);
-    CHECK(v.effectTypes[0].name == "Pitch");
+    REQUIRE(v.effectTypes.size() == 7);
+    CHECK(v.effectTypes[6].name == "Pitch");
     CHECK(v.effects[kAddPre].slot);
     CHECK(v.effects[kAddPre].name == "Add effect");
     CHECK(v.effects[kAddPre].zone == "Before the amp");
@@ -408,7 +408,7 @@ TEST_CASE("choosing a stage type adds, replaces and removes a stage") {
     DeviceBackend backend;
     UiPresenter p(backend);
     p.refresh(0);
-    p.setEffectType(kAddPre, 0);
+    p.setEffectType(kAddPre, 6);
     CHECK(backend.last.type == CommandType::SetEffectType);
     CHECK(backend.last.index == kAddPre);
     CHECK(backend.last.text == "pitch");
@@ -1359,4 +1359,111 @@ TEST_CASE("a standalone node picks its output, its input and the input channel o
 
     p.closeAudioSettings();
     CHECK(p.view().screen == Screen::Settings);
+}
+
+TEST_CASE("the chain puts the input, the gate and the stages before the amp on one line, the rest on the other") {
+    DeviceBackend backend;
+    UiPresenter p(backend);
+    p.refresh(0);
+    p.setEffectType(kAddPre, 2);  // a dual delay before the amp
+    const ViewModel& v = p.view();
+    REQUIRE(v.chainBeforeAmp.size() == 4);
+    CHECK(v.chainBeforeAmp[0].caption == "IN");
+    CHECK(v.chainBeforeAmp[1].tone == BlockTone::Gate);
+    CHECK_FALSE(v.chainBeforeAmp[1].enabled);  // the gate is off in this preset
+    CHECK(v.chainBeforeAmp[2].title == "Dual");
+    CHECK(v.chainBeforeAmp[2].caption == "DELAY");
+    CHECK(v.chainBeforeAmp[2].tone == BlockTone::Delay);
+    CHECK(v.chainBeforeAmp[3].add);
+    REQUIRE(v.chainAfterAmp.size() == 5);
+    CHECK(v.chainAfterAmp[0].tone == BlockTone::Amp);
+    CHECK(v.chainAfterAmp[3].add);
+    CHECK(v.chainAfterAmp[4].caption == "OUT");
+}
+
+TEST_CASE("an empty place opens the picker: a category, then a model, then the new effect's page") {
+    DeviceBackend backend;
+    UiPresenter p(backend);
+    p.refresh(0);
+    p.showScreen(Screen::Effects);
+    p.openEffectBlock(kAddPost);
+    REQUIRE(p.view().screen == Screen::EffectPicker);
+    CHECK(p.view().pickerTitle == "Add an effect after the amp");
+    REQUIRE(p.view().pickerCategories.size() == 3);
+    CHECK(p.view().pickerCategories[0].text == "Drive");
+    CHECK(p.view().pickerTones[2] == BlockTone::Pitch);
+    CHECK(p.view().pickerModels.empty());
+    p.pickModel(0);  // no category yet
+    CHECK(backend.submitted == 0);
+    p.pickCategory(1);
+    REQUIRE(p.view().pickerModels.size() == 5);
+    CHECK(p.view().pickerModels[4].text == "Rhythm");
+    p.pickModel(4);
+    CHECK(backend.last.text == "delay_rhythm");
+    CHECK(backend.last.index == kAddPost);
+    CHECK(p.view().screen == Screen::EffectPage);
+    CHECK(p.view().pageEffect == kAddPost);
+    CHECK(p.view().pageTitle == "Delay - Rhythm");
+    CHECK(p.view().pageCanRemove);
+
+    // Back from the picker of a replacement returns to the page, of an addition to the chain
+    p.openTypePicker();
+    CHECK(p.view().pickerTitle == "Replace Rhythm delay");
+    CHECK(p.view().pickerCategories[1].selected);
+    CHECK(p.view().pickerModels[4].active);
+    p.closePicker();
+    CHECK(p.view().screen == Screen::EffectPage);
+    p.closeEffectPage();
+    p.openEffectBlock(kAddPre);
+    p.closePicker();
+    CHECK(p.view().screen == Screen::Effects);
+}
+
+TEST_CASE("a fixed block's page has no type to change and cannot be removed") {
+    DeviceBackend backend;
+    UiPresenter p(backend);
+    p.refresh(0);
+    p.openEffectBlock(kAmp);
+    CHECK(p.view().screen == Screen::EffectPage);
+    CHECK(p.view().pageTitle == "Amp");
+    CHECK_FALSE(p.view().pageCanChangeType);
+    CHECK_FALSE(p.view().pageCanRemove);
+    p.removePageEffect();
+    p.openTypePicker();
+    CHECK(backend.submitted == 0);
+    CHECK(p.view().screen == Screen::EffectPage);
+    p.holdEffectBlock(kAmp);  // only from the chain, and only stages
+    CHECK_FALSE(p.view().moving);
+}
+
+TEST_CASE("the move bar moves a held stage, follows it across the amp and stops at the ends") {
+    DeviceBackend backend;
+    UiPresenter p(backend);
+    p.refresh(0);
+    p.showScreen(Screen::Effects);
+    p.setEffectType(kAddPre, 1);  // single delay, before the amp
+    p.setEffectType(kAddPre + 1, 6);  // then a pitch after it
+    p.holdEffectBlock(kGate);
+    CHECK_FALSE(p.view().moving);
+    p.holdEffectBlock(kAddPre);
+    REQUIRE(p.view().moving);
+    CHECK(p.view().moveText == "Move Single delay");
+    CHECK_FALSE(p.view().canMoveBack);  // first stage of the chain
+    CHECK(p.view().canMoveForward);
+    p.moveHeldEffect(1);  // past the pitch
+    CHECK(p.view().chainBeforeAmp[2].title == "Pitch shifter");
+    CHECK(p.view().chainBeforeAmp[3].moving);
+    p.moveHeldEffect(1);  // past the amp
+    CHECK(p.view().chainAfterAmp[3].moving);
+    CHECK(p.view().chainAfterAmp[3].title == "Single");
+    CHECK_FALSE(p.view().canMoveForward);  // last stage of the chain
+    p.moveHeldEffect(-1);  // back before the amp, at the end of its stages
+    CHECK(p.view().chainBeforeAmp[3].moving);
+    p.endMove();
+    CHECK_FALSE(p.view().moving);
+    // Leaving the screen ends the move too
+    p.holdEffectBlock(kAddPre);
+    p.showScreen(Screen::Home);
+    p.showScreen(Screen::Effects);
+    CHECK_FALSE(p.view().moving);
 }

@@ -265,3 +265,30 @@ TEST_CASE("stages are part of the chain cost estimate") {
     CHECK(b.macsPerSample + b.otherOpsPerSample > a.macsPerSample + a.otherOpsPerSample);
     CHECK(b.stateBytes > a.stateBytes);
 }
+
+TEST_CASE("moveStage moves a stage within its zone and across the amp when the other zone has room") {
+    using namespace audionode::guitar;
+    GuitarPreset p;
+    appendStage(p.pre, defaultStage(dsp::StageType::DelaySingle));
+    appendStage(p.pre, defaultStage(dsp::StageType::Pitch));
+    // Rows: trim, gate, delay, pitch, add, amp, cab, eq, add, output
+    CHECK(moveStage(p, 2, -1) == -1);           // the first stage cannot go before the gate
+    CHECK(moveStage(p, 0, 1) == -1);            // the trim is not a stage
+    CHECK(moveStage(p, 2, 2) == -1);            // one place at a time
+    CHECK(moveStage(p, 2, 1) == 3);
+    CHECK(p.pre.items[0].type == dsp::StageType::Pitch);
+    const int row = moveStage(p, 3, 1);         // the delay crosses the amp
+    CHECK(p.pre.count == 1);
+    REQUIRE(p.post.count == 1);
+    CHECK(p.post.items[0].type == dsp::StageType::DelaySingle);
+    CHECK(effectType(p, row) == dsp::StageType::DelaySingle);
+    CHECK(moveStage(p, row, 1) == -1);          // the last stage of the chain
+    // A full zone refuses a stage from the other one
+    for (int i = 0; i < 3; ++i) appendStage(p.pre, defaultStage(dsp::StageType::FuzzFactory));
+    CHECK(moveStage(p, row, -1) == -1);
+    CHECK(stageCategory(dsp::StageType::DelayDual).id == std::string("delay"));
+    CHECK(std::string(stageModelName(dsp::StageType::DelayDual)) == "Dual");
+    CHECK(stageMainParams(dsp::StageType::DelaySingle) == 3);
+    CHECK(stageMainParams(dsp::StageType::FuzzFactory) == 5);
+    CHECK(stageMainParams(dsp::StageType::Pitch) == 0);
+}

@@ -1437,3 +1437,45 @@ TEST_CASE("Clone saves the copy into the folder of the preset it was made from")
     REQUIRE(presetIndexOf(*reloaded, "encore-loud") >= 0);
     CHECK(reloaded->presets[static_cast<size_t>(presetIndexOf(*reloaded, "encore-loud"))].folder == "Live");
 }
+
+TEST_CASE("A stage moves within its zone and across the amp, and the sound follows") {
+    PackageBuilder b = standardPackage();
+    Rig rig(b);
+    REQUIRE_MESSAGE(rig.import(), rig.error);
+    REQUIRE(rig.controller.submit(Command::setEffectType(kEffectAddPre, "delay_single")) == CommandStatus::Ok);
+    REQUIRE(rig.controller.submit(Command::setEffectType(kEffectAddPre + 1, "pitch")) == CommandStatus::Ok);
+    auto s = stateOf(rig);
+    CHECK(s->effects[kEffectAddPre].zone == domain::EffectZone::BeforeAmp);
+    CHECK(s->effects[kEffectAddPre].position == 0);
+    CHECK(s->effects[kEffectAddPre + 1].position == 1);
+    CHECK(s->effectTypes.front().category == "drive");  // grouped by category
+    CHECK(s->effectTypes.back().category == "pitch");
+
+    REQUIRE(rig.controller.submit(Command::moveEffect(kEffectAddPre, 1)) == CommandStatus::Ok);
+    s = stateOf(rig);
+    CHECK(s->effects[kEffectAddPre].type == "pitch");
+    CHECK(s->effects[kEffectAddPre + 1].type == "delay_single");
+    CHECK(s->presetModified);
+    // The delay goes past the amp: first after the EQ
+    REQUIRE(rig.controller.submit(Command::moveEffect(kEffectAddPre + 1, 1)) == CommandStatus::Ok);
+    s = stateOf(rig);
+    int delay = -1;
+    for (size_t i = 0; i < s->effects.size(); ++i) {
+        if (s->effects[i].type == "delay_single") delay = static_cast<int>(i);
+    }
+    REQUIRE(delay >= 0);
+    CHECK(s->effects[static_cast<size_t>(delay)].zone == domain::EffectZone::AfterAmp);
+    CHECK(s->effects[static_cast<size_t>(delay)].position == 0);
+    CHECK(s->effects[static_cast<size_t>(delay) - 1].id == "eq");
+    rig.run(200);
+    CHECK(steadyStep(rig) > 0.0f);
+    // The last stage of the chain cannot go further; fixed rows do not move
+    CHECK(rig.controller.submit(Command::moveEffect(delay, 1)) == CommandStatus::Unsupported);
+    CHECK(rig.controller.submit(Command::moveEffect(kEffectAmp, -1)) == CommandStatus::Unsupported);
+    CHECK(rig.controller.submit(Command::moveEffect(99, 1)) == CommandStatus::InvalidArgument);
+    // The order is saved
+    REQUIRE(rig.controller.submit(Command::savePreset()) == CommandStatus::Ok);
+    const auto* file = rig.source->find("presets/clean.json");
+    const std::string saved(file->begin(), file->end());
+    CHECK(saved.find("\"post\": [\n      {\n        \"type\": \"delay_single\"") != std::string::npos);
+}

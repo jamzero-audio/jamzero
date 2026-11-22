@@ -36,7 +36,8 @@ enum class CommandType : uint8_t {
     SetTuner,
     SetModel,
     SetCabinet,
-    RescanLibrary
+    RescanLibrary,
+    MoveEffect
 };
 
 const char* commandTypeName(CommandType type) noexcept;
@@ -46,7 +47,7 @@ struct Command {
     CommandType type = CommandType::SetMute;
     DeviceMode mode = DeviceMode::Guitar;  // ChangeMode
     int32_t index = 0;                     // SelectPreset / SelectRoom / PlayTrack / effect index / SeekTrack position in ms
-    int32_t param = 0;                     // SetEffectParam: parameter of the effect
+    int32_t param = 0;                     // SetEffectParam: parameter of the effect; MoveEffect: -1 towards the input, +1 towards the output
     std::string text;                      // ClonePreset: name of the new preset (empty = automatic); SetEffectType: effect type id (empty = none);
                                            // SetModel / SetCabinet: package path of the file (empty = none)
     StreamId streamId = 0;                 // SetStreamGain / SetStreamMute
@@ -82,6 +83,8 @@ struct Command {
     static Command setCabinet(std::string path);
     // Lists the models, impulse responses and preset files again (files dropped into the package folders appear)
     static Command rescanLibrary();
+    // Moves the stage of an effects row one place towards the input (-1) or the output (+1), across the amp when it is at the edge
+    static Command moveEffect(int32_t effect, int32_t delta);
 };
 
 }  // namespace audionode::domain

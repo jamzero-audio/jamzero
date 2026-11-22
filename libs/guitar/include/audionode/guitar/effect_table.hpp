@@ -53,6 +53,19 @@ const EffectInfo& stageTypeInfo(dsp::StageType type) noexcept;
 dsp::StageType stageTypeFromId(std::string_view id) noexcept;
 // A stage of `type` with the default values of its parameters
 StageSettings defaultStage(dsp::StageType type) noexcept;
+// The family a stage type belongs to, as a control surface groups them (and colours them): Drive, Delay, Pitch
+struct StageCategory {
+    const char* id;    // "drive", "delay", "pitch"
+    const char* name;  // "Drive"
+};
+// The categories in the order a control surface lists them
+const std::vector<StageCategory>& stageCategories() noexcept;
+const StageCategory& stageCategory(dsp::StageType type) noexcept;
+// The name of a type inside its category: "Dual" for the Dual delay, "Fuzz Factory"
+const char* stageModelName(dsp::StageType type) noexcept;
+// How many parameters a control surface shows first (the rest on request); 0 = all of them
+int stageMainParams(dsp::StageType type) noexcept;
+
 // Adds a stage at the end of a zone; false when the zone is full or the type is None
 bool appendStage(StageList& list, const StageSettings& stage) noexcept;
 void removeStage(StageList& list, int index) noexcept;
@@ -78,5 +91,9 @@ float effectParam(const GuitarPreset& preset, int effect, int param);
 void setEffectParam(GuitarPreset& preset, int effect, int param, float value);
 // Puts a stage of `type` on a stage row (None removes it) or on an "add" row (None does nothing); false for any other row
 bool setEffectType(GuitarPreset& preset, int effect, dsp::StageType type);
+// Moves the stage of row `effect` one place towards the input (delta -1) or the output (+1). The first stage after the amp moves
+// to the end of the zone before it and the last one before the amp to the start of the zone after it, when that zone has room.
+// Returns the row the stage is on afterwards, or -1 when it cannot move (not a stage, already at an end, the other zone full).
+int moveStage(GuitarPreset& preset, int effect, int delta);
 
 }  // namespace audionode::guitar

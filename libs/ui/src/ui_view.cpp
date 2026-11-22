@@ -25,7 +25,8 @@ enum class IntentType : uint8_t {
     Screen, PresetRow, PresetConfirm, PresetCancel, Room, Volume, Gain, Mute, Mode, StreamGain, StreamMute,
     EffectToggle, EffectParam, EffectType, EffectDetails, PresetRevert, SaveOverwriteAsk, SaveCloneAsk, SaveConfirm, SaveCancel, CloneText,
     TrackRow, TrackToggle, TrackGain, TrackSeek, PresetFolderOpen, LibraryOpen, LibraryRow, LibraryClose, LibraryFolderOpen,
-    AudioOpen, AudioTab, AudioRow, AudioChannel, AudioClose
+    AudioOpen, AudioTab, AudioRow, AudioChannel, AudioClose,
+    BlockOpen, BlockHold, MoveStep, MoveDone, PageBack, PageType, PageRemove, PickerCategory, PickerModel, PickerBack
 };
 
 // `value` is the row or screen it applies to (effect * 32 + parameter for EffectParam, effect * 32 + type + 1 for EffectType, 0 = remove), `arg` the level or state for the
@@ -180,13 +181,37 @@ struct UiView::Impl {
     lv_obj_t* libraryFolderButton = nullptr;
     lv_obj_t* libraryHintLabel = nullptr;
     List libraryList;
-    List effectList;
+    // The chain: two lines of blocks, and the move bar
+    lv_obj_t* chainLines[2] = {};
+    std::string chainSignature;
+    std::vector<std::unique_ptr<Hook>> chainHooks;
+    lv_obj_t* moveBar = nullptr;
+    lv_obj_t* moveLabel = nullptr;
+    lv_obj_t* moveBackButton = nullptr;
+    lv_obj_t* moveForwardButton = nullptr;
+    // The page of one block
+    lv_obj_t* pageTitleLabel = nullptr;
+    lv_obj_t* pageSwitch = nullptr;
+    lv_obj_t* pageFileLine = nullptr;
+    lv_obj_t* pageFileLabel = nullptr;
+    lv_obj_t* pageList = nullptr;
+    lv_obj_t* pageTypeButton = nullptr;
+    lv_obj_t* pageRemoveButton = nullptr;
+    std::string pageSignature;
+    std::vector<ParamWidgets> pageParams;
+    std::vector<std::unique_ptr<Hook>> pageHooks;
+    std::unique_ptr<Hook> pageSwitchHook;
+    std::unique_ptr<Hook> pageFileHook;
+    // The type picker
+    lv_obj_t* pickerTitleLabel = nullptr;
+    lv_obj_t* pickerCategoryLine = nullptr;
+    std::string pickerSignature;
+    std::vector<std::unique_ptr<Hook>> pickerHooks;
+    List pickerList;
     lv_obj_t* effectsTitleLabel = nullptr;
     lv_obj_t* revertButton = nullptr;
     lv_obj_t* cloneButton = nullptr;
     lv_obj_t* overwriteButton = nullptr;
-    std::string effectsSignature;
-    std::vector<EffectWidgets> effectWidgets;
     // Save dialogs
     lv_obj_t* overwriteDialog = nullptr;
     lv_obj_t* overwriteLabel = nullptr;
@@ -257,6 +282,11 @@ struct UiView::Impl {
     static void effectSliderCallback(lv_event_t* e) {
         auto* hook = static_cast<Hook*>(lv_event_get_user_data(e));
         hook->impl->queue(hook->type, hook->value, static_cast<int>(lv_slider_get_value(lv_event_get_target_obj(e))));
+    }
+
+    static void holdCallback(lv_event_t* e) {
+        auto* hook = static_cast<Hook*>(lv_event_get_user_data(e));
+        hook->impl->queue(IntentType::BlockHold, hook->value);
     }
 
     static void effectSwitchCallback(lv_event_t* e) {
@@ -433,6 +463,8 @@ struct UiView::Impl {
         buildTuner(screens[static_cast<int>(Screen::Tuner)], w - 32, contentH - 32);
         buildLibrary(screens[static_cast<int>(Screen::Library)]);
         buildAudio(screens[static_cast<int>(Screen::Audio)]);
+        buildEffectPage(screens[static_cast<int>(Screen::EffectPage)]);
+        buildEffectPicker(screens[static_cast<int>(Screen::EffectPicker)]);
         buildNav(root, w, h - navH, navH);
         buildDialogs(root, w, h);
         buildToast(root);
@@ -558,9 +590,10 @@ struct UiView::Impl {
         name("preset_confirm", button(confirmBar, "Activate", true, makeStaticHook(IntentType::PresetConfirm, 0)));
     }
 
-    // Preset name and the save bar on top, the chain under it
+    // Preset name and the save bar on top, the chain under it in two lines (before the amp, the amp and after), the move bar last
     void buildEffects(lv_obj_t* s) {
         lv_obj_set_style_pad_all(s, 12, 0);
+        lv_obj_set_style_pad_gap(s, 6, 0);  // the two lines and the move bar fit above the navigation
         lv_obj_t* bar = box(s, LV_FLEX_FLOW_ROW, 8);
         lv_obj_set_size(bar, lv_pct(100), LV_SIZE_CONTENT);
         lv_obj_set_flex_align(bar, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
@@ -575,7 +608,97 @@ struct UiView::Impl {
         name("effects_revert", revertButton);
         name("effects_clone", cloneButton);
         name("effects_overwrite", overwriteButton);
-        buildListScreen(s, effectList, "effects_list");
+
+        const char* captions[2] = {"BEFORE THE AMP", "AMP AND AFTER"};
+        for (int line = 0; line < 2; ++line) {
+            label(s, &lv_font_montserrat_12, colors.textDim, captions[line]);
+            chainLines[line] = box(s, LV_FLEX_FLOW_ROW, 6);
+            lv_obj_set_size(chainLines[line], lv_pct(100), LV_SIZE_CONTENT);
+            name(line == 0 ? "chain_before" : "chain_after", chainLines[line]);
+        }
+        lv_obj_t* spacer = box(s, LV_FLEX_FLOW_ROW);
+        lv_obj_set_size(spacer, 1, 1);
+        lv_obj_set_flex_grow(spacer, 1);
+
+        moveBar = card(s);
+        lv_obj_set_width(moveBar, lv_pct(100));
+        lv_obj_set_style_pad_ver(moveBar, 6, 0);
+        lv_obj_set_style_bg_color(moveBar, color(colors.surfaceRaised), 0);
+        moveLabel = label(moveBar, &lv_font_montserrat_16, colors.text);
+        lv_obj_set_flex_grow(moveLabel, 1);
+        lv_label_set_long_mode(moveLabel, LV_LABEL_LONG_MODE_DOTS);
+        moveBackButton = button(moveBar, LV_SYMBOL_LEFT, false, makeStaticHook(IntentType::MoveStep, -1));
+        moveForwardButton = button(moveBar, LV_SYMBOL_RIGHT, false, makeStaticHook(IntentType::MoveStep, 1));
+        name("move_done", button(moveBar, "Done", true, makeStaticHook(IntentType::MoveDone, 0)));
+        name("move_back", moveBackButton);
+        name("move_forward", moveForwardButton);
+        name("move_text", moveLabel);
+    }
+
+    // One block's page: back, name and switch on top, the file of an amp or a cabinet, the parameters, then Change type and Remove
+    void buildEffectPage(lv_obj_t* s) {
+        lv_obj_set_style_pad_all(s, 12, 0);
+        lv_obj_t* bar = box(s, LV_FLEX_FLOW_ROW, 10);
+        lv_obj_set_size(bar, lv_pct(100), LV_SIZE_CONTENT);
+        lv_obj_set_flex_align(bar, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+        name("page_back", button(bar, LV_SYMBOL_LEFT, false, makeStaticHook(IntentType::PageBack, 0)));
+        pageTitleLabel = label(bar, &lv_font_montserrat_20, colors.text);
+        lv_obj_set_flex_grow(pageTitleLabel, 1);
+        lv_label_set_long_mode(pageTitleLabel, LV_LABEL_LONG_MODE_DOTS);
+        pageSwitchHook = std::make_unique<Hook>(Hook{this, IntentType::EffectToggle, 0});
+        pageSwitch = lv_switch_create(bar);
+        lv_obj_set_style_anim_duration(pageSwitch, 0, 0);
+        lv_obj_set_style_bg_color(pageSwitch, color(colors.surfaceRaised), LV_PART_MAIN);
+        lv_obj_set_style_bg_color(pageSwitch, color(colors.accent), LV_PART_INDICATOR | LV_STATE_CHECKED);
+        lv_obj_set_style_bg_color(pageSwitch, color(colors.text), LV_PART_KNOB);
+        lv_obj_add_event_cb(pageSwitch, effectSwitchCallback, LV_EVENT_VALUE_CHANGED, pageSwitchHook.get());
+        name("page_title", pageTitleLabel);
+        name("page_switch", pageSwitch);
+
+        pageFileLine = card(s);
+        lv_obj_set_width(pageFileLine, lv_pct(100));
+        lv_obj_set_style_pad_ver(pageFileLine, 8, 0);
+        label(pageFileLine, &lv_font_montserrat_14, colors.textDim, LV_SYMBOL_FILE);
+        pageFileLabel = label(pageFileLine, &lv_font_montserrat_16, colors.text);
+        lv_obj_set_flex_grow(pageFileLabel, 1);
+        lv_label_set_long_mode(pageFileLabel, LV_LABEL_LONG_MODE_DOTS);
+        pageFileHook = std::make_unique<Hook>(Hook{this, IntentType::LibraryOpen, 0});
+        lv_obj_t* change = button(pageFileLine, "Change", false, pageFileHook.get());
+        lv_obj_set_style_pad_ver(change, 8, 0);
+        name("page_file", change);
+
+        pageList = box(s, LV_FLEX_FLOW_COLUMN, 8);
+        lv_obj_set_size(pageList, lv_pct(100), 10);
+        lv_obj_set_flex_grow(pageList, 1);
+        lv_obj_set_scrollable(pageList, true);
+        lv_obj_set_scroll_dir(pageList, LV_DIR_VER);
+        lv_obj_set_scrollbar_mode(pageList, LV_SCROLLBAR_MODE_OFF);
+        lv_obj_set_style_pad_bottom(pageList, 16, 0);  // the last control clears the action buttons
+        name("page_list", pageList);
+
+        lv_obj_t* actions = box(s, LV_FLEX_FLOW_ROW, 8);
+        lv_obj_set_size(actions, lv_pct(100), LV_SIZE_CONTENT);
+        pageTypeButton = button(actions, "Change type", false, makeStaticHook(IntentType::PageType, 0));
+        pageRemoveButton = button(actions, "Remove", false, makeStaticHook(IntentType::PageRemove, 0));
+        lv_obj_set_style_bg_color(pageRemoveButton, color(colors.error), 0);
+        name("page_type", pageTypeButton);
+        name("page_remove", pageRemoveButton);
+    }
+
+    // The type picker: categories as coloured buttons, then the models of the chosen one
+    void buildEffectPicker(lv_obj_t* s) {
+        lv_obj_set_style_pad_all(s, 12, 0);
+        lv_obj_t* bar = box(s, LV_FLEX_FLOW_ROW, 10);
+        lv_obj_set_size(bar, lv_pct(100), LV_SIZE_CONTENT);
+        lv_obj_set_flex_align(bar, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+        name("picker_back", button(bar, LV_SYMBOL_LEFT, false, makeStaticHook(IntentType::PickerBack, 0)));
+        pickerTitleLabel = label(bar, &lv_font_montserrat_20, colors.text);
+        lv_obj_set_flex_grow(pickerTitleLabel, 1);
+        lv_label_set_long_mode(pickerTitleLabel, LV_LABEL_LONG_MODE_DOTS);
+        name("picker_title", pickerTitleLabel);
+        pickerCategoryLine = box(s, LV_FLEX_FLOW_ROW, 8);
+        lv_obj_set_size(pickerCategoryLine, lv_pct(100), LV_SIZE_CONTENT);
+        buildListScreen(s, pickerList, "picker_list");
         lv_obj_set_style_pad_all(s, 12, 0);
     }
 
@@ -1177,145 +1300,180 @@ struct UiView::Impl {
     static int sliderSteps(const EffectParamRow& p) { return std::max(1, static_cast<int>(std::lround((p.max - p.min) / p.step))); }
 
     // One card per effect: name, switch and one slider per parameter; rebuilt only when the chain's shape changes
-    void applyEffects(const ViewModel& v) {
+    // The colour of a block family
+    uint32_t toneColor(BlockTone t) const {
+        switch (t) {
+            case BlockTone::Gate: return 0x3E7C8C;
+            case BlockTone::Amp: return 0xC0392B;
+            case BlockTone::Cab: return 0x8E5B3A;
+            case BlockTone::Eq: return 0x2F6FB0;
+            case BlockTone::Drive: return 0xE67E22;
+            case BlockTone::Delay: return 0x239B56;
+            case BlockTone::Pitch: return 0x8E44AD;
+            case BlockTone::Other: return 0x7F8C8D;
+            case BlockTone::Utility: break;
+        }
+        return 0x4A5260;
+    }
+
+    void applyChain(const ViewModel& v) {
         std::string signature;
-        for (const EffectRow& e : v.effects) {
-            signature += e.name + (e.toggleable ? "|t" : "|-") + (e.slot ? "|s" + e.type + "|" + e.zone : "") + "|" + e.moreText + "|f" +
-                         std::to_string(static_cast<int>(e.file)) + "\n";
-            for (const EffectParamRow& p : e.params) {
-                signature += p.name + "|" + std::to_string(p.min) + "|" + std::to_string(p.max) + "|" + std::to_string(p.step) + "\n";
+        for (const auto* line : {&v.chainBeforeAmp, &v.chainAfterAmp}) {
+            for (const ChainBlock& b : *line) {
+                signature += std::to_string(b.effect) + b.title + "|" + b.caption + "|" + std::to_string(static_cast<int>(b.tone)) + (b.add ? "a" : "") +
+                             (b.enabled ? "" : "o") + (b.moving ? "m" : "") + "\n";
+            }
+            signature += "--\n";
+        }
+        if (signature == chainSignature) return;
+        chainSignature = signature;
+        for (auto it = named.begin(); it != named.end();) it = it->first.compare(0, 6, "block_") == 0 ? named.erase(it) : std::next(it);
+        chainHooks.clear();
+        const std::vector<ChainBlock>* lines[2] = {&v.chainBeforeAmp, &v.chainAfterAmp};
+        for (int line = 0; line < 2; ++line) {
+            lv_obj_clean(chainLines[line]);
+            for (const ChainBlock& b : *lines[line]) {
+                chainHooks.push_back(std::make_unique<Hook>(Hook{this, IntentType::BlockOpen, b.effect}));
+                lv_obj_t* o = box(chainLines[line], LV_FLEX_FLOW_COLUMN, 2);
+                lv_obj_set_size(o, 70, 74);
+                lv_obj_set_flex_align(o, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+                lv_obj_set_style_radius(o, 10, 0);
+                lv_obj_set_style_pad_all(o, 4, 0);
+                lv_obj_set_clickable(o, true);
+                if (b.add) {
+                    lv_obj_set_style_border_width(o, 2, 0);
+                    lv_obj_set_style_border_color(o, color(colors.textDim), 0);
+                    lv_obj_set_style_border_opa(o, LV_OPA_60, 0);
+                } else {
+                    lv_obj_set_style_bg_opa(o, b.enabled ? LV_OPA_COVER : LV_OPA_40, 0);
+                    lv_obj_set_style_bg_color(o, color(toneColor(b.tone)), 0);
+                }
+                lv_obj_set_style_bg_opa(o, LV_OPA_70, LV_STATE_PRESSED);
+                if (b.moving) {
+                    lv_obj_set_style_border_width(o, 3, 0);
+                    lv_obj_set_style_border_color(o, color(colors.text), 0);
+                    lv_obj_set_style_border_opa(o, LV_OPA_COVER, 0);
+                }
+                const uint32_t ink = b.add ? colors.textDim : 0xFFFFFF;
+                lv_obj_t* cap = label(o, &lv_font_montserrat_12, ink, b.caption.c_str());
+                lv_obj_set_style_text_opa(cap, LV_OPA_70, 0);
+                lv_obj_t* title = label(o, b.add ? &lv_font_montserrat_28 : &lv_font_montserrat_14, ink, b.title.c_str());
+                lv_obj_set_width(title, 62);
+                lv_obj_set_style_text_align(title, LV_TEXT_ALIGN_CENTER, 0);
+                lv_label_set_long_mode(title, LV_LABEL_LONG_MODE_DOTS);
+                lv_obj_set_height(title, LV_SIZE_CONTENT);
+                lv_obj_set_style_max_height(title, 36, 0);
+                lv_obj_add_event_cb(o, clickCallback, LV_EVENT_SHORT_CLICKED, chainHooks.back().get());
+                lv_obj_add_event_cb(o, holdCallback, LV_EVENT_LONG_PRESSED, chainHooks.back().get());
+                named["block_" + std::to_string(b.effect)] = o;
             }
         }
-        for (const EffectTypeRow& t : v.effectTypes) signature += "type " + t.id + "\n";
-        if (signature != effectsSignature || effectWidgets.size() != v.effects.size()) {
-            for (auto it = named.begin(); it != named.end();) it = it->first.compare(0, 7, "effect_") == 0 ? named.erase(it) : std::next(it);
-            const int32_t scrollY = lv_obj_get_scroll_y(effectList.container);  // a rebuilt list keeps its place
-            lv_obj_clean(effectList.container);
-            effectWidgets.clear();
-            effectList.hooks.clear();
-            for (size_t i = 0; i < v.effects.size(); ++i) {
-                const EffectRow& e = v.effects[i];
-                const int idx = static_cast<int>(i);
-                EffectWidgets w;
-                lv_obj_t* c = box(effectList.container, LV_FLEX_FLOW_COLUMN, 8);
-                lv_obj_set_size(c, lv_pct(100), LV_SIZE_CONTENT);
-                lv_obj_set_style_bg_opa(c, LV_OPA_COVER, 0);
-                lv_obj_set_style_bg_color(c, color(colors.surface), 0);
-                lv_obj_set_style_radius(c, 12, 0);
-                lv_obj_set_style_pad_all(c, 14, 0);
+    }
 
-                if (e.slot) label(c, &lv_font_montserrat_14, colors.textDim, e.zone.c_str());
-                lv_obj_t* head = box(c, LV_FLEX_FLOW_ROW, 10);
-                lv_obj_set_size(head, lv_pct(100), LV_SIZE_CONTENT);
-                lv_obj_set_flex_align(head, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
-                w.title = label(head, &lv_font_montserrat_20, colors.text, e.name.c_str());
-                lv_obj_set_flex_grow(w.title, 1);
-                if (e.toggleable) {
-                    effectList.hooks.push_back(std::make_unique<Hook>(Hook{this, IntentType::EffectToggle, idx}));
-                    w.toggle = lv_switch_create(head);
-                    lv_obj_set_style_anim_duration(w.toggle, 0, 0);
-                    lv_obj_set_style_bg_color(w.toggle, color(colors.surfaceRaised), LV_PART_MAIN);
-                    lv_obj_set_style_bg_color(w.toggle, color(colors.accent), LV_PART_INDICATOR | LV_STATE_CHECKED);
-                    lv_obj_set_style_bg_color(w.toggle, color(colors.text), LV_PART_KNOB);
-                    lv_obj_add_event_cb(w.toggle, effectSwitchCallback, LV_EVENT_VALUE_CHANGED, effectList.hooks.back().get());
-                    named["effect_switch_" + std::to_string(i)] = w.toggle;
-                }
-                if (e.file != LibraryKind::None) {
-                    // The file the amp or the cabinet uses, and the button that opens the library on it
-                    lv_obj_t* line = box(c, LV_FLEX_FLOW_ROW, 8);
-                    lv_obj_set_size(line, lv_pct(100), LV_SIZE_CONTENT);
-                    lv_obj_set_flex_align(line, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
-                    label(line, &lv_font_montserrat_14, colors.textDim, LV_SYMBOL_FILE);
-                    w.file = label(line, &lv_font_montserrat_16, colors.text);
-                    lv_obj_set_flex_grow(w.file, 1);
-                    lv_label_set_long_mode(w.file, LV_LABEL_LONG_MODE_DOTS);
-                    effectList.hooks.push_back(std::make_unique<Hook>(Hook{this, IntentType::LibraryOpen, static_cast<int>(e.file)}));
-                    lv_obj_t* b = button(line, "Change", false, effectList.hooks.back().get());
-                    lv_obj_set_style_pad_hor(b, 12, 0);
-                    lv_obj_set_style_pad_ver(b, 8, 0);
-                    named["effect_file_" + std::to_string(i)] = b;
-                }
-                for (size_t p = 0; p < e.params.size(); ++p) {
-                    ParamWidgets pw;
-                    lv_obj_t* line = box(c, LV_FLEX_FLOW_ROW);
-                    lv_obj_set_size(line, lv_pct(100), LV_SIZE_CONTENT);
-                    lv_obj_set_flex_align(line, LV_FLEX_ALIGN_SPACE_BETWEEN, LV_FLEX_ALIGN_END, LV_FLEX_ALIGN_CENTER);
-                    label(line, &lv_font_montserrat_14, colors.textDim, e.params[p].name.c_str());
-                    pw.value = label(line, &lv_font_montserrat_16, colors.text);
-
-                    effectList.hooks.push_back(std::make_unique<Hook>(Hook{this, IntentType::EffectParam, idx * 32 + static_cast<int>(p)}));
-                    pw.slider = lv_slider_create(c);
-                    lv_obj_set_size(pw.slider, lv_pct(100), 18);
-                    lv_obj_set_style_bg_color(pw.slider, color(colors.surfaceRaised), LV_PART_MAIN);
-                    lv_obj_set_style_bg_color(pw.slider, color(colors.accent), LV_PART_INDICATOR);
-                    lv_obj_set_style_bg_color(pw.slider, color(colors.text), LV_PART_KNOB);
-                    lv_obj_set_style_pad_all(pw.slider, 8, LV_PART_KNOB);
-                    lv_slider_set_range(pw.slider, 0, sliderSteps(e.params[p]));
-                    lv_obj_add_event_cb(pw.slider, effectSliderCallback, LV_EVENT_VALUE_CHANGED, effectList.hooks.back().get());
-                    named["effect_slider_" + std::to_string(i) + "_" + std::to_string(p)] = pw.slider;
-                    w.params.push_back(pw);
-                }
-                if (!e.moreText.empty()) {
-                    // Opens or closes the parameters beyond the main ones
-                    effectList.hooks.push_back(std::make_unique<Hook>(Hook{this, IntentType::EffectDetails, idx}));
-                    lv_obj_t* b = button(c, e.moreText.c_str(), false, effectList.hooks.back().get());
-                    lv_obj_set_style_pad_hor(b, 12, 0);
-                    lv_obj_set_style_pad_ver(b, 8, 0);
-                    named["effect_more_" + std::to_string(i)] = b;
-                }
-                if (e.slot) {
-                    // The type choices: one button per type (the current one highlighted) and Remove on a stage
-                    lv_obj_t* choices = box(c, LV_FLEX_FLOW_ROW_WRAP, 8);
-                    lv_obj_set_size(choices, lv_pct(100), LV_SIZE_CONTENT);
-                    lv_obj_set_style_pad_row(choices, 8, 0);
-                    auto small = [&](lv_obj_t* b) {
-                        lv_obj_set_style_pad_hor(b, 12, 0);
-                        lv_obj_set_style_pad_ver(b, 8, 0);
-                    };
-                    for (size_t t = 0; t < v.effectTypes.size(); ++t) {
-                        effectList.hooks.push_back(std::make_unique<Hook>(Hook{this, IntentType::EffectType, idx * 32 + static_cast<int>(t) + 1}));
-                        lv_obj_t* b = button(choices, v.effectTypes[t].name.c_str(), v.effectTypes[t].id == e.type, effectList.hooks.back().get());
-                        small(b);
-                        named["effect_type_" + std::to_string(i) + "_" + std::to_string(t)] = b;
-                    }
-                    if (!e.type.empty()) {
-                        effectList.hooks.push_back(std::make_unique<Hook>(Hook{this, IntentType::EffectType, idx * 32}));
-                        lv_obj_t* b = button(choices, "Remove", false, effectList.hooks.back().get());
-                        small(b);
-                        named["effect_remove_" + std::to_string(i)] = b;
-                    }
-                }
-                effectWidgets.push_back(w);
+    void applyEffectPage(const ViewModel& v) {
+        if (v.pageEffect < 0 || v.pageEffect >= static_cast<int>(v.effects.size())) return;
+        const EffectRow& e = v.effects[static_cast<size_t>(v.pageEffect)];
+        const int idx = v.pageEffect;
+        std::string signature = std::to_string(idx) + "|" + e.name + "|" + e.moreText + "\n";
+        for (const EffectParamRow& p : e.params) signature += p.name + "|" + std::to_string(p.min) + "|" + std::to_string(p.max) + "|" + std::to_string(p.step) + "\n";
+        if (signature != pageSignature) {
+            pageSignature = signature;
+            for (auto it = named.begin(); it != named.end();) {
+                it = it->first.compare(0, 12, "page_slider_") == 0 || it->first == "page_more" ? named.erase(it) : std::next(it);
             }
-            effectsSignature = signature;
-            lv_obj_update_layout(effectList.container);
-            lv_obj_scroll_to_y(effectList.container, scrollY, LV_ANIM_OFF);
-        }
-        for (size_t i = 0; i < v.effects.size(); ++i) {
-            const EffectRow& e = v.effects[i];
-            EffectWidgets& w = effectWidgets[i];
-            const bool off = e.toggleable && !e.enabled;
-            lv_obj_set_style_text_color(w.title, color(off ? colors.textDim : colors.text), 0);
-            if (w.file) setText(w.file, e.fileText);
-            if (w.toggle) {
-                if (e.enabled) lv_obj_add_state(w.toggle, LV_STATE_CHECKED);
-                else lv_obj_remove_state(w.toggle, LV_STATE_CHECKED);
-            }
+            lv_obj_clean(pageList);
+            pageParams.clear();
+            pageHooks.clear();
             for (size_t p = 0; p < e.params.size(); ++p) {
-                const EffectParamRow& r = e.params[p];
-                setText(w.params[p].value, r.valueText);
-                lv_obj_set_style_text_color(w.params[p].value, color(off ? colors.textDim : colors.text), 0);
-                if (!lv_slider_is_dragged(w.params[p].slider)) {
-                    lv_slider_set_value(w.params[p].slider, static_cast<int32_t>(std::lround((r.value - r.min) / r.step)), LV_ANIM_OFF);
-                }
+                ParamWidgets pw;
+                lv_obj_t* line = box(pageList, LV_FLEX_FLOW_ROW);
+                lv_obj_set_size(line, lv_pct(100), LV_SIZE_CONTENT);
+                lv_obj_set_flex_align(line, LV_FLEX_ALIGN_SPACE_BETWEEN, LV_FLEX_ALIGN_END, LV_FLEX_ALIGN_CENTER);
+                label(line, &lv_font_montserrat_14, colors.textDim, e.params[p].name.c_str());
+                pw.value = label(line, &lv_font_montserrat_16, colors.text);
+                pageHooks.push_back(std::make_unique<Hook>(Hook{this, IntentType::EffectParam, idx * 32 + static_cast<int>(p)}));
+                pw.slider = lv_slider_create(pageList);
+                lv_obj_set_size(pw.slider, lv_pct(96), 18);
+                lv_obj_set_style_bg_color(pw.slider, color(colors.surfaceRaised), LV_PART_MAIN);
+                lv_obj_set_style_bg_color(pw.slider, color(colors.accent), LV_PART_INDICATOR);
+                lv_obj_set_style_bg_color(pw.slider, color(colors.text), LV_PART_KNOB);
+                lv_obj_set_style_pad_all(pw.slider, 8, LV_PART_KNOB);
+                lv_slider_set_range(pw.slider, 0, sliderSteps(e.params[p]));
+                lv_obj_add_event_cb(pw.slider, effectSliderCallback, LV_EVENT_VALUE_CHANGED, pageHooks.back().get());
+                named["page_slider_" + std::to_string(p)] = pw.slider;
+                pageParams.push_back(pw);
+            }
+            if (!e.moreText.empty()) {
+                pageHooks.push_back(std::make_unique<Hook>(Hook{this, IntentType::EffectDetails, idx}));
+                lv_obj_t* b = button(pageList, e.moreText.c_str(), false, pageHooks.back().get());
+                lv_obj_set_style_pad_ver(b, 8, 0);
+                named["page_more"] = b;
+            }
+            lv_obj_scroll_to_y(pageList, 0, LV_ANIM_OFF);
+        }
+        setText(pageTitleLabel, v.pageTitle);
+        pageSwitchHook->value = idx;
+        lv_obj_set_hidden(pageSwitch, !e.toggleable);
+        if (e.enabled) lv_obj_add_state(pageSwitch, LV_STATE_CHECKED);
+        else lv_obj_remove_state(pageSwitch, LV_STATE_CHECKED);
+        lv_obj_set_hidden(pageFileLine, e.file == LibraryKind::None);
+        setText(pageFileLabel, e.fileText);
+        pageFileHook->value = static_cast<int>(e.file);
+        const bool off = e.toggleable && !e.enabled;
+        for (size_t p = 0; p < e.params.size() && p < pageParams.size(); ++p) {
+            const EffectParamRow& r = e.params[p];
+            setText(pageParams[p].value, r.valueText);
+            lv_obj_set_style_text_color(pageParams[p].value, color(off ? colors.textDim : colors.text), 0);
+            if (!lv_slider_is_dragged(pageParams[p].slider)) {
+                lv_slider_set_value(pageParams[p].slider, static_cast<int32_t>(std::lround((r.value - r.min) / r.step)), LV_ANIM_OFF);
             }
         }
-        setText(effectsTitleLabel, v.effectsTitle);
-        lv_obj_set_style_text_color(effectsTitleLabel, color(v.presetModified ? colors.warning : colors.text), 0);
+        lv_obj_set_hidden(pageTypeButton, !v.pageCanChangeType);
+        lv_obj_set_hidden(pageRemoveButton, !v.pageCanRemove);
+    }
+
+    void applyEffectPicker(const ViewModel& v) {
+        setText(pickerTitleLabel, v.pickerTitle);
+        std::string signature;
+        for (size_t i = 0; i < v.pickerCategories.size(); ++i) {
+            signature += v.pickerCategories[i].text + (v.pickerCategories[i].selected ? "*" : "") + (v.pickerCategories[i].active ? "a" : "") + "\n";
+        }
+        if (signature != pickerSignature) {
+            pickerSignature = signature;
+            for (auto it = named.begin(); it != named.end();) it = it->first.compare(0, 16, "picker_category_") == 0 ? named.erase(it) : std::next(it);
+            lv_obj_clean(pickerCategoryLine);
+            pickerHooks.clear();
+            for (size_t i = 0; i < v.pickerCategories.size(); ++i) {
+                pickerHooks.push_back(std::make_unique<Hook>(Hook{this, IntentType::PickerCategory, static_cast<int>(i)}));
+                lv_obj_t* b = button(pickerCategoryLine, v.pickerCategories[i].text.c_str(), false, pickerHooks.back().get());
+                lv_obj_set_flex_grow(b, 1);
+                lv_obj_set_style_bg_color(b, color(toneColor(v.pickerTones[i])), 0);
+                lv_obj_set_style_bg_opa(b, v.pickerCategories[i].selected ? LV_OPA_COVER : LV_OPA_50, 0);
+                lv_obj_set_style_text_color(lv_obj_get_child(b, 0), lv_color_white(), 0);
+                if (v.pickerCategories[i].selected) {
+                    lv_obj_set_style_border_width(b, 3, 0);
+                    lv_obj_set_style_border_color(b, color(colors.text), 0);
+                }
+                named["picker_category_" + std::to_string(i)] = b;
+            }
+        }
+        applyList(pickerList, v.pickerModels, IntentType::PickerModel, "picker_model_", false);
+    }
+
+    void applyEffects(const ViewModel& v) {
+        applyChain(v);
+        lv_obj_set_hidden(moveBar, !v.moving);
+        setText(moveLabel, v.moveText);
         auto enable = [](lv_obj_t* b, bool on) {
             if (on) lv_obj_remove_state(b, LV_STATE_DISABLED);
             else lv_obj_add_state(b, LV_STATE_DISABLED);
         };
+        enable(moveBackButton, v.canMoveBack);
+        enable(moveForwardButton, v.canMoveForward);
+        applyEffectPage(v);
+        applyEffectPicker(v);
+        setText(effectsTitleLabel, v.effectsTitle);
+        lv_obj_set_style_text_color(effectsTitleLabel, color(v.presetModified ? colors.warning : colors.text), 0);
         enable(revertButton, v.presetModified);
         enable(overwriteButton, v.presetModified);
         enable(cloneButton, true);
@@ -1355,6 +1513,7 @@ struct UiView::Impl {
                          : v.screen == Screen::Tuner   ? static_cast<int>(Screen::Home)
                          : v.screen == Screen::Library ? static_cast<int>(Screen::Effects)
                          : v.screen == Screen::Audio   ? static_cast<int>(Screen::Settings)
+                         : v.screen == Screen::EffectPage || v.screen == Screen::EffectPicker ? static_cast<int>(Screen::Effects)
                                                        : static_cast<int>(v.screen);
         lv_obj_set_hidden(navButtons[static_cast<int>(Screen::Effects)], !v.effectsTab);
         lv_obj_set_hidden(navButtons[static_cast<int>(Screen::Player)], !v.playerTab);
@@ -1508,6 +1667,16 @@ struct UiView::Impl {
             case IntentType::AudioRow: presenter.selectAudioRow(i.value); break;
             case IntentType::AudioChannel: presenter.stepInputChannel(i.value); break;
             case IntentType::AudioClose: presenter.closeAudioSettings(); break;
+            case IntentType::BlockOpen: presenter.openEffectBlock(i.value); break;
+            case IntentType::BlockHold: presenter.holdEffectBlock(i.value); break;
+            case IntentType::MoveStep: presenter.moveHeldEffect(i.value); break;
+            case IntentType::MoveDone: presenter.endMove(); break;
+            case IntentType::PageBack: presenter.closeEffectPage(); break;
+            case IntentType::PageType: presenter.openTypePicker(); break;
+            case IntentType::PageRemove: presenter.removePageEffect(); break;
+            case IntentType::PickerCategory: presenter.pickCategory(i.value); break;
+            case IntentType::PickerModel: presenter.pickModel(i.value); break;
+            case IntentType::PickerBack: presenter.closePicker(); break;
             case IntentType::Mode: {
                 constexpr domain::DeviceMode modes[] = {domain::DeviceMode::Guitar, domain::DeviceMode::Audio,
                                                         domain::DeviceMode::Monitor, domain::DeviceMode::Jam};

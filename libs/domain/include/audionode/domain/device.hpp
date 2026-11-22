@@ -95,8 +95,14 @@ struct EffectParamState {
 // An effect a stage can hold
 struct EffectTypeInfo {
     std::string id;
-    std::string name;
+    std::string name;          // "Dual delay"
+    std::string category;      // family id: "drive", "delay", "pitch"
+    std::string categoryName;  // "Delay"
+    std::string model;         // name inside the family: "Dual"
 };
+
+// Where a row of the effects list sits
+enum class EffectZone : uint8_t { Fixed, BeforeAmp, AfterAmp };
 
 // One row of the effects list of the active preset: a fixed stage of the guitar chain, a free stage or an empty "add" row
 struct EffectState {
@@ -108,6 +114,8 @@ struct EffectState {
     bool enabled = true;
     std::vector<EffectParamState> params;
     int mainParams = 0;  // a control surface shows this many parameters first and the rest on request (0 = no such split)
+    EffectZone zone = EffectZone::Fixed;  // slot rows: before or after the amp
+    int position = 0;                     // slot rows: place in the zone (an "add" row is after the stages)
 };
 
 // The guitar tuner: `available` when the node has a guitar input to listen to, `active` while it listens

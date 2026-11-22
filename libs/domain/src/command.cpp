@@ -49,6 +49,7 @@ const char* commandTypeName(CommandType type) noexcept {
         case CommandType::SetModel: return "SetModel";
         case CommandType::SetCabinet: return "SetCabinet";
         case CommandType::RescanLibrary: return "RescanLibrary";
+        case CommandType::MoveEffect: return "MoveEffect";
     }
     return "Unknown";
 }
@@ -187,6 +188,14 @@ Command Command::setCabinet(std::string path) {
 Command Command::rescanLibrary() {
     Command c;
     c.type = CommandType::RescanLibrary;
+    return c;
+}
+
+Command Command::moveEffect(int32_t effect, int32_t delta) {
+    Command c;
+    c.type = CommandType::MoveEffect;
+    c.index = effect;
+    c.param = delta;
     return c;
 }
 

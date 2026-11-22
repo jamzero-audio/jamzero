@@ -264,6 +264,7 @@ CommandStatus Device::apply(const Command& command) {
         case CommandType::SetModel:
         case CommandType::SetCabinet:
         case CommandType::RescanLibrary:
+        case CommandType::MoveEffect:
             return CommandStatus::Unsupported;  // reading files belongs to the node controller too
     }
 

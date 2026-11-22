@@ -60,6 +60,20 @@ public:
     void toggleEffectDetails(int effect);
     // Puts the stage type `typeIndex` (ViewModel::effectTypes) on a slot row; -1 removes the stage
     void setEffectType(int effect, int typeIndex);
+    // Effects screen: a block opens its page (an empty place opens the type picker); a long touch on a stage shows the move bar
+    void openEffectBlock(int effect);
+    void holdEffectBlock(int effect);
+    // Move bar: the held stage one place towards the input (-1) or the output (+1), across the amp at the edge
+    void moveHeldEffect(int delta);
+    void endMove();
+    // Effect page
+    void closeEffectPage();
+    void removePageEffect();
+    void openTypePicker();
+    // Type picker: a category shows its models, a model is put on the place and its page opens
+    void pickCategory(int index);
+    void pickModel(int index);
+    void closePicker();
     // Effects screen: opens the Library screen on the amp models or the cabinet impulse responses
     void openLibrary(LibraryKind kind);
     // Library screen: a file (or None) is put in the preset at once and the Effects screen comes back; a folder opens, Back goes up
@@ -121,6 +135,12 @@ private:
     std::string libraryFolder_;
     std::vector<RowTarget> libraryTargets_;
     uint64_t nextRescanMs_ = 0;
+    int pageEffect_ = -1;      // row the effect page shows
+    int pickerEffect_ = -1;    // row the picker fills (an "add" row or the page's stage)
+    int pickerCategory_ = -1;  // index in the categories of the effect types
+    int moveEffect_ = -1;      // row of the held stage
+    // The categories of the effect types, in table order
+    std::vector<std::string> categories(const domain::DeviceState& state) const;
     AudioSetup audio_;          // devices listed when the audio screen opened, and the choice in use
     bool audioInputs_ = false;
     // Moves the audio to `selection` and reports how it went

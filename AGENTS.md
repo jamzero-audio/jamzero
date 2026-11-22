@@ -197,12 +197,14 @@ Hardware access goes through the interfaces in `libs/audio_core` and `libs/audio
   Not run on the P4 firmware or the board. About 31 KB of state.
 - Preset file: `"stages": {"pre": [...], "post": [...]}`, each stage `{"type", "enabled", "params": {key: value}}` (at most 4 per zone, unknown keys and out-of-range values rejected);
   absent keys take the type's defaults. The older `whammy` and `processors.whammy` keys are gone.
-- Commands: `SetEffectType(row, type id)` puts a type on an empty slot, replaces the type of a used slot (defaults restored) or removes the stage (empty id); the rows then
-  change, so the UI rebuilds the list (the scroll position is kept). On the screen each slot card has one button per type and Remove. Stage order inside a zone is the add order
-  (no reordering yet).
+- Commands: `SetEffectType(row, type id)` puts a type on an empty slot, replaces the type of a used slot (defaults restored) or removes the stage (empty id);
+  `MoveEffect(row, ±1)` moves a stage one place (`guitar::moveStage`: within its zone, across the amp at the edge when the other zone has room). The rows
+  then change; `EffectState::zone` / `position` let a surface follow a stage. Types belong to a category (`guitar::stageCategories`: Drive, Delay, Pitch;
+  `EffectTypeInfo::category`, `categoryName`, `model`) and the controller lists them grouped by category; `stageMainParams` gives the controls a page shows
+  first (a delay's own, the Fuzz Factory's five knobs).
 - `guitar-tool process ... --whammy <semitones> [--whammy-mix 0..1] [--harmony <semitones>] [--delay <ms> [--delay-type single|dual|twotap|serial|rhythm] [--delay-repeats %] [--delay-level %]]`
   renders offline. The stages are not on the P4 build yet: the library is linked through `dsp`, untested there.
-- Not built: reverb, stage reordering, an expression pedal, other circuit models than the Fuzz Factory.
+- Not built: reverb, modulation, an expression pedal, other circuit models than the Fuzz Factory.
 
 ## Editing and saving presets
 
@@ -216,6 +218,11 @@ Hardware access goes through the interfaces in `libs/audio_core` and `libs/audio
  `DirectoryFileSource`). The preset file is written before `config.json`, so an interrupted save leaves a file that the next load finds in the
  presets folder (see below).
  A read-only source (the emulator mount) refuses saves; `DeviceState::presetsWritable` tells the UI.
+- The Effects screen is the chain in two lines of coloured blocks (colour = category; Gate, Amp, Cab, EQ, Input and Output are fixed blocks;
+  "+" is an empty place): before the amp (input, gate, stages) and the amp and after (amp, cab, EQ, stages, output). A block opens
+  `Screen::EffectPage` (switch, parameters with More settings, the model or IR file, Change type and Remove for stages); "+" opens
+  `Screen::EffectPicker` (category, then model; the new stage's page opens). A long touch on a stage shows the move bar (◂ ▸ Done) under the
+  chain; no drag and drop (small touch screen). Tests: `block_<row>`, `page_*`, `picker_*`, `move_*`.
 - The Effects tab shows only when the device reports effects; the clone name dialog uses `lv_keyboard` (ASCII, 64 characters). Tests drive the
  keyboard through `UiView::keyboardKeyBounds`.
 

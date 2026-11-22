@@ -12,9 +12,10 @@ namespace audionode::ui {
 // Tuner has no tab: it opens from a button on Home (guitar modes) and any tab leaves it
 // Library has no tab either: it opens from the model or cabinet of the Effects screen and lists the files to choose from
 // Audio (the devices of a standalone node on a computer) opens from Settings
-enum class Screen : uint8_t { Home, Presets, Effects, Player, Rooms, Volume, Settings, Mix, Tuner, Library, Audio };
+// EffectPage (one block of the chain) and EffectPicker (category then model of a new or replaced effect) open from Effects
+enum class Screen : uint8_t { Home, Presets, Effects, Player, Rooms, Volume, Settings, Mix, Tuner, Library, Audio, EffectPage, EffectPicker };
 
-inline constexpr int kScreenCount = 11;
+inline constexpr int kScreenCount = 13;
 inline constexpr int kNavCount = 7;  // buttons of the navigation bar; Mix shares the Presets button
 
 const char* screenName(Screen screen) noexcept;
@@ -76,6 +77,20 @@ struct EffectTypeRow {
     std::string name;
 };
 
+// The colour family of a block of the chain
+enum class BlockTone : uint8_t { Utility, Gate, Amp, Cab, Eq, Drive, Delay, Pitch, Other };
+
+// One block of the chain on the Effects screen
+struct ChainBlock {
+    int effect = -1;       // row of ViewModel::effects it opens
+    std::string title;     // "Dual", "Gate", the amp model's name; "+" for an empty place
+    std::string caption;   // "DELAY", "AMP"
+    BlockTone tone = BlockTone::Utility;
+    bool add = false;      // an empty place: touching it adds an effect
+    bool enabled = true;   // a block that is switched off is dimmed
+    bool moving = false;   // the block the move bar moves
+};
+
 // The dialog of the Effects screen's save bar
 enum class SaveDialog : uint8_t { None, ConfirmOverwrite, CloneName };
 
@@ -122,6 +137,24 @@ struct ViewModel {
     std::string effectsTitle;     // the preset being edited, with a mark when modified
     bool presetModified = false;  // Revert and Overwrite are available
     bool canSave = false;         // the card accepts writes
+    // The chain: before the amp (input, gate, stages), then the amp and after (amp, cab, EQ, stages, output)
+    std::vector<ChainBlock> chainBeforeAmp;
+    std::vector<ChainBlock> chainAfterAmp;
+    bool moving = false;          // a long touch on a stage shows the move bar
+    std::string moveText;         // "Move Dual delay"
+    bool canMoveBack = false;     // towards the input
+    bool canMoveForward = false;  // towards the output
+    // The page of one block
+    int pageEffect = -1;          // row of `effects`
+    std::string pageTitle;        // "Delay · Dual", "Amp"
+    BlockTone pageTone = BlockTone::Utility;
+    bool pageCanChangeType = false;
+    bool pageCanRemove = false;
+    // The type picker: categories, then the models of the chosen one
+    std::string pickerTitle;      // "Add an effect before the amp", "Replace Dual delay"
+    std::vector<Row> pickerCategories;
+    std::vector<BlockTone> pickerTones;  // parallel to pickerCategories
+    std::vector<Row> pickerModels;       // of the chosen category; empty until one is chosen
     SaveDialog saveDialog = SaveDialog::None;
     std::string saveDialogText;
     std::string cloneName;        // text of the name field

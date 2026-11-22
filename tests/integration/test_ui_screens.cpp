@@ -313,10 +313,10 @@ void drag(Harness& h, int x, int y0, int y1) {
     h.step(300);
 }
 
-// Scrolls the effects list by dragging until the named widget is inside it; returns its centre
-void scrollEffectsTo(Harness& h, const std::string& name, int& cx, int& cy) {
+// Scrolls a list (the effect page's by default) by dragging until the named widget is inside it; returns its centre
+void scrollEffectsTo(Harness& h, const std::string& name, int& cx, int& cy, const std::string& list = "page_list") {
     int lx = 0, ly = 0, lw = 0, lh = 0;
-    REQUIRE(h.view.widgetBounds("effects_list", lx, ly, lw, lh));
+    REQUIRE(h.view.widgetBounds(list, lx, ly, lw, lh));
     for (int attempt = 0; attempt < 12; ++attempt) {
         int x = 0, y = 0, w = 0, hh = 0;
         REQUIRE_MESSAGE(h.view.widgetBounds(name, x, y, w, hh), "no widget named " << name);
@@ -353,6 +353,22 @@ void typeText(Harness& h, const std::string& text) {
 
 constexpr int kGateRow = 1;
 
+// Opens the page of a block of the chain (from any screen)
+void openBlock(Harness& h, int row) {
+    if (h.presenter.view().screen != Screen::Effects) h.tap("nav_effects");
+    h.tap("block_" + std::to_string(row));
+}
+
+// A long touch on a block
+void hold(Harness& h, const std::string& name) {
+    int x = 0, y = 0, w = 0, hh = 0;
+    REQUIRE_MESSAGE(h.view.widgetBounds(name, x, y, w, hh), "no widget named " << name);
+    h.view.setPointer(x + w / 2, y + hh / 2, true);
+    h.step(800);
+    h.view.setPointer(x + w / 2, y + hh / 2, false);
+    h.step(60);
+}
+
 }  // namespace
 
 TEST_CASE("the rooms screen lists the streams heard in the room and mutes one locally") {
@@ -387,17 +403,31 @@ TEST_CASE("the rooms screen has no peer section without remote streams") {
     CHECK_FALSE(h.view.widgetBounds("peer_mute_0", x, y, w, hh));
 }
 
-TEST_CASE("the effects screen matches the references") {
+TEST_CASE("the effects screen shows the chain in two lines and a block opens its page") {
     Harness h;
     h.tap("nav_effects");
     REQUIRE(h.presenter.view().screen == Screen::Effects);
     checkScreenshot(h.view, "effects");
 
-    h.tap("effect_switch_1");
-    h.tap("effect_switch_5");
+    // The gate's page: switch and threshold by touch, back to the chain
+    h.tap("block_1");
+    REQUIRE(h.presenter.view().screen == Screen::EffectPage);
+    CHECK(h.presenter.view().pageEffect == kGateRow);
+    h.tap("page_switch");
+    CHECK(h.backend.last.type == domain::CommandType::SetEffectEnabled);
+    CHECK(h.backend.last.index == kGateRow);
+    CHECK(h.backend.device().snapshot()->effects[kGateRow].enabled);
+    // A tap a quarter along the noise gate threshold (-100..0 dB) lands near -75 dB
     int x = 0, y = 0, w = 0, hh = 0;
-    REQUIRE(h.view.widgetBounds("effect_slider_1_0", x, y, w, hh));
+    REQUIRE(h.view.widgetBounds("page_slider_0", x, y, w, hh));
     h.tapAt(x + w / 4, y + hh / 2);
+    const float threshold = h.backend.device().snapshot()->effects[kGateRow].params[0].value;
+    CHECK(threshold < -65.0f);
+    CHECK(threshold > -85.0f);
+    h.step(3100);
+    checkScreenshot(h.view, "effects_page_gate");
+    h.tap("page_back");
+    CHECK(h.presenter.view().effectsTitle == "Clean *");
     checkScreenshot(h.view, "effects_modified");
 
     h.tap("effects_overwrite");
@@ -410,22 +440,36 @@ TEST_CASE("the effects screen matches the references") {
     checkScreenshot(h.view, "effects_clone");
 }
 
-TEST_CASE("stage types are chosen by touch") {
+TEST_CASE("an effect is added by category then model, its type changed and removed by touch") {
     Harness h;
     h.tap("nav_effects");
-    tapInEffects(h, "effect_type_2_1");  // the empty slot before the amp: Digital delay
+    h.tap("block_2");  // the empty place before the amp
+    REQUIRE(h.presenter.view().screen == Screen::EffectPicker);
+    CHECK(h.presenter.view().pickerTitle == "Add an effect before the amp");
+    CHECK(h.presenter.view().pickerModels.empty());
+    h.tap("picker_category_1");  // Delay
+    REQUIRE(h.presenter.view().pickerModels.size() == 5);
+    checkScreenshot(h.view, "effects_picker");
+    h.tap("picker_model_1");  // Dual
     CHECK(h.backend.last.type == domain::CommandType::SetEffectType);
-    CHECK(h.backend.last.text == "delay_single");
-    REQUIRE(h.presenter.view().effects.size() == 9);
-    CHECK(h.presenter.view().effects[2].name == "Single delay");
-    tapInEffects(h, "effect_type_2_0");  // switch it to Pitch
-    CHECK(h.backend.last.text == "pitch");
-    int sx = 0, sy = 0;
-    scrollEffectsTo(h, "effect_remove_2", sx, sy);
-    h.step(300);
-    checkScreenshot(h.view, "effects_stage");
-    tapInEffects(h, "effect_remove_2");
-    CHECK(h.presenter.view().effects.size() == 8);
+    CHECK(h.backend.last.text == "delay_dual");
+    REQUIRE(h.presenter.view().screen == Screen::EffectPage);
+    CHECK(h.presenter.view().pageTitle == "Delay - Dual");
+
+    // Change type opens on the delay models; another category puts a fuzz in its place
+    h.tap("page_type");
+    REQUIRE(h.presenter.view().screen == Screen::EffectPicker);
+    CHECK(h.presenter.view().pickerCategories[1].selected);
+    h.tap("picker_category_0");  // Drive
+    h.tap("picker_model_0");
+    CHECK(h.backend.last.text == "fuzz_factory");
+    CHECK(h.presenter.view().pageTitle == "Drive - Fuzz Factory");
+
+    h.tap("page_back");
+    CHECK(h.presenter.view().chainBeforeAmp[2].title == "Fuzz Factory");
+    h.tap("block_2");
+    h.tap("page_remove");
+    CHECK(h.presenter.view().screen == Screen::Effects);
     CHECK(h.presenter.view().effects[2].type.empty());
 
     // The pool must keep a wide margin: an exhausted LVGL pool halts the UI
@@ -434,45 +478,50 @@ TEST_CASE("stage types are chosen by touch") {
     CHECK(peak < total / 2);
 }
 
-TEST_CASE("an effect switch and a slider work by touch") {
+TEST_CASE("a long touch on a stage shows the move bar and moves it across the amp") {
     Harness h;
     h.tap("nav_effects");
-    h.tap("effect_switch_1");
-    CHECK(h.backend.last.type == domain::CommandType::SetEffectEnabled);
-    CHECK(h.backend.last.index == kGateRow);
-    CHECK(h.backend.last.flag);
-    CHECK(h.backend.device().snapshot()->effects[kGateRow].enabled);
+    h.tap("block_2");
+    h.tap("picker_category_1");
+    h.tap("picker_model_0");  // a single delay before the amp
+    h.tap("page_back");
+    hold(h, "block_0");  // the input is not a stage: nothing to move
+    CHECK_FALSE(h.presenter.view().moving);
+    hold(h, "block_2");
+    REQUIRE(h.presenter.view().moving);
+    CHECK(h.presenter.view().screen == Screen::Effects);  // a long touch does not open the page
+    CHECK(h.presenter.view().moveText == "Move Single delay");
+    h.step(3100);
+    checkScreenshot(h.view, "effects_move");
 
-    h.tap("effect_switch_1");
-    CHECK_FALSE(h.backend.device().snapshot()->effects[kGateRow].enabled);
+    h.tap("move_forward");  // past the amp
+    CHECK(h.backend.last.type == domain::CommandType::MoveEffect);
+    auto state = h.backend.device().snapshot();
+    int row = -1;
+    for (size_t i = 0; i < state->effects.size(); ++i) {
+        if (state->effects[i].type == "delay_single") row = static_cast<int>(i);
+    }
+    REQUIRE(row >= 0);
+    CHECK(state->effects[static_cast<size_t>(row)].zone == domain::EffectZone::AfterAmp);
+    CHECK(h.presenter.view().moving);  // the bar follows the stage
+    CHECK(h.presenter.view().chainAfterAmp[3].moving);
 
-    // A tap a quarter along the noise gate threshold (-100..0 dB) lands near -75 dB
-    int x = 0, y = 0, w = 0, hh = 0;
-    REQUIRE(h.view.widgetBounds("effect_slider_1_0", x, y, w, hh));
-    h.tapAt(x + w / 4, y + hh / 2);
-    const float threshold = h.backend.device().snapshot()->effects[kGateRow].params[0].value;
-    CHECK(threshold < -65.0f);
-    CHECK(threshold > -85.0f);
-    CHECK(h.backend.device().snapshot()->presetModified);
-    CHECK(h.presenter.view().effectsTitle == "Clean *");
+    h.tap("move_back");
+    CHECK(h.presenter.view().chainBeforeAmp[2].title == "Single");
+    h.tap("move_done");
+    CHECK_FALSE(h.presenter.view().moving);
 }
 
-TEST_CASE("an amp with knobs shows six sliders and opens the others with More settings") {
+TEST_CASE("an amp with knobs shows six sliders on its page and opens the others with More settings") {
     Harness h({}, testing::makeUiKnobAmpState());
-    h.tap("nav_effects");
+    openBlock(h, 3);
     int x = 0, y = 0, w = 0, hh = 0;
-    REQUIRE(h.view.widgetBounds("effect_slider_3_5", x, y, w, hh));
-    CHECK_FALSE(h.view.widgetBounds("effect_slider_3_6", x, y, w, hh));
-
-    // The end of the card: the last main knobs and the button that opens the others
-    int sx = 0, sy = 0;
-    scrollEffectsTo(h, "effect_more_3", sx, sy);
-    h.step(300);
+    REQUIRE(h.view.widgetBounds("page_slider_5", x, y, w, hh));
+    CHECK_FALSE(h.view.widgetBounds("page_slider_6", x, y, w, hh));
     checkScreenshot(h.view, "effects_amp");
 
     // The gain by touch: three quarters along 0..10
-    scrollEffectsTo(h, "effect_slider_3_0", sx, sy);
-    REQUIRE(h.view.widgetBounds("effect_slider_3_0", x, y, w, hh));
+    REQUIRE(h.view.widgetBounds("page_slider_0", x, y, w, hh));
     h.tapAt(x + w * 3 / 4, y + hh / 2);
     CHECK(h.backend.last.type == domain::CommandType::SetEffectParam);
     CHECK(h.backend.last.index == 3);
@@ -484,41 +533,24 @@ TEST_CASE("an amp with knobs shows six sliders and opens the others with More se
 
     // More settings: the fourteen others appear below, the last one works
     const int sent = h.backend.submitted;
-    tapInEffects(h, "effect_more_3");
+    tapInEffects(h, "page_more");
     CHECK(h.backend.submitted == sent);
     REQUIRE(h.presenter.view().effects[3].params.size() == 20);
-    scrollEffectsTo(h, "effect_slider_3_19", sx, sy);
+    int sx = 0, sy = 0;
+    scrollEffectsTo(h, "page_slider_19", sx, sy);
     h.step(4000);  // the "Amp Gain" message has gone
     REQUIRE(h.presenter.view().message.empty());
     checkScreenshot(h.view, "effects_amp_more");
-    REQUIRE(h.view.widgetBounds("effect_slider_3_19", x, y, w, hh));
+    REQUIRE(h.view.widgetBounds("page_slider_19", x, y, w, hh));
     h.tapAt(x + w - 4, y + hh / 2);  // Cab character fully right
     CHECK(h.backend.last.param == 19);
     CHECK(h.backend.device().snapshot()->effects[3].params[19].value > 4.5f);
 
     // Fewer settings closes them again
-    tapInEffects(h, "effect_more_3");
+    tapInEffects(h, "page_more");
     CHECK(h.presenter.view().effects[3].params.size() == 6);
-    CHECK_FALSE(h.view.widgetBounds("effect_slider_3_6", x, y, w, hh));
+    CHECK_FALSE(h.view.widgetBounds("page_slider_6", x, y, w, hh));
     CHECK(h.backend.device().snapshot()->effects[3].params[19].value > 4.5f);
-}
-
-TEST_CASE("the effect list scrolls and the last slider can still be set") {
-    Harness h;
-    h.tap("nav_effects");
-    int x = 0, y = 0, w = 0, hh = 0;
-    REQUIRE(h.view.widgetBounds("effects_list", x, y, w, hh));
-    drag(h, x + w / 2, y + hh - 20, y + 20);
-    drag(h, x + w / 2, y + hh - 20, y + 20);
-    drag(h, x + w / 2, y + hh - 20, y + 20);  // the end of the list (the slot cards are tall)
-    CHECK(h.backend.submitted == 0);  // scrolling is not a tap
-
-    int sx = 0, sy = 0, sw = 0, sh = 0;
-    REQUIRE(h.view.widgetBounds("effect_slider_7_0", sx, sy, sw, sh));
-    REQUIRE(sy > y);
-    REQUIRE(sy + sh < y + hh);
-    h.tapAt(sx + sw - 4, sy + sh / 2);  // the right end is the loudest setting
-    CHECK(h.backend.device().snapshot()->effects[7].params[0].value > 10.0f);
 }
 
 TEST_CASE("revert and overwrite stay disabled until something is edited") {
@@ -529,7 +561,9 @@ TEST_CASE("revert and overwrite stay disabled until something is edited") {
     CHECK(h.backend.submitted == 0);
     CHECK(h.presenter.view().saveDialog == SaveDialog::None);
 
-    h.tap("effect_switch_1");
+    openBlock(h, kGateRow);
+    h.tap("page_switch");
+    h.tap("page_back");
     h.backend.submitted = 0;
     h.tap("effects_revert");
     CHECK(h.backend.last.type == domain::CommandType::SelectPreset);
@@ -539,7 +573,9 @@ TEST_CASE("revert and overwrite stay disabled until something is edited") {
 TEST_CASE("overwrite needs a confirmation by touch") {
     Harness h;
     h.tap("nav_effects");
-    h.tap("effect_switch_1");
+    openBlock(h, kGateRow);
+    h.tap("page_switch");
+    h.tap("page_back");
     h.backend.submitted = 0;
     h.tap("effects_overwrite");
     CHECK(h.presenter.view().saveDialog == SaveDialog::ConfirmOverwrite);
@@ -565,7 +601,9 @@ TEST_CASE("overwrite needs a confirmation by touch") {
 TEST_CASE("a copy is named on the on-screen keyboard") {
     Harness h;
     h.tap("nav_effects");
-    h.tap("effect_switch_1");
+    openBlock(h, kGateRow);
+    h.tap("page_switch");
+    h.tap("page_back");
     h.tap("effects_clone");
     REQUIRE(h.presenter.view().saveDialog == SaveDialog::CloneName);
     CHECK(h.presenter.view().cloneName == "Clean 2");
@@ -841,7 +879,8 @@ TEST_CASE("presets in folders and the library are browsed by touch") {
     CHECK(h.backend.submitted == 0);
 
     h.tap("nav_effects");
-    tapInEffects(h, "effect_file_3");
+    h.tap("block_3");
+    h.tap("page_file");
     h.step(3100);  // the toast of the folder button is gone
     CHECK(h.presenter.view().screen == Screen::Library);
     checkScreenshot(h.view, "library");
@@ -851,7 +890,7 @@ TEST_CASE("presets in folders and the library are browsed by touch") {
     h.tap("library_row_1");
     CHECK(h.backend.last.type == domain::CommandType::SetModel);
     CHECK(h.backend.last.text == "models/Fender/Twin.nam");
-    CHECK(h.presenter.view().screen == Screen::Effects);
+    CHECK(h.presenter.view().screen == Screen::EffectPage);  // back on the amp's page
 }
 
 TEST_CASE("the folder buttons are hidden on the device") {

@@ -15,6 +15,8 @@ const char* screenName(Screen screen) noexcept {
         case Screen::Tuner: return "Tuner";
         case Screen::Library: return "Library";
         case Screen::Audio: return "Audio";
+        case Screen::EffectPage: return "EffectPage";
+        case Screen::EffectPicker: return "EffectPicker";
     }
     return "?";
 }
@@ -59,6 +61,19 @@ std::string ViewModel::describe() const {
         if (!e.moreText.empty()) s += "    (" + e.moreText + ")\n";
         if (e.file != LibraryKind::None) s += "    file: " + e.fileText + "\n";
     }
+    for (const auto* chain : {&chainBeforeAmp, &chainAfterAmp}) {
+        s += chain == &chainBeforeAmp ? "chain before:" : "chain after:";
+        for (const ChainBlock& b : *chain) {
+            s += " [" + std::to_string(b.effect) + " " + b.caption + " " + b.title + " t" + std::to_string(static_cast<int>(b.tone)) + (b.enabled ? "" : " off") +
+                 (b.moving ? " moving" : "") + "]";
+        }
+        s += "\n";
+    }
+    s += std::string("move: ") + (moving ? moveText : std::string("-")) + (canMoveBack ? " <" : "") + (canMoveForward ? " >" : "") + "\n";
+    s += "page: " + std::to_string(pageEffect) + " " + pageTitle + (pageCanChangeType ? " type" : "") + (pageCanRemove ? " remove" : "") + "\n";
+    s += "picker: " + pickerTitle + "\n";
+    addRows(s, "picker categories", pickerCategories);
+    addRows(s, "picker models", pickerModels);
     s += "library: " + std::to_string(static_cast<int>(libraryKind)) + " " + libraryTitle + " | " + libraryPathText + " | " + libraryHint + "\n";
     addRows(s, "library rows", libraryRows);
     s += "save dialog: " + std::to_string(static_cast<int>(saveDialog)) + " " + saveDialogText + " | " + cloneName + (cloneNameValid ? " valid" : " invalid") + "\n";

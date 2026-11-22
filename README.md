@@ -38,7 +38,8 @@ No subscription, no account, no cloud: rooms run on your local network without a
 - [Neural Amp Modeler](https://github.com/sdatkinson/neural-amp-modeler) A2 captures (`.nam`), running right on the ESP32-P4 pedal, not just
   on your computer.
 - [RTNeural](https://github.com/jatinchowdhury18/RTNeural) LSTM models.
-- FIR amp profiles with 20 live knobs (gain, EQ, presence, volume, sag, pick, cabinet shifts and more).
+- FIR amp profiles, similar to Kemper profiles (our own format, not Kemper files), with 20 live knobs: gain, EQ, presence, volume, sag,
+  pick, cabinet shifts and more.
 - Cabinet impulse responses with partitioned FFT convolution.
 
 **Effects** (up to four before and four after the amp, reorderable)

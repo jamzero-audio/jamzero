@@ -150,6 +150,7 @@ BlockTone categoryTone(const std::string& category) {
     if (category == "drive") return BlockTone::Drive;
     if (category == "delay") return BlockTone::Delay;
     if (category == "pitch") return BlockTone::Pitch;
+    if (category == "reverb") return BlockTone::Reverb;
     return BlockTone::Other;
 }
 

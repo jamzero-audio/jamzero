@@ -210,16 +210,26 @@ Hardware access goes through the interfaces in `libs/audio_core` and `libs/audio
   ESP32-P4 emulator figures come from the fuzz-factory project, not from this repository (400 MHz as modelled, about one cycle per instruction: not silicon timing): 95 to 114 % of a block on average
   and 185 % worst for the committed solver, so the stage does NOT fit one core of the P4 yet and `estimateCost` (ASSUMED 9000 cycles per sample) says so; its uncommitted "light" solver mode was not taken.
   Not run on the P4 firmware or the board. About 31 KB of state.
+- Reverb (`ReverbEffect`, `StageType::Reverb` / `Ambience`, keys `reverb` / `ambience`, category Reverb): our own design. Input low cut and high cut, pre-delay
+  (0..200 ms), four Schroeder allpasses (0.7, Ambience 0.6), then an eight-line feedback delay network (Hadamard mix, a one-pole damping at the high cut in
+  the loop, half the lines modulated up to 0.5 ms). Reverb: Mix, Decay (0.2..20 s, the time of the lows and mids to fall 60 dB; the highs die sooner),
+  Size (lines 30..100% of 31.7..73.7 ms), Pre-delay, High cut, Low cut, Modulation. Ambience: Mix, Size, Pre-delay, High cut, Low cut; 12 early reflections
+  (4..64 ms at full size) over a room tail at half level whose decay follows the size (0.15..1 s, a design choice). Mix is additive (dry at unity).
+  The tail level is (1 - g^2)^(1/4) of the loop gain, so noise comes out within 3 dB of the input level from 0.5 to 20 s (a design choice).
+  Measured (host, 48 kHz, `test_stages`): the decay within 4% from 0.5 to 8 s, 17 s for 20 s; nothing before the pre-delay; mix 0 transparent; no
+  allocation. Cost on the host (Apple silicon, 64-frame blocks, throw-away harness): Reverb mean 1.7 us, p99 2.1 us; Ambience 2.2 / 2.8 us per 1333 us
+  block. State 125 KB (Reverb) and 90 KB (Ambience). Not measured on the ESP32-P4; `estimateCost` is ASSUMED. Not built: stereo (mono chain), freeze,
+  spring, plate or shimmer models.
 - Preset file: `"stages": {"pre": [...], "post": [...]}`, each stage `{"type", "enabled", "params": {key: value}}` (at most 4 per zone, unknown keys and out-of-range values rejected);
   absent keys take the type's defaults. The older `whammy` and `processors.whammy` keys are gone.
 - Commands: `SetEffectType(row, type id)` puts a type on an empty slot, replaces the type of a used slot (defaults restored) or removes the stage (empty id);
   `MoveEffect(row, ±1)` moves a stage one place (`guitar::moveStage`: within its zone, across the amp at the edge when the other zone has room). The rows
-  then change; `EffectState::zone` / `position` let a surface follow a stage. Types belong to a category (`guitar::stageCategories`: Drive, Delay, Pitch (Pitch and Sequencer);
+  then change; `EffectState::zone` / `position` let a surface follow a stage. Types belong to a category (`guitar::stageCategories`: Drive, Delay, Pitch (Pitch and Sequencer), Reverb (Reverb and Ambience);
   `EffectTypeInfo::category`, `categoryName`, `model`) and the controller lists them grouped by category; `stageMainParams` gives the controls a page shows
   first (a delay's own, the Fuzz Factory's five knobs).
-- `guitar-tool process ... --whammy <semitones> [--whammy-mix 0..1] [--harmony <semitones>] [--delay <ms> [--delay-type single|dual|twotap|serial|rhythm] [--delay-repeats %] [--delay-level %]]`
+- `guitar-tool process ... --whammy <semitones> [--whammy-mix 0..1] [--harmony <semitones>] [--delay <ms> [--delay-type single|dual|twotap|serial|rhythm] [--delay-repeats %] [--delay-level %]] [--reverb <s>] [--reverb-type reverb|ambience] [--reverb-mix %]`
   renders offline. The stages are not on the P4 build yet: the library is linked through `dsp`, untested there.
-- Not built: reverb, modulation, an expression pedal, other circuit models than the Fuzz Factory.
+- Not built: modulation, an expression pedal, other circuit models than the Fuzz Factory.
 
 ## Editing and saving presets
 

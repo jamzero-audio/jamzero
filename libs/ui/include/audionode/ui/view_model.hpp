@@ -83,7 +83,7 @@ struct EffectTypeRow {
 };
 
 // The colour family of a block of the chain
-enum class BlockTone : uint8_t { Utility, Gate, Amp, Cab, Eq, Drive, Delay, Pitch, Other };
+enum class BlockTone : uint8_t { Utility, Gate, Amp, Cab, Eq, Drive, Delay, Pitch, Reverb, Other };
 
 // One block of the chain on the Effects screen
 struct ChainBlock {

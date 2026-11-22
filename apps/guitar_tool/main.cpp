@@ -16,6 +16,7 @@
 #include <utility>
 #include <vector>
 
+#include "audionode/dsp/reverb_effect.hpp"
 #include "audionode/guitar/effect_table.hpp"
 #include "audionode/guitar/guitar_chain.hpp"
 #include "audionode/guitar/offline.hpp"
@@ -53,6 +54,9 @@ void usage() {
                  "  --delay-type <name>  single (default), dual, twotap, serial or rhythm\n"
                  "  --delay-repeats <percent>  feedback of the echo (default of the type)\n"
                  "  --delay-level <percent>    mix of the echo (default of the type)\n"
+                 "  --reverb <seconds>   reverb after the delay (decay time; the Ambience ignores it)\n"
+                 "  --reverb-type <name> reverb (default) or ambience\n"
+                 "  --reverb-mix <percent>     mix of the reverb (default of the type)\n"
                  "  --block <frames>     processing block size (default 64)\n"
                  "  --cpu-mhz <MHz>      core clock for the cycle budget estimate (default 360)\n"
                  "  --accurate           use libm activations instead of the fast approximation\n"
@@ -88,6 +92,9 @@ struct Options {
     bool delay = false;
     float delayMs = 380.0f, delayRepeats = -1.0f, delayLevel = -1.0f;  // negative = the type's default
     dsp::StageType delayType = dsp::StageType::DelaySingle;
+    bool reverb = false;
+    float reverbDecay = 2.2f, reverbMix = -1.0f;  // negative = the type's default
+    dsp::StageType reverbType = dsp::StageType::Reverb;
     double cpuMhz = 360.0;
 };
 
@@ -130,6 +137,15 @@ bool parseArgs(int argc, char** argv, Options& o) {
         else if (a == "--delay") { o.delay = true; o.delayMs = std::strtof(v, nullptr); }
         else if (a == "--delay-repeats") o.delayRepeats = std::strtof(v, nullptr);
         else if (a == "--delay-level") o.delayLevel = std::strtof(v, nullptr);
+        else if (a == "--reverb") { o.reverb = true; o.reverbDecay = std::strtof(v, nullptr); }
+        else if (a == "--reverb-mix") o.reverbMix = std::strtof(v, nullptr);
+        else if (a == "--reverb-type") {
+            const std::string t = v;
+            if (t == "reverb") o.reverbType = dsp::StageType::Reverb;
+            else if (t == "ambience") o.reverbType = dsp::StageType::Ambience;
+            else { std::fprintf(stderr, "unknown reverb type %s\n", v); return false; }
+            o.reverb = true;
+        }
         else if (a == "--delay-type") {
             const std::string t = v;
             if (t == "single") o.delayType = dsp::StageType::DelaySingle;
@@ -190,6 +206,12 @@ bool buildChain(const Options& o, uint32_t sampleRate, guitar::GuitarChain& chai
         if (o.delayRepeats >= 0.0f) setKey("feedback", o.delayRepeats);
         if (o.delayLevel >= 0.0f) setKey("mix", o.delayLevel);
         guitar::appendStage(preset.post, echo);
+    }
+    if (o.reverb) {
+        guitar::StageSettings room = guitar::defaultStage(o.reverbType);
+        if (o.reverbType == dsp::StageType::Reverb) room.params[dsp::ReverbEffect::kReverbDecay] = o.reverbDecay;
+        if (o.reverbMix >= 0.0f) room.params[0] = o.reverbMix;  // Mix is the first parameter of both models
+        guitar::appendStage(preset.post, room);
     }
     preset.cabEnabled = !o.ir.empty();
     chain.applyPreset(preset);

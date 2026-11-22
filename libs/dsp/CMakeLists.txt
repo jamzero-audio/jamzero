@@ -13,6 +13,7 @@ add_library(audionode_dsp STATIC
     src/pitch_effect.cpp
     src/pitch_sequencer_effect.cpp
     src/delay_effect.cpp
+    src/reverb_effect.cpp
     src/fuzz_factory_effect.cpp
     src/stage_slot.cpp
     src/stage_registry.cpp

@@ -6,6 +6,7 @@
 #include "audionode/dsp/fuzz_factory_effect.hpp"
 #include "audionode/dsp/pitch_effect.hpp"
 #include "audionode/dsp/pitch_sequencer_effect.hpp"
+#include "audionode/dsp/reverb_effect.hpp"
 
 namespace audionode::dsp {
 
@@ -38,6 +39,8 @@ std::unique_ptr<StageEffect> makeStageEffect(StageType type) {
         case StageType::DelayRhythm: return std::make_unique<DelayEffect>(DelayEffect::Kind::Rhythm);
         case StageType::FuzzFactory: return std::make_unique<FuzzFactoryEffect>();
         case StageType::PitchSequencer: return std::make_unique<PitchSequencerEffect>();
+        case StageType::Reverb: return std::make_unique<ReverbEffect>(ReverbEffect::Kind::Reverb);
+        case StageType::Ambience: return std::make_unique<ReverbEffect>(ReverbEffect::Kind::Ambience);
         default: return std::make_unique<NullEffect>();
     }
 }

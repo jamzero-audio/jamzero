@@ -8,6 +8,7 @@
 #include "audionode/dsp/delay_effect.hpp"
 #include "audionode/dsp/pitch_effect.hpp"
 #include "audionode/dsp/pitch_sequencer_effect.hpp"
+#include "audionode/dsp/reverb_effect.hpp"
 #include "audionode/dsp/stage_registry.hpp"
 #include "audionode/dsp/stage_slot.hpp"
 #include "audionode/testkit/alloc_guard.hpp"
@@ -1132,4 +1133,124 @@ TEST_CASE("every octave-up step of the pattern is an octave up, also right after
     }
     REQUIRE(octaveSteps > 20);
     CHECK(shifted == octaveSteps);
+}
+
+namespace {
+
+using ReverbKind = dsp::ReverbEffect::Kind;
+
+// Reverb parameters with the cuts wide open and no modulation unless asked
+dsp::StageParams reverbParams(float mix, float decay, float size, float preDelay, float highCut = 20000.0f, float lowCut = 20.0f, float modulation = 0.0f) {
+    return {mix, decay, size, preDelay, highCut, lowCut, modulation};
+}
+
+dsp::StageParams ambienceParams(float mix, float size, float preDelay, float highCut = 20000.0f, float lowCut = 20.0f) {
+    return {mix, size, preDelay, highCut, lowCut};
+}
+
+std::vector<float> reverbRun(ReverbKind kind, const dsp::StageParams& params, const std::vector<float>& in) {
+    dsp::ReverbEffect fx(kind);
+    fx.prepare(kRate, kBlock);
+    return run(fx, params, in);
+}
+
+double db(double ratio) { return 20.0 * std::log10(std::max(ratio, 1.0e-12)); }
+
+// White noise in -amplitude..amplitude
+std::vector<float> noiseOf(double seconds, float amplitude) {
+    std::vector<float> x(static_cast<size_t>(seconds * kRate));
+    uint32_t seed = 7;
+    for (auto& v : x) {
+        seed = seed * 1664525u + 1013904223u;
+        v = (static_cast<float>(seed >> 8) / 8388608.0f - 1.0f) * amplitude;
+    }
+    return x;
+}
+
+}  // namespace
+
+TEST_CASE("a reverb tail falls by 60 dB over its decay time") {
+    for (const float decay : {0.5f, 2.0f, 8.0f, 20.0f}) {
+        CAPTURE(decay);
+        const auto in = impulse(static_cast<size_t>(3.0 * kRate));
+        auto wet = wetOf(reverbRun(ReverbKind::Reverb, reverbParams(100.0f, decay, 60.0f, 0.0f), in), in);
+        // The decay time is the one of the lows and mids (the highs die sooner, as in a room): one-pole low-pass at about 300 Hz
+        float state = 0.0f;
+        for (float& v : wet) v = state += (v - state) * 0.04f;
+        // Level drop between two windows 0.5 s apart, in dB per second, against 60 dB per decay time
+        const double slope = db(rms(wet, 0.8, 0.9) / rms(wet, 0.3, 0.4)) / 0.5;
+        CHECK(slope == doctest::Approx(-60.0 / decay).epsilon(0.2));  // measured: 0.5 to 8 s within 4%, 20 s gives 17 s
+    }
+}
+
+TEST_CASE("the reverb waits for its pre-delay and leaves the dry signal untouched") {
+    const auto in = impulse(kRate);
+    const auto out = reverbRun(ReverbKind::Reverb, reverbParams(100.0f, 2.0f, 60.0f, 50.0f), in);
+    CHECK(out[64] == doctest::Approx(1.0).epsilon(1.0e-6));
+    // Nothing before the pre-delay (2400 samples after the impulse), the room after it
+    float before = 0.0f;
+    for (size_t i = 65; i < 64 + 2400; ++i) before = std::max(before, std::fabs(out[i]));
+    CHECK(before < 1.0e-6f);
+    CHECK(rms(out, (64.0 + 2400.0) / kRate, 0.2) > 1.0e-3);
+}
+
+TEST_CASE("a reverb fed with noise sounds about as loud as its input at any decay") {
+    const auto in = noiseOf(4.0, 0.3);
+    for (const float decay : {0.5f, 2.0f, 20.0f}) {
+        CAPTURE(decay);
+        const auto wet = wetOf(reverbRun(ReverbKind::Reverb, reverbParams(100.0f, decay, 60.0f, 0.0f), in), in);
+        CHECK(std::fabs(db(rms(wet, 2.0, 4.0) / rms(in, 2.0, 4.0))) < 3.0);
+    }
+}
+
+TEST_CASE("an ambience is mostly early reflections and dies out quickly") {
+    const auto in = impulse(kRate);
+    const auto wet = wetOf(reverbRun(ReverbKind::Ambience, ambienceParams(100.0f, 50.0f, 0.0f), in), in);
+    const double early = rms(wet, 0.0, 0.08);
+    CHECK(early > 1.0e-3);
+    CHECK(db(rms(wet, 0.6, 0.7) / early) < -40.0);
+    // A larger room rings longer
+    const auto big = wetOf(reverbRun(ReverbKind::Ambience, ambienceParams(100.0f, 100.0f, 0.0f), in), in);
+    const auto small = wetOf(reverbRun(ReverbKind::Ambience, ambienceParams(100.0f, 0.0f, 0.0f), in), in);
+    CHECK(rms(big, 0.2, 0.3) / rms(big, 0.0, 0.08) > 4.0 * rms(small, 0.2, 0.3) / rms(small, 0.0, 0.08));
+}
+
+TEST_CASE("the reverb high cut darkens the tail") {
+    const auto in = noiseOf(0.5, 0.3);
+    const auto bright = wetOf(reverbRun(ReverbKind::Reverb, reverbParams(100.0f, 2.0f, 60.0f, 0.0f, 20000.0f), in), in);
+    const auto dark = wetOf(reverbRun(ReverbKind::Reverb, reverbParams(100.0f, 2.0f, 60.0f, 0.0f, 2000.0f), in), in);
+    const double brightRatio = toneLevel(bright, kRate / 4, 8000.0) / toneLevel(bright, kRate / 4, 500.0);
+    const double darkRatio = toneLevel(dark, kRate / 4, 8000.0) / toneLevel(dark, kRate / 4, 500.0);
+    CHECK(darkRatio < 0.1 * brightRatio);
+}
+
+TEST_CASE("a reverb with its mix at zero is transparent, stays bounded and does not allocate") {
+    for (const ReverbKind kind : {ReverbKind::Reverb, ReverbKind::Ambience}) {
+        CAPTURE(static_cast<int>(kind));
+        const auto in = note(220.0, 0.5);
+        const dsp::StageParams silent = kind == ReverbKind::Reverb ? reverbParams(0.0f, 8.0f, 100.0f, 30.0f) : ambienceParams(0.0f, 100.0f, 30.0f);
+        const auto dry = reverbRun(kind, silent, in);
+        for (size_t i = 0; i < in.size(); ++i) REQUIRE(dry[i] == in[i]);
+
+        // Longest decay, largest room, deepest modulation, full mix, on loud noise; every parameter moves while it runs
+        dsp::ReverbEffect fx(kind);
+        fx.prepare(kRate, kBlock);
+        auto buffer = noiseOf(6.0, 0.5);
+        testkit::AllocGuard guard;
+        float peak = 0.0f;
+        for (size_t offset = 0; offset + kBlock <= buffer.size(); offset += kBlock) {
+            const float t = static_cast<float>(offset % kRate) / static_cast<float>(kRate);
+            const dsp::StageParams p = kind == ReverbKind::Reverb ? reverbParams(100.0f, 20.0f, 100.0f * t, 200.0f * t, 20000.0f, 20.0f, 100.0f)
+                                                                 : ambienceParams(100.0f, 100.0f * t, 200.0f * t, 20000.0f, 20.0f);
+            float* chans[1] = {buffer.data() + offset};
+            AudioBlock block{chans, 1, kBlock, offset};
+            fx.process(block, block, p);
+            for (size_t i = 0; i < kBlock; ++i) {
+                REQUIRE(std::isfinite(chans[0][i]));
+                peak = std::max(peak, std::fabs(chans[0][i]));
+            }
+        }
+        CHECK(guard.allocations() == 0);
+        CHECK(peak < 10.0f);
+    }
 }

@@ -9,7 +9,7 @@
 namespace audionode::dsp {
 
 // The effects a guitar chain stage can hold; None is an empty stage
-enum class StageType : uint8_t { None, Pitch, DelaySingle, DelayDual, DelayTwoTap, DelaySerial, DelayRhythm, FuzzFactory, PitchSequencer, Count };
+enum class StageType : uint8_t { None, Pitch, DelaySingle, DelayDual, DelayTwoTap, DelaySerial, DelayRhythm, FuzzFactory, PitchSequencer, Reverb, Ambience, Count };
 
 constexpr int kMaxStageParams = 24;
 

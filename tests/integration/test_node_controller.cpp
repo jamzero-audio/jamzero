@@ -815,7 +815,7 @@ TEST_CASE("Every stage type runs in the chain and sounds") {
     const double bare = playedPeak(rig, 200);
     REQUIRE(bare > 0.01);
     const auto types = stateOf(rig)->effectTypes;
-    REQUIRE(types.size() == 8);
+    REQUIRE(types.size() == 10);
     for (const auto& t : types) {
         CAPTURE(t.id);
         REQUIRE(rig.controller.submit(Command::setEffectType(kEffectAddPre, t.id)) == CommandStatus::Ok);
@@ -1449,7 +1449,7 @@ TEST_CASE("A stage moves within its zone and across the amp, and the sound follo
     CHECK(s->effects[kEffectAddPre].position == 0);
     CHECK(s->effects[kEffectAddPre + 1].position == 1);
     CHECK(s->effectTypes.front().category == "drive");  // grouped by category
-    CHECK(s->effectTypes.back().category == "pitch");
+    CHECK(s->effectTypes.back().category == "reverb");
 
     REQUIRE(rig.controller.submit(Command::moveEffect(kEffectAddPre, 1)) == CommandStatus::Ok);
     s = stateOf(rig);

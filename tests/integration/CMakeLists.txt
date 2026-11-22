@@ -42,3 +42,8 @@ if(AUDIONODE_BUILD_UI)
         AUDIONODE_UI_GOLDEN_DIR="${CMAKE_SOURCE_DIR}/tests/fixtures/ui"
         AUDIONODE_UI_OUT_DIR="${CMAKE_BINARY_DIR}/ui-out")
 endif()
+
+if(TARGET audionode::plugin_impl)
+    audionode_add_test(test_plugin SOURCES test_plugin.cpp LIBS audionode::plugin_impl audionode::testkit)
+    target_compile_definitions(test_plugin PRIVATE AUDIONODE_FIXTURE_DIR="${CMAKE_SOURCE_DIR}/tests/fixtures/guitar")
+endif()

@@ -24,6 +24,7 @@ Audio Node firmware: a low-latency guitar/audio node (ESP32-P4 + custom ES8388 s
 - `platforms/desktop/`: a real computer. `audionode::desktop_io` = files, settings file, PNG and live audio rings (shared by the simulators and the node);
   `audionode::desktop` = the standalone node (miniaudio duplex device, UDP network thread, service thread); `desktop_window` = the window loop (Pugl + OpenGL, vendored in `third_party/pugl`, no system dependency).
 - `platforms/esp32p4/`: ESP-IDF project (platform layer only; the portable libs are pulled in by its CMake).
+- `platforms/plugin/`: the CLAP / VST3 / AU plugin (see Plugin).
 - `apps/`: `node_sim` (scenario simulator), `ui_sim` (touchscreen UI controlling a simulated node), `desktop` (`audio-node`: the standalone node), `udp_peer` (remote node process), `config_tool`, `guitar_tool`.
 - `tests/`: `unit`, `integration`, `scenarios` (JSON for the simulator), `fixtures`.
 - `third_party/`: AoO (develop branch), RTNeural, etc. Do not edit.
@@ -284,7 +285,7 @@ Real audio in `ui-sim` (window mode only, miniaudio duplex device like `audio-no
 
 ## Desktop standalone node (macOS first)
 
-- `build/host/apps/desktop/audio-node --package tests/fixtures/packages/guitarist` runs a real node: miniaudio duplex device (callback = audio thread), a
+- `build/host/apps/desktop/audio-node --package tests/fixtures/packages/guitarist` (or without `--package`: `~/Documents/Audio Node`) runs a real node: miniaudio duplex device (callback = audio thread), a
   `network::UdpSocket` thread with a real monotonic clock, a service thread (player decoder, retired objects) and the LVGL window (or `--headless`).
   Options: `--list-devices`, `--input-device`, `--output-device` (substring), `--input-channel`, `--input-channels`, `--no-input`, `--no-audio`, `--buffer`,
   `--device-rate` (default: the device's own rate), `--margin`, `--port`, `--settings`, `--portrait`, `--light`, `--scale`, `--exit-after-ms`. Settings default to `~/.config/audio-node/<package>.settings`.
@@ -308,6 +309,30 @@ Real audio in `ui-sim` (window mode only, miniaudio duplex device like `audio-no
   high rates), 0.03-0.13% of one Apple-silicon core per direction. The adapter adds a 4-frame FIFO (rounding of the two converters); `audio-node`
   prints the computed round trip (1.19 ms at 44.1 kHz). Measured on the MacBook Pro speakers (44.1 kHz): 0 frames starved, callback mean 18-26 us.
   `ui-sim --audio` still asks miniaudio for 48 kHz (its resampler converts if the device differs).
+
+## Plugin (CLAP, VST3, AU)
+
+- `platforms/plugin`: one CLAP (`src/plugin.cpp`, static library `audionode::plugin_impl`), wrapped by clap-wrapper (`make_clapfirst_plugins`) into
+  `build/host/plugins/Audio Node.clap`, `.vst3` and (macOS) `.component` (AUv2, type `aufx`, manufacturer `AuNd`, subtype `AnGt`). Built by
+  `cmake --build --preset host --target audio_node_plugin_all`; `-DAUDIONODE_PLUGIN_INSTALL=ON` copies them to the user's plugin folders after each
+  build. `AUDIONODE_BUILD_PLUGIN` (default ON on macOS and Windows); the asan preset builds the implementation and its test, not the bundles.
+- Each instance is a `DesktopNode` with `network = false` (no socket, no network thread: no room in the plugin yet), `fixedLatency` (the bridge
+  always holds block - 1 frames) and `forceGuitarMode`. The host's rate goes through the same `RateAdapter` as the standalone; the latency reported
+  to the host is the bridge plus the converters (measured within 1 frame at 44.1, 48 and 96 kHz with any buffer size; 63 frames at 48 kHz). The
+  chain's own latency (FIR amp: 3 samples) is not reported. A host rate the converter does not take passes the sound through.
+- Audio: one stereo input (the guitar is the mean of its two channels) and one stereo output; 32-bit float only; no parameters for the host to
+  automate yet. State: JSON with the active preset id, the volume and input gain, and the unsaved edits as a preset document
+  (`NodeController::editedPreset` / `restoreEditedPreset`).
+- Package: `~/Documents/Audio Node` (Windows: Documents\Audio Node), created on first use with one plain preset (`desktop::ensureUserPackage`), or
+  the folder in `AUDIONODE_PLUGIN_PACKAGE`. `audio-node` without `--package` uses the same folder, so a preset saved in one is found by the other.
+  The plugin does not write the standalone's settings file.
+- Editor: the LVGL UI in a Pugl child view (`desktop::EmbeddedView`, OpenGL; Cocoa on macOS, Win32 on Windows), 640 x 480 logical, resizable
+  with the panel's aspect ratio (the panel is drawn at 640 x 480 and scaled). Several `UiView`s now share LVGL (one display and pointer each,
+  `UiConfig::realTimeClock` for the editors; the LVGL pool is 4 MiB when the plugin is built). Pugl's Objective-C classes carry an AudioNode prefix.
+- Tests: `test_plugin` drives the CLAP in-process (latency at three rates and odd buffer sizes, state round trip, several instances and editors,
+  unsupported rate). Checked on macOS: `auval -v aufx AnGt AuNd` succeeds; Steinberg's VST3 validator (built from the SDK's hosting examples)
+  passes 47/47; the editor shows and resizes inside a throw-away Cocoa CLAP host. Not checked: clap-validator, a real DAW session, Windows (the
+  Win32 code paths compile nowhere yet), code signing and notarization.
 
 ## UI
 

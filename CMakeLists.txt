@@ -25,9 +25,9 @@ if(AUDIONODE_BUILD_PLUGIN AND (NOT AUDIONODE_BUILD_UI OR NOT AUDIONODE_BUILD_DES
 endif()
 if(AUDIONODE_BUILD_PLUGIN)
     set(CMAKE_POSITION_INDEPENDENT_CODE ON)  # the libraries end up in a loadable bundle
-    if(APPLE)
-        enable_language(OBJC OBJCXX)  # clap-wrapper's Audio Unit and Cocoa code (languages are enabled at the top level only)
-    endif()
+endif()
+if(APPLE AND AUDIONODE_BUILD_UI AND AUDIONODE_BUILD_DESKTOP)
+    enable_language(OBJC OBJCXX)  # Pugl, the window helpers and clap-wrapper (languages are enabled at the top level only)
 endif()
 
 include(cmake/AudioNodeOptions.cmake)

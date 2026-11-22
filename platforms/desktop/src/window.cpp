@@ -48,6 +48,10 @@ struct WindowState {
     int shots = 0;
     double width = 0, height = 0;  // view size in pixels
     double last = 0, started = 0;
+    // A plugin view: its size in the host's units, and the pixels per unit it was last sized with
+    bool embedded = false;
+    double logicalWidth = 0, logicalHeight = 0;
+    double scale = 1.0;
 
     // Where the panel is drawn inside the view: the largest rectangle with the panel's aspect ratio, centred
     void panelRect(double& x, double& y, double& w, double& h) const {
@@ -113,6 +117,15 @@ struct WindowState {
     }
 
     void tick(PuglView* pv) {
+        // A plugin view follows the pixel density of the screen it ended up on (unknown before the host put it in a window)
+        if (embedded) {
+            const double now = puglGetScaleFactor(pv);
+            if (now > 0.0 && std::fabs(now - scale) > 0.01) {
+                scale = now;
+                puglSetSizeHint(pv, PUGL_CURRENT_SIZE, static_cast<PuglSpan>(std::lround(logicalWidth * scale)),
+                                static_cast<PuglSpan>(std::lround(logicalHeight * scale)));
+            }
+        }
         const double now = puglGetTime(world);
         // A slow frame never makes the owner jump ahead by more than 50 ms
         const double dtMs = std::clamp((now - last) * 1000.0, 1.0, 50.0);
@@ -233,8 +246,11 @@ namespace audionode::desktop {
 struct EmbeddedView::Impl {
     WindowState state;
     PuglView* view = nullptr;
-    double scale = 1.0;  // physical pixels per logical one
 };
+
+#if defined(__APPLE__)
+double backingScaleOf(void* nsView);  // window_mac.mm
+#endif
 
 EmbeddedView::EmbeddedView(ui::UiView& view, std::function<void(uint32_t)> frame) : impl_(std::make_unique<Impl>()) {
     impl_->state.view = &view;
@@ -253,12 +269,16 @@ bool EmbeddedView::attach(void* parent, uint32_t width, uint32_t height, std::st
     }
     puglSetWorldString(s.state.world, PUGL_CLASS_NAME, "AudioNodePlugin");
     s.view = puglNewView(s.state.world);
+    s.state.embedded = true;
+    s.state.logicalWidth = width;
+    s.state.logicalHeight = height;
 #if defined(__APPLE__)
-    // The host speaks in points, Pugl in pixels
-    s.scale = std::max(1.0, puglGetWorldScaleFactor(s.state.world, reinterpret_cast<PuglNativeView>(parent), PuglPoint{0, 0}));
+    // The host speaks in points, Pugl in pixels; the host's view is often not in a window yet, so the screen decides
+    s.state.scale = backingScaleOf(parent);
 #endif
     puglSetParent(s.view, reinterpret_cast<PuglNativeView>(parent));
-    puglSetSizeHint(s.view, PUGL_DEFAULT_SIZE, static_cast<PuglSpan>(std::lround(width * s.scale)), static_cast<PuglSpan>(std::lround(height * s.scale)));
+    puglSetSizeHint(s.view, PUGL_DEFAULT_SIZE, static_cast<PuglSpan>(std::lround(width * s.state.scale)),
+                    static_cast<PuglSpan>(std::lround(height * s.state.scale)));
     setGlHints(s.view);
     puglSetViewHint(s.view, PUGL_RESIZABLE, PUGL_TRUE);
     puglSetHandle(s.view, &s.state);
@@ -281,8 +301,11 @@ bool EmbeddedView::attach(void* parent, uint32_t width, uint32_t height, std::st
 
 void EmbeddedView::setSize(uint32_t width, uint32_t height) {
     Impl& s = *impl_;
+    s.state.logicalWidth = width;
+    s.state.logicalHeight = height;
     if (!s.view) return;
-    puglSetSizeHint(s.view, PUGL_CURRENT_SIZE, static_cast<PuglSpan>(std::lround(width * s.scale)), static_cast<PuglSpan>(std::lround(height * s.scale)));
+    puglSetSizeHint(s.view, PUGL_CURRENT_SIZE, static_cast<PuglSpan>(std::lround(width * s.state.scale)),
+                    static_cast<PuglSpan>(std::lround(height * s.state.scale)));
 }
 
 void EmbeddedView::setVisible(bool visible) {

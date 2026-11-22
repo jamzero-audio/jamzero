@@ -33,11 +33,13 @@ namespace {
 constexpr uintptr_t kFrameTimer = 1;
 constexpr double kFramePeriod = 1.0 / 60.0;
 
-// State of the window loop, reached from Pugl's event callback
+}  // namespace
+
+// What a Pugl view showing a UiView needs, reached from Pugl's event callback: the standalone window and the plugin view share it
 struct WindowState {
     ui::UiView* view = nullptr;
-    const WindowOptions* options = nullptr;
-    const std::function<void(uint32_t)>* frame = nullptr;
+    const WindowOptions* options = nullptr;  // null in a plugin view (no keys, no time limit)
+    std::function<void(uint32_t)> frame;
     PuglWorld* world = nullptr;
     GLuint texture = 0;
     bool textureReady = false;
@@ -115,11 +117,13 @@ struct WindowState {
         // A slow frame never makes the owner jump ahead by more than 50 ms
         const double dtMs = std::clamp((now - last) * 1000.0, 1.0, 50.0);
         last = now;
-        (*frame)(static_cast<uint32_t>(dtMs));
+        frame(static_cast<uint32_t>(dtMs));
         puglObscureView(pv);
-        if (options->exitAfterMs > 0 && (now - started) * 1000.0 >= options->exitAfterMs) quit = true;
+        if (options && options->exitAfterMs > 0 && (now - started) * 1000.0 >= options->exitAfterMs) quit = true;
     }
 };
+
+namespace {
 
 PuglStatus onEvent(PuglView* pv, const PuglEvent* event) {
     auto* s = static_cast<WindowState*>(puglGetHandle(pv));
@@ -142,6 +146,7 @@ PuglStatus onEvent(PuglView* pv, const PuglEvent* event) {
             s->quit = true;
             break;
         case PUGL_KEY_PRESS:
+            if (!s->options) break;  // a plugin view leaves the keys to its host
             if (event->key.key == PUGL_KEY_ESCAPE) s->quit = true;
             if (event->key.key == 's') {
                 const std::string path = s->options->screenshotPrefix + "-" + std::to_string(s->shots++) + ".png";
@@ -162,13 +167,24 @@ PuglStatus onEvent(PuglView* pv, const PuglEvent* event) {
     return PUGL_SUCCESS;
 }
 
+// OpenGL 2.1 compatibility context, double buffered and synchronised with the display
+void setGlHints(PuglView* pv) {
+    puglSetBackend(pv, puglGlBackend());
+    puglSetViewHint(pv, PUGL_CONTEXT_API, PUGL_OPENGL_API);
+    puglSetViewHint(pv, PUGL_CONTEXT_VERSION_MAJOR, 2);
+    puglSetViewHint(pv, PUGL_CONTEXT_VERSION_MINOR, 1);
+    puglSetViewHint(pv, PUGL_CONTEXT_PROFILE, PUGL_OPENGL_COMPATIBILITY_PROFILE);
+    puglSetViewHint(pv, PUGL_DOUBLE_BUFFER, PUGL_TRUE);
+    puglSetViewHint(pv, PUGL_SWAP_INTERVAL, 1);
+}
+
 }  // namespace
 
 int runWindow(ui::UiView& view, const WindowOptions& options, const std::function<void(uint32_t)>& frame) {
     WindowState s;
     s.view = &view;
     s.options = &options;
-    s.frame = &frame;
+    s.frame = frame;
     s.world = puglNewWorld(PUGL_PROGRAM, 0);
     if (!s.world) {
         std::fprintf(stderr, "cannot open the window system\n");
@@ -184,13 +200,7 @@ int runWindow(ui::UiView& view, const WindowOptions& options, const std::functio
     puglSetViewString(pv, PUGL_WINDOW_TITLE, options.title.c_str());
     puglSetSizeHint(pv, PUGL_DEFAULT_SIZE, span(view.width() * scale), span(view.height() * scale));
     puglSetSizeHint(pv, PUGL_MIN_SIZE, span(view.width() * 0.5 * display), span(view.height() * 0.5 * display));
-    puglSetBackend(pv, puglGlBackend());
-    puglSetViewHint(pv, PUGL_CONTEXT_API, PUGL_OPENGL_API);
-    puglSetViewHint(pv, PUGL_CONTEXT_VERSION_MAJOR, 2);
-    puglSetViewHint(pv, PUGL_CONTEXT_VERSION_MINOR, 1);
-    puglSetViewHint(pv, PUGL_CONTEXT_PROFILE, PUGL_OPENGL_COMPATIBILITY_PROFILE);
-    puglSetViewHint(pv, PUGL_DOUBLE_BUFFER, PUGL_TRUE);
-    puglSetViewHint(pv, PUGL_SWAP_INTERVAL, 1);
+    setGlHints(pv);
     puglSetViewHint(pv, PUGL_RESIZABLE, PUGL_TRUE);
     puglSetViewHint(pv, PUGL_IGNORE_KEY_REPEAT, PUGL_TRUE);
     puglSetHandle(pv, &s);
@@ -214,6 +224,86 @@ int runWindow(ui::UiView& view, const WindowOptions& options, const std::functio
     puglFreeView(pv);
     puglFreeWorld(s.world);
     return 0;
+}
+
+}  // namespace audionode::desktop
+
+namespace audionode::desktop {
+
+struct EmbeddedView::Impl {
+    WindowState state;
+    PuglView* view = nullptr;
+    double scale = 1.0;  // physical pixels per logical one
+};
+
+EmbeddedView::EmbeddedView(ui::UiView& view, std::function<void(uint32_t)> frame) : impl_(std::make_unique<Impl>()) {
+    impl_->state.view = &view;
+    impl_->state.frame = std::move(frame);
+}
+
+EmbeddedView::~EmbeddedView() { detach(); }
+
+bool EmbeddedView::attach(void* parent, uint32_t width, uint32_t height, std::string* error) {
+    detach();
+    Impl& s = *impl_;
+    s.state.world = puglNewWorld(PUGL_MODULE, 0);
+    if (!s.state.world) {
+        if (error) *error = "cannot open the window system";
+        return false;
+    }
+    puglSetWorldString(s.state.world, PUGL_CLASS_NAME, "AudioNodePlugin");
+    s.view = puglNewView(s.state.world);
+#if defined(__APPLE__)
+    // The host speaks in points, Pugl in pixels
+    s.scale = std::max(1.0, puglGetWorldScaleFactor(s.state.world, reinterpret_cast<PuglNativeView>(parent), PuglPoint{0, 0}));
+#endif
+    puglSetParent(s.view, reinterpret_cast<PuglNativeView>(parent));
+    puglSetSizeHint(s.view, PUGL_DEFAULT_SIZE, static_cast<PuglSpan>(std::lround(width * s.scale)), static_cast<PuglSpan>(std::lround(height * s.scale)));
+    setGlHints(s.view);
+    puglSetViewHint(s.view, PUGL_RESIZABLE, PUGL_TRUE);
+    puglSetHandle(s.view, &s.state);
+    puglSetEventFunc(s.view, onEvent);
+    const PuglStatus st = puglRealize(s.view);
+    if (st != PUGL_SUCCESS) {
+        if (error) *error = std::string("cannot create the plugin view: ") + puglStrerror(st);
+        puglFreeView(s.view);
+        puglFreeWorld(s.state.world);
+        s.view = nullptr;
+        s.state.world = nullptr;
+        return false;
+    }
+    puglShow(s.view, PUGL_SHOW_PASSIVE);
+    s.state.started = s.state.last = puglGetTime(s.state.world);
+    s.state.frame(10);
+    puglStartTimer(s.view, kFrameTimer, kFramePeriod);
+    return true;
+}
+
+void EmbeddedView::setSize(uint32_t width, uint32_t height) {
+    Impl& s = *impl_;
+    if (!s.view) return;
+    puglSetSizeHint(s.view, PUGL_CURRENT_SIZE, static_cast<PuglSpan>(std::lround(width * s.scale)), static_cast<PuglSpan>(std::lround(height * s.scale)));
+}
+
+void EmbeddedView::setVisible(bool visible) {
+    Impl& s = *impl_;
+    if (!s.view) return;
+    if (visible) puglShow(s.view, PUGL_SHOW_PASSIVE);
+    else puglHide(s.view);
+}
+
+void EmbeddedView::idle() {
+    if (impl_->state.world) puglUpdate(impl_->state.world, 0.0);
+}
+
+void EmbeddedView::detach() {
+    Impl& s = *impl_;
+    if (!s.view) return;
+    puglStopTimer(s.view, kFrameTimer);
+    puglFreeView(s.view);
+    puglFreeWorld(s.state.world);
+    s.view = nullptr;
+    s.state.world = nullptr;
 }
 
 }  // namespace audionode::desktop

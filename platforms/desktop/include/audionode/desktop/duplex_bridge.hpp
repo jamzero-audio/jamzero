@@ -12,8 +12,10 @@ namespace audionode::desktop {
 // bridge adds no buffering at all; with other sizes it adds at most one block on the output.
 class DuplexBridge {
 public:
-    DuplexBridge(uint32_t inputChannels, uint32_t blockFrames, uint32_t marginFrames = 0)
-        : blockFrames_(std::max(blockFrames, 1u)), input_(inputChannels, blockFrames_, marginFrames), output_(2, 8192) {}
+    // `fixedSlack`: the output always starts with block - 1 frames of silence, whatever the size of the callbacks, so the delay
+    // is known in advance (a plugin reports it to its host)
+    DuplexBridge(uint32_t inputChannels, uint32_t blockFrames, uint32_t marginFrames = 0, bool fixedSlack = false)
+        : blockFrames_(std::max(blockFrames, 1u)), input_(inputChannels, blockFrames_, marginFrames), output_(2, 8192), fixedSlack_(fixedSlack) {}
 
     // What the node reads its capture from and writes its master to
     IAudioInput& input() { return input_; }
@@ -26,7 +28,7 @@ public:
         // A device buffer that is not a multiple of the block needs a little output slack, once, so no block ever comes up short
         if (!started_) {
             started_ = true;
-            if (frames % blockFrames_ != 0) writeSilence(blockFrames_ - 1);
+            if (fixedSlack_ || frames % blockFrames_ != 0) writeSilence(blockFrames_ - 1);
         }
         // Capture goes in block-sized chunks so the input ring never holds more than one block over its margin
         for (uint32_t done = 0; done < frames;) {
@@ -72,6 +74,7 @@ private:
     uint32_t blockFrames_;
     desktop::LiveInput input_;
     desktop::LiveOutput output_;
+    bool fixedSlack_ = false;
     bool started_ = false;
 };
 

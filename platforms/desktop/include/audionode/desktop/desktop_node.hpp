@@ -21,6 +21,10 @@ struct DesktopNodeConfig {
     uint16_t nodeId = 1;
     uint32_t inputChannels = 1;    // channels of the local capture the node reads
     uint32_t marginFrames = 0;     // extra capture frames kept against device jitter (0 = none)
+    bool network = true;           // false: no socket and no network thread (a plugin instance: no room, no port to share)
+    bool fixedLatency = false;     // the bridge always holds one block minus one frame, so the delay does not depend on the
+                                   // first buffer size (a plugin reports its latency to the host once)
+    bool forceGuitarMode = false;  // the guitar chain whatever mode config.json or the saved settings name
 };
 
 // Timing of the audio callbacks on the wall clock
@@ -62,7 +66,9 @@ public:
     node::NodeHost& host() { return *host_; }
     uint32_t sampleRate() const { return sampleRate_; }
     uint32_t blockFrames() const { return blockFrames_; }
-    uint16_t port() const { return socket_.port(); }
+    uint16_t port() const { return config_.network ? socket_.port() : 0; }
+    // Frames the bridge holds in front of the node at the node rate (fixedLatency: block - 1)
+    uint32_t bridgeLatencyFrames() const { return config_.fixedLatency ? blockFrames_ - 1 : 0; }
     const std::string& packageDir() const { return config_.packageDir; }
     // The first channel of the capture device the node listens to; call before the device starts
     void setInputChannel(uint32_t channel) { firstChannel_ = channel; }
@@ -94,6 +100,7 @@ private:
 
     std::unique_ptr<SteadyClock> clock_;
     network::UdpSocket socket_;
+    std::unique_ptr<network::IPacketTransport> offline_;  // where datagrams go without a network
     std::unique_ptr<DuplexBridge> bridge_;
     std::unique_ptr<node::NodeHost> host_;
     std::unique_ptr<node::NodeController> controller_;

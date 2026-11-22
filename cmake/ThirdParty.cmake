@@ -76,6 +76,9 @@ if(AUDIONODE_BUILD_UI)
     add_library(audionode_lvgl STATIC ${AUDIONODE_LVGL_SOURCES})
     target_include_directories(audionode_lvgl SYSTEM PUBLIC ${AUDIONODE_ROOT}/third_party/lvgl ${AUDIONODE_ROOT}/libs/ui/lvgl_conf)
     target_compile_definitions(audionode_lvgl PUBLIC LV_CONF_INCLUDE_SIMPLE)
+    if(AUDIONODE_BUILD_PLUGIN)
+        target_compile_definitions(audionode_lvgl PUBLIC AUDIONODE_LVGL_POOL_BYTES=4194304)  # several editors share it
+    endif()
     set_target_properties(audionode_lvgl PROPERTIES POSITION_INDEPENDENT_CODE ON C_STANDARD 99)
 endif()
 

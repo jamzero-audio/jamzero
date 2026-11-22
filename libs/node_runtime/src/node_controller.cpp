@@ -128,6 +128,40 @@ std::string autoCloneName(const std::string& name, const config::LoadedPackage& 
 
 }  // namespace
 
+bool NodeController::editedPreset(config::PresetDoc& out) const {
+    std::lock_guard<std::mutex> lock(mutex_);
+    const auto current = host_.current();
+    if (!current || !current->chain || !package_) return false;
+    const auto state = current->node->device().snapshot();
+    if (state->presetIndex < 0 || static_cast<size_t>(state->presetIndex) >= package_->presets.size()) return false;
+    out = working_;
+    applyEffectStates(state->effects, out.settings);
+    return true;
+}
+
+bool NodeController::restoreEditedPreset(const config::PresetDoc& doc, std::string* error) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    auto fail = [&](const std::string& why) {
+        if (error) *error = why;
+        return false;
+    };
+    const auto current = host_.current();
+    if (!current || !current->chain || !package_) return fail("no guitar chain");
+    domain::Device& device = current->node->device();
+    const auto state = device.snapshot();
+    if (state->presetIndex < 0 || static_cast<size_t>(state->presetIndex) >= package_->presets.size()) return fail("no active preset");
+    if (package_->presets[static_cast<size_t>(state->presetIndex)].id != doc.id) return fail("the edits belong to another preset");
+    std::string err;
+    config::PreparedPreset prepared;
+    if (!config::preparePresetDoc(*source_, *package_, doc, prepared, &err)) return fail(err);
+    config::PresetDoc restored = doc;
+    restored.settings.amp = prepared.settings.amp;
+    if (!config::installPreset(*current->chain, std::move(prepared), package_->config.audio.sampleRate, &err)) return fail(err);
+    working_ = restored;
+    device.setChainFiles(restored.modelPath, restored.impulsePath, makeEffectStates(restored), true);
+    return true;
+}
+
 bool NodeController::hasConfiguration() const {
     std::lock_guard<std::mutex> lock(mutex_);
     return package_ != nullptr;

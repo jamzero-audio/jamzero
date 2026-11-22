@@ -14,11 +14,15 @@ struct UiConfig {
     uint32_t width = 640;  // landscape by default; 480 x 640 gives the panel's native portrait
     uint32_t height = 480;
     Theme theme = Theme::Dark;
+    // LVGL's clock follows the wall clock instead of the time given to update(): needed when several views run at once
+    // (plugin editors), whose updates would otherwise add up
+    bool realTimeClock = false;
 };
 
 // LVGL 9 view of a UiPresenter, rendered by software into an in-memory framebuffer. The platform shows the pixels
 // (desktop window, DSI panel) and feeds the touch position; nothing here knows about the audio or network code.
-// LVGL is a process-wide singleton: only one UiView can exist at a time, and all calls come from one thread.
+// LVGL is a process-wide singleton: several UiViews may exist (each has its own display and pointer, and draws its own
+// framebuffer), but all calls come from one thread, and with more than one view UiConfig::realTimeClock must be set.
 class UiView {
 public:
     UiView(UiPresenter& presenter, UiConfig config = {});

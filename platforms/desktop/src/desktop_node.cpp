@@ -29,6 +29,12 @@ void updatePeak(std::atomic<float>& peak, float value) {
     }
 }
 
+// Datagrams of a node without network go nowhere
+class DropTransport final : public network::IPacketTransport {
+public:
+    void sendPacket(const uint8_t*, uint32_t, const network::Endpoint&) noexcept override {}
+};
+
 }  // namespace
 
 // Monotonic time; "cycles" of the host runtime are nanoseconds
@@ -70,10 +76,11 @@ bool DesktopNode::start(std::string* error) {
 
     network::initAooRuntime(64u << 20);
     std::string err;
-    if (!socket_.open(config_.port, &err)) return fail(err);
+    if (config_.network && !socket_.open(config_.port, &err)) return fail(err);
+    if (!config_.network) offline_ = std::make_unique<DropTransport>();
 
     clock_ = std::make_unique<SteadyClock>();
-    bridge_ = std::make_unique<DuplexBridge>(config_.inputChannels, blockFrames_, config_.marginFrames);
+    bridge_ = std::make_unique<DuplexBridge>(config_.inputChannels, blockFrames_, config_.marginFrames, config_.fixedLatency);
     host_ = std::make_unique<node::NodeHost>(bridge_->output(), blockFrames_);
 
     node::ControllerSettings settings;
@@ -81,14 +88,19 @@ bool DesktopNode::start(std::string* error) {
     settings.costUnit = "host_ns";
     settings.deadlineTicks = static_cast<uint64_t>(blockFrames_ * 1e9 / sampleRate_);
     if (!config_.settingsFile.empty()) settings.store = std::make_shared<desktop::FileSettingsStore>(config_.settingsFile);
-    controller_ = std::make_unique<node::NodeController>(*host_, bridge_->input(), socket_, *clock_, settings);
+    if (config_.forceGuitarMode) {
+        settings.overrideMode = true;
+        settings.mode = domain::DeviceMode::Guitar;
+    }
+    network::IPacketTransport& transport = config_.network ? static_cast<network::IPacketTransport&>(socket_) : *offline_;
+    controller_ = std::make_unique<node::NodeController>(*host_, bridge_->input(), transport, *clock_, settings);
     if (!controller_->importPackage(source, &err)) {
-        socket_.close();
+        if (config_.network) socket_.close();
         return fail("package " + config_.packageDir + ": " + (err.empty() ? controller_->lastError() : err));
     }
 
     running_ = true;
-    network_ = std::thread([this] { networkMain(); });
+    if (config_.network) network_ = std::thread([this] { networkMain(); });
     service_ = std::thread([this] { serviceMain(); });
     return true;
 }
@@ -97,7 +109,7 @@ void DesktopNode::stop() {
     if (!running_.exchange(false)) return;
     if (network_.joinable()) network_.join();
     if (service_.joinable()) service_.join();
-    socket_.close();
+    if (config_.network) socket_.close();
 }
 
 void DesktopNode::process(const float* in, uint32_t deviceChannels, uint32_t firstChannel, float* out, uint32_t frames) noexcept {

@@ -1,6 +1,7 @@
 #include "audionode/ui/ui_view.hpp"
 
 #include <algorithm>
+#include <chrono>
 #include <cstring>
 #include <map>
 #include <memory>
@@ -210,22 +211,25 @@ struct UiView::Impl {
     lv_obj_t* toastLabel = nullptr;
 
     static constexpr int32_t kNavHeight = 72;
-    static Impl* active;
+    // LVGL is one per process: views share it, each with its own display and pointer (several plugin editors in one host)
+    static int instances;
+    static uint32_t tickMs;  // LVGL's clock: advanced by update() (one view), or the wall clock (UiConfig::realTimeClock)
 
     Impl(UiPresenter& p, UiConfig c) : presenter(p), config(c), colors(c.theme == Theme::Dark ? kDark : kLight) {}
 
     // --- LVGL callbacks ---
-    static uint32_t tickCallback() { return active ? active->nowMs : 0; }
+    static uint32_t tickCallback() { return tickMs; }
 
     static void flushCallback(lv_display_t* disp, const lv_area_t*, uint8_t*) {
-        if (active) active->flushed = true;
+        if (auto* self = static_cast<Impl*>(lv_display_get_user_data(disp))) self->flushed = true;
         lv_display_flush_ready(disp);
     }
 
-    static void readCallback(lv_indev_t*, lv_indev_data_t* data) {
-        data->point.x = active ? active->pointerX : 0;
-        data->point.y = active ? active->pointerY : 0;
-        data->state = active && active->pointerDown ? LV_INDEV_STATE_PRESSED : LV_INDEV_STATE_RELEASED;
+    static void readCallback(lv_indev_t* indev, lv_indev_data_t* data) {
+        const auto* self = static_cast<const Impl*>(lv_indev_get_user_data(indev));
+        data->point.x = self ? self->pointerX : 0;
+        data->point.y = self ? self->pointerY : 0;
+        data->state = self && self->pointerDown ? LV_INDEV_STATE_PRESSED : LV_INDEV_STATE_RELEASED;
     }
 
     static void clickCallback(lv_event_t* e) {
@@ -1508,6 +1512,13 @@ struct UiView::Impl {
 
     bool update(uint32_t elapsedMs) {
         nowMs += elapsedMs;
+        if (config.realTimeClock) {
+            static const auto start = std::chrono::steady_clock::now();
+            tickMs = static_cast<uint32_t>(std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - start).count());
+        } else {
+            tickMs += elapsedMs;
+        }
+        lv_display_set_default(display);  // what this view builds goes onto its own display
         flushed = false;
         lv_timer_handler();  // input: callbacks queue intents
         std::vector<Intent> pending;
@@ -1524,17 +1535,21 @@ struct UiView::Impl {
     }
 };
 
-UiView::Impl* UiView::Impl::active = nullptr;
+int UiView::Impl::instances = 0;
+uint32_t UiView::Impl::tickMs = 0;
 
 UiView::UiView(UiPresenter& presenter, UiConfig config) : impl_(std::make_unique<Impl>(presenter, config)) {
     Impl& s = *impl_;
-    LV_ASSERT_MSG(Impl::active == nullptr, "only one UiView can exist at a time");
-    Impl::active = &s;
     s.frame.assign(static_cast<size_t>(config.width) * config.height, 0);
 
-    lv_init();
-    lv_tick_set_cb(Impl::tickCallback);
+    if (Impl::instances++ == 0) {
+        Impl::tickMs = 0;  // a lone view starts its clock at zero, as before views could share LVGL
+        lv_init();
+        lv_tick_set_cb(Impl::tickCallback);
+    }
     s.display = lv_display_create(static_cast<int32_t>(config.width), static_cast<int32_t>(config.height));
+    lv_display_set_user_data(s.display, &s);
+    lv_display_set_default(s.display);
     lv_display_set_color_format(s.display, LV_COLOR_FORMAT_XRGB8888);
     lv_display_set_buffers(s.display, s.frame.data(), nullptr, static_cast<uint32_t>(s.frame.size() * sizeof(uint32_t)),
                            LV_DISPLAY_RENDER_MODE_DIRECT);
@@ -1542,6 +1557,8 @@ UiView::UiView(UiPresenter& presenter, UiConfig config) : impl_(std::make_unique
     lv_timer_set_period(lv_display_get_refr_timer(s.display), 16);
 
     s.pointerDevice = lv_indev_create();
+    lv_indev_set_user_data(s.pointerDevice, &s);
+    lv_indev_set_display(s.pointerDevice, s.display);
     lv_indev_set_type(s.pointerDevice, LV_INDEV_TYPE_POINTER);
     lv_indev_set_read_cb(s.pointerDevice, Impl::readCallback);
     lv_timer_set_period(lv_indev_get_read_timer(s.pointerDevice), 10);
@@ -1550,8 +1567,12 @@ UiView::UiView(UiPresenter& presenter, UiConfig config) : impl_(std::make_unique
 }
 
 UiView::~UiView() {
-    lv_deinit();
-    Impl::active = nullptr;
+    if (--Impl::instances == 0) {
+        lv_deinit();  // frees every display, pointer and widget
+        return;
+    }
+    lv_indev_delete(impl_->pointerDevice);
+    lv_display_delete(impl_->display);  // with its screens and widgets
 }
 
 void UiView::setPointer(int x, int y, bool pressed) {

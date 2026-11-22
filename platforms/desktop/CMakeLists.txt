@@ -6,6 +6,7 @@ find_package(ZLIB REQUIRED)
 add_library(audionode_desktop_io STATIC
     src/directory_file_source.cpp
     src/file_browser.cpp
+    src/user_package.cpp
     src/file_settings_store.cpp
     src/live_audio.cpp
     src/png_io.cpp
@@ -34,10 +35,10 @@ if(AUDIONODE_BUILD_DESKTOP)
     audionode_target_defaults(audionode_desktop)
 
     if(AUDIONODE_BUILD_UI AND TARGET audionode_pugl)
-        add_library(audionode_desktop_window STATIC src/window.cpp)
+        add_library(audionode_desktop_window STATIC src/window.cpp src/desktop_backend.cpp)
         add_library(audionode::desktop_window ALIAS audionode_desktop_window)
         target_include_directories(audionode_desktop_window PUBLIC include)
-        target_link_libraries(audionode_desktop_window PUBLIC audionode::ui PRIVATE audionode::desktop_io audionode_pugl)
+        target_link_libraries(audionode_desktop_window PUBLIC audionode::ui audionode::desktop audionode_pugl PRIVATE audionode::desktop_io)
         audionode_target_defaults(audionode_desktop_window)
         if(WIN32)
             target_compile_definitions(audionode_desktop_window PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX)

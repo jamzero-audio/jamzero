@@ -59,6 +59,12 @@ public:
     // Everything the service thread does: the player and the tuner
     void service();
 
+    // The preset as it is edited now (saved document, chosen files and every effect row); false without a guitar chain. Lets a
+    // plugin keep unsaved edits in its host's project.
+    bool editedPreset(config::PresetDoc& out) const;
+    // Puts an edited document back on the active preset (same id; the edits stay unsaved); false with a reason, nothing changed
+    bool restoreEditedPreset(const config::PresetDoc& doc, std::string* error = nullptr);
+
     bool hasConfiguration() const;
     domain::DeviceMode mode() const;
     std::string room() const;

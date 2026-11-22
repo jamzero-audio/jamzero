@@ -1,4 +1,4 @@
-#include "desktop_backend.hpp"
+#include "audionode/desktop/desktop_backend.hpp"
 
 #include "audionode/desktop/file_browser.hpp"
 

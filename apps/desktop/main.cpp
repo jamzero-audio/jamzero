@@ -12,11 +12,12 @@
 
 #include "audionode/desktop/desktop_node.hpp"
 #include "audionode/desktop/duplex_audio.hpp"
+#include "audionode/desktop/user_package.hpp"
 
 #ifdef AUDIONODE_DESKTOP_WINDOW
 #include "audionode/desktop/window.hpp"
 #include "audionode/ui/ui_view.hpp"
-#include "desktop_backend.hpp"
+#include "audionode/desktop/desktop_backend.hpp"
 #endif
 
 using namespace audionode;
@@ -27,8 +28,9 @@ std::atomic<bool> gStop{false};
 
 void printUsage() {
     std::fprintf(stderr,
-                 "usage: audio-node --package <dir> [options]\n"
+                 "usage: audio-node [--package <dir>] [options]\n"
                  "  --package <dir>        the node's package (config.json, presets, models, tracks); presets are saved in it\n"
+                 "                         (default: ~/Documents/Audio Node, created on the first run)\n"
                  "  --port <n>             UDP port of the AoO socket (default 9000; the peers' configuration points at it)\n"
                  "  --settings <file>      last mode, preset and room (default: ~/.config/audio-node/<package folder>.settings)\n"
                  "  --list-devices         list the audio devices and exit\n"
@@ -144,8 +146,13 @@ int main(int argc, char** argv) {
         return 0;
     }
     if (config.packageDir.empty()) {
-        printUsage();
-        return 2;
+        // No package named: the user's own, created on the first run (shared with the plugin)
+        config.packageDir = desktop::defaultUserPackageDir();
+        std::string err;
+        if (!desktop::ensureUserPackage(config.packageDir, &err)) {
+            std::fprintf(stderr, "%s\n", err.c_str());
+            return 1;
+        }
     }
     if (config.settingsFile.empty()) config.settingsFile = defaultSettingsPath(config.packageDir);
     std::signal(SIGINT, [](int) { gStop = true; });

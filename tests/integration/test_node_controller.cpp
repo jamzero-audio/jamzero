@@ -139,9 +139,11 @@ TEST_CASE("Each operating mode is a different audio graph built from the same pa
         REQUIRE(inst->chain != nullptr);
         const auto& cfg = inst->node->config();
         REQUIRE(cfg.localInputs.size() == 1);
-        CHECK(cfg.routing.inputs[0].channels == 1);
+        CHECK(cfg.routing.inputs[0].channels == 2);  // stereo after a stereo effect, from one capture channel
+        CHECK(cfg.localInputs[0].captureChannels == 1);
         CHECK(cfg.routing.inputs[0].sendToNetwork);
         CHECK(cfg.sendStreams.size() == 1);
+        CHECK(cfg.sendStreams[0].channels == 1);  // the room hears the mean
         CHECK(cfg.sendStreams[0].destinations.size() == 1);  // only the bass takes our guitar
         REQUIRE(cfg.receiveStreams.size() == 2);
         CHECK(cfg.receiveStreams[0].busInputId == node::kFirstPeerInputId);
@@ -815,7 +817,7 @@ TEST_CASE("Every stage type runs in the chain and sounds") {
     const double bare = playedPeak(rig, 200);
     REQUIRE(bare > 0.01);
     const auto types = stateOf(rig)->effectTypes;
-    REQUIRE(types.size() == 10);
+    REQUIRE(types.size() == 11);
     for (const auto& t : types) {
         CAPTURE(t.id);
         REQUIRE(rig.controller.submit(Command::setEffectType(kEffectAddPre, t.id)) == CommandStatus::Ok);

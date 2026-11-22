@@ -213,21 +213,51 @@ Hardware access goes through the interfaces in `libs/audio_core` and `libs/audio
 - Reverb (`ReverbEffect`, `StageType::Reverb` / `Ambience`, keys `reverb` / `ambience`, category Reverb): our own design. Input low cut and high cut, pre-delay
   (0..200 ms), four Schroeder allpasses (0.7, Ambience 0.6), then an eight-line feedback delay network (Hadamard mix, a one-pole damping at the high cut in
   the loop, half the lines modulated up to 0.5 ms). Reverb: Mix, Decay (0.2..20 s, the time of the lows and mids to fall 60 dB; the highs die sooner),
-  Size (lines 30..100% of 31.7..73.7 ms), Pre-delay, High cut, Low cut, Modulation. Ambience: Mix, Size, Pre-delay, High cut, Low cut; 12 early reflections
-  (4..64 ms at full size) over a room tail at half level whose decay follows the size (0.15..1 s, a design choice). Mix is additive (dry at unity).
-  The tail level is (1 - g^2)^(1/4) of the loop gain, so noise comes out within 3 dB of the input level from 0.5 to 20 s (a design choice).
-  Measured (host, 48 kHz, `test_stages`): the decay within 4% from 0.5 to 8 s, 17 s for 20 s; nothing before the pre-delay; mix 0 transparent; no
-  allocation. Cost on the host (Apple silicon, 64-frame blocks, throw-away harness): Reverb mean 1.7 us, p99 2.1 us; Ambience 2.2 / 2.8 us per 1333 us
-  block. State 125 KB (Reverb) and 90 KB (Ambience). Not measured on the ESP32-P4; `estimateCost` is ASSUMED. Not built: stereo (mono chain), freeze,
-  spring, plate or shimmer models.
+  Size (lines 30..100% of 31.7..73.7 ms), Pre-delay, Width, High cut, Low cut, Modulation. Ambience: Mix, Size, Pre-delay, Width, High cut, Low cut; 12 early
+  reflections (4..64 ms at full size, each from a left or a right wall) over a room tail at half level whose decay follows the size (0.15..1 s, a design
+  choice). Mix is additive (dry at unity). The tail level is (1 - g^2)^(1/4) of the loop gain, so noise comes out within 3 dB of the input level from 0.5
+  to 20 s (a design choice).
+  - Stereo: the room hears the mean of the first two channels; the side is a second sum of the same lines (signs orthogonal to the mid's) and the
+    reflections' walls. Each side is (mid +- Width x side) / sqrt(1 + Width^2): the level of a side does not move with Width, Width 0 is the one-channel
+    output on both sides sample for sample. Measured on noise at Width 100%: L/R correlation of the wet signal under 0.2, each side within 1.5 dB of the mono room.
+  - Measured (host, 48 kHz, `test_stages`): the decay within 4% from 0.5 to 8 s, 17 s for 20 s; nothing before the pre-delay; mix 0 transparent; no
+    allocation. Cost on the host (Apple silicon, 64-frame stereo blocks, throw-away harness): Reverb mean 1.8 us, Ambience 2.4 us per 1333 us block.
+    State 125 KB (Reverb) and 90 KB (Ambience). Not measured on the ESP32-P4; `estimateCost` is ASSUMED. Not built: freeze, plate or shimmer models.
+- Spring reverb (`SpringReverbEffect`, `StageType::Spring`, key `spring`, category Reverb): the parametric spring model of Valimaki, Parker and Abel (JAES 2010)
+  in the efficient form of J. Parker, "Efficient dispersion generation structures for spring reverb emulation" (EURASIP JASP 2011, article 646134).
+  - Clf (the loud chirps below the transition frequency fC): a feedback loop at fs/4 (Butterworth order 8 decimation, `designBiquad` sections; the paper
+    uses a Chebyshev), a Linkwitz-Riley 8 crossover at fC/2, the band above it through 50 allpasses (c + z^-3) / (1 + c z^-3) with c negated ("chirp
+    straightening"), the band below through an integer delay and a first-order allpass that match the chain's group delay at the crossover (the paper's
+    eq. 4 and 6), random modulation of the loop read with cubic Lagrange interpolation, then x4 back through a Butterworth order 8 at 1.05 fC (Hlow).
+    fC = (fs/4)/3: 4 kHz at 48 kHz, fixed so the stretch is an integer (no interpolated allpass); the decimation factor is fs/12 kHz rounded.
+  - Chf (the faint wide-band chirps): a full-rate loop, Linkwitz-Riley 4 at fs/4, the band below through 24 allpasses (c + z^-2) / (1 + c z^-2), c = -0.6.
+    The paper has 100 and says this part is at least 30 dB under Clf and may be dropped; ours is about 24 dB under in level (-17.6 dB per hertz measured).
+  - Two Clf springs (the second with a 0.87 loop and 0.9 times the coefficient) make the two sides, Chf is shared; Width 0 sums them on both sides.
+  - Parameters: Mix, Decay (0.5..6 s, the lows), Dwell (0..10: -12..+12 dB into a cubic soft clip, unity at 5, like the input knob of an amp reverb),
+    Size (loop 25..75 ms), Dispersion (allpass coefficient 0.35..0.75: a sharper and longer bend at fC), Width, Low cut (default 150 Hz). Every constant
+    (fC, chain lengths, coefficients, loop lengths, Chf level and decay, modulation depth, output gain 2) is ASSUMED: the paper gives the structure only.
+  - Measured (host, 48 kHz, `test_stages`): at 0.95 fC an echo arrives more than 20 ms after its lows; the echo period follows Size within 8%; the
+    low-band decay within 25%; noise at full mix comes out within 2 dB of the input on each side from 0.5 to 6 s; L/R correlation 0.06; mix 0 transparent;
+    no allocation. The spectrogram of the impulse response (throw-away harness) has the shape of the paper's figure 9(b). A one-channel output is the mean
+    of the two springs, about 3 dB under one side. Known: the crossover leaves the small notch at fC/2 that the paper describes.
+  - Cost: host (Apple silicon, 64-frame stereo blocks, throw-away harness) mean 5.2 us, p99 6.6 us per 1333 us block, about three times the Reverb.
+    ESP32-P4: not measured; `estimateCost` (ASSUMED) gives about 220 multiply-adds per sample, 6% of a 400 MHz core by the cost model. The three
+    full-rate order 8 low-passes (60) and the Chf chain (48) are the largest parts. State about 20 KB.
+- Stereo chain: `StageEffect::stereoOutput` marks an effect whose first two output channels differ (the three reverbs only). `GuitarChain` runs the fixed stages
+  (trim, gate, amp, cab, EQ) on the first channel alone; the stages get two channels, and `StageSlot::setStereoInput` / `stereoOutput` tell whether they
+  differ. A mono effect after a stereo one hears their mean (`StageSlot` writes it into the first channel and copies the effect's output to the others),
+  and so does a fixed stage, so a delay after the reverb folds it back to mono (stereo delays are not built). The output gain runs on two channels while
+  they differ. The node's guitar input has two channels fed from one capture channel (`LocalInputMap::captureChannels`); the stream sent to the room is
+  mono, the mean of the two sides (`SendStreamConfig::channels` = 1, in `mode_profile.cpp`). A stereo send is not built (see the plan: a package setting,
+  a room check that sender and receiver agree on the channel count).
 - Preset file: `"stages": {"pre": [...], "post": [...]}`, each stage `{"type", "enabled", "params": {key: value}}` (at most 4 per zone, unknown keys and out-of-range values rejected);
   absent keys take the type's defaults. The older `whammy` and `processors.whammy` keys are gone.
 - Commands: `SetEffectType(row, type id)` puts a type on an empty slot, replaces the type of a used slot (defaults restored) or removes the stage (empty id);
   `MoveEffect(row, ±1)` moves a stage one place (`guitar::moveStage`: within its zone, across the amp at the edge when the other zone has room). The rows
-  then change; `EffectState::zone` / `position` let a surface follow a stage. Types belong to a category (`guitar::stageCategories`: Drive, Delay, Pitch (Pitch and Sequencer), Reverb (Reverb and Ambience);
+  then change; `EffectState::zone` / `position` let a surface follow a stage. Types belong to a category (`guitar::stageCategories`: Drive, Delay, Pitch (Pitch and Sequencer), Reverb (Reverb, Ambience and Spring);
   `EffectTypeInfo::category`, `categoryName`, `model`) and the controller lists them grouped by category; `stageMainParams` gives the controls a page shows
   first (a delay's own, the Fuzz Factory's five knobs).
-- `guitar-tool process ... --whammy <semitones> [--whammy-mix 0..1] [--harmony <semitones>] [--delay <ms> [--delay-type single|dual|twotap|serial|rhythm] [--delay-repeats %] [--delay-level %]] [--reverb <s>] [--reverb-type reverb|ambience] [--reverb-mix %]`
+- `guitar-tool process ... --whammy <semitones> [--whammy-mix 0..1] [--harmony <semitones>] [--delay <ms> [--delay-type single|dual|twotap|serial|rhythm] [--delay-repeats %] [--delay-level %]] [--reverb <s>] [--reverb-type reverb|ambience|spring] [--reverb-mix %]`
   renders offline. The stages are not on the P4 build yet: the library is linked through `dsp`, untested there.
 - Not built: modulation, an expression pedal, other circuit models than the Fuzz Factory.
 

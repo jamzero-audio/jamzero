@@ -9,7 +9,7 @@
 namespace audionode::dsp {
 
 // The effects a guitar chain stage can hold; None is an empty stage
-enum class StageType : uint8_t { None, Pitch, DelaySingle, DelayDual, DelayTwoTap, DelaySerial, DelayRhythm, FuzzFactory, PitchSequencer, Reverb, Ambience, Count };
+enum class StageType : uint8_t { None, Pitch, DelaySingle, DelayDual, DelayTwoTap, DelaySerial, DelayRhythm, FuzzFactory, PitchSequencer, Reverb, Ambience, Spring, Count };
 
 constexpr int kMaxStageParams = 24;
 
@@ -26,8 +26,11 @@ public:
     virtual void prepare(uint32_t sampleRate, uint32_t maxBlockSize) = 0;
     // Clears the delay lines and filters
     virtual void reset() noexcept = 0;
-    // Processes one block in place or not; the channel count may be larger than 1 (the first channel is processed, the rest are copies)
+    // Processes one block in place or not. A mono effect processes the first channel and copies it to the others;
+    // a stereo effect (stereoOutput) reads the mean of the first two channels and writes two different ones
     virtual void process(const ConstAudioBlock& input, AudioBlock& output, const StageParams& params) noexcept = 0;
+    // True when the first two output channels differ (given two channels)
+    virtual bool stereoOutput() const noexcept { return false; }
     // Operation and memory estimate of this effect at its default size
     virtual CostEstimate estimateCost() const = 0;
 };

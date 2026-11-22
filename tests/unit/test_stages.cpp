@@ -8,7 +8,9 @@
 #include "audionode/dsp/delay_effect.hpp"
 #include "audionode/dsp/pitch_effect.hpp"
 #include "audionode/dsp/pitch_sequencer_effect.hpp"
+#include "audionode/dsp/biquad.hpp"
 #include "audionode/dsp/reverb_effect.hpp"
+#include "audionode/dsp/spring_reverb_effect.hpp"
 #include "audionode/dsp/stage_registry.hpp"
 #include "audionode/dsp/stage_slot.hpp"
 #include "audionode/testkit/alloc_guard.hpp"
@@ -1140,12 +1142,13 @@ namespace {
 using ReverbKind = dsp::ReverbEffect::Kind;
 
 // Reverb parameters with the cuts wide open and no modulation unless asked
-dsp::StageParams reverbParams(float mix, float decay, float size, float preDelay, float highCut = 20000.0f, float lowCut = 20.0f, float modulation = 0.0f) {
-    return {mix, decay, size, preDelay, highCut, lowCut, modulation};
+dsp::StageParams reverbParams(float mix, float decay, float size, float preDelay, float highCut = 20000.0f, float lowCut = 20.0f, float modulation = 0.0f,
+                              float width = 100.0f) {
+    return {mix, decay, size, preDelay, width, highCut, lowCut, modulation};
 }
 
-dsp::StageParams ambienceParams(float mix, float size, float preDelay, float highCut = 20000.0f, float lowCut = 20.0f) {
-    return {mix, size, preDelay, highCut, lowCut};
+dsp::StageParams ambienceParams(float mix, float size, float preDelay, float highCut = 20000.0f, float lowCut = 20.0f, float width = 100.0f) {
+    return {mix, size, preDelay, width, highCut, lowCut};
 }
 
 std::vector<float> reverbRun(ReverbKind kind, const dsp::StageParams& params, const std::vector<float>& in) {
@@ -1253,4 +1256,236 @@ TEST_CASE("a reverb with its mix at zero is transparent, stays bounded and does 
         CHECK(guard.allocations() == 0);
         CHECK(peak < 10.0f);
     }
+}
+
+namespace {
+
+// Runs a reverb on a two-channel block fed with the same signal on both sides; returns the two output channels
+std::pair<std::vector<float>, std::vector<float>> reverbRunStereo(ReverbKind kind, const dsp::StageParams& params, const std::vector<float>& in) {
+    dsp::ReverbEffect fx(kind);
+    fx.prepare(kRate, kBlock);
+    std::vector<float> l(in), r(in);
+    for (size_t offset = 0; offset + kBlock <= in.size(); offset += kBlock) {
+        float* chans[2] = {l.data() + offset, r.data() + offset};
+        AudioBlock block{chans, 2, kBlock, offset};
+        fx.process(block, block, params);
+    }
+    return {l, r};
+}
+
+// Normalized correlation of two signals over a span of seconds
+double correlation(const std::vector<float>& a, const std::vector<float>& b, double from, double to) {
+    double ab = 0.0, aa = 0.0, bb = 0.0;
+    for (size_t i = static_cast<size_t>(from * kRate); i < static_cast<size_t>(to * kRate); ++i) {
+        ab += static_cast<double>(a[i]) * b[i];
+        aa += static_cast<double>(a[i]) * a[i];
+        bb += static_cast<double>(b[i]) * b[i];
+    }
+    return ab / std::sqrt(std::max(aa * bb, 1.0e-30));
+}
+
+}  // namespace
+
+TEST_CASE("a reverb answers a mono guitar with two decorrelated sides, and with the mono room at width zero") {
+    const auto in = noiseOf(3.0, 0.3);
+    for (const ReverbKind kind : {ReverbKind::Reverb, ReverbKind::Ambience}) {
+        CAPTURE(static_cast<int>(kind));
+        auto params = [&](float width) {
+            return kind == ReverbKind::Reverb ? reverbParams(100.0f, 2.0f, 60.0f, 0.0f, 20000.0f, 20.0f, 30.0f, width)
+                                              : ambienceParams(100.0f, 50.0f, 0.0f, 20000.0f, 20.0f, width);
+        };
+        const auto [wideL, wideR] = reverbRunStereo(kind, params(100.0f), in);
+        const auto wetL = wetOf(wideL, in), wetR = wetOf(wideR, in);
+        CHECK(std::fabs(correlation(wetL, wetR, 1.0, 3.0)) < 0.2);
+        // Each side keeps the level of the mono room
+        const auto monoWet = wetOf(reverbRun(kind, params(100.0f), in), in);
+        CHECK(std::fabs(db(rms(wetL, 1.0, 3.0) / rms(monoWet, 1.0, 3.0))) < 1.5);
+        CHECK(std::fabs(db(rms(wetR, 1.0, 3.0) / rms(monoWet, 1.0, 3.0))) < 1.5);
+
+        // Width zero: both sides are the one-channel output, sample for sample
+        const auto [narrowL, narrowR] = reverbRunStereo(kind, params(0.0f), in);
+        const auto mono = reverbRun(kind, params(0.0f), in);
+        for (size_t i = 0; i < in.size(); ++i) {
+            REQUIRE(narrowL[i] == mono[i]);
+            REQUIRE(narrowR[i] == mono[i]);
+        }
+    }
+}
+
+TEST_CASE("a stage slot gives a mono effect the mean of a stereo input and reports the width it outputs") {
+    dsp::StageSlot slot;
+    slot.prepare(kRate, kBlock);
+    auto prepared = [](dsp::StageType type) {
+        auto fx = dsp::makeStageEffect(type);
+        fx->prepare(kRate, kBlock);
+        return fx;
+    };
+    slot.install(prepared(dsp::StageType::Pitch));
+    slot.setParams(dsp::StageType::Pitch, {0.0f, 0.0f, 0.0f, 0.0f, 100.0f});  // dry only: a pass-through of what it hears
+    slot.setEnabled(true);
+    std::vector<float> l(kBlock), r(kBlock);
+    for (int b = 0; b < 40; ++b) {
+        for (size_t i = 0; i < kBlock; ++i) {
+            l[i] = 0.4f;
+            r[i] = -0.2f;
+        }
+        float* chans[2] = {l.data(), r.data()};
+        AudioBlock block{chans, 2, kBlock, 0};
+        slot.setStereoInput(true);
+        slot.process(ConstAudioBlock(block), block);
+    }
+    CHECK_FALSE(slot.stereoOutput());
+    CHECK(l[kBlock - 1] == doctest::Approx(0.1f));
+    CHECK(r[kBlock - 1] == doctest::Approx(0.1f));
+
+    slot.install(prepared(dsp::StageType::Reverb));
+    slot.setParams(dsp::StageType::Reverb, reverbParams(50.0f, 2.0f, 60.0f, 0.0f));
+    const auto noise = noiseOf(1.0, 0.3);
+    for (size_t offset = 0; offset + kBlock <= noise.size(); offset += kBlock) {
+        std::copy(noise.begin() + static_cast<long>(offset), noise.begin() + static_cast<long>(offset + kBlock), l.begin());
+        std::copy(l.begin(), l.end(), r.begin());
+        float* chans[2] = {l.data(), r.data()};
+        AudioBlock block{chans, 2, kBlock, 0};
+        slot.setStereoInput(false);
+        slot.process(ConstAudioBlock(block), block);
+    }
+    CHECK(slot.stereoOutput());
+    double diff = 0.0;
+    for (size_t i = 0; i < kBlock; ++i) diff = std::max(diff, std::fabs(static_cast<double>(l[i]) - r[i]));
+    CHECK(diff > 1.0e-3);
+}
+
+namespace {
+
+// Spring parameters: low cut wide open unless asked
+dsp::StageParams springParams(float mix, float decay, float size, float dispersion = 50.0f, float width = 100.0f, float dwell = 5.0f, float lowCut = 20.0f) {
+    return {mix, decay, dwell, size, dispersion, width, lowCut};
+}
+
+// Runs a spring on two equal channels; returns the two outputs
+std::pair<std::vector<float>, std::vector<float>> springRunStereo(const dsp::StageParams& params, const std::vector<float>& in) {
+    dsp::SpringReverbEffect fx;
+    fx.prepare(kRate, kBlock);
+    std::vector<float> l(in), r(in);
+    for (size_t offset = 0; offset + kBlock <= in.size(); offset += kBlock) {
+        float* chans[2] = {l.data() + offset, r.data() + offset};
+        AudioBlock block{chans, 2, kBlock, offset};
+        fx.process(block, block, params);
+    }
+    return {l, r};
+}
+
+std::vector<float> springRunMono(const dsp::StageParams& params, const std::vector<float>& in) {
+    dsp::SpringReverbEffect fx;
+    fx.prepare(kRate, kBlock);
+    return run(fx, params, in);
+}
+
+// Envelope of one band of a signal (band-pass, then a 1 ms one-pole on the magnitude)
+std::vector<float> bandEnvelope(const std::vector<float>& x, double hz, double q = 4.0) {
+    const dsp::BiquadCoeffs k = dsp::designBiquad(dsp::FilterType::BandPass, kRate, hz, q, 0.0);
+    dsp::BiquadState st;
+    std::vector<float> env(x.size());
+    float e = 0.0f;
+    const float a = 1.0f - std::exp(-1.0f / (0.001f * kRate));
+    for (size_t i = 0; i < x.size(); ++i) {
+        e += (std::fabs(dsp::processBiquad(k, st, x[i])) - e) * a;
+        env[i] = e;
+    }
+    return env;
+}
+
+double peakTime(const std::vector<float>& x, double from, double to) {
+    return static_cast<double>(peakAfter(x, static_cast<size_t>(from * kRate), static_cast<size_t>(to * kRate))) / kRate;
+}
+
+}  // namespace
+
+TEST_CASE("a spring chirps: below its transition frequency the highs of an echo come tens of ms after the lows") {
+    const auto in = impulse(kRate / 2);
+    // Full width: the left side is the first spring alone (plus the faint wide-band chirps)
+    const auto [l, r] = springRunStereo(springParams(100.0f, 2.5f, 50.0f), in);
+    const auto wet = wetOf(l, in);
+    const double fc = dsp::SpringReverbEffect::transitionHz(kRate);
+    const double low = peakTime(bandEnvelope(wet, 500.0), 0.0, 0.052);
+    const double high = peakTime(bandEnvelope(wet, 0.95 * fc), 0.0, 0.052);
+    CHECK(low < 0.010);
+    CHECK(high - low > 0.020);
+    // Above the transition frequency only the wide-band chirps remain, far below the main ones
+    // (per hertz: a constant-Q band at 7 kHz is 7 times as wide as at 1 kHz; measured -17.6 dB)
+    const double perHertz = db(rms(bandEnvelope(wet, 7000.0), 0.0, 0.5) / rms(bandEnvelope(wet, 1000.0), 0.0, 0.5)) - 10.0 * std::log10(7.0);
+    CHECK(perHertz < -15.0);
+}
+
+TEST_CASE("a spring repeats its echoes at the period its size sets") {
+    const auto in = impulse(kRate / 2);
+    for (const float size : {0.0f, 50.0f, 100.0f}) {
+        CAPTURE(size);
+        const auto [l, r] = springRunStereo(springParams(100.0f, 2.5f, size), in);
+        const auto env = bandEnvelope(wetOf(l, in), 500.0);
+        const double first = peakTime(env, 0.0, 0.015);
+        const double second = peakTime(env, first + 0.015, first + 0.12);
+        // Loop of 25..75 ms plus the alignment of the low band (3.6 ms at the default dispersion)
+        const double expected = 0.025 + 0.0005 * size + 0.0036;
+        CHECK(second - first == doctest::Approx(expected).epsilon(0.08));
+    }
+}
+
+TEST_CASE("a spring decays at its decay time and stays near the input level on noise") {
+    for (const float decay : {1.0f, 4.0f}) {
+        CAPTURE(decay);
+        const auto in = impulse(static_cast<size_t>(2.5 * kRate));
+        auto wet = wetOf(springRunMono(springParams(100.0f, decay, 50.0f), in), in);
+        float state = 0.0f;
+        for (float& v : wet) v = state += (v - state) * 0.04f;  // the lows (about 300 Hz), where the decay is set
+        const double slope = db(rms(wet, 1.0, 1.4) / rms(wet, 0.2, 0.6)) / 0.8;
+        CHECK(slope == doctest::Approx(-60.0 / decay).epsilon(0.25));
+    }
+    const auto noise = noiseOf(4.0, 0.3);
+    for (const float decay : {0.5f, 2.5f, 6.0f}) {
+        CAPTURE(decay);
+        // One side (a one-channel output is the mean of two decorrelated springs, about 3 dB lower)
+        const auto [l, r] = springRunStereo(springParams(100.0f, decay, 50.0f), noise);
+        CHECK(std::fabs(db(rms(wetOf(l, noise), 2.0, 4.0) / rms(noise, 2.0, 4.0))) < 3.0);
+    }
+}
+
+TEST_CASE("the two springs make two sides, summed on both at width zero") {
+    const auto in = noiseOf(3.0, 0.3);
+    const auto [l, r] = springRunStereo(springParams(100.0f, 2.5f, 50.0f), in);
+    CHECK(std::fabs(correlation(wetOf(l, in), wetOf(r, in), 1.0, 3.0)) < 0.2);  // measured 0.06
+    const auto [nl, nr] = springRunStereo(springParams(100.0f, 2.5f, 50.0f, 50.0f, 0.0f), in);
+    const auto mono = springRunMono(springParams(100.0f, 2.5f, 50.0f, 50.0f, 0.0f), in);
+    for (size_t i = 0; i < in.size(); ++i) {
+        REQUIRE(nl[i] == mono[i]);
+        REQUIRE(nr[i] == mono[i]);
+    }
+}
+
+TEST_CASE("a spring with its mix at zero is transparent, stays bounded and does not allocate") {
+    const auto in = note(220.0, 0.5);
+    const auto dry = springRunMono(springParams(0.0f, 6.0f, 100.0f), in);
+    for (size_t i = 0; i < in.size(); ++i) REQUIRE(dry[i] == in[i]);
+
+    dsp::SpringReverbEffect fx;
+    fx.prepare(kRate, kBlock);
+    auto l = noiseOf(6.0, 0.9);
+    auto r = l;
+    testkit::AllocGuard guard;
+    float peak = 0.0f;
+    for (size_t offset = 0; offset + kBlock <= l.size(); offset += kBlock) {
+        const float t = static_cast<float>(offset % kRate) / static_cast<float>(kRate);
+        // Longest decay, hardest dwell, every loop control moving
+        const dsp::StageParams p = springParams(100.0f, 6.0f, 100.0f * t, 100.0f * (1.0f - t), 100.0f * t, 10.0f, 20.0f);
+        float* chans[2] = {l.data() + offset, r.data() + offset};
+        AudioBlock block{chans, 2, kBlock, offset};
+        fx.process(block, block, p);
+        for (size_t i = 0; i < kBlock; ++i) {
+            REQUIRE(std::isfinite(chans[0][i]));
+            REQUIRE(std::isfinite(chans[1][i]));
+            peak = std::max({peak, std::fabs(chans[0][i]), std::fabs(chans[1][i])});
+        }
+    }
+    CHECK(guard.allocations() == 0);
+    CHECK(peak < 10.0f);
 }

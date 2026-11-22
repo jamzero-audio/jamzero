@@ -11,14 +11,15 @@ namespace audionode::dsp {
 // damping in the loop, slow modulation of half the lines). Two models share the engine:
 // Reverb (a tail with its own decay time) and Ambience (early reflections over a short room tail whose decay follows the size).
 // Mix is additive like the delays: the dry signal is always unity. Our own design, not a measured copy of any unit.
+// Stereo: the room hears the mean of the first two channels and answers with two decorrelated sides (Width 0 = the mono room on both).
 class ReverbEffect final : public StageEffect {
 public:
     enum class Kind : uint8_t { Reverb, Ambience };
 
-    // Mix in percent, decay in seconds, size in percent, pre-delay in ms, cuts in Hz, modulation in percent
-    enum ReverbParam { kReverbMix, kReverbDecay, kReverbSize, kReverbPreDelay, kReverbHighCut, kReverbLowCut, kReverbModulation, kReverbCount };
-    // Mix and size in percent, pre-delay in ms, cuts in Hz
-    enum AmbienceParam { kAmbienceMix, kAmbienceSize, kAmbiencePreDelay, kAmbienceHighCut, kAmbienceLowCut, kAmbienceCount };
+    // Mix in percent, decay in seconds, size in percent, pre-delay in ms, width in percent, cuts in Hz, modulation in percent
+    enum ReverbParam { kReverbMix, kReverbDecay, kReverbSize, kReverbPreDelay, kReverbWidth, kReverbHighCut, kReverbLowCut, kReverbModulation, kReverbCount };
+    // Mix and size in percent, pre-delay in ms, width in percent, cuts in Hz
+    enum AmbienceParam { kAmbienceMix, kAmbienceSize, kAmbiencePreDelay, kAmbienceWidth, kAmbienceHighCut, kAmbienceLowCut, kAmbienceCount };
 
     static constexpr int kLines = 8;
     static constexpr int kDiffusers = 4;
@@ -34,6 +35,7 @@ public:
     void reset() noexcept override;
     void process(const ConstAudioBlock& input, AudioBlock& output, const StageParams& params) noexcept override;
     CostEstimate estimateCost() const override;
+    bool stereoOutput() const noexcept override { return true; }
 
     static int paramCount(Kind kind) noexcept { return kind == Kind::Reverb ? static_cast<int>(kReverbCount) : static_cast<int>(kAmbienceCount); }
 
@@ -46,6 +48,7 @@ private:
         float preDelay = 0.0f;    // samples
         float highCut = 8000.0f, lowCut = 100.0f;
         float modulation = 0.0f;  // 0..1
+        float width = 1.0f;       // 0..1
     };
     // A delay line read at a fractional position behind the write head
     struct Line {
@@ -65,7 +68,7 @@ private:
     std::array<Line, kDiffusers> diffusers_;    // input allpasses
     std::array<Line, kLines> lines_;            // the network
     // Smoothed controls: size and decay glide at block rate, the mix and the pre-delay per sample
-    float size_ = 0.5f, decay_ = 1.0f, mix_ = 0.0f, preDelay_ = 0.0f;
+    float size_ = 0.5f, decay_ = 1.0f, mix_ = 0.0f, preDelay_ = 0.0f, width_ = 1.0f;
     std::array<float, kLines> length_{};        // current line lengths in samples
     std::array<float, kLines> gain_{};          // loop gains for the current decay
     float wetGain_ = 1.0f;                      // level of the tail for the current decay

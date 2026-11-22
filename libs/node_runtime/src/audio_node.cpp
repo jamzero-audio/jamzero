@@ -1,6 +1,7 @@
 #include "audionode/node/audio_node.hpp"
 
 #include <algorithm>
+#include <cstring>
 
 namespace audionode::node {
 
@@ -42,7 +43,8 @@ bool AudioNode::prepare(std::string* error) {
     for (const auto& li : config_.localInputs) {
         const auto* spec = findInput(li.busInputId);
         if (!spec || spec->origin != audiobus::InputOrigin::Local) return fail("local input map: bad bus input");
-        if (li.firstChannel + spec->channels > config_.captureChannels) return fail("local input map: channel range");
+        const uint32_t taken = li.captureChannels == 0 ? spec->channels : li.captureChannels;
+        if (taken > spec->channels || li.firstChannel + taken > config_.captureChannels) return fail("local input map: channel range");
     }
     if (config_.trackInputId != 0) {
         const auto* spec = findInput(config_.trackInputId);
@@ -71,6 +73,9 @@ bool AudioNode::prepare(std::string* error) {
         if (!spec || spec->origin != audiobus::InputOrigin::Local || !spec->sendToNetwork) {
             return fail("send stream: bus input must be a local input with sendToNetwork");
         }
+        if (ss.channels > spec->channels || (ss.channels != 0 && ss.channels != spec->channels && ss.channels != 1)) {
+            return fail("send stream: channel count (the input's, or 1 for its mean)");
+        }
     }
 
     network::AooSessionConfig aoo = config_.aoo;
@@ -82,7 +87,7 @@ bool AudioNode::prepare(std::string* error) {
     std::string sessionError;
     for (const auto& ss : config_.sendStreams) {
         const auto* spec = findInput(ss.busInputId);
-        if (!session_->addSendStream(ss.aooStreamId, spec->channels, &sessionError)) return fail(sessionError);
+        if (!session_->addSendStream(ss.aooStreamId, ss.channels == 0 ? spec->channels : ss.channels, &sessionError)) return fail(sessionError);
         for (const auto& d : ss.destinations) {
             if (!session_->addDestination(ss.aooStreamId, d.peer, d.remoteSinkId)) return fail("addDestination failed");
         }
@@ -105,6 +110,11 @@ bool AudioNode::prepare(std::string* error) {
     silenceStorage_.assign(static_cast<size_t>(kMaxChannels) * frames, 0.0f);
     silencePtrs_.resize(kMaxChannels);
     for (uint32_t c = 0; c < kMaxChannels; ++c) silencePtrs_[c] = silenceStorage_.data() + static_cast<size_t>(c) * frames;
+    localStorage_.assign(static_cast<size_t>(kMaxChannels) * frames, 0.0f);
+    localPtrs_.resize(kMaxChannels);
+    for (uint32_t c = 0; c < kMaxChannels; ++c) localPtrs_[c] = localStorage_.data() + static_cast<size_t>(c) * frames;
+    sendStorage_.assign(frames, 0.0f);
+    sendPtrs_.assign(1, sendStorage_.data());
     trackStorage_.assign(static_cast<size_t>(2) * frames, 0.0f);
     trackPtrs_.resize(2);
     for (uint32_t c = 0; c < 2; ++c) trackPtrs_[c] = trackStorage_.data() + static_cast<size_t>(c) * frames;
@@ -237,8 +247,16 @@ void AudioNode::processAudioBlock() noexcept {
             }
             return uint32_t{0};
         }();
-        const ConstAudioBlock block_in(capturePtrs_.data() + li.firstChannel, channels, frames, position);
-        bus_.submitInput(li.busInputId, block_in);
+        const uint32_t taken = li.captureChannels == 0 ? channels : li.captureChannels;
+        if (taken >= channels) {
+            bus_.submitInput(li.busInputId, ConstAudioBlock(capturePtrs_.data() + li.firstChannel, channels, frames, position));
+            continue;
+        }
+        // A mono guitar into a stereo input: the last capture channel fills the others
+        for (uint32_t c = 0; c < channels; ++c) {
+            std::memcpy(localPtrs_[c], capturePtrs_[li.firstChannel + std::min(c, taken - 1)], frames * sizeof(float));
+        }
+        bus_.submitInput(li.busInputId, ConstAudioBlock(localPtrs_.data(), channels, frames, position));
     }
 
     // 3b. Backing track: silence while nothing plays
@@ -257,7 +275,12 @@ void AudioNode::processAudioBlock() noexcept {
         // While tuning, the room hears silence instead of the guitar
         if (tuning_.load(std::memory_order_relaxed)) {
             processed = ConstAudioBlock(silencePtrs_.data(), processed.channelCount, processed.frames, processed.samplePosition);
+        } else if (ss.channels == 1 && processed.channelCount > 1) {
+            // A mono stream from a stereo input: the mean of the first two channels
+            for (uint32_t i = 0; i < processed.frames; ++i) sendPtrs_[0][i] = 0.5f * (processed.channels[0][i] + processed.channels[1][i]);
+            processed = ConstAudioBlock(sendPtrs_.data(), 1, processed.frames, processed.samplePosition);
         }
+        if (ss.channels != 0) processed.channelCount = std::min(processed.channelCount, ss.channels);
         session_->pushSendBlock(ss.aooStreamId, processed);
     }
 

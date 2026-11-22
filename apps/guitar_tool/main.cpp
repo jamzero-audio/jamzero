@@ -55,7 +55,7 @@ void usage() {
                  "  --delay-repeats <percent>  feedback of the echo (default of the type)\n"
                  "  --delay-level <percent>    mix of the echo (default of the type)\n"
                  "  --reverb <seconds>   reverb after the delay (decay time; the Ambience ignores it)\n"
-                 "  --reverb-type <name> reverb (default) or ambience\n"
+                 "  --reverb-type <name> reverb (default), ambience or spring\n"
                  "  --reverb-mix <percent>     mix of the reverb (default of the type)\n"
                  "  --block <frames>     processing block size (default 64)\n"
                  "  --cpu-mhz <MHz>      core clock for the cycle budget estimate (default 360)\n"
@@ -143,6 +143,7 @@ bool parseArgs(int argc, char** argv, Options& o) {
             const std::string t = v;
             if (t == "reverb") o.reverbType = dsp::StageType::Reverb;
             else if (t == "ambience") o.reverbType = dsp::StageType::Ambience;
+            else if (t == "spring") o.reverbType = dsp::StageType::Spring;
             else { std::fprintf(stderr, "unknown reverb type %s\n", v); return false; }
             o.reverb = true;
         }
@@ -209,7 +210,7 @@ bool buildChain(const Options& o, uint32_t sampleRate, guitar::GuitarChain& chai
     }
     if (o.reverb) {
         guitar::StageSettings room = guitar::defaultStage(o.reverbType);
-        if (o.reverbType == dsp::StageType::Reverb) room.params[dsp::ReverbEffect::kReverbDecay] = o.reverbDecay;
+        if (o.reverbType != dsp::StageType::Ambience) room.params[1] = o.reverbDecay;  // Decay is the second parameter of Reverb and Spring
         if (o.reverbMix >= 0.0f) room.params[0] = o.reverbMix;  // Mix is the first parameter of both models
         guitar::appendStage(preset.post, room);
     }

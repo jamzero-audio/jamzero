@@ -153,20 +153,31 @@ const EffectInfo kStages[static_cast<int>(dsp::StageType::Count)] = {
       {"Step 15", "st", -24.0f, 24.0f, 1.0f, "step_15", 12.0f},
       {"Step 16", "st", -24.0f, 24.0f, 1.0f, "step_16", 0.0f}}},
     // Order of dsp::ReverbEffect::ReverbParam and AmbienceParam
-    {"reverb", "Reverb", true, EffectNeeds::Nothing, 7,
+    {"reverb", "Reverb", true, EffectNeeds::Nothing, 8,
      {{"Mix", "%", 0.0f, 100.0f, 5.0f, "mix", 30.0f},
       {"Decay", "s", 0.2f, 20.0f, 0.1f, "decay_s", 2.2f},
       {"Size", "%", 0.0f, 100.0f, 5.0f, "size", 60.0f},
       {"Pre-delay", "ms", 0.0f, 200.0f, 1.0f, "pre_delay_ms", 20.0f},
+      {"Width", "%", 0.0f, 100.0f, 5.0f, "width", 100.0f},
       {"High cut", "Hz", 1000.0f, 20000.0f, 250.0f, "high_cut", 6000.0f},
       {"Low cut", "Hz", 20.0f, 1000.0f, 10.0f, "low_cut", 100.0f},
       {"Modulation", "%", 0.0f, 100.0f, 5.0f, "modulation", 30.0f}}},
-    {"ambience", "Ambience", true, EffectNeeds::Nothing, 5,
+    {"ambience", "Ambience", true, EffectNeeds::Nothing, 6,
      {{"Mix", "%", 0.0f, 100.0f, 5.0f, "mix", 30.0f},
       {"Size", "%", 0.0f, 100.0f, 5.0f, "size", 40.0f},
       {"Pre-delay", "ms", 0.0f, 200.0f, 1.0f, "pre_delay_ms", 0.0f},
+      {"Width", "%", 0.0f, 100.0f, 5.0f, "width", 100.0f},
       {"High cut", "Hz", 1000.0f, 20000.0f, 250.0f, "high_cut", 8000.0f},
       {"Low cut", "Hz", 20.0f, 1000.0f, 10.0f, "low_cut", 100.0f}}},
+    // Order of dsp::SpringReverbEffect::Param
+    {"spring", "Spring reverb", true, EffectNeeds::Nothing, 7,
+     {{"Mix", "%", 0.0f, 100.0f, 5.0f, "mix", 30.0f},
+      {"Decay", "s", 0.5f, 6.0f, 0.1f, "decay_s", 2.5f},
+      {"Dwell", "", 0.0f, 10.0f, 0.1f, "dwell", 5.0f},
+      {"Size", "%", 0.0f, 100.0f, 5.0f, "size", 50.0f},
+      {"Dispersion", "%", 0.0f, 100.0f, 5.0f, "dispersion", 50.0f},
+      {"Width", "%", 0.0f, 100.0f, 5.0f, "width", 100.0f},
+      {"Low cut", "Hz", 20.0f, 1000.0f, 10.0f, "low_cut", 150.0f}}},
 };
 
 // The amp row with the knobs of the one kind of model that has some
@@ -423,7 +434,8 @@ const StageCategory& stageCategory(dsp::StageType type) noexcept {
         case dsp::StageType::DelaySerial:
         case dsp::StageType::DelayRhythm: return kCategories[1];
         case dsp::StageType::Reverb:
-        case dsp::StageType::Ambience: return kCategories[3];
+        case dsp::StageType::Ambience:
+        case dsp::StageType::Spring: return kCategories[3];
         default: return kCategories[2];
     }
 }
@@ -440,6 +452,7 @@ const char* stageModelName(dsp::StageType type) noexcept {
         case dsp::StageType::PitchSequencer: return "Sequencer";
         case dsp::StageType::Reverb: return "Reverb";
         case dsp::StageType::Ambience: return "Ambience";
+        case dsp::StageType::Spring: return "Spring";
         default: return "";
     }
 }
@@ -452,8 +465,9 @@ int stageMainParams(dsp::StageType type) noexcept {
         case dsp::StageType::DelaySerial:
         case dsp::StageType::DelayRhythm: return stageTypeInfo(type).paramCount - kDelayCommonParams;  // the kind's own; the character block on request
         case dsp::StageType::FuzzFactory: return 5;  // the five knobs; the levels on request
-        case dsp::StageType::Reverb: return 4;       // mix, decay, size, pre-delay; the cuts and modulation on request
-        case dsp::StageType::Ambience: return 3;     // mix, size, pre-delay; the cuts on request
+        case dsp::StageType::Reverb: return 5;       // mix, decay, size, pre-delay, width; the cuts and modulation on request
+        case dsp::StageType::Ambience: return 4;     // mix, size, pre-delay, width; the cuts on request
+        case dsp::StageType::Spring: return 5;       // mix, decay, dwell, size, dispersion; width and low cut on request
         default: return 0;
     }
 }

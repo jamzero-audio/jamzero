@@ -62,7 +62,8 @@ bool buildModePlan(const config::LoadedPackage& package, const ModeOptions& opti
         in.id = kLocalInputId;
         in.name = guitar ? "Guitar" : "Line";
         in.origin = audiobus::InputOrigin::Local;
-        in.channels = guitar ? 1u : std::min<uint32_t>(2u, options.captureChannels);
+        // The guitar chain is stereo after a stereo effect: a mono capture feeds a two-channel input
+        in.channels = guitar ? 2u : std::min<uint32_t>(2u, options.captureChannels);
         // Jam monitors the player locally without any network round trip; elsewhere it is a setting
         in.monitor = mode == domain::DeviceMode::Jam ? true : cfg.monitor.local;
         in.gainDb = 0.0f;
@@ -70,12 +71,13 @@ bool buildModePlan(const config::LoadedPackage& package, const ModeOptions& opti
         SendStreamConfig send;
         send.busInputId = kLocalInputId;
         send.aooStreamId = kLocalSendStreamId;
+        if (guitar) send.channels = 1;  // the room hears the mean of the two sides
         for (const auto& p : peers) {
             if (p.hasSend) send.destinations.push_back({network::Endpoint{p.ipv4, p.port}, p.sendSink});
         }
         in.sendToNetwork = !send.destinations.empty();
         nc.routing.inputs.push_back(in);
-        nc.localInputs.push_back({kLocalInputId, 0});
+        nc.localInputs.push_back({kLocalInputId, 0, guitar ? 1u : 0u});
         nc.inputTrimStream = kLocalInputId;
         if (in.sendToNetwork) nc.sendStreams.push_back(std::move(send));
         plan.guitarChain = guitar;

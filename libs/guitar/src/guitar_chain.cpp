@@ -41,19 +41,45 @@ void GuitarChain::process(const ConstAudioBlock& input, AudioBlock& output) noex
     const uint32_t frames = std::min(input.frames, output.frames);
     output.frames = frames;
     output.samplePosition = input.samplePosition;
-    for (uint32_t c = 0; c < channels; ++c) {
-        if (output.channels[c] != input.channels[c]) std::memcpy(output.channels[c], input.channels[c], frames * sizeof(float));
-    }
+    if (channels == 0) return;
+    if (output.channels[0] != input.channels[0]) std::memcpy(output.channels[0], input.channels[0], frames * sizeof(float));
 
-    // Every stage works in place on the output block
-    trim_.process(ConstAudioBlock(output), output);
-    gateBypass_.process(ConstAudioBlock(output), output);
-    for (size_t i = 0; i < kMaxStagesPerZone; ++i) slots_[i].process(ConstAudioBlock(output), output);
-    ampBypass_.process(ConstAudioBlock(output), output);
-    cabBypass_.process(ConstAudioBlock(output), output);
-    eqBypass_.process(ConstAudioBlock(output), output);
-    for (size_t i = kMaxStagesPerZone; i < slots_.size(); ++i) slots_[i].process(ConstAudioBlock(output), output);
-    outputGain_.process(ConstAudioBlock(output), output);
+    // The guitar is the first channel. The fixed stages run on it alone; a stereo stage makes the first two channels differ
+    // until the next mono stage, which hears their mean. Every stage works in place on the output block.
+    float* const* ch = output.channels;
+    AudioBlock mono{ch, 1, frames, output.samplePosition};
+    AudioBlock pair{ch, std::min<uint32_t>(channels, 2u), frames, output.samplePosition};
+    bool stereo = false;
+    auto toMono = [&]() noexcept {
+        if (!stereo) return;
+        for (uint32_t i = 0; i < frames; ++i) ch[0][i] = 0.5f * (ch[0][i] + ch[1][i]);
+        stereo = false;
+    };
+    auto fixed = [&](AudioProcessor& p) noexcept {
+        toMono();
+        p.process(ConstAudioBlock(mono), mono);
+    };
+    auto stage = [&](dsp::StageSlot& slot) noexcept {
+        if (!stereo && pair.channelCount > 1) std::memcpy(ch[1], ch[0], frames * sizeof(float));
+        slot.setStereoInput(stereo);
+        slot.process(ConstAudioBlock(pair), pair);
+        stereo = slot.stereoOutput();
+    };
+
+    fixed(trim_);
+    fixed(gateBypass_);
+    for (size_t i = 0; i < kMaxStagesPerZone; ++i) stage(slots_[i]);
+    fixed(ampBypass_);
+    fixed(cabBypass_);
+    fixed(eqBypass_);
+    for (size_t i = kMaxStagesPerZone; i < slots_.size(); ++i) stage(slots_[i]);
+    if (stereo) {
+        outputGain_.process(ConstAudioBlock(pair), pair);
+    } else {
+        outputGain_.process(ConstAudioBlock(mono), mono);
+        if (channels > 1) std::memcpy(ch[1], ch[0], frames * sizeof(float));
+    }
+    for (uint32_t c = 2; c < channels; ++c) std::memcpy(ch[c], ch[0], frames * sizeof(float));
 }
 
 void GuitarChain::applyPreset(const GuitarPreset& preset) {

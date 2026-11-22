@@ -7,6 +7,17 @@
 
 namespace audionode::dsp {
 
+namespace {
+
+// A mono effect's output on every channel (not every effect copies its first channel itself)
+void copyFirst(AudioBlock& block, uint32_t channels, uint32_t frames) noexcept {
+    for (uint32_t c = 1; c < channels; ++c) {
+        if (block.channels[c] != block.channels[0]) std::memcpy(block.channels[c], block.channels[0], frames * sizeof(float));
+    }
+}
+
+}  // namespace
+
 StageSlot::~StageSlot() {
     delete active_;
     delete incoming_;
@@ -24,6 +35,7 @@ void StageSlot::prepare(uint32_t sampleRate, uint32_t maxBlockSize) {
 void StageSlot::reset() noexcept {
     mix_.setCurrentAndTarget(0.0f);
     innerActive_ = false;
+    stereoOut_ = false;
     if (active_) active_->reset();
 }
 
@@ -70,8 +82,10 @@ void StageSlot::process(const ConstAudioBlock& input, AudioBlock& output) noexce
     mix_.setTarget(wanted ? 1.0f : 0.0f);
 
     // Fully bypassed: the dry signal passes without running the effect
+    const bool stereoIn = stereoIn_ && channels >= 2;
     if (!mix_.isSmoothing() && mix_.current() == 0.0f) {
         innerActive_ = false;
+        stereoOut_ = stereoIn;
         for (uint32_t c = 0; c < channels; ++c) {
             if (output.channels[c] != input.channels[c]) std::memcpy(output.channels[c], input.channels[c], frames * sizeof(float));
         }
@@ -83,19 +97,33 @@ void StageSlot::process(const ConstAudioBlock& input, AudioBlock& output) noexce
         innerActive_ = true;
     }
     readParams(active_->type(), cache_);  // keeps the last values while another type owns the slot's parameters
+    const bool effectStereo = channels >= 2 && active_->stereoOutput();
+    const bool downmix = stereoIn && !effectStereo;  // a mono effect hears the mean of a stereo input
 
     if (!mix_.isSmoothing() && mix_.current() == 1.0f) {
-        active_->process(input, output, cache_);
+        stereoOut_ = effectStereo;
+        if (downmix) {
+            for (uint32_t i = 0; i < frames; ++i) output.channels[0][i] = 0.5f * (input.channels[0][i] + input.channels[1][i]);
+            active_->process(ConstAudioBlock(output), output, cache_);
+        } else {
+            active_->process(input, output, cache_);
+        }
+        if (!effectStereo) copyFirst(output, channels, frames);
         return;
     }
+    stereoOut_ = effectStereo || stereoIn;
 
     float* wetPtrs[kMaxChannels];
     for (uint32_t c = 0; c < channels; ++c) {
         wetPtrs[c] = scratch_.data() + static_cast<size_t>(c) * maxBlock_;
         std::memcpy(wetPtrs[c], input.channels[c], frames * sizeof(float));
     }
+    if (downmix) {
+        for (uint32_t i = 0; i < frames; ++i) wetPtrs[0][i] = 0.5f * (wetPtrs[0][i] + wetPtrs[1][i]);
+    }
     AudioBlock wet{wetPtrs, channels, frames, input.samplePosition};
     active_->process(ConstAudioBlock(wet), wet, cache_);
+    if (!effectStereo) copyFirst(wet, channels, frames);
 
     for (uint32_t i = 0; i < frames; ++i) ramp_[i] = mix_.next();
     for (uint32_t c = 0; c < channels; ++c) {

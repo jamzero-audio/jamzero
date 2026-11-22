@@ -14,11 +14,15 @@ constexpr std::array<float, ReverbEffect::kLines> kLineMs = {31.7f, 37.1f, 41.9f
 // Signs of the input into each line and of each line into the output (decorrelate the taps of a mono signal)
 constexpr std::array<float, ReverbEffect::kLines> kInSign = {1, -1, 1, 1, -1, 1, -1, -1};
 constexpr std::array<float, ReverbEffect::kLines> kOutSign = {1, 1, -1, 1, -1, -1, 1, -1};
+// Side signs: kOutSign times a Walsh row, so mid and side are orthogonal and the two sides decorrelated
+constexpr std::array<float, ReverbEffect::kLines> kSideSign = {1, -1, -1, -1, -1, 1, 1, 1};
 // Input allpasses (ms) and their gain per model
 constexpr std::array<float, ReverbEffect::kDiffusers> kDiffuserMs = {4.77f, 3.59f, 12.73f, 9.31f};
 // Early reflections of the Ambience model at full size (ms), with a sign each; the gains fall by kReflectionFall per tap
 constexpr std::array<float, ReverbEffect::kReflections> kReflectionMs = {4.3f, 7.9f, 11.3f, 14.1f, 19.7f, 23.3f, 29.9f, 34.1f, 41.5f, 47.3f, 55.1f, 63.7f};
 constexpr std::array<float, ReverbEffect::kReflections> kReflectionSign = {1, -1, 1, 1, -1, 1, -1, -1, 1, -1, 1, -1};
+// Wall of each reflection at full width (+1 left, -1 right): its side sign is its sign times this
+constexpr std::array<float, ReverbEffect::kReflections> kReflectionWall = {1, -1, -1, 1, -1, 1, 1, -1, 1, -1, -1, 1};
 constexpr float kReflectionFall = 0.85f;
 constexpr float kModulationMs = 0.5f;   // deepest line modulation: a slow chorus of the tail
 constexpr float kMaxReflectionMs = 64.0f;
@@ -93,6 +97,7 @@ ReverbEffect::Config ReverbEffect::decode(const StageParams& p) const noexcept {
         c.highCut = std::clamp(p[kReverbHighCut], 1000.0f, 20000.0f);
         c.lowCut = std::clamp(p[kReverbLowCut], 20.0f, 1000.0f);
         c.modulation = pct(p[kReverbModulation]);
+        c.width = pct(p[kReverbWidth]);
     } else {
         c.mix = pct(p[kAmbienceMix]);
         c.size = pct(p[kAmbienceSize]);
@@ -101,6 +106,7 @@ ReverbEffect::Config ReverbEffect::decode(const StageParams& p) const noexcept {
         c.highCut = std::clamp(p[kAmbienceHighCut], 1000.0f, 20000.0f);
         c.lowCut = std::clamp(p[kAmbienceLowCut], 20.0f, 1000.0f);
         c.modulation = 0.2f;
+        c.width = pct(p[kAmbienceWidth]);
     }
     return c;
 }
@@ -153,6 +159,7 @@ void ReverbEffect::process(const ConstAudioBlock& input, AudioBlock& output, con
         decay_ = c.decay;
         mix_ = c.mix;
         preDelay_ = c.preDelay;
+        width_ = c.width;
         first_ = false;
     } else {
         // Size and decay glide over about 100 ms (a size change bends the tail a little, like a delay time)
@@ -176,11 +183,17 @@ void ReverbEffect::process(const ConstAudioBlock& input, AudioBlock& output, con
     std::array<float, kDiffusers> diffuserDelay{};  // the whole buffer but its margin, read one sample before the write
     for (size_t k = 0; k < kDiffusers; ++k) diffuserDelay[k] = static_cast<float>(diffusers_[k].data.size()) - 5.0f;
 
-    const float* in = input.channels[0];
-    float* out = output.channels[0];
+    // Two channels or more: the room hears their mean and the first two get their own side; one channel gets the mono room
+    const bool stereo = channels >= 2;
+    const float* inL = input.channels[0];
+    const float* inR = input.channels[stereo ? 1 : 0];
+    float* outL = output.channels[0];
+    float* outR = output.channels[stereo ? 1 : 0];
     for (uint32_t i = 0; i < frames; ++i) {
-        const float x = in[i];
+        const float dryL = inL[i], dryR = inR[i];
+        const float x = stereo ? 0.5f * (dryL + dryR) : dryL;
         mix_ += (c.mix - mix_) * gainSmooth;
+        width_ += (c.width - width_) * gainSmooth;
         preDelay_ += (c.preDelay - preDelay_) * timeSmooth;
 
         // Cuts on what enters the room, then the pre-delay
@@ -189,14 +202,17 @@ void ReverbEffect::process(const ConstAudioBlock& input, AudioBlock& output, con
         push(pre_, lowpassIn_ - highpassIn_);
         float s = read(pre_, preDelay_);
 
-        float early = 0.0f;
+        float early = 0.0f, earlySide = 0.0f;
         if (ambience) {
             float g = 1.0f;
             for (size_t k = 0; k < kReflections; ++k) {
-                early += kReflectionSign[k] * g * read(pre_, preDelay_ + kReflectionMs[k] * reflectionScale);
+                const float tap = kReflectionSign[k] * g * read(pre_, preDelay_ + kReflectionMs[k] * reflectionScale);
+                early += tap;
+                earlySide += kReflectionWall[k] * tap;
                 g *= kReflectionFall;
             }
             early *= 0.53f;  // 1 / sqrt(sum of the squared tap gains)
+            earlySide *= 0.53f;
         }
 
         // Diffusion: four Schroeder allpasses smear the attack before it enters the loop
@@ -214,10 +230,11 @@ void ReverbEffect::process(const ConstAudioBlock& input, AudioBlock& output, con
         phase_[1] = wrap(phase_[1] + rate1);
         const std::array<float, kLines> mod = {0.0f, w0, 0.0f, w1, 0.0f, 2.0f * modDepth - w0, 0.0f, 2.0f * modDepth - w1};
         std::array<float, kLines> o{};
-        float tail = 0.0f;
+        float tail = 0.0f, tailSide = 0.0f;
         for (size_t k = 0; k < kLines; ++k) {
             o[k] = read(lines_[k], length_[k] + mod[k] - 1.0f);
             tail += kOutSign[k] * o[k];
+            tailSide += kSideSign[k] * o[k];
         }
         hadamard(o);
         const float inject = s * 0.35355339f;
@@ -228,16 +245,24 @@ void ReverbEffect::process(const ConstAudioBlock& input, AudioBlock& output, con
         }
 
         const float wet = early + tailLevel * wetGain_ * tail;
-        out[i] = x + mix_ * wet;
+        if (!stereo) {
+            outL[i] = dryL + mix_ * wet;
+            continue;
+        }
+        // Mid and side keep the level of each side whatever the width: (mid +- w side) / sqrt(1 + w^2)
+        const float side = width_ * (earlySide + tailLevel * wetGain_ * tailSide);
+        const float norm = mix_ / std::sqrt(1.0f + width_ * width_);
+        outL[i] = dryL + norm * (wet + side);
+        outR[i] = dryR + norm * (wet - side);
     }
-    for (uint32_t ch = 1; ch < channels; ++ch) std::copy(out, out + frames, output.channels[ch]);
+    for (uint32_t ch = 2; ch < channels; ++ch) std::copy(outL, outL + frames, output.channels[ch]);
 }
 
 CostEstimate ReverbEffect::estimateCost() const {
     CostEstimate c;
     c.name = kind_ == Kind::Reverb ? "reverb" : "ambience";
     // ASSUMED: interpolated line reads, loop damping, allpasses and smoothing; the Hadamard mix counts as other operations
-    c.macsPerSample = 8.0 + 2.0 * kDiffusers + 5.0 * kLines + (kind_ == Kind::Ambience ? 3.0 * kReflections : 0.0);
+    c.macsPerSample = 12.0 + 2.0 * kDiffusers + 6.0 * kLines + (kind_ == Kind::Ambience ? 4.0 * kReflections : 0.0);
     c.otherOpsPerSample = 40.0 + 24.0 + (kind_ == Kind::Ambience ? 2.0 * kReflections : 0.0);
     double samples = (kMaxPreDelayMs + (kind_ == Kind::Ambience ? kMaxReflectionMs : 0.0f)) * 48.0;
     for (float ms : kDiffuserMs) samples += ms * 48.0;

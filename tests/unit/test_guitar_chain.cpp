@@ -292,3 +292,66 @@ TEST_CASE("moveStage moves a stage within its zone and across the amp when the o
     CHECK(stageMainParams(dsp::StageType::FuzzFactory) == 5);
     CHECK(stageMainParams(dsp::StageType::Pitch) == 0);
 }
+
+namespace {
+
+// Runs the chain on two channels carrying the same guitar; returns both outputs
+std::pair<Signal, Signal> runStereo(GuitarChain& chain, const Signal& in, uint32_t block) {
+    Signal l(in), r(in);
+    for (size_t offset = 0; offset + block <= in.size(); offset += block) {
+        float* chans[2] = {l.data() + offset, r.data() + offset};
+        AudioBlock io{chans, 2, block, offset};
+        chain.process(ConstAudioBlock(io), io);
+    }
+    return {l, r};
+}
+
+}  // namespace
+
+TEST_CASE("the chain turns stereo after a reverb and a mono stage after it hears the mean of the two sides") {
+    const Signal in = makeSine(220.0, 0.3, kRate, kRate);
+    GuitarPreset base;
+    base.cabEnabled = false;
+    base.ampEnabled = false;
+
+    // Without a stereo stage both channels carry the same signal
+    {
+        auto chain = makeChain(64, base, false, false);
+        const auto [l, r] = runStereo(*chain, in, 64);
+        CHECK(l == r);
+    }
+    // A reverb last: two different sides
+    GuitarPreset wide = base;
+    REQUIRE(appendStage(wide.post, defaultStage(dsp::StageType::Reverb)));
+    {
+        auto chain = makeChain(64, wide, false, false);
+        const auto [l, r] = runStereo(*chain, in, 64);
+        CHECK(l != r);
+    }
+    // A delay after the reverb: one signal on both sides again, the delayed mean of the room
+    GuitarPreset folded = wide;
+    StageSettings echo = defaultStage(dsp::StageType::DelaySingle);
+    echo.params[2] = 0.0f;  // Mix 0: the delay passes what it hears
+    REQUIRE(appendStage(folded.post, echo));
+    {
+        auto chain = makeChain(64, folded, false, false);
+        auto reference = makeChain(64, wide, false, false);
+        const auto [l, r] = runStereo(*chain, in, 64);
+        const auto [refL, refR] = runStereo(*reference, in, 64);
+        CHECK(l == r);
+        double worst = 0.0;
+        for (size_t i = 0; i < in.size(); ++i) worst = std::max(worst, std::fabs(static_cast<double>(l[i]) - 0.5 * (refL[i] + refR[i])));
+        CHECK(worst < 1.0e-6);
+    }
+    // One channel: the reverb gives the mono room
+    {
+        auto chain = makeChain(64, wide, false, false);
+        Signal mono(in);
+        for (size_t offset = 0; offset + 64 <= mono.size(); offset += 64) {
+            float* p = mono.data() + offset;
+            AudioBlock io{&p, 1, 64, offset};
+            chain->process(ConstAudioBlock(io), io);
+        }
+        for (float v : mono) REQUIRE(std::isfinite(v));
+    }
+}

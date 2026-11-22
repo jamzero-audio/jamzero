@@ -22,6 +22,7 @@ namespace audionode::node {
 struct LocalInputMap {
     audiobus::StreamId busInputId = 0;
     uint32_t firstChannel = 0;  // channel count comes from the bus input spec
+    uint32_t captureChannels = 0;  // capture channels taken (0 = the bus input's count); fewer: the last one fills the others
 };
 
 // Publishes a local bus input as an AoO stream to remote sinks
@@ -33,6 +34,7 @@ struct SendStreamConfig {
         uint32_t remoteSinkId = 0;
     };
     std::vector<Destination> destinations;
+    uint32_t channels = 0;  // channels sent (0 = the bus input's count); 1 from a stereo input sends the mean of its first two
 };
 
 // Receives an AoO stream into a bus input
@@ -137,6 +139,10 @@ private:
     IAudioInput* trackSource_ = nullptr;
     std::vector<float> silenceStorage_;
     std::vector<float*> silencePtrs_;
+    std::vector<float> localStorage_;  // a local input made of fewer capture channels than it has
+    std::vector<float*> localPtrs_;
+    std::vector<float> sendStorage_;   // a send stream with fewer channels than its input
+    std::vector<float*> sendPtrs_;
     std::unique_ptr<tuner::TunerEngine> tuner_;
     uint32_t tunerChannel_ = 0;
     std::atomic<bool> tuning_{false};  // the tuner listens: the stream sent to the room is silent

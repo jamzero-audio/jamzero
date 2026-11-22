@@ -23,6 +23,11 @@ public:
     void process(const ConstAudioBlock& input, AudioBlock& output) noexcept override;
     void reset() noexcept override;
 
+    // Audio thread: whether the first two channels of the next block differ (a mono effect then gets their mean)
+    void setStereoInput(bool stereo) noexcept { stereoIn_ = stereo; }
+    // Audio thread: whether the first two channels of the last processed block differ
+    bool stereoOutput() const noexcept { return stereoOut_; }
+
     // --- Control thread ---
 
     // Hands over a prepared effect (nullptr empties the slot); false when too many are pending
@@ -43,6 +48,7 @@ private:
     StageEffect* incoming_ = nullptr;  // audio thread only, waits for the old one to fade out
     SmoothedValue mix_;                // 0 = dry, 1 = effect
     bool innerActive_ = false;
+    bool stereoIn_ = false, stereoOut_ = false;  // audio thread only
     StageParams cache_{};
 
     std::atomic<bool> enabled_{false};

@@ -7,6 +7,7 @@
 #include "audionode/dsp/pitch_effect.hpp"
 #include "audionode/dsp/pitch_sequencer_effect.hpp"
 #include "audionode/dsp/reverb_effect.hpp"
+#include "audionode/dsp/spring_reverb_effect.hpp"
 
 namespace audionode::dsp {
 
@@ -41,6 +42,7 @@ std::unique_ptr<StageEffect> makeStageEffect(StageType type) {
         case StageType::PitchSequencer: return std::make_unique<PitchSequencerEffect>();
         case StageType::Reverb: return std::make_unique<ReverbEffect>(ReverbEffect::Kind::Reverb);
         case StageType::Ambience: return std::make_unique<ReverbEffect>(ReverbEffect::Kind::Ambience);
+        case StageType::Spring: return std::make_unique<SpringReverbEffect>();
         default: return std::make_unique<NullEffect>();
     }
 }

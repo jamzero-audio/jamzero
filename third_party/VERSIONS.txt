@@ -9,3 +9,7 @@ NeuralAmpModelerCore  0b3d3c97b0859a3a8c92a8628c4dd89a25eb5842  https://github.c
 minimp3    master ea99364f61c14656440e8d77e9c233ccf3124633 (2026-07-27)  https://github.com/lieff/minimp3  (CC0; minimp3.h only)
 miniaudio  v0.11.26 (2026-10-31)  https://github.com/mackron/miniaudio  (public domain or MIT-0, licence texts at the end of miniaudio.h; miniaudio.h only, compiled once in platforms/desktop with decoding, encoding, engine and node graph disabled)
 pugl      main 1bfb22ff48a99f76186dff47c1e4324ea4656be3 (2026-11-17)  https://github.com/lv2/pugl  (ISC licence in third_party/pugl/COPYING; include/pugl {pugl,gl,stub,attributes}.h and src/ without the Cairo and Vulkan backends; built by cmake/ThirdParty.cmake, Objective-C classes renamed with an AudioNode prefix)
+clap      1.2.10  https://github.com/free-audio/clap  (MIT; include/ only; the versions below are the ones clap-wrapper's own build pins)
+clap-wrapper  main c3a2531a5e66572b4246fc64271e2103d0de37bb (2026-11-19)  https://github.com/free-audio/clap-wrapper  (MIT; without tests/ and docs/)
+vst3sdk   v3.8.0_build_66  https://github.com/steinbergmedia/vst3sdk  (MIT since 3.8; base, pluginterfaces, public.sdk and cmake only, without samples, vstgui4, doc, tutorials and the AU/AAX/VST2/inter-app wrappers)
+AudioUnitSDK  AudioUnitSDK-1.1.0  https://github.com/apple/AudioUnitSDK  (Apache 2.0; the newer releases need C++20)

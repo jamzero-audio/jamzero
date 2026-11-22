@@ -1,6 +1,6 @@
 // ESP32-P4 harness: the shared node runtime driven by FreeRTOS tasks, with a package stored in flash.
 // Audio I/O is synthetic in the emulator (no I2S peripheral there) and the audio shield over I2S on the board
-// (CONFIG_AUDIONODE_REAL_I2S); everything else is the code the simulator runs.
+// (CONFIG_JAMZERO_REAL_I2S); everything else is the code the simulator runs.
 #include <algorithm>
 #include <atomic>
 #include <cmath>
@@ -10,16 +10,16 @@
 #include <memory>
 #include <vector>
 
-#include "audionode/cost_model.hpp"
-#include "audionode/device/audio_shield.hpp"
-#include "audionode/device/i2s_audio_device.hpp"
-#include "audionode/network/aoo_runtime.hpp"
-#include "audionode/network/aoo_session.hpp"
-#include "audionode/network/udp_socket.hpp"
-#include "audionode/node/node_controller.hpp"
-#include "audionode/node/node_host.hpp"
-#include "audionode/player/mp3_stream.hpp"
-#include "audionode/player/resampler.hpp"
+#include "jamzero/cost_model.hpp"
+#include "jamzero/device/audio_shield.hpp"
+#include "jamzero/device/i2s_audio_device.hpp"
+#include "jamzero/network/aoo_runtime.hpp"
+#include "jamzero/network/aoo_session.hpp"
+#include "jamzero/network/udp_socket.hpp"
+#include "jamzero/node/node_controller.hpp"
+#include "jamzero/node/node_host.hpp"
+#include "jamzero/player/mp3_stream.hpp"
+#include "jamzero/player/resampler.hpp"
 #include "esp_clk_tree.h"
 #include "esp_cpu.h"
 #include "esp_heap_caps.h"
@@ -34,7 +34,7 @@
 #include "freertos/semphr.h"
 #include "freertos/task.h"
 
-using namespace audionode;
+using namespace jamzero;
 using domain::Command;
 using domain::CommandStatus;
 using domain::DeviceMode;
@@ -153,7 +153,7 @@ void printStats(const char* label, const BlockStats& s, uint32_t budget) {
 // Audio task: the equivalent of the I2S DMA callback. Paced by a timer, or free-running for a burst benchmark
 void audioTaskMain(void*) {
     App& a = *app;
-#if CONFIG_AUDIONODE_REAL_I2S
+#if CONFIG_JAMZERO_REAL_I2S
     // On the board the I2S DMA paces the loop: reading a block waits for it. Starts once the node is active.
     ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
     for (;;) a.host.processAudioBlock();
@@ -240,7 +240,7 @@ bool shieldPhase() {
         std::printf("  shield: I2C/GPIO init failed %s\n", error.c_str());
         return false;
     }
-#if CONFIG_AUDIONODE_REAL_I2S
+#if CONFIG_JAMZERO_REAL_I2S
     // The codec is an I2S slave: the clocks have to run before it is configured
     if (!a.i2sPort.start()) {
         std::printf("  shield: I2S start failed\n");
@@ -251,7 +251,7 @@ bool shieldPhase() {
     a.output.setDownstream(&a.i2sDevice->output());
     std::printf("  I2S: master, 48 kHz, 32-bit slots, MCLK 256 x fs on GPIO%d\n", esp::ShieldPins::kMclk);
 #else
-    std::printf("  I2S: not emulated, synthetic audio stays in use (build with CONFIG_AUDIONODE_REAL_I2S on the board)\n");
+    std::printf("  I2S: not emulated, synthetic audio stays in use (build with CONFIG_JAMZERO_REAL_I2S on the board)\n");
 #endif
     a.shield = std::make_unique<device::AudioShield>(a.i2c, a.pins, a.delay);
     device::AudioShieldConfig config;
@@ -562,7 +562,7 @@ void controlTaskMain(void*) {
         return hz;
     }();
     a.budgetCycles = static_cast<uint32_t>(static_cast<uint64_t>(cpuHz) * kBlock / kRate);
-    std::printf("\n== Audio Node on ESP32-P4: cpu %u MHz, block %u frames, budget %u cycles (%.3f ms)\n",
+    std::printf("\n== JamZero on ESP32-P4: cpu %u MHz, block %u frames, budget %u cycles (%.3f ms)\n",
                 static_cast<unsigned>(cpuHz / 1000000), static_cast<unsigned>(kBlock), static_cast<unsigned>(a.budgetCycles),
                 1000.0 * kBlock / kRate);
 
@@ -575,7 +575,7 @@ void controlTaskMain(void*) {
     const esp_err_t err = esp_vfs_fat_spiflash_mount_ro("/package", "package", &mount);
     if (err != ESP_OK) {
         std::printf("package mount failed: %d\n", static_cast<int>(err));
-        std::printf("AUDIONODE_P4_RESULT FAIL\n");
+        std::printf("JAMZERO_P4_RESULT FAIL\n");
         vTaskDelete(nullptr);
     }
 
@@ -592,7 +592,7 @@ void controlTaskMain(void*) {
     std::string error;
     if (!a.controller->importPackage(std::make_shared<esp::PosixFileSource>("/package"), &error)) {
         std::printf("import failed: %s\n", error.c_str());
-        std::printf("AUDIONODE_P4_RESULT FAIL\n");
+        std::printf("JAMZERO_P4_RESULT FAIL\n");
         vTaskDelete(nullptr);
     }
     std::printf("package imported in %.1f ms (validation of every file and preset)\n",
@@ -608,7 +608,7 @@ void controlTaskMain(void*) {
                 static_cast<unsigned>(heap_caps_get_free_size(MALLOC_CAP_INTERNAL) / 1024),
                 static_cast<unsigned>(heap_caps_get_free_size(MALLOC_CAP_SPIRAM) / 1024));
 
-#if CONFIG_AUDIONODE_REAL_I2S
+#if CONFIG_JAMZERO_REAL_I2S
     // Live audio: the benchmark phases drive the audio task with synthetic pacing, so on the board it just runs and reports
     xTaskNotifyGive(a.audioTask);
     std::printf("\n== Live audio through the shield (status every 5 s)\n");
@@ -686,15 +686,15 @@ void controlTaskMain(void*) {
                 static_cast<unsigned>(uxTaskGetStackHighWaterMark(nullptr)));
     std::printf("  controller: %u mode changes, %u preset changes, %u failed\n", static_cast<unsigned>(stats.modeChanges),
                 static_cast<unsigned>(stats.presetChanges), static_cast<unsigned>(stats.failedCommands));
-    std::printf("\nAUDIONODE_P4_RESULT %s\n", pass ? "PASS" : "FAIL");
+    std::printf("\nJAMZERO_P4_RESULT %s\n", pass ? "PASS" : "FAIL");
     vTaskDelete(nullptr);
 }
 
 }  // namespace
 
 extern "C" void app_main(void) {
-    audionode::guitar::registerWaveNetInt16Pie();  // before any model is built
-    audionode::esp::registerResamplePie();         // before any track is opened
+    jamzero::guitar::registerWaveNetInt16Pie();  // before any model is built
+    jamzero::esp::registerResamplePie();         // before any track is opened
     app = new App();
     app->burstDone = xSemaphoreCreateBinary();
     const esp_timer_create_args_t args = {.callback = pacerCallback, .arg = nullptr, .dispatch_method = ESP_TIMER_TASK,

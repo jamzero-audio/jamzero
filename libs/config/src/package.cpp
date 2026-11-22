@@ -1,13 +1,13 @@
-#include "audionode/config/package.hpp"
+#include "jamzero/config/package.hpp"
 
 #include <algorithm>
 #include <string>
 #include <string_view>
 
-#include "audionode/config/paths.hpp"
-#include "audionode/config/prepared_preset.hpp"
+#include "jamzero/config/paths.hpp"
+#include "jamzero/config/prepared_preset.hpp"
 
-namespace audionode::config {
+namespace jamzero::config {
 
 std::string PackageReport::message() const {
     std::string out;
@@ -213,4 +213,4 @@ bool loadPackage(IFileSource& source, const PackageLimits& limits, LoadedPackage
     return true;
 }
 
-}  // namespace audionode::config
+}  // namespace jamzero::config

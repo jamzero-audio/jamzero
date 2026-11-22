@@ -5,11 +5,11 @@
 #include <vector>
 
 #include "ui_fixtures.hpp"
-#include "audionode/ui/presenter.hpp"
+#include "jamzero/ui/presenter.hpp"
 
-using namespace audionode;
-using namespace audionode::ui;
-using audionode::testing::DeviceBackend;
+using namespace jamzero;
+using namespace jamzero::ui;
+using jamzero::testing::DeviceBackend;
 using domain::CommandStatus;
 using domain::CommandType;
 using domain::DeviceMode;

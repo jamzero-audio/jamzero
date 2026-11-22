@@ -9,20 +9,20 @@
 
 #include <nlohmann/json.hpp>
 
-#include "audionode/guitar/guitar_chain.hpp"
-#include "audionode/guitar/neural_model.hpp"
-#include "audionode/testkit/alloc_guard.hpp"
-#include "audionode/testkit/analysis.hpp"
-#include "audionode/testkit/signals.hpp"
+#include "jamzero/guitar/guitar_chain.hpp"
+#include "jamzero/guitar/neural_model.hpp"
+#include "jamzero/testkit/alloc_guard.hpp"
+#include "jamzero/testkit/analysis.hpp"
+#include "jamzero/testkit/signals.hpp"
 #include "fir_amp.hpp"
 #include "fir_amp_design.hpp"
 #include "guitar_fixtures.hpp"
 
-using namespace audionode;
-using namespace audionode::guitar;
-using namespace audionode::testkit;
-using audionode::testing::loadFixtureBytes;
-using audionode::testing::loadFixtureText;
+using namespace jamzero;
+using namespace jamzero::guitar;
+using namespace jamzero::testkit;
+using jamzero::testing::loadFixtureBytes;
+using jamzero::testing::loadFixtureText;
 using json = nlohmann::json;
 
 namespace {

@@ -1,4 +1,4 @@
-#include "audionode/desktop/png_io.hpp"
+#include "jamzero/desktop/png_io.hpp"
 
 #include <zlib.h>
 
@@ -7,7 +7,7 @@
 #include <fstream>
 #include <iterator>
 
-namespace audionode::desktop {
+namespace jamzero::desktop {
 
 namespace {
 
@@ -135,4 +135,4 @@ bool readPng(const std::string& path, std::vector<uint32_t>& pixels, uint32_t& w
     return true;
 }
 
-}  // namespace audionode::desktop
+}  // namespace jamzero::desktop

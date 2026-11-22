@@ -13,42 +13,42 @@
 
 #include <nlohmann/json.hpp>
 
-#include "audionode/config/authoring.hpp"
-#include "audionode/config/documents.hpp"
-#include "audionode/desktop/desktop_backend.hpp"
-#include "audionode/desktop/desktop_node.hpp"
-#include "audionode/desktop/user_package.hpp"
-#include "audionode/desktop/window.hpp"
-#include "audionode/ui/presenter.hpp"
-#include "audionode/ui/ui_view.hpp"
+#include "jamzero/config/authoring.hpp"
+#include "jamzero/config/documents.hpp"
+#include "jamzero/desktop/desktop_backend.hpp"
+#include "jamzero/desktop/desktop_node.hpp"
+#include "jamzero/desktop/user_package.hpp"
+#include "jamzero/desktop/window.hpp"
+#include "jamzero/ui/presenter.hpp"
+#include "jamzero/ui/ui_view.hpp"
 
 #if defined(__APPLE__)
 #include <os/log.h>
 #endif
 
-namespace audionode::plugin {
+namespace jamzero::plugin {
 
 namespace {
 
 // What went wrong, where the user can find it: the system log on macOS (a host's stderr goes nowhere), stderr elsewhere
 void report(const std::string& text) {
 #if defined(__APPLE__)
-    static os_log_t log = os_log_create("org.audionode.audio-node", "plugin");
-    os_log_error(log, "Audio Node: %{public}s", text.c_str());
+    static os_log_t log = os_log_create("org.jamzero.jamzero", "plugin");
+    os_log_error(log, "JamZero: %{public}s", text.c_str());
 #endif
-    std::fprintf(stderr, "Audio Node: %s\n", text.c_str());
+    std::fprintf(stderr, "JamZero: %s\n", text.c_str());
 }
 
 constexpr uint32_t kUiWidth = 640;  // the panel; the host may resize the view, which keeps this aspect ratio
 constexpr uint32_t kUiHeight = 480;
-constexpr const char* kStateFormat = "audio-node-plugin";
+constexpr const char* kStateFormat = "jamzero-plugin";
 constexpr int kStateVersion = 1;
 
 const char* const kFeatures[] = {CLAP_PLUGIN_FEATURE_AUDIO_EFFECT, CLAP_PLUGIN_FEATURE_DISTORTION, CLAP_PLUGIN_FEATURE_STEREO, nullptr};
 
 const clap_plugin_descriptor_t kDescriptor = {
-    CLAP_VERSION_INIT, kPluginId, "Audio Node", "Audio Node", "", "", "", "0.1.0",
-    "Guitar amp models, cabinets and effects of the Audio Node pedal", kFeatures};
+    CLAP_VERSION_INIT, kPluginId, "JamZero", "JamZero", "", "", "", "0.1.0",
+    "Guitar amp models, cabinets and effects of the JamZero pedal", kFeatures};
 
 #if defined(__APPLE__)
 constexpr const char* kWindowApi = CLAP_WINDOW_API_COCOA;
@@ -375,12 +375,12 @@ const clap_plugin_factory_t kFactory = {
 
 }  // namespace
 
-}  // namespace audionode::plugin
+}  // namespace jamzero::plugin
 
-bool audionodeClapInit(const char*) { return true; }
+bool jamzeroClapInit(const char*) { return true; }
 
-void audionodeClapDeinit() {}
+void jamzeroClapDeinit() {}
 
-const void* audionodeClapGetFactory(const char* factoryId) {
-    return std::strcmp(factoryId, CLAP_PLUGIN_FACTORY_ID) == 0 ? &audionode::plugin::kFactory : nullptr;
+const void* jamzeroClapGetFactory(const char* factoryId) {
+    return std::strcmp(factoryId, CLAP_PLUGIN_FACTORY_ID) == 0 ? &jamzero::plugin::kFactory : nullptr;
 }

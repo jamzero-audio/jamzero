@@ -3,15 +3,15 @@
 #include <cmath>
 #include <vector>
 
-#include "audionode/device/audio_shield.hpp"
-#include "audionode/device/i2s_audio_device.hpp"
-#include "audionode/sim/es8388_model.hpp"
-#include "audionode/sim/shield_rig.hpp"
-#include "audionode/sim/virtual_audio.hpp"
+#include "jamzero/device/audio_shield.hpp"
+#include "jamzero/device/i2s_audio_device.hpp"
+#include "jamzero/sim/es8388_model.hpp"
+#include "jamzero/sim/shield_rig.hpp"
+#include "jamzero/sim/virtual_audio.hpp"
 
-using namespace audionode;
-using namespace audionode::sim;
-namespace es = audionode::device::es8388;
+using namespace jamzero;
+using namespace jamzero::sim;
+namespace es = jamzero::device::es8388;
 
 namespace {
 

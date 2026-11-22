@@ -5,19 +5,19 @@
 #include <complex>
 #include <vector>
 
-#include "audionode/dsp/delay_effect.hpp"
-#include "audionode/dsp/pitch_effect.hpp"
-#include "audionode/dsp/pitch_sequencer_effect.hpp"
-#include "audionode/dsp/biquad.hpp"
-#include "audionode/dsp/reverb_effect.hpp"
-#include "audionode/dsp/spring_reverb_effect.hpp"
-#include "audionode/dsp/stage_registry.hpp"
-#include "audionode/dsp/stage_slot.hpp"
-#include "audionode/testkit/alloc_guard.hpp"
-#include "audionode/testkit/wav.hpp"
-#include "audionode/tuner/pitch_detector.hpp"
+#include "jamzero/dsp/delay_effect.hpp"
+#include "jamzero/dsp/pitch_effect.hpp"
+#include "jamzero/dsp/pitch_sequencer_effect.hpp"
+#include "jamzero/dsp/biquad.hpp"
+#include "jamzero/dsp/reverb_effect.hpp"
+#include "jamzero/dsp/spring_reverb_effect.hpp"
+#include "jamzero/dsp/stage_registry.hpp"
+#include "jamzero/dsp/stage_slot.hpp"
+#include "jamzero/testkit/alloc_guard.hpp"
+#include "jamzero/testkit/wav.hpp"
+#include "jamzero/tuner/pitch_detector.hpp"
 
-using namespace audionode;
+using namespace jamzero;
 
 namespace {
 
@@ -551,7 +551,7 @@ TEST_CASE("whammy process does not allocate") {
 
 TEST_CASE("whammy shifts the recorded DI pluck") {
     testkit::WavData wav;
-    REQUIRE(testkit::readWav(std::string(AUDIONODE_FIXTURE_DIR) + "/di_pluck.wav", wav));
+    REQUIRE(testkit::readWav(std::string(JAMZERO_FIXTURE_DIR) + "/di_pluck.wav", wav));
     REQUIRE(wav.sampleRate == kRate);
     for (float semis : {12.0f, 7.0f, 5.0f}) {
         Rig rig(semis);

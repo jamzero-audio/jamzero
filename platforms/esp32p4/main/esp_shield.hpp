@@ -4,15 +4,15 @@
 #include <cstdint>
 #include <string>
 
-#include "audionode/device/i2s_port.hpp"
-#include "audionode/device/platform.hpp"
+#include "jamzero/device/i2s_port.hpp"
+#include "jamzero/device/platform.hpp"
 
 // Opaque driver handles, so that this header does not pull the IDF driver headers into every file
 struct i2c_master_bus_t;
 struct i2c_master_dev_t;
 struct i2s_channel_obj_t;
 
-namespace audionode::esp {
+namespace jamzero::esp {
 
 // Header pins used by the audio shield on the Waveshare ESP32-P4-ETH (GPIO9-13 belong to the onboard ES8311)
 struct ShieldPins {
@@ -85,4 +85,4 @@ private:
     std::atomic<uint64_t> writeTimeouts_{0};
 };
 
-}  // namespace audionode::esp
+}  // namespace jamzero::esp

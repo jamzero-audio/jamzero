@@ -3,9 +3,9 @@
 #include <cstdint>
 #include <vector>
 
-#include "audionode/audio_block.hpp"
+#include "jamzero/audio_block.hpp"
 
-namespace audionode::testing {
+namespace jamzero::testing {
 
 // Planar buffer owning its samples with block views for the audio interfaces
 class Buf {
@@ -54,4 +54,4 @@ std::vector<std::vector<float>> runProcessor(Processor& p, const std::vector<std
     return out;
 }
 
-}  // namespace audionode::testing
+}  // namespace jamzero::testing

@@ -1,11 +1,11 @@
-#include "audionode/dsp/stage_slot.hpp"
+#include "jamzero/dsp/stage_slot.hpp"
 
 #include <algorithm>
 #include <cstring>
 
-#include "audionode/dsp/stage_registry.hpp"
+#include "jamzero/dsp/stage_registry.hpp"
 
-namespace audionode::dsp {
+namespace jamzero::dsp {
 
 namespace {
 
@@ -134,4 +134,4 @@ void StageSlot::process(const ConstAudioBlock& input, AudioBlock& output) noexce
     }
 }
 
-}  // namespace audionode::dsp
+}  // namespace jamzero::dsp

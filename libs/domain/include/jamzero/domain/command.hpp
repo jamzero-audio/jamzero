@@ -1,0 +1,90 @@
+#pragma once
+
+#include <cstdint>
+#include <string>
+
+namespace jamzero::domain {
+
+using StreamId = uint32_t;
+
+// Stream of the backing track player in the device state; the Mix screen leaves it to the Player screen
+constexpr StreamId kTrackStreamId = 50;
+
+// Declarative operating modes; changed by configuration, never by reflashing
+enum class DeviceMode : uint8_t { Guitar, Audio, Monitor, Jam };
+
+const char* deviceModeName(DeviceMode mode) noexcept;
+bool parseDeviceMode(const char* text, DeviceMode& out) noexcept;
+
+enum class CommandType : uint8_t {
+    ChangeMode,
+    SelectPreset,
+    SelectRoom,
+    SetVolume,
+    SetGain,
+    SetMute,
+    SetStreamGain,
+    SetStreamMute,
+    SetEffectEnabled,
+    SetEffectParam,
+    SetEffectType,
+    SavePreset,
+    ClonePreset,
+    PlayTrack,
+    StopTrack,
+    SeekTrack,
+    SetTuner,
+    SetModel,
+    SetCabinet,
+    RescanLibrary,
+    MoveEffect
+};
+
+const char* commandTypeName(CommandType type) noexcept;
+
+// Control command independent of its origin (touchscreen, web configurator, future controls)
+struct Command {
+    CommandType type = CommandType::SetMute;
+    DeviceMode mode = DeviceMode::Guitar;  // ChangeMode
+    int32_t index = 0;                     // SelectPreset / SelectRoom / PlayTrack / effect index / SeekTrack position in ms
+    int32_t param = 0;                     // SetEffectParam: parameter of the effect; MoveEffect: -1 towards the input, +1 towards the output
+    std::string text;                      // ClonePreset: name of the new preset (empty = automatic); SetEffectType: effect type id (empty = none);
+                                           // SetModel / SetCabinet: package path of the file (empty = none)
+    StreamId streamId = 0;                 // SetStreamGain / SetStreamMute
+    float value = 0.0f;                    // dB for SetVolume / SetGain / SetStreamGain, parameter value for SetEffectParam
+    bool flag = false;                     // SetMute / SetStreamMute / SetEffectEnabled / SetTuner
+
+    static Command changeMode(DeviceMode m);
+    static Command selectPreset(int32_t presetIndex);
+    static Command selectRoom(int32_t roomIndex);
+    static Command setVolume(float db);
+    static Command setGain(float db);
+    static Command setMute(bool muted);
+    static Command setStreamGain(StreamId stream, float db);
+    static Command setStreamMute(StreamId stream, bool muted);
+    static Command setEffectEnabled(int32_t effect, bool enabled);
+    static Command setEffectParam(int32_t effect, int32_t param, float value);
+    // Puts an effect type on a stage row or on an "add" row of the effects list (empty id removes the stage)
+    static Command setEffectType(int32_t effect, std::string typeId);
+    // Writes the edited settings over the current preset
+    static Command savePreset();
+    // Writes the edited settings as a new preset and selects it
+    static Command clonePreset(std::string name = {});
+    // Plays the track at `index` of the track list from its start (a running track fades out first)
+    static Command playTrack(int32_t trackIndex);
+    static Command stopTrack();
+    // Jumps the playing track to a position in milliseconds (a finished track restarts there); clamped to the duration
+    static Command seekTrack(int32_t positionMs);
+    // Starts or stops the tuner: while it listens the output and the stream sent to the room are silent
+    static Command setTuner(bool active);
+    // Puts another amp model (a file of DeviceState::models) or none in the edited preset; the knobs take the new model's values
+    static Command setModel(std::string path);
+    // Puts another cabinet impulse response (a file of DeviceState::cabinets) or none in the edited preset
+    static Command setCabinet(std::string path);
+    // Lists the models, impulse responses and preset files again (files dropped into the package folders appear)
+    static Command rescanLibrary();
+    // Moves the stage of an effects row one place towards the input (-1) or the output (+1), across the amp when it is at the edge
+    static Command moveEffect(int32_t effect, int32_t delta);
+};
+
+}  // namespace jamzero::domain

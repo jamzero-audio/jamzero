@@ -3,9 +3,9 @@
 #include <cmath>
 #include <limits>
 
-#include "audionode/domain/device.hpp"
+#include "jamzero/domain/device.hpp"
 
-using namespace audionode::domain;
+using namespace jamzero::domain;
 
 namespace {
 

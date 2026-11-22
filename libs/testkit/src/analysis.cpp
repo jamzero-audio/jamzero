@@ -1,10 +1,10 @@
-#include "audionode/testkit/analysis.hpp"
+#include "jamzero/testkit/analysis.hpp"
 
 #include <algorithm>
 #include <cmath>
 #include <cstring>
 
-namespace audionode::testkit {
+namespace jamzero::testkit {
 
 namespace {
 constexpr double kTwoPi = 6.283185307179586476925286766559;
@@ -92,4 +92,4 @@ uint64_t hashSignal(const Signal& s) {
     return h;
 }
 
-}  // namespace audionode::testkit
+}  // namespace jamzero::testkit

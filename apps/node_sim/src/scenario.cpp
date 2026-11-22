@@ -1,4 +1,4 @@
-#include "audionode/sim/scenario.hpp"
+#include "jamzero/sim/scenario.hpp"
 
 #include <cstdio>
 #include <fstream>
@@ -9,7 +9,7 @@
 
 #include <nlohmann/json.hpp>
 
-namespace audionode::sim {
+namespace jamzero::sim {
 
 using json = nlohmann::json;
 
@@ -463,4 +463,4 @@ bool validateScenario(const ScenarioSpec& spec, std::string* error) {
     return true;
 }
 
-}  // namespace audionode::sim
+}  // namespace jamzero::sim

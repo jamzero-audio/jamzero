@@ -1,10 +1,10 @@
 #include <initializer_list>
 
-#include "audionode/domain/command.hpp"
+#include "jamzero/domain/command.hpp"
 
 #include <cstring>
 
-namespace audionode::domain {
+namespace jamzero::domain {
 
 const char* deviceModeName(DeviceMode mode) noexcept {
     switch (mode) {
@@ -205,4 +205,4 @@ Command Command::stopTrack() {
     return c;
 }
 
-}  // namespace audionode::domain
+}  // namespace jamzero::domain

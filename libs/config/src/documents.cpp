@@ -1,6 +1,6 @@
-#include "audionode/config/documents.hpp"
+#include "jamzero/config/documents.hpp"
 
-#include "audionode/guitar/effect_table.hpp"
+#include "jamzero/guitar/effect_table.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -11,9 +11,9 @@
 
 #include <nlohmann/json.hpp>
 
-#include "audionode/config/paths.hpp"
+#include "jamzero/config/paths.hpp"
 
-namespace audionode::config {
+namespace jamzero::config {
 
 using json = nlohmann::json;
 
@@ -492,4 +492,4 @@ bool parsePreset(std::string_view text, const PackageLimits& limits, PresetDoc& 
     });
 }
 
-}  // namespace audionode::config
+}  // namespace jamzero::config

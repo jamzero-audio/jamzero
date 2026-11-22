@@ -1,8 +1,8 @@
-#include "audionode/node/mode_profile.hpp"
+#include "jamzero/node/mode_profile.hpp"
 
 #include <algorithm>
 
-namespace audionode::node {
+namespace jamzero::node {
 
 namespace {
 
@@ -135,4 +135,4 @@ bool buildModePlan(const config::LoadedPackage& package, const ModeOptions& opti
     return true;
 }
 
-}  // namespace audionode::node
+}  // namespace jamzero::node

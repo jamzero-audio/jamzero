@@ -19,7 +19,7 @@ idf.py build >/dev/null
 idf.py merge-bin >/dev/null
 
 extra=""
-[ "$1" = "--trace" ] && extra="--elf build/audio_node_p4.elf --trace $2 --trace-pc-period 4"
+[ "$1" = "--trace" ] && extra="--elf build/jamzero_p4.elf --trace $2 --trace-pc-period 4"
 
 # The peers start first and stay silent until the device sends its first datagram, so none is lost to a late start. They send
 # to the device through the emulator's host forwarding; the device reaches them through its gateway address.
@@ -35,7 +35,7 @@ stop_peers() {
 trap stop_peers EXIT
 
 # shellcheck disable=SC2086
-esp-emu --chip esp32p4 --firmware build/merged-binary.bin --timeout 900 --exit-on AUDIONODE_P4_RESULT \
+esp-emu --chip esp32p4 --firmware build/merged-binary.bin --timeout 900 --exit-on JAMZERO_P4_RESULT \
     --i2c-dev 0:0x10 --net "user,hostfwd=udp:127.0.0.1:$HOST_FWD_PORT-:9000" $extra 2>&1 |
     grep --line-buffered -vE '^(I|W) \(|^\[INFO|^ +[╻┏━┫┗╹]|^MEPC|^Core|^[A-Z0-9/]+ +: 0x' |
     while IFS= read -r line; do

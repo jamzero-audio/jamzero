@@ -1,4 +1,4 @@
-#include "audionode/testkit/alloc_guard.hpp"
+#include "jamzero/testkit/alloc_guard.hpp"
 
 #include <atomic>
 #include <cstdlib>
@@ -24,7 +24,7 @@ void* countedAlloc(std::size_t size, std::size_t alignment) {
 
 }  // namespace
 
-namespace audionode::testkit {
+namespace jamzero::testkit {
 
 AllocGuard::AllocGuard() {
     g_activeGuards.fetch_add(1);
@@ -35,7 +35,7 @@ AllocGuard::~AllocGuard() { g_activeGuards.fetch_sub(1); }
 
 uint64_t AllocGuard::allocations() const { return g_allocations.load() - start_; }
 
-}  // namespace audionode::testkit
+}  // namespace jamzero::testkit
 
 void* operator new(std::size_t size) { return countedAlloc(size, alignof(std::max_align_t)); }
 void* operator new[](std::size_t size) { return countedAlloc(size, alignof(std::max_align_t)); }

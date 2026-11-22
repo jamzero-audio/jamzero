@@ -4,10 +4,10 @@
 #include <string>
 #include <thread>
 
-#include "audionode/desktop/duplex_audio.hpp"
-#include "audionode/sim/live_pump.hpp"
+#include "jamzero/desktop/duplex_audio.hpp"
+#include "jamzero/sim/live_pump.hpp"
 
-namespace audionode::uisim {
+namespace jamzero::uisim {
 
 // Real speakers and capture for a LivePump through one duplex device (miniaudio). The device callback pushes the capture
 // and renders the output, so the node runs on the audio clock. A small thread runs the card player's decoder like the firmware does.
@@ -40,4 +40,4 @@ private:
     bool started_ = false;
 };
 
-}  // namespace audionode::uisim
+}  // namespace jamzero::uisim

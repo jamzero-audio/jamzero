@@ -1,9 +1,9 @@
-#include "audionode/dsp/bypass.hpp"
+#include "jamzero/dsp/bypass.hpp"
 
 #include <algorithm>
 #include <cstring>
 
-namespace audionode::dsp {
+namespace jamzero::dsp {
 
 Bypass::Bypass(AudioProcessor& inner, bool bypassed, double fadeSeconds)
     : inner_(inner), bypassed_(bypassed), fadeSeconds_(fadeSeconds), innerActive_(!bypassed) {
@@ -75,4 +75,4 @@ void Bypass::process(const ConstAudioBlock& input, AudioBlock& output) noexcept 
     }
 }
 
-}  // namespace audionode::dsp
+}  // namespace jamzero::dsp

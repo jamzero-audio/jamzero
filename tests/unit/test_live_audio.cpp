@@ -2,10 +2,10 @@
 
 #include <vector>
 
-#include "audionode/desktop/live_audio.hpp"
+#include "jamzero/desktop/live_audio.hpp"
 
-using namespace audionode;
-using namespace audionode::desktop;
+using namespace jamzero;
+using namespace jamzero::desktop;
 
 namespace {
 

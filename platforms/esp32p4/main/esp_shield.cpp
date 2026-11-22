@@ -6,7 +6,7 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 
-namespace audionode::esp {
+namespace jamzero::esp {
 
 namespace {
 constexpr int kI2cTimeoutMs = 50;
@@ -165,4 +165,4 @@ device::I2sStats EspI2sPort::stats() const noexcept {
     return s;
 }
 
-}  // namespace audionode::esp
+}  // namespace jamzero::esp

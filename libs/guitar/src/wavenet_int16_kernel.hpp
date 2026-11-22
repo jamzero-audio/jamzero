@@ -6,7 +6,7 @@
 #include <new>
 #include <vector>
 
-namespace audionode::guitar {
+namespace jamzero::guitar {
 
 // Allocator giving vectors 16-byte alignment, as the 128-bit vector loads of the ESP32-P4 need
 template <typename T>
@@ -187,4 +187,4 @@ inline WaveNetInt16HeadFn waveNetInt16HeadKernel() {
     return fn ? fn : &waveNetInt16HeadPortable;
 }
 
-}  // namespace audionode::guitar
+}  // namespace jamzero::guitar

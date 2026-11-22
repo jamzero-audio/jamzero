@@ -1,11 +1,11 @@
-#include "audionode/dsp/rate_converter.hpp"
+#include "jamzero/dsp/rate_converter.hpp"
 
 #include <algorithm>
 #include <cmath>
 #include <cstring>
 #include <numeric>
 
-namespace audionode::dsp {
+namespace jamzero::dsp {
 
 namespace {
 
@@ -147,4 +147,4 @@ void RateConverter::convertChunk(const float* const* in, size_t frames, float* c
     }
 }
 
-}  // namespace audionode::dsp
+}  // namespace jamzero::dsp

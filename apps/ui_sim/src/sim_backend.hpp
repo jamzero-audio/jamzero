@@ -2,10 +2,10 @@
 
 #include <string>
 
-#include "audionode/sim/simulator.hpp"
-#include "audionode/ui/backend.hpp"
+#include "jamzero/sim/simulator.hpp"
+#include "jamzero/ui/backend.hpp"
 
-namespace audionode::uisim {
+namespace jamzero::uisim {
 
 // Connects the touchscreen UI to one node of the native simulator; the UI sees only the domain state and ControlCommands
 class SimBackend final : public ui::IUiBackend {
@@ -28,4 +28,4 @@ private:
     std::string packageDir_;
 };
 
-}  // namespace audionode::uisim
+}  // namespace jamzero::uisim

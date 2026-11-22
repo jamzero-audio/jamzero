@@ -1,10 +1,10 @@
-#include "audionode/desktop/audio_session.hpp"
+#include "jamzero/desktop/audio_session.hpp"
 
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
 
-namespace audionode::desktop {
+namespace jamzero::desktop {
 
 namespace fs = std::filesystem;
 
@@ -47,10 +47,10 @@ bool saveAudioDeviceChoice(const std::string& path, const AudioDeviceChoice& cho
 std::string defaultAudioDeviceChoicePath() {
 #if defined(_WIN32)
     const char* home = std::getenv("APPDATA");
-    const fs::path dir = fs::path(home ? home : ".") / "audio-node";
+    const fs::path dir = fs::path(home ? home : ".") / "jamzero";
 #else
     const char* home = std::getenv("HOME");
-    const fs::path dir = fs::path(home ? home : ".") / ".config" / "audio-node";
+    const fs::path dir = fs::path(home ? home : ".") / ".config" / "jamzero";
 #endif
     return (dir / "audio-devices.settings").string();
 }
@@ -139,4 +139,4 @@ std::string AudioSession::describe() const {
     return device_ ? device_->describe() : std::string("audio device closed\n");
 }
 
-}  // namespace audionode::desktop
+}  // namespace jamzero::desktop

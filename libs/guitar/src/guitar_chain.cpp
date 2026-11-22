@@ -1,11 +1,11 @@
-#include "audionode/guitar/guitar_chain.hpp"
+#include "jamzero/guitar/guitar_chain.hpp"
 
 #include <algorithm>
 #include <cstring>
 
-#include "audionode/dsp/stage_registry.hpp"
+#include "jamzero/dsp/stage_registry.hpp"
 
-namespace audionode::guitar {
+namespace jamzero::guitar {
 
 GuitarChain::GuitarChain(const dsp::ConvolverConfig& convolver) : cab_(convolver) {}
 
@@ -141,4 +141,4 @@ CostEstimate GuitarChain::estimateCost() const {
     return total;
 }
 
-}  // namespace audionode::guitar
+}  // namespace jamzero::guitar

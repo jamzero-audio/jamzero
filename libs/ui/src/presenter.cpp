@@ -1,4 +1,4 @@
-#include "audionode/ui/presenter.hpp"
+#include "jamzero/ui/presenter.hpp"
 
 #include <algorithm>
 #include <cctype>
@@ -7,9 +7,9 @@
 #include <functional>
 #include <set>
 
-#include "audionode/domain/preset_name.hpp"
+#include "jamzero/domain/preset_name.hpp"
 
-namespace audionode::ui {
+namespace jamzero::ui {
 
 namespace {
 
@@ -1406,4 +1406,4 @@ void UiPresenter::changeMode(DeviceMode mode) {
     send(domain::Command::changeMode(mode), [&] { return "Mode: " + capitalized(domain::deviceModeName(mode)); });
 }
 
-}  // namespace audionode::ui
+}  // namespace jamzero::ui

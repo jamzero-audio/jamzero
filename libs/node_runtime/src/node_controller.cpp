@@ -1,14 +1,14 @@
-#include "audionode/node/node_controller.hpp"
+#include "jamzero/node/node_controller.hpp"
 
 #include <algorithm>
 #include <cmath>
 
-#include "audionode/config/authoring.hpp"
-#include "audionode/config/prepared_preset.hpp"
-#include "audionode/domain/preset_name.hpp"
-#include "audionode/guitar/effect_table.hpp"
+#include "jamzero/config/authoring.hpp"
+#include "jamzero/config/prepared_preset.hpp"
+#include "jamzero/domain/preset_name.hpp"
+#include "jamzero/guitar/effect_table.hpp"
 
-namespace audionode::node {
+namespace jamzero::node {
 
 using domain::Command;
 using domain::CommandStatus;
@@ -723,4 +723,4 @@ CommandStatus NodeController::submit(const Command& command) {
     }
 }
 
-}  // namespace audionode::node
+}  // namespace jamzero::node

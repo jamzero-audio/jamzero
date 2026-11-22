@@ -10,17 +10,17 @@
 #include <string>
 #include <thread>
 
-#include "audionode/desktop/desktop_node.hpp"
-#include "audionode/desktop/duplex_audio.hpp"
-#include "audionode/desktop/user_package.hpp"
+#include "jamzero/desktop/desktop_node.hpp"
+#include "jamzero/desktop/duplex_audio.hpp"
+#include "jamzero/desktop/user_package.hpp"
 
-#ifdef AUDIONODE_DESKTOP_WINDOW
-#include "audionode/desktop/window.hpp"
-#include "audionode/ui/ui_view.hpp"
-#include "audionode/desktop/desktop_backend.hpp"
+#ifdef JAMZERO_DESKTOP_WINDOW
+#include "jamzero/desktop/window.hpp"
+#include "jamzero/ui/ui_view.hpp"
+#include "jamzero/desktop/desktop_backend.hpp"
 #endif
 
-using namespace audionode;
+using namespace jamzero;
 
 namespace {
 
@@ -28,18 +28,18 @@ std::atomic<bool> gStop{false};
 
 void printUsage() {
     std::fprintf(stderr,
-                 "usage: audio-node [--package <dir>] [options]\n"
+                 "usage: jamzero [--package <dir>] [options]\n"
                  "  --package <dir>        the node's package (config.json, presets, models, tracks); presets are saved in it\n"
-                 "                         (default: ~/Library/Application Support/Audio Node, created on the first run)\n"
+                 "                         (default: ~/Library/Application Support/JamZero, created on the first run)\n"
                  "  --port <n>             UDP port of the AoO socket (default 9000; the peers' configuration points at it)\n"
-                 "  --settings <file>      last mode, preset and room (default: ~/.config/audio-node/<package folder>.settings)\n"
+                 "  --settings <file>      last mode, preset and room (default: ~/.config/jamzero/<package folder>.settings)\n"
                  "  --list-devices         list the audio devices and exit\n"
                  "  --input-device <name>  capture device, name or part of it (default: system default)\n"
                  "  --output-device <name> playback device (default: system default)\n"
                  "  --input-channel <n>    first device channel used as the capture (default 0)\n"
                  "  --input-channels <n>   channels the node reads (default 1)\n"
                  "  --no-input             playback only: the capture is silence\n"
-                 "  --audio-settings <file> devices chosen on the screen (default: ~/.config/audio-node/audio-devices.settings);\n"
+                 "  --audio-settings <file> devices chosen on the screen (default: ~/.config/jamzero/audio-devices.settings);\n"
                  "                         the device options above win over it\n"
                  "  --no-audio             no audio device at all (network and UI only)\n"
                  "  --buffer <frames>      device buffer (default: the package's block size)\n"
@@ -51,12 +51,12 @@ void printUsage() {
                  "window keys: S saves a screenshot, Esc quits\n");
 }
 
-// ~/.config/audio-node/<package folder>.settings
+// ~/.config/jamzero/<package folder>.settings
 std::string defaultSettingsPath(const std::string& packageDir) {
     const char* home = std::getenv("HOME");
     if (!home) return {};
     namespace fs = std::filesystem;
-    const fs::path dir = fs::path(home) / ".config" / "audio-node";
+    const fs::path dir = fs::path(home) / ".config" / "jamzero";
     std::error_code ec;
     fs::create_directories(dir, ec);
     std::string name = fs::path(packageDir).lexically_normal().filename().string();
@@ -64,7 +64,7 @@ std::string defaultSettingsPath(const std::string& packageDir) {
     return (dir / (name + ".settings")).string();
 }
 
-#ifdef AUDIONODE_DESKTOP_WINDOW
+#ifdef JAMZERO_DESKTOP_WINDOW
 const char* hardwareName() {
 #if defined(__APPLE__)
     return "Desktop (macOS)";
@@ -211,7 +211,7 @@ int main(int argc, char** argv) {
     auto lastLevels = started;
     const auto expired = [&] { return exitAfterMs > 0 && Clock::now() - started >= std::chrono::milliseconds(exitAfterMs); };
 
-#ifdef AUDIONODE_DESKTOP_WINDOW
+#ifdef JAMZERO_DESKTOP_WINDOW
     if (!headless) {
         desktop::DesktopBackend backend(node, "UDP port " + std::to_string(node.port()), hardwareName(), noAudio ? nullptr : &session,
                                         audioChoiceFile);
@@ -221,7 +221,7 @@ int main(int argc, char** argv) {
         if (light) uiConfig.theme = ui::Theme::Light;
         ui::UiView view(presenter, uiConfig);
         desktop::WindowOptions options;
-        options.title = "Audio Node";
+        options.title = "JamZero";
         options.scale = scale;
         options.exitAfterMs = exitAfterMs;
         rc = desktop::runWindow(view, options, [&](uint32_t dt) {

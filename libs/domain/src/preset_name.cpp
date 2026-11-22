@@ -1,6 +1,6 @@
-#include "audionode/domain/preset_name.hpp"
+#include "jamzero/domain/preset_name.hpp"
 
-namespace audionode::domain {
+namespace jamzero::domain {
 
 bool normalizePresetName(std::string_view in, std::string& out) {
     size_t b = 0;
@@ -16,4 +16,4 @@ bool normalizePresetName(std::string_view in, std::string& out) {
     return true;
 }
 
-}  // namespace audionode::domain
+}  // namespace jamzero::domain

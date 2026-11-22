@@ -1,6 +1,6 @@
-#include "audionode/metrics/trace_buffer.hpp"
+#include "jamzero/metrics/trace_buffer.hpp"
 
-namespace audionode::metrics {
+namespace jamzero::metrics {
 
 namespace {
 
@@ -11,7 +11,7 @@ struct EventInfo {
 
 constexpr EventInfo kEventInfo[] = {
 #define X(name, phase) {#name, static_cast<EventPhase>(phase == 'I' ? 'i' : phase)},
-    AUDIONODE_TRACE_EVENTS(X)
+    JAMZERO_TRACE_EVENTS(X)
 #undef X
 };
 
@@ -27,4 +27,4 @@ EventPhase eventPhase(EventType type) noexcept {
     return i < static_cast<size_t>(EventType::Count) ? kEventInfo[i].phase : EventPhase::Instant;
 }
 
-}  // namespace audionode::metrics
+}  // namespace jamzero::metrics

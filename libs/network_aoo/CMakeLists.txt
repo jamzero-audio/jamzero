@@ -1,8 +1,8 @@
-add_library(audionode_network_aoo STATIC
+add_library(jamzero_network_aoo STATIC
     src/aoo_runtime.cpp
     src/aoo_session.cpp
 )
-add_library(audionode::network_aoo ALIAS audionode_network_aoo)
-target_include_directories(audionode_network_aoo PUBLIC include)
-target_link_libraries(audionode_network_aoo PUBLIC audionode::audio_core audionode::metrics aoo)
-audionode_target_defaults(audionode_network_aoo)
+add_library(jamzero::network_aoo ALIAS jamzero_network_aoo)
+target_include_directories(jamzero_network_aoo PUBLIC include)
+target_link_libraries(jamzero_network_aoo PUBLIC jamzero::audio_core jamzero::metrics aoo)
+jamzero_target_defaults(jamzero_network_aoo)

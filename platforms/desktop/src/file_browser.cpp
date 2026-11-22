@@ -1,8 +1,8 @@
-#include "audionode/desktop/file_browser.hpp"
+#include "jamzero/desktop/file_browser.hpp"
 
 #include <filesystem>
 
-#include "audionode/config/paths.hpp"
+#include "jamzero/config/paths.hpp"
 
 #if defined(_WIN32)
 #include <windows.h>
@@ -13,7 +13,7 @@
 extern char** environ;
 #endif
 
-namespace audionode::desktop {
+namespace jamzero::desktop {
 
 namespace fs = std::filesystem;
 
@@ -70,4 +70,4 @@ bool showPackageInFileBrowser(const std::string& packageRoot, const std::string&
     return openInFileBrowser(packageRoot, error, highlight);
 }
 
-}  // namespace audionode::desktop
+}  // namespace jamzero::desktop

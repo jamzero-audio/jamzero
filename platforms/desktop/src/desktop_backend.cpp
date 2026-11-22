@@ -1,8 +1,8 @@
-#include "audionode/desktop/desktop_backend.hpp"
+#include "jamzero/desktop/desktop_backend.hpp"
 
-#include "audionode/desktop/file_browser.hpp"
+#include "jamzero/desktop/file_browser.hpp"
 
-namespace audionode::desktop {
+namespace jamzero::desktop {
 
 std::shared_ptr<const domain::DeviceState> DesktopBackend::state() { return current().device().snapshot(); }
 
@@ -67,4 +67,4 @@ bool DesktopBackend::openFolder(const std::string& packageFolder) {
     return showPackageInFileBrowser(node_.packageDir(), packageFolder);
 }
 
-}  // namespace audionode::desktop
+}  // namespace jamzero::desktop

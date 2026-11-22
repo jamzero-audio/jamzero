@@ -1,11 +1,11 @@
-#include "audionode/guitar/effect_table.hpp"
+#include "jamzero/guitar/effect_table.hpp"
 
 #include <algorithm>
 #include <cstring>
 
 #include "fir_amp.hpp"
 
-namespace audionode::guitar {
+namespace jamzero::guitar {
 
 namespace {
 
@@ -506,4 +506,4 @@ int moveStage(GuitarPreset& p, int effect, int delta) {
     return rowOf(p, EntryKind::PreStage, other.count - 1);
 }
 
-}  // namespace audionode::guitar
+}  // namespace jamzero::guitar

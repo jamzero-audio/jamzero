@@ -1,11 +1,11 @@
-#include "audionode/testkit/reference_models.hpp"
+#include "jamzero/testkit/reference_models.hpp"
 
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <nlohmann/json.hpp>
 
-namespace audionode::testkit {
+namespace jamzero::testkit {
 
 namespace {
 
@@ -92,7 +92,7 @@ std::string lstmWeightsToJson(const LstmReferenceWeights& w) {
     }
     s += "],[";
     appendNumber(s, w.denseBias);
-    s += "]]}],\"audionode\":{\"name\":\"" + w.name + "\",\"residual\":" + (w.residual ? "true" : "false") +
+    s += "]]}],\"jamzero\":{\"name\":\"" + w.name + "\",\"residual\":" + (w.residual ? "true" : "false") +
          ",\"sample_rate\":" + std::to_string(w.sampleRate) + "}}\n";
     return s;
 }
@@ -114,8 +114,8 @@ bool lstmWeightsFromJson(const std::string& text, LstmReferenceWeights& out, std
         out.bias = lstm.at("weights").at(2).get<std::vector<double>>();
         for (const auto& row : dense.at("weights").at(0)) out.denseKernel.push_back(row.at(0).get<double>());
         out.denseBias = dense.at("weights").at(1).at(0).get<double>();
-        if (root.contains("audionode")) {
-            const json& meta = root["audionode"];
+        if (root.contains("jamzero")) {
+            const json& meta = root["jamzero"];
             out.name = meta.value("name", "");
             out.residual = meta.value("residual", false);
             out.sampleRate = meta.value("sample_rate", 48000u);
@@ -132,4 +132,4 @@ bool lstmWeightsFromJson(const std::string& text, LstmReferenceWeights& out, std
     }
 }
 
-}  // namespace audionode::testkit
+}  // namespace jamzero::testkit

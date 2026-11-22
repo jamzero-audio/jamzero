@@ -1,4 +1,4 @@
-#include "audionode/desktop/window.hpp"
+#include "jamzero/desktop/window.hpp"
 
 #include <pugl/gl.h>
 #include <pugl/pugl.h>
@@ -16,7 +16,7 @@
 #include <cmath>
 #include <cstdio>
 
-#include "audionode/desktop/png_io.hpp"
+#include "jamzero/desktop/png_io.hpp"
 
 // OpenGL 1.2 names that the Windows 1.1 headers lack
 #ifndef GL_BGRA
@@ -26,7 +26,7 @@
 #define GL_CLAMP_TO_EDGE 0x812F
 #endif
 
-namespace audionode::desktop {
+namespace jamzero::desktop {
 
 namespace {
 
@@ -203,7 +203,7 @@ int runWindow(ui::UiView& view, const WindowOptions& options, const std::functio
         std::fprintf(stderr, "cannot open the window system\n");
         return 1;
     }
-    puglSetWorldString(s.world, PUGL_CLASS_NAME, "AudioNode");
+    puglSetWorldString(s.world, PUGL_CLASS_NAME, "JamZero");
     PuglView* pv = puglNewView(s.world);
 
     // Pugl sizes are in physical pixels: the display's scale factor keeps the window the same size on a Retina screen
@@ -239,9 +239,9 @@ int runWindow(ui::UiView& view, const WindowOptions& options, const std::functio
     return 0;
 }
 
-}  // namespace audionode::desktop
+}  // namespace jamzero::desktop
 
-namespace audionode::desktop {
+namespace jamzero::desktop {
 
 struct EmbeddedView::Impl {
     WindowState state;
@@ -267,7 +267,7 @@ bool EmbeddedView::attach(void* parent, uint32_t width, uint32_t height, std::st
         if (error) *error = "cannot open the window system";
         return false;
     }
-    puglSetWorldString(s.state.world, PUGL_CLASS_NAME, "AudioNodePlugin");
+    puglSetWorldString(s.state.world, PUGL_CLASS_NAME, "JamZeroPlugin");
     s.view = puglNewView(s.state.world);
     s.state.embedded = true;
     s.state.logicalWidth = width;
@@ -329,4 +329,4 @@ void EmbeddedView::detach() {
     s.state.world = nullptr;
 }
 
-}  // namespace audionode::desktop
+}  // namespace jamzero::desktop

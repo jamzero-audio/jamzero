@@ -1,6 +1,6 @@
 #import <Cocoa/Cocoa.h>
 
-namespace audionode::desktop {
+namespace jamzero::desktop {
 
 // Pixels per point where an NSView will be shown: its window's, else the main screen's (a host often hands over its view
 // before putting it in a window)
@@ -11,4 +11,4 @@ double backingScaleOf(void* nsView) {
     return screen ? screen.backingScaleFactor : 1.0;
 }
 
-}  // namespace audionode::desktop
+}  // namespace jamzero::desktop

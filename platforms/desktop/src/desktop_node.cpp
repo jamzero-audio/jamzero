@@ -1,17 +1,17 @@
-#include "audionode/desktop/desktop_node.hpp"
+#include "jamzero/desktop/desktop_node.hpp"
 
 #include <algorithm>
 #include <chrono>
 #include <cmath>
 
-#include "audionode/clock.hpp"
-#include "audionode/config/documents.hpp"
-#include "audionode/config/package.hpp"
-#include "audionode/desktop/directory_file_source.hpp"
-#include "audionode/desktop/file_settings_store.hpp"
-#include "audionode/network/aoo_runtime.hpp"
+#include "jamzero/clock.hpp"
+#include "jamzero/config/documents.hpp"
+#include "jamzero/config/package.hpp"
+#include "jamzero/desktop/directory_file_source.hpp"
+#include "jamzero/desktop/file_settings_store.hpp"
+#include "jamzero/network/aoo_runtime.hpp"
 
-namespace audionode::desktop {
+namespace jamzero::desktop {
 
 using SteadyNow = std::chrono::steady_clock;
 
@@ -192,4 +192,4 @@ void DesktopNode::serviceMain() {
     }
 }
 
-}  // namespace audionode::desktop
+}  // namespace jamzero::desktop

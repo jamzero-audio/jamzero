@@ -4,12 +4,12 @@
 #include <string>
 #include <vector>
 
-#include "audionode/metrics/json_writer.hpp"
-#include "audionode/metrics/report.hpp"
-#include "audionode/metrics/stats.hpp"
-#include "audionode/metrics/trace_buffer.hpp"
+#include "jamzero/metrics/json_writer.hpp"
+#include "jamzero/metrics/report.hpp"
+#include "jamzero/metrics/stats.hpp"
+#include "jamzero/metrics/trace_buffer.hpp"
 
-using namespace audionode::metrics;
+using namespace jamzero::metrics;
 
 TEST_CASE("summarize computes nearest-rank percentiles") {
     std::vector<double> v(1000);

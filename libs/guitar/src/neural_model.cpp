@@ -1,23 +1,23 @@
-#include "audionode/guitar/neural_model.hpp"
+#include "jamzero/guitar/neural_model.hpp"
 
 #include <cmath>
 #include <cstdlib>
 #include <exception>
 
-#if AUDIONODE_WITH_RTNEURAL
+#if JAMZERO_WITH_RTNEURAL
 #include <RTNeural.h>
 #else
 #include <nlohmann/json.hpp>
 #endif
 
-#include "audionode/guitar/fast_math.hpp"
+#include "jamzero/guitar/fast_math.hpp"
 #include "fir_amp.hpp"
 #include "nam_model.hpp"
 #include "native_lstm.hpp"
 #include "native_wavenet.hpp"
 #include "wavenet_int16.hpp"
 
-namespace audionode::guitar {
+namespace jamzero::guitar {
 
 namespace {
 
@@ -68,10 +68,10 @@ private:
     NeuralModelInfo info_;
 };
 
-// Builds the NAM engine selected at build time (AUDIONODE_WAVENET_INT16) unless float32 is requested
+// Builds the NAM engine selected at build time (JAMZERO_WAVENET_INT16) unless float32 is requested
 template <int C>
 std::unique_ptr<NeuralModel> makeWaveNet(const WaveNetSpec& spec, NeuralModelInfo info, WaveNetPrecision precision) {
-#if AUDIONODE_WAVENET_INT16
+#if JAMZERO_WAVENET_INT16
     if (precision == WaveNetPrecision::BuildDefault) {
         info.quantized = true;
         return std::make_unique<WaveNetInt16Model<C>>(spec, info);
@@ -114,7 +114,7 @@ std::unique_ptr<NeuralModel> makeNative(const LstmWeights& weights, const Neural
     return std::make_unique<NativeModel<H, Maths>>(weights, info);
 }
 
-#if AUDIONODE_WITH_RTNEURAL
+#if JAMZERO_WITH_RTNEURAL
 // The Eigen backend vectorizes its own activations, so the scalar approximations only apply to the STL backend
 #if defined(RTNEURAL_USE_EIGEN)
 using FastProvider = RTNeural::DefaultMathsProvider;
@@ -260,15 +260,15 @@ bool validate(const json& root, NeuralModelInfo& info, std::string* error) {
     info = NeuralModelInfo{};
     info.hiddenUnits = static_cast<uint32_t>(h);
     info.parameterCount = 4 * h + 4 * h * h + 4 * h + h + 1;
-    if (root.contains("audionode")) {
-        const json& meta = root["audionode"];
-        if (!meta.is_object()) return fail(error, "audionode metadata must be an object");
+    if (root.contains("jamzero")) {
+        const json& meta = root["jamzero"];
+        if (!meta.is_object()) return fail(error, "jamzero metadata must be an object");
         for (auto it = meta.begin(); it != meta.end(); ++it) {
             const std::string& key = it.key();
             if (key == "name" && it->is_string()) info.name = it->get<std::string>();
             else if (key == "residual" && it->is_boolean()) info.residual = it->get<bool>();
             else if (key == "sample_rate" && it->is_number_unsigned()) info.trainedSampleRate = it->get<uint32_t>();
-            else return fail(error, "audionode metadata: unknown or mistyped key '" + key + "'");
+            else return fail(error, "jamzero metadata: unknown or mistyped key '" + key + "'");
         }
     }
     // Free-form training metadata written by common capture tools; our own keys win
@@ -293,7 +293,7 @@ const std::vector<uint32_t>& supportedHiddenUnits() {
     return sizes;
 }
 
-bool rtneuralEngineAvailable() noexcept { return AUDIONODE_WITH_RTNEURAL != 0; }
+bool rtneuralEngineAvailable() noexcept { return JAMZERO_WITH_RTNEURAL != 0; }
 
 std::unique_ptr<NeuralModel> loadNeuralModel(std::string_view text, std::string* error, ActivationMode activation,
                                              NeuralEngine engine, WaveNetPrecision precision, uint32_t sampleRate) {
@@ -302,7 +302,7 @@ std::unique_ptr<NeuralModel> loadNeuralModel(std::string_view text, std::string*
         return nullptr;
     }
     if (engine == NeuralEngine::RTNeural && !rtneuralEngineAvailable()) {
-        fail(error, "the RTNeural engine is not compiled in (AUDIONODE_WITH_RTNEURAL=OFF)");
+        fail(error, "the RTNeural engine is not compiled in (JAMZERO_WITH_RTNEURAL=OFF)");
         return nullptr;
     }
     try {
@@ -352,7 +352,7 @@ std::unique_ptr<NeuralModel> loadNeuralModel(std::string_view text, std::string*
                 default: break;
             }
         }
-#if AUDIONODE_WITH_RTNEURAL
+#if JAMZERO_WITH_RTNEURAL
         else {
             switch (info.hiddenUnits) {
                 case 8: return fast ? makeModel<8, FastProvider>(root, info) : makeModel<8, RTNeural::DefaultMathsProvider>(root, info);
@@ -389,4 +389,4 @@ CostEstimate estimateNeuralModelCost(const NeuralModelInfo& info) {
     return c;
 }
 
-}  // namespace audionode::guitar
+}  // namespace jamzero::guitar

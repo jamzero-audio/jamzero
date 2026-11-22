@@ -6,18 +6,18 @@
 #include <string>
 #include <vector>
 
-#include "audionode/guitar/neural_model.hpp"
-#include "audionode/testkit/analysis.hpp"
-#include "audionode/testkit/signals.hpp"
-#include "audionode/testkit/wav.hpp"
+#include "jamzero/guitar/neural_model.hpp"
+#include "jamzero/testkit/analysis.hpp"
+#include "jamzero/testkit/signals.hpp"
+#include "jamzero/testkit/wav.hpp"
 #include "guitar_fixtures.hpp"
 #include "nam_model.hpp"
 #include "wavenet_int16.hpp"
 
-using namespace audionode;
-using namespace audionode::guitar;
-using namespace audionode::testkit;
-using audionode::testing::loadFixtureText;
+using namespace jamzero;
+using namespace jamzero::guitar;
+using namespace jamzero::testkit;
+using jamzero::testing::loadFixtureText;
 
 namespace {
 
@@ -110,7 +110,7 @@ TEST_CASE("integer WaveNet follows the float engine on A2-Lite") {
     REQUIRE_MESSAGE(parseNamModel(loadFixtureText("nam_a2_lite.nam"), spec, info, &err), err);
     REQUIRE(spec.channels == 3);
     WavData di;
-    REQUIRE(readWav(std::string(AUDIONODE_FIXTURE_DIR) + "/di_pluck.wav", di, &err));
+    REQUIRE(readWav(std::string(JAMZERO_FIXTURE_DIR) + "/di_pluck.wav", di, &err));
     for (const double peak : {0.1, 1.0}) {
         const auto input = scaled(di.channels[0], peak);
         const auto r = compare<3>(spec, input);

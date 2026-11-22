@@ -1,0 +1,38 @@
+#pragma once
+
+#include <string>
+
+#include "jamzero/config/package.hpp"
+#include "jamzero/node/audio_node.hpp"
+
+namespace jamzero::node {
+
+// Bus input ids used by every mode profile; the UI and commands address streams by these ids
+constexpr audiobus::StreamId kLocalInputId = 1;       // guitar or line input
+constexpr audiobus::StreamId kTrackInputId = domain::kTrackStreamId;       // backing track player (stereo, local monitoring only)
+constexpr audiobus::StreamId kFirstPeerInputId = 100;  // peer N of the room is kFirstPeerInputId + N
+constexpr uint32_t kLocalSendStreamId = 1;             // AoO source id of the local input
+
+struct ModeOptions {
+    domain::DeviceMode mode = domain::DeviceMode::Guitar;
+    std::string room;                // effective room id; empty = standalone
+    uint16_t nodeId = 0;
+    uint32_t captureChannels = 2;    // channels delivered by the platform input
+    std::string costUnit = "cycles";
+    uint64_t deadlineTicks = 0;
+};
+
+// Audio graph of one operating mode derived from validated configuration
+struct ModePlan {
+    NodeConfig config;
+    bool guitarChain = false;  // the local input runs through the amplifier chain
+};
+
+// The four modes are configuration profiles of the same firmware:
+//  - Guitar:  guitar in -> amp -> cabinet -> output, sent to the room; remote streams optional.
+//  - Audio:   line in -> room, room -> output; no neural processing.
+//  - Monitor: room streams only, per stream level control, never sends.
+//  - Jam:     guitar chain with local monitoring, remote mix and a low-latency AoO configuration.
+bool buildModePlan(const config::LoadedPackage& package, const ModeOptions& options, ModePlan& out, std::string* error);
+
+}  // namespace jamzero::node

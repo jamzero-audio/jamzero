@@ -3,17 +3,17 @@
 #include <cmath>
 #include <vector>
 
-#include "audionode/sim/sim_network.hpp"
-#include "audionode/sim/virtual_scheduler.hpp"
-#include "audionode/network/aoo_runtime.hpp"
-#include "audionode/network/aoo_session.hpp"
-#include "audionode/testkit/analysis.hpp"
-#include "audionode/testkit/signals.hpp"
+#include "jamzero/sim/sim_network.hpp"
+#include "jamzero/sim/virtual_scheduler.hpp"
+#include "jamzero/network/aoo_runtime.hpp"
+#include "jamzero/network/aoo_session.hpp"
+#include "jamzero/testkit/analysis.hpp"
+#include "jamzero/testkit/signals.hpp"
 #include "test_helpers.hpp"
 
-using namespace audionode;
-using namespace audionode::network;
-namespace tk = audionode::testkit;
+using namespace jamzero;
+using namespace jamzero::network;
+namespace tk = jamzero::testkit;
 
 namespace {
 

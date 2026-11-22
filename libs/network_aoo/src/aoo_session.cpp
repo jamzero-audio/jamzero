@@ -1,4 +1,4 @@
-#include "audionode/network/aoo_session.hpp"
+#include "jamzero/network/aoo_session.hpp"
 
 #include <algorithm>
 #include <array>
@@ -14,11 +14,11 @@
 #include "aoo_source.hpp"
 #include "codec/aoo_pcm.h"
 
-#include "audionode/block_ring.hpp"
-#include "audionode/metrics/stats.hpp"
-#include "audionode/network/aoo_runtime.hpp"
+#include "jamzero/block_ring.hpp"
+#include "jamzero/metrics/stats.hpp"
+#include "jamzero/network/aoo_runtime.hpp"
 
-namespace audionode::network {
+namespace jamzero::network {
 
 namespace {
 
@@ -523,4 +523,4 @@ NetworkStats AooSession::stats() {
     return s;
 }
 
-}  // namespace audionode::network
+}  // namespace jamzero::network

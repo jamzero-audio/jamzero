@@ -1,8 +1,8 @@
-add_library(audionode_domain STATIC
+add_library(jamzero_domain STATIC
     src/command.cpp
     src/device.cpp
     src/preset_name.cpp
 )
-add_library(audionode::domain ALIAS audionode_domain)
-target_include_directories(audionode_domain PUBLIC include)
-audionode_target_defaults(audionode_domain)
+add_library(jamzero::domain ALIAS jamzero_domain)
+target_include_directories(jamzero_domain PUBLIC include)
+jamzero_target_defaults(jamzero_domain)

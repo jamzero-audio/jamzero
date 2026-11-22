@@ -7,12 +7,12 @@
 #include <string>
 #include <vector>
 
-#include "audionode/audio_io.hpp"
-#include "audionode/clock.hpp"
-#include "audionode/config/file_source.hpp"
-#include "audionode/network/packet_transport.hpp"
+#include "jamzero/audio_io.hpp"
+#include "jamzero/clock.hpp"
+#include "jamzero/config/file_source.hpp"
+#include "jamzero/network/packet_transport.hpp"
 
-namespace audionode::esp {
+namespace jamzero::esp {
 
 // 64-bit monotonic time and CPU cycle counter (the hardware counter is 32 bits and per core)
 class EspClock final : public IClock {
@@ -99,4 +99,4 @@ struct EthernetInfo {
 // returns true once the interface has an address. Safe to call once.
 bool startEthernet(uint32_t timeoutMs, EthernetInfo& info);
 
-}  // namespace audionode::esp
+}  // namespace jamzero::esp

@@ -10,10 +10,10 @@
 
 #include <nlohmann/json.hpp>
 
-#include "audionode/desktop/desktop_node.hpp"
+#include "jamzero/desktop/desktop_node.hpp"
 
-using namespace audionode;
-using namespace audionode::desktop;
+using namespace jamzero;
+using namespace jamzero::desktop;
 namespace fs = std::filesystem;
 using Clock = std::chrono::steady_clock;
 
@@ -76,7 +76,7 @@ struct FakeDevice {
 }  // namespace
 
 TEST_CASE("two desktop nodes hear each other over real UDP sockets and a real clock") {
-    const fs::path root = fs::temp_directory_path() / ("audionode-desktop-test-" + std::to_string(::getpid()));
+    const fs::path root = fs::temp_directory_path() / ("jamzero-desktop-test-" + std::to_string(::getpid()));
     fs::remove_all(root);
     struct Cleanup {
         fs::path path;

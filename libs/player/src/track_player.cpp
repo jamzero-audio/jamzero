@@ -1,8 +1,8 @@
-#include "audionode/player/track_player.hpp"
+#include "jamzero/player/track_player.hpp"
 
 #include <algorithm>
 
-namespace audionode::player {
+namespace jamzero::player {
 
 bool TrackPlayer::configure(const TrackPlayerConfig& config) {
     if (config.sampleRate == 0 || config.ringFrames < 4096 || (config.ringFrames & (config.ringFrames - 1)) != 0) return false;
@@ -238,4 +238,4 @@ void TrackPlayer::read(AudioBlock& out) noexcept {
     }
 }
 
-}  // namespace audionode::player
+}  // namespace jamzero::player

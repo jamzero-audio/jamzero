@@ -1,6 +1,6 @@
-#include "audionode/sim/virtual_scheduler.hpp"
+#include "jamzero/sim/virtual_scheduler.hpp"
 
-namespace audionode::sim {
+namespace jamzero::sim {
 
 void VirtualScheduler::schedule(uint64_t atNs, Task task) {
     std::lock_guard<std::mutex> lock(mutex_);
@@ -33,4 +33,4 @@ void VirtualScheduler::runUntil(uint64_t endNs) {
     if (endNs > now_.load(std::memory_order_relaxed)) now_.store(endNs, std::memory_order_relaxed);
 }
 
-}  // namespace audionode::sim
+}  // namespace jamzero::sim

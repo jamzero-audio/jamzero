@@ -10,7 +10,7 @@
 #include "wavenet_int16.hpp"
 #include "wavenet_int16_pie.hpp"
 
-using namespace audionode::guitar;
+using namespace jamzero::guitar;
 
 namespace {
 

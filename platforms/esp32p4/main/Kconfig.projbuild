@@ -1,6 +1,6 @@
-menu "Audio Node"
+menu "JamZero"
 
-    config AUDIONODE_REAL_I2S
+    config JAMZERO_REAL_I2S
         bool "Use the I2S audio shield"
         default n
         help

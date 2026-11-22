@@ -7,10 +7,10 @@
 #include <string>
 #include <vector>
 
-#include "audionode/domain/device.hpp"
-#include "audionode/ui/backend.hpp"
+#include "jamzero/domain/device.hpp"
+#include "jamzero/ui/backend.hpp"
 
-namespace audionode::testing {
+namespace jamzero::testing {
 
 // Zone and place of every slot row, as the controller numbers them: before the amp row, then after it; an "add" row follows the stages
 inline void numberSlots(std::vector<domain::EffectState>& rows) {
@@ -138,7 +138,7 @@ inline domain::DeviceState makeUiKnobAmpState() {
 // An audio-interface node listening to two remote players, no guitar chain
 inline domain::DeviceState makeUiAudioState() {
     domain::DeviceState s = makeUiDeviceState();
-    s.name = "Audio Node";
+    s.name = "JamZero";
     s.mode = domain::DeviceMode::Audio;
     s.presets.clear();
     s.presetIndex = -1;
@@ -362,4 +362,4 @@ private:
     domain::Device device_;
 };
 
-}  // namespace audionode::testing
+}  // namespace jamzero::testing

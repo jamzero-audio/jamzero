@@ -1,15 +1,15 @@
-#include "audionode/dsp/stage_registry.hpp"
+#include "jamzero/dsp/stage_registry.hpp"
 
 #include <algorithm>
 
-#include "audionode/dsp/delay_effect.hpp"
-#include "audionode/dsp/fuzz_factory_effect.hpp"
-#include "audionode/dsp/pitch_effect.hpp"
-#include "audionode/dsp/pitch_sequencer_effect.hpp"
-#include "audionode/dsp/reverb_effect.hpp"
-#include "audionode/dsp/spring_reverb_effect.hpp"
+#include "jamzero/dsp/delay_effect.hpp"
+#include "jamzero/dsp/fuzz_factory_effect.hpp"
+#include "jamzero/dsp/pitch_effect.hpp"
+#include "jamzero/dsp/pitch_sequencer_effect.hpp"
+#include "jamzero/dsp/reverb_effect.hpp"
+#include "jamzero/dsp/spring_reverb_effect.hpp"
 
-namespace audionode::dsp {
+namespace jamzero::dsp {
 
 namespace {
 
@@ -49,4 +49,4 @@ std::unique_ptr<StageEffect> makeStageEffect(StageType type) {
 
 CostEstimate estimateStageCost(StageType type, uint32_t) { return makeStageEffect(type)->estimateCost(); }
 
-}  // namespace audionode::dsp
+}  // namespace jamzero::dsp

@@ -7,13 +7,13 @@
 #include <utility>
 #include <vector>
 
-#include "audionode/dsp/rate_converter.hpp"
-#include "audionode/testkit/alloc_guard.hpp"
-#include "audionode/testkit/analysis.hpp"
-#include "audionode/testkit/signals.hpp"
+#include "jamzero/dsp/rate_converter.hpp"
+#include "jamzero/testkit/alloc_guard.hpp"
+#include "jamzero/testkit/analysis.hpp"
+#include "jamzero/testkit/signals.hpp"
 
-using namespace audionode;
-using audionode::dsp::RateConverter;
+using namespace jamzero;
+using jamzero::dsp::RateConverter;
 using testkit::Signal;
 
 namespace {

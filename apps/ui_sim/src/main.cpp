@@ -10,21 +10,21 @@
 
 #include <unistd.h>
 
-#include "audionode/desktop/png_io.hpp"
-#include "audionode/network/aoo_runtime.hpp"
-#include "audionode/sim/live_pump.hpp"
-#include "audionode/sim/scenario.hpp"
-#include "audionode/sim/simulator.hpp"
-#include "audionode/ui/ui_view.hpp"
+#include "jamzero/desktop/png_io.hpp"
+#include "jamzero/network/aoo_runtime.hpp"
+#include "jamzero/sim/live_pump.hpp"
+#include "jamzero/sim/scenario.hpp"
+#include "jamzero/sim/simulator.hpp"
+#include "jamzero/ui/ui_view.hpp"
 #include "sim_backend.hpp"
 
-#ifdef AUDIONODE_HAVE_WINDOW
-#include "audionode/desktop/window.hpp"
-#include "audionode/desktop/duplex_audio.hpp"
+#ifdef JAMZERO_HAVE_WINDOW
+#include "jamzero/desktop/window.hpp"
+#include "jamzero/desktop/duplex_audio.hpp"
 #include "sim_audio.hpp"
 #endif
 
-using namespace audionode;
+using namespace jamzero;
 
 namespace {
 
@@ -97,11 +97,11 @@ bool saveScreenshot(const ui::UiView& view, const std::string& path) {
     return true;
 }
 
-#ifdef AUDIONODE_HAVE_WINDOW
+#ifdef JAMZERO_HAVE_WINDOW
 // The window of the UI simulator; with real audio a level line every two seconds shows whether the capture and the output carry a signal
 int runUiWindow(Session& session, ui::UiView& view, float scale, uint32_t exitAfterMs, sim::LivePump* pump) {
     desktop::WindowOptions options;
-    options.title = "Audio Node UI simulator";
+    options.title = "JamZero UI simulator";
     options.scale = scale;
     options.exitAfterMs = exitAfterMs;
     options.screenshotPrefix = "ui-sim";
@@ -144,7 +144,7 @@ int main(int argc, char** argv) {
     bool audioList = false;
     bool audioPeers = false;
     uint32_t audioMargin = 0;
-#ifdef AUDIONODE_HAVE_WINDOW
+#ifdef JAMZERO_HAVE_WINDOW
     desktop::DuplexConfig audioConfig;
 #endif
 
@@ -169,7 +169,7 @@ int main(int argc, char** argv) {
         else if (arg == "--audio-list") audioList = true;
         else if (arg == "--audio-peers") audioPeers = true;
         else if (arg == "--audio-margin") audioMargin = static_cast<uint32_t>(std::strtoul(next("--audio-margin"), nullptr, 10));
-#ifdef AUDIONODE_HAVE_WINDOW
+#ifdef JAMZERO_HAVE_WINDOW
         else if (arg == "--audio-out-device") audioConfig.outputDevice = next("--audio-out-device");
         else if (arg == "--audio-in-device") audioConfig.inputDevice = next("--audio-in-device");
         else if (arg == "--audio-in-channel") audioConfig.inputChannel = static_cast<uint32_t>(std::strtoul(next("--audio-in-channel"), nullptr, 10));
@@ -186,7 +186,7 @@ int main(int argc, char** argv) {
     }
 
     if (audioList) {
-#ifdef AUDIONODE_HAVE_WINDOW
+#ifdef JAMZERO_HAVE_WINDOW
         std::vector<desktop::AudioDeviceInfo> ins, outs;
         std::string listError;
         if (!desktop::DuplexAudio::list(ins, outs, &listError)) {
@@ -207,7 +207,7 @@ int main(int argc, char** argv) {
         std::fprintf(stderr, "--audio needs the window: it cannot be combined with --tap, --wait or --screenshot\n");
         return 2;
     }
-#ifndef AUDIONODE_HAVE_WINDOW
+#ifndef JAMZERO_HAVE_WINDOW
     if (audio) {
         std::fprintf(stderr, "built without the window: no audio\n");
         return 1;
@@ -240,7 +240,7 @@ int main(int argc, char** argv) {
     }
 
     // Saving a preset writes files: the session works on a copy so that the fixtures stay as they are
-    const std::filesystem::path scratch = std::filesystem::temp_directory_path() / ("audionode-ui-sim-" + std::to_string(::getpid()));
+    const std::filesystem::path scratch = std::filesystem::temp_directory_path() / ("jamzero-ui-sim-" + std::to_string(::getpid()));
     struct Cleanup {
         std::filesystem::path path;
         ~Cleanup() {
@@ -312,7 +312,7 @@ int main(int argc, char** argv) {
         return 0;
     }
 
-#ifdef AUDIONODE_HAVE_WINDOW
+#ifdef JAMZERO_HAVE_WINDOW
     if (!pump) return runUiWindow(session, view, scale, exitAfterMs, nullptr);
 
     // Real audio: let the node connect to its peers at once, then hand the clock to the audio device

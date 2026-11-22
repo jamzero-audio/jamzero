@@ -1,9 +1,9 @@
-#include "audionode/dsp/pitch_effect.hpp"
+#include "jamzero/dsp/pitch_effect.hpp"
 
 #include <algorithm>
 #include <cmath>
 
-namespace audionode::dsp {
+namespace jamzero::dsp {
 
 namespace {
 
@@ -115,4 +115,4 @@ CostEstimate PitchEffect::estimateCost() const {
     return c;
 }
 
-}  // namespace audionode::dsp
+}  // namespace jamzero::dsp

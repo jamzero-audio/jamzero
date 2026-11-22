@@ -1,10 +1,10 @@
-#include "audionode/dsp/gain.hpp"
+#include "jamzero/dsp/gain.hpp"
 
 #include <algorithm>
 
-#include "audionode/dsp/db.hpp"
+#include "jamzero/dsp/db.hpp"
 
-namespace audionode::dsp {
+namespace jamzero::dsp {
 
 Gain::Gain(float gainDb, double rampSeconds)
     : targetDb_(gainDb), rampSeconds_(rampSeconds), lastAppliedDb_(gainDb) {
@@ -51,4 +51,4 @@ void Gain::process(const ConstAudioBlock& input, AudioBlock& output) noexcept {
     output.samplePosition = input.samplePosition;
 }
 
-}  // namespace audionode::dsp
+}  // namespace jamzero::dsp

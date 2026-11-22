@@ -3,15 +3,15 @@
 #include <cstring>
 #include <string>
 
-#include "audionode/network/aoo_runtime.hpp"
-#include "audionode/sim/scenario.hpp"
-#include "audionode/sim/simulator.hpp"
+#include "jamzero/network/aoo_runtime.hpp"
+#include "jamzero/sim/scenario.hpp"
+#include "jamzero/sim/simulator.hpp"
 
 namespace {
 
 void printUsage() {
     std::fprintf(stderr,
-                 "usage: audio-node-sim --scenario <file.json> --out <dir> [options]\n"
+                 "usage: jamzero-sim --scenario <file.json> --out <dir> [options]\n"
                  "  --seed <n>        override the scenario seed\n"
                  "  --duration <s>    override the scenario duration in seconds\n"
                  "  --no-trace        do not write the Perfetto trace\n"
@@ -50,18 +50,18 @@ int main(int argc, char** argv) {
     }
 
     // Many virtual nodes share one process: give AoO's real-time pool enough room
-    audionode::network::initAooRuntime(64u << 20);
+    jamzero::network::initAooRuntime(64u << 20);
 
-    audionode::sim::ScenarioSpec spec;
+    jamzero::sim::ScenarioSpec spec;
     std::string error;
-    if (!audionode::sim::loadScenarioFile(scenarioPath, spec, &error)) {
+    if (!jamzero::sim::loadScenarioFile(scenarioPath, spec, &error)) {
         std::fprintf(stderr, "scenario error: %s\n", error.c_str());
         return 1;
     }
     if (hasSeed) spec.seed = seed;
     if (hasDuration) spec.durationSeconds = duration;
 
-    audionode::sim::Simulator sim(spec);
+    jamzero::sim::Simulator sim(spec);
     if (!sim.build(&error)) {
         std::fprintf(stderr, "build error: %s\n", error.c_str());
         return 1;

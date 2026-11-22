@@ -1,10 +1,10 @@
-#include "audionode/config/paths.hpp"
+#include "jamzero/config/paths.hpp"
 
 #include <algorithm>
 #include <cctype>
 #include <cstring>
 
-namespace audionode::config {
+namespace jamzero::config {
 
 bool validatePackagePath(std::string_view path, size_t maxLength, std::string* reason) {
     auto fail = [&](const char* why) {
@@ -75,4 +75,4 @@ size_t jsonNestingDepth(std::string_view text) {
     return deepest;
 }
 
-}  // namespace audionode::config
+}  // namespace jamzero::config

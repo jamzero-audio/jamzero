@@ -1,11 +1,11 @@
-#include "audionode/guitar/neural_amp.hpp"
+#include "jamzero/guitar/neural_amp.hpp"
 
 #include <algorithm>
 #include <cstring>
 
-#include "audionode/denormals.hpp"
+#include "jamzero/denormals.hpp"
 
-namespace audionode::guitar {
+namespace jamzero::guitar {
 
 NeuralAmp::NeuralAmp() = default;
 
@@ -116,4 +116,4 @@ void NeuralAmp::process(const ConstAudioBlock& input, AudioBlock& output) noexce
     for (uint32_t c = 1; c < output.channelCount; ++c) std::memcpy(output.channels[c], y, frames * sizeof(float));
 }
 
-}  // namespace audionode::guitar
+}  // namespace jamzero::guitar

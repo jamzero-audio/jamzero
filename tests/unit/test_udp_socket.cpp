@@ -3,12 +3,12 @@
 #include <chrono>
 #include <thread>
 
-#include "audionode/sim/virtual_audio.hpp"
-#include "audionode/network/aoo_runtime.hpp"
-#include "audionode/network/udp_socket.hpp"
-#include "audionode/node/audio_node.hpp"
+#include "jamzero/sim/virtual_audio.hpp"
+#include "jamzero/network/aoo_runtime.hpp"
+#include "jamzero/network/udp_socket.hpp"
+#include "jamzero/node/audio_node.hpp"
 
-using namespace audionode;
+using namespace jamzero;
 
 namespace {
 
@@ -134,11 +134,11 @@ TEST_CASE("Two audio nodes exchange audio through the real AoO library over UDP 
 namespace {
 
 // Stands for a stereo chain: the left side keeps the guitar, the right side is silent
-class LeftOnly final : public audionode::AudioProcessor {
+class LeftOnly final : public jamzero::AudioProcessor {
 public:
     void prepare(uint32_t, uint32_t) override {}
     void reset() noexcept override {}
-    void process(const audionode::ConstAudioBlock&, audionode::AudioBlock& io) noexcept override {
+    void process(const jamzero::ConstAudioBlock&, jamzero::AudioBlock& io) noexcept override {
         for (uint32_t i = 0; i < io.frames; ++i) io.channels[1][i] = 0.0f;
     }
 };

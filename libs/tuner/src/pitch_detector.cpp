@@ -1,9 +1,9 @@
-#include "audionode/tuner/pitch_detector.hpp"
+#include "jamzero/tuner/pitch_detector.hpp"
 
 #include <algorithm>
 #include <cmath>
 
-namespace audionode::tuner {
+namespace jamzero::tuner {
 
 namespace {
 
@@ -192,4 +192,4 @@ float PitchDetector::finePeriod(float lagCenter) {
     return static_cast<float>(lo + at) + parabolicOffset(fineDiff_[at - 1], fineDiff_[at], fineDiff_[at + 1]);
 }
 
-}  // namespace audionode::tuner
+}  // namespace jamzero::tuner

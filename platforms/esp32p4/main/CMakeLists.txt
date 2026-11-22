@@ -1,18 +1,18 @@
 # The portable libraries are built by the repository's own CMake files; only the platform layer is IDF specific
 if(NOT CMAKE_BUILD_EARLY_EXPANSION)
-    get_filename_component(AUDIONODE_ROOT ${CMAKE_CURRENT_LIST_DIR}/../../.. ABSOLUTE)
+    get_filename_component(JAMZERO_ROOT ${CMAKE_CURRENT_LIST_DIR}/../../.. ABSOLUTE)
     set(CMAKE_CXX_STANDARD 17)
-    set(AUDIONODE_WITH_RTNEURAL OFF CACHE BOOL "" FORCE)
+    set(JAMZERO_WITH_RTNEURAL OFF CACHE BOOL "" FORCE)
     # int16 WaveNet models run on the PIE kernels of wavenet_int16_pie.cpp (the portable int16 kernel is about 5x slower than float32 here)
-    set(AUDIONODE_WAVENET_INT16 ON CACHE BOOL "" FORCE)
+    set(JAMZERO_WAVENET_INT16 ON CACHE BOOL "" FORCE)
 
     # IDF only optimizes its own components; the portable libraries need the same release flags as the host build
     add_compile_options(-O3 -DNDEBUG)
 
-    include(${AUDIONODE_ROOT}/cmake/AudioNodeOptions.cmake)
-    include(${AUDIONODE_ROOT}/cmake/ThirdParty.cmake)
+    include(${JAMZERO_ROOT}/cmake/JamZeroOptions.cmake)
+    include(${JAMZERO_ROOT}/cmake/ThirdParty.cmake)
     foreach(lib audio_core metrics domain dsp guitar config player tuner audiobus audio_device network_aoo node_runtime)
-        add_subdirectory(${AUDIONODE_ROOT}/libs/${lib} ${CMAKE_BINARY_DIR}/audionode/${lib})
+        add_subdirectory(${JAMZERO_ROOT}/libs/${lib} ${CMAKE_BINARY_DIR}/jamzero/${lib})
     endforeach()
 endif()
 
@@ -29,7 +29,7 @@ if(NOT CMAKE_BUILD_EARLY_EXPANSION)
             endif()
         endif()
     endforeach()
-    target_link_libraries(${COMPONENT_LIB} PRIVATE audionode::node_runtime audionode::audio_device)
+    target_link_libraries(${COMPONENT_LIB} PRIVATE jamzero::node_runtime jamzero::audio_device)
 endif()
 
 # The package is a plain directory of files; here it is baked into a read-only FAT partition

@@ -8,18 +8,18 @@
 #include <string>
 #include <vector>
 
-#include "audionode/config/file_source.hpp"
-#include "audionode/player/mp3_stream.hpp"
-#include "audionode/player/resampler.hpp"
-#include "audionode/player/track_player.hpp"
+#include "jamzero/config/file_source.hpp"
+#include "jamzero/player/mp3_stream.hpp"
+#include "jamzero/player/resampler.hpp"
+#include "jamzero/player/track_player.hpp"
 
-using namespace audionode;
-using namespace audionode::player;
+using namespace jamzero;
+using namespace jamzero::player;
 
 namespace {
 
 std::vector<uint8_t> loadBytes(const std::string& name) {
-    std::ifstream f(std::string(AUDIONODE_PLAYER_FIXTURE_DIR) + "/" + name, std::ios::binary);
+    std::ifstream f(std::string(JAMZERO_PLAYER_FIXTURE_DIR) + "/" + name, std::ios::binary);
     REQUIRE_MESSAGE(f.good(), "missing fixture " << name);
     return std::vector<uint8_t>(std::istreambuf_iterator<char>(f), std::istreambuf_iterator<char>());
 }

@@ -1,9 +1,9 @@
-#include "audionode/tuner/tuner_engine.hpp"
+#include "jamzero/tuner/tuner_engine.hpp"
 
 #include <algorithm>
 #include <cmath>
 
-namespace audionode::tuner {
+namespace jamzero::tuner {
 
 namespace {
 
@@ -129,4 +129,4 @@ bool TunerEngine::update(const PitchResult& result) {
     return reading_ != before;
 }
 
-}  // namespace audionode::tuner
+}  // namespace jamzero::tuner

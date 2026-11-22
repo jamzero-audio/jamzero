@@ -1,12 +1,12 @@
-#include "audionode/desktop/directory_file_source.hpp"
+#include "jamzero/desktop/directory_file_source.hpp"
 
 #include <algorithm>
 #include <filesystem>
 #include <fstream>
 
-#include "audionode/config/paths.hpp"
+#include "jamzero/config/paths.hpp"
 
-namespace audionode::desktop {
+namespace jamzero::desktop {
 
 namespace fs = std::filesystem;
 
@@ -196,4 +196,4 @@ bool DirectoryFileSource::write(const std::string& path, const std::vector<uint8
     return true;
 }
 
-}  // namespace audionode::desktop
+}  // namespace jamzero::desktop

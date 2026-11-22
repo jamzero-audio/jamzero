@@ -1,9 +1,9 @@
-#include "audionode/dsp/biquad.hpp"
+#include "jamzero/dsp/biquad.hpp"
 
 #include <algorithm>
 #include <cmath>
 
-namespace audionode::dsp {
+namespace jamzero::dsp {
 
 BiquadCoeffs designBiquad(FilterType type, double sampleRate, double freqHz, double q, double gainDb) noexcept {
     constexpr double kPi = 3.14159265358979323846;
@@ -98,4 +98,4 @@ void BiquadFilter::process(const ConstAudioBlock& input, AudioBlock& output) noe
     output.samplePosition = input.samplePosition;
 }
 
-}  // namespace audionode::dsp
+}  // namespace jamzero::dsp

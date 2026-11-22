@@ -3,26 +3,26 @@
 #include <cstring>
 #include <string>
 
-#include "audionode/config/authoring.hpp"
-#include "audionode/config/documents.hpp"
-#include "audionode/config/package.hpp"
-#include "audionode/config/paths.hpp"
-#include "audionode/config/prepared_preset.hpp"
-#include "audionode/config/wav_ir.hpp"
-#include "audionode/guitar/effect_table.hpp"
-#include "audionode/guitar/offline.hpp"
-#include "audionode/testkit/analysis.hpp"
-#include "audionode/testkit/reference_models.hpp"
-#include "audionode/testkit/wav.hpp"
+#include "jamzero/config/authoring.hpp"
+#include "jamzero/config/documents.hpp"
+#include "jamzero/config/package.hpp"
+#include "jamzero/config/paths.hpp"
+#include "jamzero/config/prepared_preset.hpp"
+#include "jamzero/config/wav_ir.hpp"
+#include "jamzero/guitar/effect_table.hpp"
+#include "jamzero/guitar/offline.hpp"
+#include "jamzero/testkit/analysis.hpp"
+#include "jamzero/testkit/reference_models.hpp"
+#include "jamzero/testkit/wav.hpp"
 #include "package_fixtures.hpp"
 
-using namespace audionode;
-using namespace audionode::config;
-using audionode::testing::PackageBuilder;
-using audionode::testing::loadFixtureBytes;
-using audionode::testing::loadFixtureText;
-using audionode::testing::loadFixtureWav;
-using audionode::testing::makeStandardPackage;
+using namespace jamzero;
+using namespace jamzero::config;
+using jamzero::testing::PackageBuilder;
+using jamzero::testing::loadFixtureBytes;
+using jamzero::testing::loadFixtureText;
+using jamzero::testing::loadFixtureWav;
+using jamzero::testing::makeStandardPackage;
 
 namespace {
 

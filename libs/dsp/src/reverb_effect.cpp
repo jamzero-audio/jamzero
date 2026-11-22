@@ -1,9 +1,9 @@
-#include "audionode/dsp/reverb_effect.hpp"
+#include "jamzero/dsp/reverb_effect.hpp"
 
 #include <algorithm>
 #include <cmath>
 
-namespace audionode::dsp {
+namespace jamzero::dsp {
 
 namespace {
 
@@ -271,4 +271,4 @@ CostEstimate ReverbEffect::estimateCost() const {
     return c;
 }
 
-}  // namespace audionode::dsp
+}  // namespace jamzero::dsp

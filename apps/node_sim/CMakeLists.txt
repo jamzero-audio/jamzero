@@ -1,20 +1,20 @@
-add_library(audionode_sim STATIC
+add_library(jamzero_sim STATIC
     src/live_pump.cpp
     src/scenario.cpp
     src/simulator.cpp
 )
-add_library(audionode::sim ALIAS audionode_sim)
-target_include_directories(audionode_sim PUBLIC include)
-target_link_libraries(audionode_sim PUBLIC
-    audionode::node_runtime
-    audionode::sim_platform
-    audionode::desktop_io
-    audionode::testkit
-    audionode::guitar
-    audionode_json
+add_library(jamzero::sim ALIAS jamzero_sim)
+target_include_directories(jamzero_sim PUBLIC include)
+target_link_libraries(jamzero_sim PUBLIC
+    jamzero::node_runtime
+    jamzero::sim_platform
+    jamzero::desktop_io
+    jamzero::testkit
+    jamzero::guitar
+    jamzero_json
 )
-audionode_target_defaults(audionode_sim)
+jamzero_target_defaults(jamzero_sim)
 
-add_executable(audio-node-sim src/main.cpp)
-target_link_libraries(audio-node-sim PRIVATE audionode::sim)
-audionode_target_defaults(audio-node-sim)
+add_executable(jamzero-sim src/main.cpp)
+target_link_libraries(jamzero-sim PRIVATE jamzero::sim)
+jamzero_target_defaults(jamzero-sim)

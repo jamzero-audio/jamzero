@@ -1,8 +1,8 @@
-#include "audionode/dsp/eq.hpp"
+#include "jamzero/dsp/eq.hpp"
 
 #include <cmath>
 
-namespace audionode::dsp {
+namespace jamzero::dsp {
 
 namespace {
 
@@ -46,4 +46,4 @@ void ParametricEq::process(const ConstAudioBlock& input, AudioBlock& output) noe
     for (size_t i = 1; i < kBands; ++i) filters_[i].process(ConstAudioBlock(output), output);
 }
 
-}  // namespace audionode::dsp
+}  // namespace jamzero::dsp

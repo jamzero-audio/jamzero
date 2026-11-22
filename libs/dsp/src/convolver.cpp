@@ -1,10 +1,10 @@
-#include "audionode/dsp/convolver.hpp"
+#include "jamzero/dsp/convolver.hpp"
 
 #include <algorithm>
 #include <cmath>
 #include <cstring>
 
-namespace audionode::dsp {
+namespace jamzero::dsp {
 
 namespace {
 
@@ -497,4 +497,4 @@ CostEstimate Convolver::estimateCost() const {
     return c;
 }
 
-}  // namespace audionode::dsp
+}  // namespace jamzero::dsp

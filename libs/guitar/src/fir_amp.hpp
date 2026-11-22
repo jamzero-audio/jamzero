@@ -6,11 +6,11 @@
 #include <string_view>
 #include <vector>
 
-#include "audionode/dsp/biquad.hpp"
-#include "audionode/guitar/neural_model.hpp"
+#include "jamzero/dsp/biquad.hpp"
+#include "jamzero/guitar/neural_model.hpp"
 #include "fir_amp_design.hpp"
 
-namespace audionode::guitar {
+namespace jamzero::guitar {
 
 constexpr const char* kFirAmpFormat = "fir-amp-profile";
 
@@ -219,4 +219,4 @@ private:
 // Loads a profile document as a model that runs at `sampleRate`; returns nullptr and sets `error` otherwise
 std::unique_ptr<NeuralModel> makeFirAmpModel(std::string_view text, uint32_t sampleRate, std::string* error);
 
-}  // namespace audionode::guitar
+}  // namespace jamzero::guitar

@@ -3,9 +3,9 @@
 #include <cstddef>
 #include <vector>
 
-#include "audionode/guitar/fast_math.hpp"
+#include "jamzero/guitar/fast_math.hpp"
 
-namespace audionode::guitar {
+namespace jamzero::guitar {
 
 // Weights of an LSTM(H) + dense(1) network in Keras layout (gate order i, f, c, o)
 struct LstmWeights {
@@ -113,4 +113,4 @@ private:
     float denseBias_ = 0.0f;
 };
 
-}  // namespace audionode::guitar
+}  // namespace jamzero::guitar

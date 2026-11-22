@@ -1,4 +1,4 @@
-#include "audionode/ui/ui_view.hpp"
+#include "jamzero/ui/ui_view.hpp"
 
 #include <algorithm>
 #include <chrono>
@@ -10,7 +10,7 @@
 #include "lvgl.h"
 #include "src/widgets/buttonmatrix/lv_buttonmatrix_private.h"
 
-namespace audionode::ui {
+namespace jamzero::ui {
 
 namespace {
 
@@ -1840,4 +1840,4 @@ bool UiView::widgetBounds(const std::string& name, int& x, int& y, int& w, int& 
     return true;
 }
 
-}  // namespace audionode::ui
+}  // namespace jamzero::ui

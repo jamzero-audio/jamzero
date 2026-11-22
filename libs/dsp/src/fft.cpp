@@ -1,4 +1,4 @@
-#include "audionode/dsp/fft.hpp"
+#include "jamzero/dsp/fft.hpp"
 
 #include <cstring>
 #include <new>
@@ -7,7 +7,7 @@
 
 #include "pffft/pffft.h"
 
-namespace audionode::dsp {
+namespace jamzero::dsp {
 
 AlignedFloats::~AlignedFloats() { pffft_aligned_free(data_); }
 
@@ -60,4 +60,4 @@ void RealFft::multiplyAccumulate(const float* a, const float* b, float* acc) con
     pffft_zconvolve_accumulate(setup_, a, b, acc, 1.0f / static_cast<float>(size_));
 }
 
-}  // namespace audionode::dsp
+}  // namespace jamzero::dsp

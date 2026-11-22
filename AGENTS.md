@@ -9,7 +9,6 @@ JamZero: a low-latency guitar and audio-over-IP system. One set of portable C++ 
 
 The simulators (`node_sim`, `ui_sim`, the ESP32-P4 emulator) are development tools, not products. The ESP32-P4 has the tightest CPU and memory
 budget: DSP is sized for it, and latency or capacity claims need a measurement on it. This file is the only project document (it replaces SPECS.md).
-Some code identifiers still carry the former name "Audio Node" (`audio-node`, `Audio Node.clap`, the `Audio Node` package folder).
 
 ## Principles
 
@@ -40,7 +39,7 @@ Some code identifiers still carry the former name "Audio Node" (`audio-node`, `A
   engine, M3 modes and configuration, M4 UI simulation, M5 ESP32-P4 firmware (builds, emulator smoke test `run_emu.sh`).
 - M6 hardware audio integration (codec driver and I2S/DMA on the board, two boards exchanging audio, measured deadlines, underruns and CPU)
   and M7 calibration and optimization (simulator compared with measurements, memory placement, multistream capacity, latency, sustained load):
-  not started unless asked. Live I2S compiles behind `CONFIG_AUDIONODE_REAL_I2S` but has not run on hardware.
+  not started unless asked. Live I2S compiles behind `CONFIG_JAMZERO_REAL_I2S` but has not run on hardware.
 - Later, not now: the configuration generator (a browser app in TypeScript producing packages for several nodes, validated together; nothing
   uploaded unless asked), Opus on the wire, packet redundancy (only after measurements).
 
@@ -61,7 +60,7 @@ Some code identifiers still carry the former name "Audio Node" (`audio-node`, `A
 
 - Dependencies point one way: platforms depend on libs, libs never depend on platforms; no circular library dependencies; one CMake target per
   library. The ESP-IDF project consumes the portable libraries through its CMake; never duplicate sources for a second build system.
-- Hardware access goes through `libs/audio_core` and `libs/audio_device/include/audionode/device/platform.hpp`.
+- Hardware access goes through `libs/audio_core` and `libs/audio_device/include/jamzero/device/platform.hpp`.
 - `domain`: modes (Guitar, Audio, Monitor, Jam), state snapshots, presets, rooms, streams, commands. Commands do not depend on their origin
   (touch, desktop, plugin, future controls). No RTNeural, AoO, LVGL or ESP-IDF here.
 - `audiobus`: mono and stereo sources, per-stream gain, mute and pan, local monitoring, master gain, stereo mix, optional processor per input.
@@ -151,12 +150,12 @@ One firmware; the mode is configuration (it selects the audio graph, controls an
 - `libs/`: portable libraries (no platform includes). `audio_core` (audio interfaces), `audio_device` (ES8388 driver, shield, I2S adapter),
   `audiobus`, `dsp`, `guitar`, `player` (MP3 backing track), `tuner` (pitch detector and note logic), `domain`, `config`, `metrics`, `network_aoo`, `node_runtime`, `testkit`,
   `ui` (`ui_core`: presenter and view model without LVGL; `ui`: LVGL 9 screens rendered into a framebuffer).
-- `platforms/sim/`: simulation only, no real I/O (virtual audio devices, virtual time, simulated network, ES8388 + analog board model in `board/`); namespace `audionode::sim`, target `audionode::sim_platform`.
-- `platforms/desktop/`: a real computer. `audionode::desktop_io` = files, settings file, PNG and live audio rings (shared by the simulators and the node);
-  `audionode::desktop` = the standalone node (miniaudio duplex device, UDP network thread, service thread); `desktop_window` = the window loop (Pugl + OpenGL, vendored in `third_party/pugl`, no system dependency).
+- `platforms/sim/`: simulation only, no real I/O (virtual audio devices, virtual time, simulated network, ES8388 + analog board model in `board/`); namespace `jamzero::sim`, target `jamzero::sim_platform`.
+- `platforms/desktop/`: a real computer. `jamzero::desktop_io` = files, settings file, PNG and live audio rings (shared by the simulators and the node);
+  `jamzero::desktop` = the standalone node (miniaudio duplex device, UDP network thread, service thread); `desktop_window` = the window loop (Pugl + OpenGL, vendored in `third_party/pugl`, no system dependency).
 - `platforms/esp32p4/`: ESP-IDF project (platform layer only; the portable libs are pulled in by its CMake).
 - `platforms/plugin/`: the CLAP / VST3 / AU plugin (see Plugin).
-- `apps/`: `node_sim` (scenario simulator), `ui_sim` (touchscreen UI controlling a simulated node), `desktop` (`audio-node`: the standalone node), `udp_peer` (remote node process, the room peers of `run_emu.sh`).
+- `apps/`: `node_sim` (scenario simulator), `ui_sim` (touchscreen UI controlling a simulated node), `desktop` (`jamzero`: the standalone node), `udp_peer` (remote node process, the room peers of `run_emu.sh`).
 - `tests/`: `unit`, `integration`, `scenarios` (JSON for the simulator), `fixtures`.
 - `third_party/`: AoO (develop branch), RTNeural, etc. Do not edit.
 
@@ -169,7 +168,7 @@ One firmware; the mode is configuration (it selects the audio graph, controls an
 - The NAM engine (`native_wavenet.hpp`) is checked against NeuralAmpModelerCore via `tests/fixtures/guitar/golden_nam_a2_lite.f32`
   (input then output, float32; generated with NAMCore commit 0b3d3c97, generic path).
 - NAM models run on the portable int16 engine (`wavenet_int16.hpp`, power-of-two requantization, scales calibrated at load from the
- float engine on a built-in signal) when `AUDIONODE_WAVENET_INT16` is ON (default; host). `loadNeuralModel(..., WaveNetPrecision::Float32)`
+ float engine on a built-in signal) when `JAMZERO_WAVENET_INT16` is ON (default; host). `loadNeuralModel(..., WaveNetPrecision::Float32)`
  gives the float reference (golden tests use it). The layer and head loops run through a kernel registry
  (`wavenet_int16_kernel.hpp`: portable reference kernel, platform kernels must be bit-exact). On the ESP32-P4 the PIE kernels
  (`platforms/esp32p4/main/wavenet_int16_pie.cpp`, 3 and 8 channels, registered in `app_main`) measure on the emulator: Lite (3ch)
@@ -438,7 +437,7 @@ cmake --preset host && cmake --build --preset host && ctest --preset host
 
 Sanitizers (run over new tests before committing): `cmake --preset asan && cmake --build --preset asan && ctest --preset asan`.
 
-Scenario simulator: `build/host/apps/node_sim/audio-node-sim <scenario.json>` (examples in `tests/scenarios/`).
+Scenario simulator: `build/host/apps/node_sim/jamzero-sim <scenario.json>` (examples in `tests/scenarios/`).
 
 UI simulator, run from the repository root:
 
@@ -450,7 +449,7 @@ build/host/apps/ui_sim/ui-sim --tap nav_presets --tap preset_row_1 --screenshot 
 `ui-sim` drives a packaged node through the real `NodeController`, so effects, Save and Clone work. It edits a temporary copy of the package
 folders (`--edit-in-place` writes the fixtures).
 
-Real audio in `ui-sim` (window mode only, miniaudio duplex device like `audio-node`): `--audio` plays the node on the speakers (input = the scenario capture, or `--input-wav f.wav`),
+Real audio in `ui-sim` (window mode only, miniaudio duplex device like `jamzero`): `--audio` plays the node on the speakers (input = the scenario capture, or `--input-wav f.wav`),
 `--audio-in` also takes a live capture device (device names match by substring); `--audio-list`, `--audio-out-device`, `--audio-in-device`, `--audio-in-channel`, `--audio-buffer`,
 `--audio-margin` tune it. The other simulated nodes are silent unless `--audio-peers` (otherwise the bass peer's 110 Hz sine is heard through AoO).
 - `sim::LivePump` (`apps/node_sim`) runs one node from the device output callback: it advances the simulation by exactly the blocks the callback
@@ -465,17 +464,17 @@ Real audio in `ui-sim` (window mode only, miniaudio duplex device like `audio-no
 
 ## Desktop standalone node (macOS first)
 
-- `build/host/apps/desktop/audio-node --package tests/fixtures/packages/guitarist` (or without `--package`: the user package, see Plugin) runs a real node: miniaudio duplex device (callback = audio thread), a
+- `build/host/apps/desktop/jamzero --package tests/fixtures/packages/guitarist` (or without `--package`: the user package, see Plugin) runs a real node: miniaudio duplex device (callback = audio thread), a
   `network::UdpSocket` thread with a real monotonic clock, a service thread (player decoder, retired objects) and the LVGL window (or `--headless`).
   Options: `--list-devices`, `--input-device`, `--output-device` (substring), `--input-channel`, `--input-channels`, `--no-input`, `--no-audio`, `--buffer`,
-  `--device-rate` (default: the device's own rate), `--margin`, `--port`, `--settings`, `--portrait`, `--light`, `--scale`, `--exit-after-ms`. Settings default to `~/.config/audio-node/<package>.settings`.
+  `--device-rate` (default: the device's own rate), `--margin`, `--port`, `--settings`, `--portrait`, `--light`, `--scale`, `--exit-after-ms`. Settings default to `~/.config/jamzero/<package>.settings`.
 - `platforms/desktop`: `DuplexAudio` (miniaudio, vendored in `third_party/miniaudio`), `DuplexBridge` (device callback of any size -> node blocks, unit-tested),
   `DesktopNode` (threads and wiring), `RateAdapter` (device rate <-> node rate, below), `runWindow` (window loop shared with `ui-sim`). `apps/desktop/desktop_backend` is its `ui::IUiBackend`.
 - Tests: `test_duplex_bridge`, `test_desktop_node` (two nodes over loopback UDP with a fake device thread; guitar -> bass audio, 0 starved frames).
 - Audio devices: Settings has an "Audio devices" button (`IUiBackend::canSelectAudioDevices`, only `DesktopBackend` with a device) that opens
   `Screen::Audio` (no tab): Output and Input lists (System default, each device; No input), the input channel (- / +) of a multichannel input.
   A choice applies at once through `desktop::AudioSession::select` (old device stopped and closed, new one opened at its own rate, rings reset;
-  a device that cannot be opened brings the previous one back) and is saved to `~/.config/audio-node/audio-devices.settings` (`--audio-settings`);
+  a device that cannot be opened brings the previous one back) and is saved to `~/.config/jamzero/audio-devices.settings` (`--audio-settings`);
   the next launch opens it, the device options of the command line win over it, and a saved device that is gone falls back to the system defaults.
   Devices are listed when the screen opens (reopen it after plugging a card in). Checked on a MacBook: speakers -> BlackHole -> speakers and a
   missing device, 0 frames starved. Not wired in `ui-sim` (its `--audio-*` options stay).
@@ -486,16 +485,16 @@ Real audio in `ui-sim` (window mode only, miniaudio duplex device like `audio-no
   and `RateAdapter` converts both directions with `dsp::RateConverter` (exact rational polyphase, Kaiser-windowed sinc, float, linear phase; any pair of
   8-384 kHz rates whose reduced ratio has at most 1024 phases). Measured on the host for 44.1/48/88.2/96/176.4/192 kHz in every direction: tone SNR
   79-94 dB, flat within 0.03 dB up to 18 kHz, images and aliases above the lower Nyquist under -60 dB, about 0.5 ms per direction (0.25 ms between the
-  high rates), 0.03-0.13% of one Apple-silicon core per direction. The adapter adds a 4-frame FIFO (rounding of the two converters); `audio-node`
+  high rates), 0.03-0.13% of one Apple-silicon core per direction. The adapter adds a 4-frame FIFO (rounding of the two converters); `jamzero`
   prints the computed round trip (1.19 ms at 44.1 kHz). Measured on the MacBook Pro speakers (44.1 kHz): 0 frames starved, callback mean 18-26 us.
   `ui-sim --audio` still asks miniaudio for 48 kHz (its resampler converts if the device differs).
 
 ## Plugin (CLAP, VST3, AU)
 
-- `platforms/plugin`: one CLAP (`src/plugin.cpp`, static library `audionode::plugin_impl`), wrapped by clap-wrapper (`make_clapfirst_plugins`) into
-  `build/host/plugins/Audio Node.clap`, `.vst3` and (macOS) `.component` (AUv2, type `aufx`, manufacturer `AuNd`, subtype `AnGt`). Built by
-  `cmake --build --preset host --target audio_node_plugin_all`; `-DAUDIONODE_PLUGIN_INSTALL=ON` copies them to the user's plugin folders after each
-  build. `AUDIONODE_BUILD_PLUGIN` (default ON on macOS and Windows); the asan preset builds the implementation and its test, not the bundles.
+- `platforms/plugin`: one CLAP (`src/plugin.cpp`, static library `jamzero::plugin_impl`), wrapped by clap-wrapper (`make_clapfirst_plugins`) into
+  `build/host/plugins/JamZero.clap`, `.vst3` and (macOS) `.component` (AUv2, type `aufx`, manufacturer `JmZr`, subtype `JzGt`). Built by
+  `cmake --build --preset host --target jamzero_plugin_all`; `-DJAMZERO_PLUGIN_INSTALL=ON` copies them to the user's plugin folders after each
+  build. `JAMZERO_BUILD_PLUGIN` (default ON on macOS and Windows); the asan preset builds the implementation and its test, not the bundles.
 - Each instance is a `DesktopNode` with `network = false` (no socket, no network thread: no room in the plugin yet), `fixedLatency` (the bridge
   always holds block - 1 frames) and `forceGuitarMode`. The host's rate goes through the same `RateAdapter` as the standalone; the latency reported
   to the host is the bridge plus the converters (measured within 1 frame at 44.1, 48 and 96 kHz with any buffer size; 63 frames at 48 kHz). The
@@ -503,16 +502,16 @@ Real audio in `ui-sim` (window mode only, miniaudio duplex device like `audio-no
 - Audio: one stereo input (the guitar is the mean of its two channels) and one stereo output; 32-bit float only; no parameters for the host to
   automate yet. State: JSON with the active preset id, the volume and input gain, and the unsaved edits as a preset document
   (`NodeController::editedPreset` / `restoreEditedPreset`).
-- Package: `~/Library/Application Support/Audio Node` (Windows: `%APPDATA%\Audio Node`, Linux: `~/.local/share/audio-node`), created on first use with one plain preset (`desktop::ensureUserPackage`), or
-  the folder in `AUDIONODE_PLUGIN_PACKAGE`. `audio-node` without `--package` uses the same folder, so a preset saved in one is found by the other.
+- Package: `~/Library/Application Support/JamZero` (Windows: `%APPDATA%\JamZero`, Linux: `~/.local/share/jamzero`), created on first use with one plain preset (`desktop::ensureUserPackage`), or
+  the folder in `JAMZERO_PLUGIN_PACKAGE`. `jamzero` without `--package` uses the same folder, so a preset saved in one is found by the other.
   The plugin does not write the standalone's settings file. Not ~/Documents: macOS (TCC) denies it to `AUHostingService`, the sandboxed process
   GarageBand and Logic load Audio Units in, which then had no package and no editor (seen in the system log as a `System Policy ... deny
-  file-read-data` on config.json). Plugin errors go to the system log (`log show --predicate 'subsystem == "org.audionode.audio-node"'`).
+  file-read-data` on config.json). Plugin errors go to the system log (`log show --predicate 'subsystem == "org.jamzero.jamzero"'`).
 - Editor: the LVGL UI in a Pugl child view (`desktop::EmbeddedView`, OpenGL; Cocoa on macOS, Win32 on Windows), 640 x 480 logical, resizable
   with the panel's aspect ratio (the panel is drawn at 640 x 480 and scaled). Several `UiView`s now share LVGL (one display and pointer each,
-  `UiConfig::realTimeClock` for the editors; the LVGL pool is 4 MiB when the plugin is built). Pugl's Objective-C classes carry an AudioNode prefix.
+  `UiConfig::realTimeClock` for the editors; the LVGL pool is 4 MiB when the plugin is built). Pugl's Objective-C classes carry a JamZero prefix.
 - Tests: `test_plugin` drives the CLAP in-process (latency at three rates and odd buffer sizes, state round trip, several instances and editors,
-  unsupported rate). Checked on macOS: `auval -v aufx AnGt AuNd` succeeds; Steinberg's VST3 validator (built from the SDK's hosting examples)
+  unsupported rate). Checked on macOS: `auval -v aufx JzGt JmZr` succeeds; Steinberg's VST3 validator (built from the SDK's hosting examples)
   passes 47/47; the editor shows and resizes inside a throw-away Cocoa CLAP host. Not checked: clap-validator, a real DAW session, Windows (the
   Win32 code paths compile nowhere yet), code signing and notarization.
 
@@ -523,7 +522,7 @@ Real audio in `ui-sim` (window mode only, miniaudio duplex device like `audio-no
 - Add behavior in the presenter (unit-testable, `tests/unit/test_ui_presenter.cpp`); the LVGL view only draws the view model.
 - LVGL callbacks only queue intents; the presenter is called after LVGL returns, so widgets can be rebuilt safely.
 - Screenshot tests compare against `tests/fixtures/ui/*.png`. After an intended visual change, regenerate with
-  `AUDIONODE_UPDATE_GOLDEN=1 build/host/tests/integration/test_ui_screens` and look at the images before committing them.
+  `JAMZERO_UPDATE_GOLDEN=1 build/host/tests/integration/test_ui_screens` and look at the images before committing them.
 - The default display is the 480x640 DSI panel in landscape (640x480); portrait is `UiConfig` width/height swapped.
 - Modes without a guitar chain (Audio, Monitor) swap the Presets tab for Mix (per-stream level and mute; `ViewModel::guitarChain`).
 - The Rooms screen lists the streams received from peers (`StreamState::remote`, set from the bus input origin; the local inputs and the track player are not listed) with a local Mute button in every mode.
@@ -535,11 +534,11 @@ ESP32-P4 (needs ESP-IDF 6.1 and `esp-emu`):
 
 ```sh
 . $IDF_PATH/export.sh
-cd platforms/esp32p4 && ./run_emu.sh   # builds, runs in the emulator, prints AUDIONODE_P4_RESULT PASS/FAIL
+cd platforms/esp32p4 && ./run_emu.sh   # builds, runs in the emulator, prints JAMZERO_P4_RESULT PASS/FAIL
 ```
 
 - The emulator has no I2S: audio stays synthetic there, the ES8388 is a register-file I2C device (`--i2c-dev 0:0x10`).
-- Live I2S audio is behind `CONFIG_AUDIONODE_REAL_I2S` (default off); it compiles but has not run on hardware.
+- Live I2S audio is behind `CONFIG_JAMZERO_REAL_I2S` (default off); it compiles but has not run on hardware.
 - The emulator build is slow (about 100 s); use the native tests for fast iteration.
 
 ## Git

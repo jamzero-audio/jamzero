@@ -1,4 +1,4 @@
-add_library(audionode_dsp STATIC
+add_library(jamzero_dsp STATIC
     src/gain.cpp
     src/bypass.cpp
     src/soft_clipper.cpp
@@ -20,9 +20,9 @@ add_library(audionode_dsp STATIC
     src/stage_registry.cpp
     src/rate_converter.cpp
 )
-add_library(audionode::dsp ALIAS audionode_dsp)
-target_include_directories(audionode_dsp PUBLIC include)
+add_library(jamzero::dsp ALIAS jamzero_dsp)
+target_include_directories(jamzero_dsp PUBLIC include)
 # vendored fuzz-factory circuit solver (not our code: no warnings from it)
-target_include_directories(audionode_dsp SYSTEM PRIVATE src)
-target_link_libraries(audionode_dsp PUBLIC audionode::audio_core PRIVATE audionode_pffft)
-audionode_target_defaults(audionode_dsp)
+target_include_directories(jamzero_dsp SYSTEM PRIVATE src)
+target_link_libraries(jamzero_dsp PUBLIC jamzero::audio_core PRIVATE jamzero_pffft)
+jamzero_target_defaults(jamzero_dsp)

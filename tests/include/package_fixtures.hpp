@@ -4,10 +4,10 @@
 #include <string>
 #include <vector>
 
-#include "audionode/config/file_source.hpp"
+#include "jamzero/config/file_source.hpp"
 #include "guitar_fixtures.hpp"
 
-namespace audionode::testing {
+namespace jamzero::testing {
 
 // Builds an in-memory configuration package
 class PackageBuilder {
@@ -78,4 +78,4 @@ inline void makeKnobAmpPackage(PackageBuilder& pkg) {
     pkg.add("models/crunch-amp.json", loadFixtureText("fir_amp_crunch.json"));
 }
 
-}  // namespace audionode::testing
+}  // namespace jamzero::testing

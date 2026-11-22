@@ -1,10 +1,10 @@
-#include "audionode/node/fading_output.hpp"
+#include "jamzero/node/fading_output.hpp"
 
 #include <algorithm>
 
-#include "audionode/audio_block.hpp"
+#include "jamzero/audio_block.hpp"
 
-namespace audionode::node {
+namespace jamzero::node {
 
 FadingOutput::FadingOutput(IAudioOutput& target, uint32_t maxFrames)
     : target_(target), maxFrames_(maxFrames), storage_(static_cast<size_t>(kMaxChannels) * maxFrames, 0.0f), ptrs_(kMaxChannels) {
@@ -44,4 +44,4 @@ void FadingOutput::write(const ConstAudioBlock& in) noexcept {
     target_.write(ConstAudioBlock(ptrs_.data(), channels, frames, in.samplePosition));
 }
 
-}  // namespace audionode::node
+}  // namespace jamzero::node

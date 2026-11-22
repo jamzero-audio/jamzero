@@ -1,4 +1,4 @@
-// Real-time remote peers for network tests: full Audio Nodes on real UDP sockets, talking to a device under test.
+// Real-time remote peers for network tests: full JamZero nodes on real UDP sockets, talking to a device under test.
 // Peer k binds base-port+k and sends a sine to the device; it plays whatever the device sends back.
 #include <algorithm>
 #include <atomic>
@@ -12,13 +12,13 @@
 #include <thread>
 #include <vector>
 
-#include "audionode/audiobus/audio_bus.hpp"
-#include "audionode/sim/virtual_audio.hpp"
-#include "audionode/network/aoo_runtime.hpp"
-#include "audionode/network/udp_socket.hpp"
-#include "audionode/node/audio_node.hpp"
+#include "jamzero/audiobus/audio_bus.hpp"
+#include "jamzero/sim/virtual_audio.hpp"
+#include "jamzero/network/aoo_runtime.hpp"
+#include "jamzero/network/udp_socket.hpp"
+#include "jamzero/node/audio_node.hpp"
 
-using namespace audionode;
+using namespace jamzero;
 using Clock = std::chrono::steady_clock;
 
 namespace {

@@ -1,6 +1,6 @@
-#include "audionode/sim/shield_rig.hpp"
+#include "jamzero/sim/shield_rig.hpp"
 
-namespace audionode::sim {
+namespace jamzero::sim {
 
 ShieldRig::ShieldRig(const ShieldRigConfig& config, IAudioInput& jack, IAudioOutput* analogOut)
     : config_(config),
@@ -20,4 +20,4 @@ bool ShieldRig::begin(std::string* error) {
     return true;
 }
 
-}  // namespace audionode::sim
+}  // namespace jamzero::sim

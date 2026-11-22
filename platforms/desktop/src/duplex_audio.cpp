@@ -1,4 +1,4 @@
-#include "audionode/desktop/duplex_audio.hpp"
+#include "jamzero/desktop/duplex_audio.hpp"
 
 #include <algorithm>
 #include <cctype>
@@ -14,7 +14,7 @@
 #define MINIAUDIO_IMPLEMENTATION
 #include "miniaudio.h"
 
-namespace audionode::desktop {
+namespace jamzero::desktop {
 
 namespace {
 
@@ -140,7 +140,7 @@ bool DuplexAudio::open(const DuplexConfig& config, Callback callback, void* user
     s.user = user;
     s.requestedPeriod = config.periodFrames;
     if (ma_device_init(&s.context, &dc, &s.device) != MA_SUCCESS) {
-        return fail("cannot open the audio device (macOS asks for microphone access the first time: allow it for the app running audio-node)");
+        return fail("cannot open the audio device (macOS asks for microphone access the first time: allow it for the app running jamzero)");
     }
     s.deviceOpen = true;
     s.deviceInputChannels = config.capture ? s.device.capture.channels : 0;
@@ -195,4 +195,4 @@ std::string DuplexAudio::describe() const {
     return text;
 }
 
-}  // namespace audionode::desktop
+}  // namespace jamzero::desktop

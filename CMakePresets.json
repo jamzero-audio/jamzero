@@ -14,8 +14,8 @@
       "binaryDir": "${sourceDir}/build/${presetName}",
       "cacheVariables": {
         "CMAKE_BUILD_TYPE": "Debug",
-        "AUDIONODE_SANITIZE": "ON",
-        "AUDIONODE_WERROR": "ON"
+        "JAMZERO_SANITIZE": "ON",
+        "JAMZERO_WERROR": "ON"
       }
     },
     {
@@ -24,8 +24,8 @@
       "binaryDir": "${sourceDir}/build/${presetName}",
       "cacheVariables": {
         "CMAKE_BUILD_TYPE": "Release",
-        "AUDIONODE_RTNEURAL_BACKEND": "EIGEN",
-        "AUDIONODE_BUILD_UI": "OFF"
+        "JAMZERO_RTNEURAL_BACKEND": "EIGEN",
+        "JAMZERO_BUILD_UI": "OFF"
       }
     }
   ],

@@ -4,19 +4,19 @@
 #include <fstream>
 #include <string>
 
-#include "audionode/config/authoring.hpp"
-#include "audionode/config/package.hpp"
-#include "audionode/desktop/directory_file_source.hpp"
-#include "audionode/network/aoo_runtime.hpp"
-#include "audionode/node/mode_profile.hpp"
-#include "audionode/sim/scenario.hpp"
-#include "audionode/sim/simulator.hpp"
-#include "audionode/testkit/analysis.hpp"
+#include "jamzero/config/authoring.hpp"
+#include "jamzero/config/package.hpp"
+#include "jamzero/desktop/directory_file_source.hpp"
+#include "jamzero/network/aoo_runtime.hpp"
+#include "jamzero/node/mode_profile.hpp"
+#include "jamzero/sim/scenario.hpp"
+#include "jamzero/sim/simulator.hpp"
+#include "jamzero/testkit/analysis.hpp"
 
-using namespace audionode;
-using namespace audionode::sim;
+using namespace jamzero;
+using namespace jamzero::sim;
 namespace fs = std::filesystem;
-namespace tk = audionode::testkit;
+namespace tk = jamzero::testkit;
 
 namespace {
 
@@ -147,7 +147,7 @@ TEST_CASE("The shipped fixture packages validate from the filesystem") {
 }
 
 TEST_CASE("DirectoryFileSource only reads regular files inside its root") {
-    const fs::path base = fs::temp_directory_path() / "audionode-dirsource-test";
+    const fs::path base = fs::temp_directory_path() / "jamzero-dirsource-test";
     const fs::path root = base / "pkg";
     fs::remove_all(base);
     fs::create_directories(root / "sub");
@@ -184,7 +184,7 @@ TEST_CASE("DirectoryFileSource only reads regular files inside its root") {
 }
 
 TEST_CASE("DirectoryFileSource streams ranges and lists a folder") {
-    const fs::path base = fs::temp_directory_path() / "audionode-dirlist-test";
+    const fs::path base = fs::temp_directory_path() / "jamzero-dirlist-test";
     const fs::path root = base / "pkg";
     fs::remove_all(base);
     fs::create_directories(root / "tracks" / "deep");
@@ -220,7 +220,7 @@ TEST_CASE("DirectoryFileSource streams ranges and lists a folder") {
 }
 
 TEST_CASE("DirectoryFileSource writes atomically and stays inside its root") {
-    const fs::path base = fs::temp_directory_path() / "audionode-dirwrite-test";
+    const fs::path base = fs::temp_directory_path() / "jamzero-dirwrite-test";
     const fs::path root = base / "pkg";
     fs::remove_all(base);
     fs::create_directories(root);
@@ -259,7 +259,7 @@ TEST_CASE("DirectoryFileSource writes atomically and stays inside its root") {
 }
 
 TEST_CASE("A preset saved on a host directory loads back") {
-    const fs::path base = fs::temp_directory_path() / "audionode-dirsave-test";
+    const fs::path base = fs::temp_directory_path() / "jamzero-dirsave-test";
     fs::remove_all(base);
     fs::copy("tests/fixtures/packages/guitarist", base, fs::copy_options::recursive);
 

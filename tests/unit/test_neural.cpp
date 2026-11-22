@@ -4,21 +4,21 @@
 #include <cmath>
 #include <string>
 
-#include "audionode/guitar/fast_math.hpp"
-#include "audionode/guitar/neural_amp.hpp"
-#include "audionode/guitar/neural_model.hpp"
-#include "audionode/testkit/analysis.hpp"
-#include "audionode/testkit/reference_models.hpp"
-#include "audionode/testkit/signals.hpp"
+#include "jamzero/guitar/fast_math.hpp"
+#include "jamzero/guitar/neural_amp.hpp"
+#include "jamzero/guitar/neural_model.hpp"
+#include "jamzero/testkit/analysis.hpp"
+#include "jamzero/testkit/reference_models.hpp"
+#include "jamzero/testkit/signals.hpp"
 #include "guitar_fixtures.hpp"
 #include "test_helpers.hpp"
 
-using namespace audionode;
-using namespace audionode::guitar;
-using namespace audionode::testkit;
-using audionode::testing::loadFixtureText;
-using audionode::testing::loadFixtureWav;
-using audionode::testing::runProcessor;
+using namespace jamzero;
+using namespace jamzero::guitar;
+using namespace jamzero::testkit;
+using jamzero::testing::loadFixtureText;
+using jamzero::testing::loadFixtureWav;
+using jamzero::testing::runProcessor;
 
 namespace {
 

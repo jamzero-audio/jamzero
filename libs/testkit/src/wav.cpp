@@ -1,11 +1,11 @@
-#include "audionode/testkit/wav.hpp"
+#include "jamzero/testkit/wav.hpp"
 
 #include <algorithm>
 #include <cmath>
 #include <cstring>
 #include <fstream>
 
-namespace audionode::testkit {
+namespace jamzero::testkit {
 
 namespace {
 
@@ -179,4 +179,4 @@ bool writeWav(const std::string& path, const WavData& data, WavFormat format, st
     return static_cast<bool>(file);
 }
 
-}  // namespace audionode::testkit
+}  // namespace jamzero::testkit

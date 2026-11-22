@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://audionode.local/schemas/config.schema.json",
-  "title": "Audio Node device configuration (config.json)",
+  "$id": "https://jamzero.local/schemas/config.schema.json",
+  "title": "JamZero device configuration (config.json)",
   "type": "object",
   "additionalProperties": false,
   "required": ["schema_version"],

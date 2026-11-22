@@ -11,9 +11,9 @@ extern "C" {
 
 CLAP_EXPORT const clap_plugin_entry_t clap_entry = {
     CLAP_VERSION_INIT,
-    [](const char* path) { return audionodeClapInit(path); },
-    []() { audionodeClapDeinit(); },
-    [](const char* id) { return audionodeClapGetFactory(id); },
+    [](const char* path) { return jamzeroClapInit(path); },
+    []() { jamzeroClapDeinit(); },
+    [](const char* id) { return jamzeroClapGetFactory(id); },
 };
 
 #ifdef __GNUC__

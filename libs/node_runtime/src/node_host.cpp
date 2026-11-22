@@ -1,8 +1,8 @@
-#include "audionode/node/node_host.hpp"
+#include "jamzero/node/node_host.hpp"
 
 #include <algorithm>
 
-namespace audionode::node {
+namespace jamzero::node {
 
 NodeHost::NodeHost(IAudioOutput& output, uint32_t maxFrames, uint32_t fadeFrames)
     : fading_(output, maxFrames), fadeFrames_(fadeFrames) {}
@@ -86,4 +86,4 @@ void NodeHost::onPacket(const uint8_t* data, uint32_t size, const network::Endpo
     if (auto n = networkNode()) n->node->onPacket(data, size, from);
 }
 
-}  // namespace audionode::node
+}  // namespace jamzero::node

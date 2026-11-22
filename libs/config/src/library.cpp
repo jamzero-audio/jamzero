@@ -1,10 +1,10 @@
-#include "audionode/config/library.hpp"
+#include "jamzero/config/library.hpp"
 
 #include <algorithm>
 
-#include "audionode/config/paths.hpp"
+#include "jamzero/config/paths.hpp"
 
-namespace audionode::config {
+namespace jamzero::config {
 
 namespace {
 
@@ -54,4 +54,4 @@ std::string libraryFolderOf(const std::string& path, const std::string& root) {
     return slash < prefix.size() ? std::string() : path.substr(prefix.size(), slash - prefix.size());
 }
 
-}  // namespace audionode::config
+}  // namespace jamzero::config

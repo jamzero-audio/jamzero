@@ -10,21 +10,21 @@
 #include <thread>
 #include <vector>
 
-#include "audionode/desktop/file_settings_store.hpp"
-#include "audionode/sim/virtual_audio.hpp"
-#include "audionode/network/aoo_runtime.hpp"
-#include "audionode/node/node_controller.hpp"
-#include "audionode/node/node_host.hpp"
-#include "audionode/testkit/alloc_guard.hpp"
-#include "audionode/testkit/analysis.hpp"
+#include "jamzero/desktop/file_settings_store.hpp"
+#include "jamzero/sim/virtual_audio.hpp"
+#include "jamzero/network/aoo_runtime.hpp"
+#include "jamzero/node/node_controller.hpp"
+#include "jamzero/node/node_host.hpp"
+#include "jamzero/testkit/alloc_guard.hpp"
+#include "jamzero/testkit/analysis.hpp"
 #include "package_fixtures.hpp"
 
 #include <fstream>
 #include <iterator>
 
-using namespace audionode;
-using audionode::testing::PackageBuilder;
-using audionode::testing::makeStandardPackage;
+using namespace jamzero;
+using jamzero::testing::PackageBuilder;
+using jamzero::testing::makeStandardPackage;
 using domain::Command;
 using domain::CommandStatus;
 using domain::DeviceMode;
@@ -557,7 +557,7 @@ TEST_CASE("The settings text form and the file store survive garbage and round t
     CHECK_FALSE(node::decodeSettings("mode=banana\nnonsense\n\x01\x02", unchanged));
     CHECK_FALSE(unchanged.hasMode);
 
-    const auto path = std::filesystem::temp_directory_path() / "audionode_settings_test.txt";
+    const auto path = std::filesystem::temp_directory_path() / "jamzero_settings_test.txt";
     std::filesystem::remove(path);
     desktop::FileSettingsStore file(path.string());
     node::SavedSettings missing;
@@ -667,7 +667,7 @@ TEST_CASE("Editing an effect changes the sound and marks the preset modified") {
 
 TEST_CASE("The amp row holds the knobs of a model that has knobs, and turning one changes the sound without a gap") {
     PackageBuilder b;
-    audionode::testing::makeKnobAmpPackage(b);
+    jamzero::testing::makeKnobAmpPackage(b);
     Rig rig(b);
     REQUIRE_MESSAGE(rig.import(), rig.error);
     CHECK(stateOf(rig)->effects[kEffectAmp].params.empty());  // the first preset runs a network
@@ -992,7 +992,7 @@ TEST_CASE("Changing the mode drops unsaved edits") {
 namespace {
 
 std::vector<uint8_t> loadTrack(const char* name) {
-    std::ifstream f(std::string(AUDIONODE_PLAYER_FIXTURE_DIR) + "/" + name, std::ios::binary);
+    std::ifstream f(std::string(JAMZERO_PLAYER_FIXTURE_DIR) + "/" + name, std::ios::binary);
     REQUIRE_MESSAGE(f.good(), name);
     return std::vector<uint8_t>(std::istreambuf_iterator<char>(f), std::istreambuf_iterator<char>());
 }
@@ -1258,8 +1258,8 @@ int presetIndexOf(const domain::DeviceState& s, const std::string& id) {
 
 TEST_CASE("The device lists the models and impulse responses of the package, subfolders included") {
     PackageBuilder b = standardPackage();
-    b.add("models/Blues/JCM (v2).json", audionode::testing::loadFixtureText("amp_lstm8.json"));
-    b.addBytes("impulses/Rooms/small room.wav", audionode::testing::loadFixtureBytes("cab_ir_short.wav"));
+    b.add("models/Blues/JCM (v2).json", jamzero::testing::loadFixtureText("amp_lstm8.json"));
+    b.addBytes("impulses/Rooms/small room.wav", jamzero::testing::loadFixtureBytes("cab_ir_short.wav"));
     b.add("models/readme.txt", "not a model");
     Rig rig(b);
     REQUIRE_MESSAGE(rig.import(), rig.error);
@@ -1326,7 +1326,7 @@ TEST_CASE("Selecting the preset again drops a model change") {
 
 TEST_CASE("A model with knobs fills the amp row from its file, a network empties it again") {
     PackageBuilder b;
-    audionode::testing::makeKnobAmpPackage(b);
+    jamzero::testing::makeKnobAmpPackage(b);
     Rig rig(b);
     REQUIRE_MESSAGE(rig.import(), rig.error);
     CHECK(stateOf(rig)->effects[kEffectAmp].params.empty());
@@ -1390,7 +1390,7 @@ TEST_CASE("Files dropped into the package folders appear after a rescan, presets
     CHECK(s->presets[0].folder.empty());
 
     // Dropped while running: a model, a preset in a new folder, a file that is not a preset and one whose id is taken
-    rig.source->add("models/Dropped/new amp.json", audionode::testing::loadFixtureText("amp_lstm8.json"));
+    rig.source->add("models/Dropped/new amp.json", jamzero::testing::loadFixtureText("amp_lstm8.json"));
     rig.source->add("presets/Blues/Slow/slow.json", replaceOnce(kEncorePreset, "\"encore\", \"name\": \"Encore\"", "\"slow\", \"name\": \"Slow blues\""));
     rig.source->add("presets/Blues/garbage.json", "{");
     rig.source->add("presets/Blues/again.json", kEncorePreset);

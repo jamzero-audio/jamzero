@@ -1,4 +1,4 @@
 cmake_minimum_required(VERSION 3.20)
 
 include($ENV{IDF_PATH}/tools/cmake/project.cmake)
-project(audio_node_p4)
+project(jamzero_p4)

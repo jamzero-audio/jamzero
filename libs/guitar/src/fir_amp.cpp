@@ -6,9 +6,9 @@
 
 #include <nlohmann/json.hpp>
 
-#include "audionode/handoff.hpp"
+#include "jamzero/handoff.hpp"
 
-namespace audionode::guitar {
+namespace jamzero::guitar {
 
 namespace {
 
@@ -834,4 +834,4 @@ CostEstimate FirAmp::estimateCost() const {
     return c;
 }
 
-}  // namespace audionode::guitar
+}  // namespace jamzero::guitar

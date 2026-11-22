@@ -1,11 +1,11 @@
-#include "audionode/dsp/limiter.hpp"
+#include "jamzero/dsp/limiter.hpp"
 
 #include <algorithm>
 #include <cmath>
 
-#include "audionode/dsp/db.hpp"
+#include "jamzero/dsp/db.hpp"
 
-namespace audionode::dsp {
+namespace jamzero::dsp {
 
 Limiter::Limiter(float ceilingDb, float releaseMs) : ceilingDb_(ceilingDb), releaseMs_(releaseMs) {
     prepare(48000, 0);
@@ -41,4 +41,4 @@ void Limiter::process(const ConstAudioBlock& input, AudioBlock& output) noexcept
     output.samplePosition = input.samplePosition;
 }
 
-}  // namespace audionode::dsp
+}  // namespace jamzero::dsp

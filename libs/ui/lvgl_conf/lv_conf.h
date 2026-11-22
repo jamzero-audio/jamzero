@@ -9,8 +9,8 @@
 #define LV_USE_STDLIB_SPRINTF LV_STDLIB_BUILTIN
 // A 60-preset package with an effects list peaked at 164 KiB and halted LVGL at 192 KiB; a computer build gives more, since
 // every plugin editor open in a host shares this pool
-#ifdef AUDIONODE_LVGL_POOL_BYTES
-#define LV_MEM_SIZE AUDIONODE_LVGL_POOL_BYTES
+#ifdef JAMZERO_LVGL_POOL_BYTES
+#define LV_MEM_SIZE JAMZERO_LVGL_POOL_BYTES
 #else
 #define LV_MEM_SIZE (512 * 1024)
 #endif

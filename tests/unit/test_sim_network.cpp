@@ -2,11 +2,11 @@
 
 #include <vector>
 
-#include "audionode/sim/sim_network.hpp"
-#include "audionode/sim/virtual_scheduler.hpp"
+#include "jamzero/sim/sim_network.hpp"
+#include "jamzero/sim/virtual_scheduler.hpp"
 
-using namespace audionode::sim;
-using audionode::network::Endpoint;
+using namespace jamzero::sim;
+using jamzero::network::Endpoint;
 
 namespace {
 

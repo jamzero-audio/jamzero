@@ -5,12 +5,12 @@
 #include <fstream>
 #include <vector>
 
-#include "audionode/desktop/audio_session.hpp"
-#include "audionode/desktop/duplex_bridge.hpp"
-#include "audionode/desktop/rate_adapter.hpp"
+#include "jamzero/desktop/audio_session.hpp"
+#include "jamzero/desktop/duplex_bridge.hpp"
+#include "jamzero/desktop/rate_adapter.hpp"
 
-using namespace audionode;
-using namespace audionode::desktop;
+using namespace jamzero;
+using namespace jamzero::desktop;
 
 namespace {
 
@@ -195,7 +195,7 @@ TEST_CASE("the converter is a bypass when the device runs at the node rate") {
 }
 
 TEST_CASE("the audio device choice survives a round trip through its file and garbage is ignored") {
-    const std::string path = (std::filesystem::temp_directory_path() / "audionode-test-audio-devices.settings").string();
+    const std::string path = (std::filesystem::temp_directory_path() / "jamzero-test-audio-devices.settings").string();
     AudioDeviceChoice c{"Scarlett 2i2 USB", "Scarlett 2i2 USB", true, 1};
     REQUIRE(saveAudioDeviceChoice(path, c));
     AudioDeviceChoice read;

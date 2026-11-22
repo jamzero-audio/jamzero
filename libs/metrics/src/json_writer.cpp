@@ -1,9 +1,9 @@
-#include "audionode/metrics/json_writer.hpp"
+#include "jamzero/metrics/json_writer.hpp"
 
 #include <cmath>
 #include <cstdio>
 
-namespace audionode::metrics {
+namespace jamzero::metrics {
 
 std::string jsonEscape(std::string_view text) {
     std::string out;
@@ -111,4 +111,4 @@ JsonWriter& JsonWriter::value(bool flag) {
     return *this;
 }
 
-}  // namespace audionode::metrics
+}  // namespace jamzero::metrics

@@ -5,13 +5,13 @@
 #include <random>
 #include <vector>
 
-#include "audionode/player/resampler.hpp"
+#include "jamzero/player/resampler.hpp"
 #include "esp_cpu.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "resample_pie.hpp"
 
-using namespace audionode;
+using namespace jamzero;
 
 namespace {
 

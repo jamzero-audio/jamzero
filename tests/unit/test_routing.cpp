@@ -1,8 +1,8 @@
 #include <doctest.h>
 
-#include "audionode/audiobus/routing.hpp"
+#include "jamzero/audiobus/routing.hpp"
 
-using namespace audionode::audiobus;
+using namespace jamzero::audiobus;
 
 namespace {
 InputSpec in(StreamId id, InputOrigin o = InputOrigin::Local, uint32_t ch = 1) {

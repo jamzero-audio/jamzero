@@ -1,9 +1,9 @@
-#include "audionode/sim/shield_board.hpp"
+#include "jamzero/sim/shield_board.hpp"
 
 #include <algorithm>
 #include <cmath>
 
-namespace audionode::sim {
+namespace jamzero::sim {
 
 namespace es = device::es8388;
 
@@ -156,4 +156,4 @@ bool ShieldBoard::I2s::write(const int32_t* in, uint32_t frames) noexcept {
     return true;
 }
 
-}  // namespace audionode::sim
+}  // namespace jamzero::sim

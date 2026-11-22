@@ -9,7 +9,7 @@
 #include <cstdio>
 #include <cstring>
 
-#include "audionode/config/paths.hpp"
+#include "jamzero/config/paths.hpp"
 #include "esp_cpu.h"
 #include "esp_eth.h"
 #include "esp_event.h"
@@ -18,7 +18,7 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/event_groups.h"
 
-namespace audionode::esp {
+namespace jamzero::esp {
 
 uint64_t EspClock::nowNs() const noexcept { return static_cast<uint64_t>(esp_timer_get_time()) * 1000ull; }
 
@@ -264,4 +264,4 @@ bool startEthernet(uint32_t timeoutMs, EthernetInfo& info) {
     return (bits & kAddressBit) != 0;
 }
 
-}  // namespace audionode::esp
+}  // namespace jamzero::esp

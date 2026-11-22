@@ -7,16 +7,16 @@
 #include <sstream>
 #include <string>
 
-#include "audionode/audiobus/routing.hpp"
-#include "audionode/network/aoo_runtime.hpp"
-#include "audionode/sim/scenario.hpp"
-#include "audionode/sim/simulator.hpp"
-#include "audionode/testkit/analysis.hpp"
-#include "audionode/testkit/signals.hpp"
+#include "jamzero/audiobus/routing.hpp"
+#include "jamzero/network/aoo_runtime.hpp"
+#include "jamzero/sim/scenario.hpp"
+#include "jamzero/sim/simulator.hpp"
+#include "jamzero/testkit/analysis.hpp"
+#include "jamzero/testkit/signals.hpp"
 
-using namespace audionode;
-using namespace audionode::sim;
-namespace tk = audionode::testkit;
+using namespace jamzero;
+using namespace jamzero::sim;
+namespace tk = jamzero::testkit;
 
 namespace {
 
@@ -244,7 +244,7 @@ TEST_CASE("scenario files run to completion and write all reports") {
     for (const char* file : {"two-nodes.json", "remote-studio.json", "stress.json"}) {
         INFO("scenario " << file);
         const auto sim = runSpec(loadFile(file));
-        const std::string dir = (std::filesystem::temp_directory_path() / "audionode-sim-test" / file).string();
+        const std::string dir = (std::filesystem::temp_directory_path() / "jamzero-sim-test" / file).string();
         std::string err;
         REQUIRE_MESSAGE(sim->writeOutputs(dir, true, &err), err);
         CHECK(std::filesystem::exists(dir + "/summary.json"));

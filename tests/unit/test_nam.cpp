@@ -6,17 +6,17 @@
 #include <nlohmann/json.hpp>
 #include <string>
 
-#include "audionode/guitar/guitar_chain.hpp"
-#include "audionode/guitar/neural_model.hpp"
-#include "audionode/testkit/alloc_guard.hpp"
-#include "audionode/testkit/analysis.hpp"
+#include "jamzero/guitar/guitar_chain.hpp"
+#include "jamzero/guitar/neural_model.hpp"
+#include "jamzero/testkit/alloc_guard.hpp"
+#include "jamzero/testkit/analysis.hpp"
 #include "guitar_fixtures.hpp"
 
-using namespace audionode;
-using namespace audionode::guitar;
-using namespace audionode::testkit;
-using audionode::testing::loadFixtureBytes;
-using audionode::testing::loadFixtureText;
+using namespace jamzero;
+using namespace jamzero::guitar;
+using namespace jamzero::testkit;
+using jamzero::testing::loadFixtureBytes;
+using jamzero::testing::loadFixtureText;
 using json = nlohmann::json;
 
 namespace {
@@ -73,7 +73,7 @@ std::string rejection(const json& doc) {
 
 }  // namespace
 
-// The build-default engine (int16 unless AUDIONODE_WAVENET_INT16 is off) stays close to the reference
+// The build-default engine (int16 unless JAMZERO_WAVENET_INT16 is off) stays close to the reference
 TEST_CASE("A2-Lite default engine follows NeuralAmpModelerCore") {
     std::string err;
     auto m = loadNeuralModel(loadFixtureText("nam_a2_lite.nam"), &err);

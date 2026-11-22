@@ -3,14 +3,14 @@
 #include <chrono>
 #include <vector>
 
-#include "audionode/audiobus/audio_bus.hpp"
-#include "audionode/sim/virtual_audio.hpp"
-#include "audionode/network/aoo_runtime.hpp"
-#include "audionode/node/audio_node.hpp"
-#include "audionode/testkit/alloc_guard.hpp"
+#include "jamzero/audiobus/audio_bus.hpp"
+#include "jamzero/sim/virtual_audio.hpp"
+#include "jamzero/network/aoo_runtime.hpp"
+#include "jamzero/node/audio_node.hpp"
+#include "jamzero/testkit/alloc_guard.hpp"
 #include "test_helpers.hpp"
 
-using namespace audionode;
+using namespace jamzero;
 
 namespace {
 

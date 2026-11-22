@@ -1,9 +1,9 @@
-#include "audionode/audiobus/routing.hpp"
+#include "jamzero/audiobus/routing.hpp"
 
 #include <cmath>
 #include <set>
 
-namespace audionode::audiobus {
+namespace jamzero::audiobus {
 
 std::string ValidationResult::message() const {
     std::string out;
@@ -50,4 +50,4 @@ ValidationResult validateRouting(const RoutingSpec& spec, const RoutingLimits& l
     return result;
 }
 
-}  // namespace audionode::audiobus
+}  // namespace jamzero::audiobus

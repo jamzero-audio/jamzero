@@ -1,9 +1,9 @@
-#include "audionode/desktop/live_audio.hpp"
+#include "jamzero/desktop/live_audio.hpp"
 
 #include <algorithm>
 #include <cstring>
 
-namespace audionode::desktop {
+namespace jamzero::desktop {
 
 namespace {
 
@@ -141,4 +141,4 @@ void LiveOutput::clear() noexcept {
     starved_ = 0;
 }
 
-}  // namespace audionode::desktop
+}  // namespace jamzero::desktop

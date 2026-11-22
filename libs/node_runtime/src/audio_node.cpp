@@ -1,9 +1,9 @@
-#include "audionode/node/audio_node.hpp"
+#include "jamzero/node/audio_node.hpp"
 
 #include <algorithm>
 #include <cstring>
 
-namespace audionode::node {
+namespace jamzero::node {
 
 using metrics::EventType;
 
@@ -386,4 +386,4 @@ metrics::Report AudioNode::buildReport(metrics::DataOrigin origin, metrics::Data
     return r;
 }
 
-}  // namespace audionode::node
+}  // namespace jamzero::node

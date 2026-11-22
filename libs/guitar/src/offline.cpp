@@ -1,8 +1,8 @@
-#include "audionode/guitar/offline.hpp"
+#include "jamzero/guitar/offline.hpp"
 
 #include <algorithm>
 
-namespace audionode::guitar {
+namespace jamzero::guitar {
 
 std::vector<float> renderOffline(GuitarChain& chain, uint32_t sampleRate, const std::vector<float>& input,
                                  uint32_t blockFrames, uint32_t tailFrames) {
@@ -32,4 +32,4 @@ std::vector<float> renderOffline(GuitarChain& chain, uint32_t sampleRate, const 
     return out;
 }
 
-}  // namespace audionode::guitar
+}  // namespace jamzero::guitar

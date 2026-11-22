@@ -1,9 +1,9 @@
-#include "audionode/sim/es8388_model.hpp"
+#include "jamzero/sim/es8388_model.hpp"
 
 #include <algorithm>
 #include <cmath>
 
-namespace audionode::sim {
+namespace jamzero::sim {
 
 namespace es = device::es8388;
 
@@ -115,4 +115,4 @@ void Es8388Model::judgeGainSteps(bool) {
     lastOutGainDb_ = out;
 }
 
-}  // namespace audionode::sim
+}  // namespace jamzero::sim

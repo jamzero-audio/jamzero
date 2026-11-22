@@ -1,8 +1,8 @@
 #include "sim_backend.hpp"
 
-#include "audionode/desktop/file_browser.hpp"
+#include "jamzero/desktop/file_browser.hpp"
 
-namespace audionode::uisim {
+namespace jamzero::uisim {
 
 bool SimBackend::openFolder(const std::string& packageFolder) {
     if (packageDir_.empty()) return false;
@@ -35,4 +35,4 @@ ui::DeviceInfo SimBackend::info() {
     return i;
 }
 
-}  // namespace audionode::uisim
+}  // namespace jamzero::uisim

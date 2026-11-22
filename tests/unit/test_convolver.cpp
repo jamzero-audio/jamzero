@@ -3,17 +3,17 @@
 #include <algorithm>
 #include <cmath>
 
-#include "audionode/dsp/convolver.hpp"
-#include "audionode/dsp/fft.hpp"
-#include "audionode/testkit/analysis.hpp"
-#include "audionode/testkit/reference_models.hpp"
-#include "audionode/testkit/signals.hpp"
+#include "jamzero/dsp/convolver.hpp"
+#include "jamzero/dsp/fft.hpp"
+#include "jamzero/testkit/analysis.hpp"
+#include "jamzero/testkit/reference_models.hpp"
+#include "jamzero/testkit/signals.hpp"
 #include "test_helpers.hpp"
 
-using namespace audionode;
-using namespace audionode::dsp;
-using namespace audionode::testkit;
-using audionode::testing::runProcessor;
+using namespace jamzero;
+using namespace jamzero::dsp;
+using namespace jamzero::testkit;
+using jamzero::testing::runProcessor;
 
 namespace {
 

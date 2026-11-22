@@ -4,13 +4,13 @@
 #include <cmath>
 #include <vector>
 
-#include "audionode/dsp/fuzz_factory_effect.hpp"
-#include "audionode/dsp/stage_registry.hpp"
-#include "audionode/dsp/stage_slot.hpp"
-#include "audionode/testkit/alloc_guard.hpp"
+#include "jamzero/dsp/fuzz_factory_effect.hpp"
+#include "jamzero/dsp/stage_registry.hpp"
+#include "jamzero/dsp/stage_slot.hpp"
+#include "jamzero/testkit/alloc_guard.hpp"
 #include "fuzz_factory/fuzz_engine.hpp"
 
-using namespace audionode;
+using namespace jamzero;
 
 namespace {
 

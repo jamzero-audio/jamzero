@@ -1,4 +1,4 @@
-add_library(audionode_config STATIC
+add_library(jamzero_config STATIC
     src/file_source.cpp
     src/paths.cpp
     src/wav_ir.cpp
@@ -8,7 +8,7 @@ add_library(audionode_config STATIC
     src/package.cpp
     src/prepared_preset.cpp
 )
-add_library(audionode::config ALIAS audionode_config)
-target_include_directories(audionode_config PUBLIC include)
-target_link_libraries(audionode_config PUBLIC audionode::domain audionode::guitar audionode::dsp PRIVATE audionode_json)
-audionode_target_defaults(audionode_config)
+add_library(jamzero::config ALIAS jamzero_config)
+target_include_directories(jamzero_config PUBLIC include)
+target_link_libraries(jamzero_config PUBLIC jamzero::domain jamzero::guitar jamzero::dsp PRIVATE jamzero_json)
+jamzero_target_defaults(jamzero_config)

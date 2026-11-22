@@ -3,24 +3,24 @@
 #include <algorithm>
 #include <cmath>
 
-#include "audionode/dsp/bypass.hpp"
-#include "audionode/dsp/biquad.hpp"
-#include "audionode/dsp/channel_mixer.hpp"
-#include "audionode/dsp/db.hpp"
-#include "audionode/dsp/eq.hpp"
-#include "audionode/dsp/gain.hpp"
-#include "audionode/dsp/limiter.hpp"
-#include "audionode/dsp/noise_gate.hpp"
-#include "audionode/dsp/smoothed_value.hpp"
-#include "audionode/dsp/soft_clipper.hpp"
-#include "audionode/testkit/analysis.hpp"
-#include "audionode/testkit/signals.hpp"
+#include "jamzero/dsp/bypass.hpp"
+#include "jamzero/dsp/biquad.hpp"
+#include "jamzero/dsp/channel_mixer.hpp"
+#include "jamzero/dsp/db.hpp"
+#include "jamzero/dsp/eq.hpp"
+#include "jamzero/dsp/gain.hpp"
+#include "jamzero/dsp/limiter.hpp"
+#include "jamzero/dsp/noise_gate.hpp"
+#include "jamzero/dsp/smoothed_value.hpp"
+#include "jamzero/dsp/soft_clipper.hpp"
+#include "jamzero/testkit/analysis.hpp"
+#include "jamzero/testkit/signals.hpp"
 #include "test_helpers.hpp"
 
-using namespace audionode;
-using namespace audionode::dsp;
-using namespace audionode::testkit;
-using audionode::testing::runProcessor;
+using namespace jamzero;
+using namespace jamzero::dsp;
+using namespace jamzero::testkit;
+using jamzero::testing::runProcessor;
 
 namespace {
 constexpr uint32_t kRate = 48000;

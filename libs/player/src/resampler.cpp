@@ -1,10 +1,10 @@
-#include "audionode/player/resampler.hpp"
+#include "jamzero/player/resampler.hpp"
 
 #include <algorithm>
 #include <cmath>
 #include <numeric>
 
-namespace audionode::player {
+namespace jamzero::player {
 
 namespace {
 
@@ -158,4 +158,4 @@ size_t Resampler::run(size_t, int16_t* out) {
     return produced;
 }
 
-}  // namespace audionode::player
+}  // namespace jamzero::player

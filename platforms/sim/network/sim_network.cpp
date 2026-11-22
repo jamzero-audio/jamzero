@@ -1,8 +1,8 @@
-#include "audionode/sim/sim_network.hpp"
+#include "jamzero/sim/sim_network.hpp"
 
 #include <algorithm>
 
-namespace audionode::sim {
+namespace jamzero::sim {
 
 namespace {
 constexpr double kNsPerMs = 1e6;
@@ -158,4 +158,4 @@ void SimNetwork::deliver(const network::Endpoint& from, const network::Endpoint&
     (*receiver)(payload->data(), static_cast<uint32_t>(payload->size()), from);
 }
 
-}  // namespace audionode::sim
+}  // namespace jamzero::sim

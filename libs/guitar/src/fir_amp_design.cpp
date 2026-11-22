@@ -3,7 +3,7 @@
 #include <algorithm>
 #include <cmath>
 
-namespace audionode::guitar::firamp {
+namespace jamzero::guitar::firamp {
 
 namespace {
 
@@ -273,4 +273,4 @@ std::vector<float> convertTaps(const std::vector<float>& taps, int length, uint3
     return std::vector<float>(re.begin(), re.begin() + outLength);
 }
 
-}  // namespace audionode::guitar::firamp
+}  // namespace jamzero::guitar::firamp

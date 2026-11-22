@@ -10,7 +10,7 @@
 #include "native_wavenet.hpp"
 #include "wavenet_int16_kernel.hpp"
 
-namespace audionode::guitar {
+namespace jamzero::guitar {
 
 // Shift right with rounding to nearest (ties up); a negative shift multiplies
 inline int64_t shiftRound(int64_t v, int s) noexcept {
@@ -454,4 +454,4 @@ WaveNetRanges calibrateWaveNet(const WaveNetSpec& spec, uint32_t sampleRate) {
     return ranges;
 }
 
-}  // namespace audionode::guitar
+}  // namespace jamzero::guitar

@@ -9,12 +9,12 @@
 #include <iostream>
 #include <string>
 
-#include "audionode/testkit/analysis.hpp"
-#include "audionode/testkit/reference_models.hpp"
-#include "audionode/testkit/signals.hpp"
-#include "audionode/testkit/wav.hpp"
+#include "jamzero/testkit/analysis.hpp"
+#include "jamzero/testkit/reference_models.hpp"
+#include "jamzero/testkit/signals.hpp"
+#include "jamzero/testkit/wav.hpp"
 
-using namespace audionode::testkit;
+using namespace jamzero::testkit;
 
 namespace {
 

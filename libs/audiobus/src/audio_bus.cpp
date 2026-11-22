@@ -1,12 +1,12 @@
-#include "audionode/audiobus/audio_bus.hpp"
+#include "jamzero/audiobus/audio_bus.hpp"
 
 #include <algorithm>
 #include <cmath>
 #include <cstring>
 
-#include "audionode/dsp/db.hpp"
+#include "jamzero/dsp/db.hpp"
 
-namespace audionode::audiobus {
+namespace jamzero::audiobus {
 
 namespace {
 
@@ -291,4 +291,4 @@ InputStats AudioBus::inputStats(StreamId id) const noexcept {
     return s;
 }
 
-}  // namespace audionode::audiobus
+}  // namespace jamzero::audiobus

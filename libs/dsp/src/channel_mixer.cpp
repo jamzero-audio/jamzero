@@ -1,8 +1,8 @@
-#include "audionode/dsp/channel_mixer.hpp"
+#include "jamzero/dsp/channel_mixer.hpp"
 
 #include <algorithm>
 
-namespace audionode::dsp {
+namespace jamzero::dsp {
 
 ChannelMixer::ChannelMixer(uint32_t inputChannels, uint32_t outputChannels)
     : inChannels_(std::min(inputChannels, kMaxChannels)), outChannels_(std::min(outputChannels, kMaxChannels)) {}
@@ -49,4 +49,4 @@ ChannelMixer ChannelMixer::swapStereo() {
     return m;
 }
 
-}  // namespace audionode::dsp
+}  // namespace jamzero::dsp

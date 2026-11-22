@@ -2,18 +2,18 @@
 
 #include <vector>
 
-#include "audionode/dsp/convolver.hpp"
-#include "audionode/guitar/guitar_chain.hpp"
-#include "audionode/guitar/neural_model.hpp"
-#include "audionode/testkit/alloc_guard.hpp"
-#include "audionode/testkit/signals.hpp"
+#include "jamzero/dsp/convolver.hpp"
+#include "jamzero/guitar/guitar_chain.hpp"
+#include "jamzero/guitar/neural_model.hpp"
+#include "jamzero/testkit/alloc_guard.hpp"
+#include "jamzero/testkit/signals.hpp"
 #include "guitar_fixtures.hpp"
 
-using namespace audionode;
-using namespace audionode::guitar;
-using namespace audionode::testkit;
-using audionode::testing::loadFixtureText;
-using audionode::testing::loadFixtureWav;
+using namespace jamzero;
+using namespace jamzero::guitar;
+using namespace jamzero::testkit;
+using jamzero::testing::loadFixtureText;
+using jamzero::testing::loadFixtureWav;
 
 namespace {
 

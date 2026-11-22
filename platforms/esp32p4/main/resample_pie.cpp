@@ -1,8 +1,8 @@
 #include "resample_pie.hpp"
 
-#include "audionode/player/resampler.hpp"
+#include "jamzero/player/resampler.hpp"
 
-namespace audionode::esp {
+namespace jamzero::esp {
 namespace {
 
 static_assert(player::kResampleTaps == 32, "the kernel is unrolled for 32 taps");
@@ -43,4 +43,4 @@ int32_t resampleDotPie(const int16_t* x, const int16_t* taps) {
 
 void registerResamplePie() { player::setResampleKernel(&resampleDotPie); }
 
-}  // namespace audionode::esp
+}  // namespace jamzero::esp

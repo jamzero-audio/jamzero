@@ -2,9 +2,9 @@
 
 #include <string>
 
-#include "audionode/sim/scenario.hpp"
+#include "jamzero/sim/scenario.hpp"
 
-using namespace audionode::sim;
+using namespace jamzero::sim;
 
 namespace {
 
@@ -51,7 +51,7 @@ TEST_CASE("a valid scenario is parsed completely") {
     CHECK(s.networkEvents[0].up.has_value());
     CHECK_FALSE(*s.networkEvents[0].up);
     REQUIRE(s.commands.size() == 1);
-    CHECK(s.commands[0].command.type == audionode::domain::CommandType::SetStreamGain);
+    CHECK(s.commands[0].command.type == jamzero::domain::CommandType::SetStreamGain);
     REQUIRE(s.nodes.size() == 2);
     CHECK(s.nodes[0].clockPpm == 25.0);
     CHECK(s.nodes[0].endpoint.port == 9000);

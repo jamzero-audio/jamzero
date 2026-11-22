@@ -1,10 +1,10 @@
-#include "audionode/metrics/stats.hpp"
+#include "jamzero/metrics/stats.hpp"
 
 #include <algorithm>
 #include <cmath>
 #include <numeric>
 
-namespace audionode::metrics {
+namespace jamzero::metrics {
 
 namespace {
 
@@ -42,4 +42,4 @@ Summary SampleRecorder::summarize() const {
     return s;
 }
 
-}  // namespace audionode::metrics
+}  // namespace jamzero::metrics

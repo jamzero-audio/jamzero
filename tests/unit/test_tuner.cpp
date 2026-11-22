@@ -5,13 +5,13 @@
 #include <random>
 #include <vector>
 
-#include "audionode/testkit/alloc_guard.hpp"
-#include "audionode/testkit/wav.hpp"
-#include "audionode/tuner/pitch_detector.hpp"
-#include "audionode/tuner/tuner_engine.hpp"
+#include "jamzero/testkit/alloc_guard.hpp"
+#include "jamzero/testkit/wav.hpp"
+#include "jamzero/tuner/pitch_detector.hpp"
+#include "jamzero/tuner/tuner_engine.hpp"
 
-using namespace audionode;
-using namespace audionode::tuner;
+using namespace jamzero;
+using namespace jamzero::tuner;
 
 namespace {
 
@@ -321,7 +321,7 @@ TEST_CASE("The service thread falling behind drops audio and recovers") {
 
 TEST_CASE("The recorded DI pluck reads as E2") {
     testkit::WavData wav;
-    REQUIRE(testkit::readWav(std::string(AUDIONODE_FIXTURE_DIR) + "/di_pluck.wav", wav));
+    REQUIRE(testkit::readWav(std::string(JAMZERO_FIXTURE_DIR) + "/di_pluck.wav", wav));
     REQUIRE(wav.sampleRate == kRate);
     TunerEngine engine;
     REQUIRE(engine.prepare(kRate));

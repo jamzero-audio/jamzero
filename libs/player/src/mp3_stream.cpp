@@ -1,4 +1,4 @@
-#include "audionode/player/mp3_stream.hpp"
+#include "jamzero/player/mp3_stream.hpp"
 
 #include <algorithm>
 #include <cstring>
@@ -8,7 +8,7 @@
 #define MINIMP3_ONLY_MP3
 #include "minimp3.h"
 
-namespace audionode::player {
+namespace jamzero::player {
 
 namespace {
 
@@ -207,4 +207,4 @@ uint32_t Mp3Stream::decode(int16_t* pcm) {
     }
 }
 
-}  // namespace audionode::player
+}  // namespace jamzero::player

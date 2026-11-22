@@ -1,10 +1,10 @@
-#include "audionode/device/i2s_audio_device.hpp"
+#include "jamzero/device/i2s_audio_device.hpp"
 
 #include <algorithm>
 #include <cmath>
 #include <cstring>
 
-namespace audionode::device {
+namespace jamzero::device {
 
 namespace {
 constexpr float kFullScale24 = 8388607.0f;  // 2^23 - 1
@@ -52,4 +52,4 @@ void I2sAudioDevice::Output::write(const ConstAudioBlock& in) noexcept {
     if (!d.port_.write(d.tx_.data(), frames)) ++d.stats_.writeFailures;
 }
 
-}  // namespace audionode::device
+}  // namespace jamzero::device

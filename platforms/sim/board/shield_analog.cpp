@@ -1,9 +1,9 @@
-#include "audionode/sim/shield_analog.hpp"
+#include "jamzero/sim/shield_analog.hpp"
 
 #include <algorithm>
 #include <cmath>
 
-namespace audionode::sim {
+namespace jamzero::sim {
 
 namespace {
 constexpr double kPi = 3.14159265358979323846;
@@ -62,4 +62,4 @@ double OutputStage::process(double volts) {
     return hpState_;
 }
 
-}  // namespace audionode::sim
+}  // namespace jamzero::sim

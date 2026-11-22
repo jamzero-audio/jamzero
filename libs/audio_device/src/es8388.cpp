@@ -1,9 +1,9 @@
-#include "audionode/device/es8388.hpp"
+#include "jamzero/device/es8388.hpp"
 
 #include <algorithm>
 #include <cmath>
 
-namespace audionode::device {
+namespace jamzero::device {
 
 namespace {
 constexpr uint8_t kDacControl3Unmuted = 0x32;  // user guide, "DAC unmute"
@@ -197,4 +197,4 @@ bool Es8388::powerDown() {
     return ok;
 }
 
-}  // namespace audionode::device
+}  // namespace jamzero::device

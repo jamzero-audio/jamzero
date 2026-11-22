@@ -1,6 +1,6 @@
-#include "audionode/device/audio_shield.hpp"
+#include "jamzero/device/audio_shield.hpp"
 
-namespace audionode::device {
+namespace jamzero::device {
 
 bool AudioShield::begin(const AudioShieldConfig& config) {
     running_ = false;
@@ -31,4 +31,4 @@ void AudioShield::shutdown() {
     running_ = false;
 }
 
-}  // namespace audionode::device
+}  // namespace jamzero::device

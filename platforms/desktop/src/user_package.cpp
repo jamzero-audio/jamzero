@@ -1,10 +1,10 @@
-#include "audionode/desktop/user_package.hpp"
+#include "jamzero/desktop/user_package.hpp"
 
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
 
-namespace audionode::desktop {
+namespace jamzero::desktop {
 
 namespace fs = std::filesystem;
 
@@ -12,7 +12,7 @@ namespace {
 
 constexpr const char* kConfig = R"({
   "schema_version": 1,
-  "device": {"name": "Audio Node", "mode": "guitar"},
+  "device": {"name": "JamZero", "mode": "guitar"},
   "audio": {"sample_rate": 48000, "bit_depth": 24, "block_frames": 64, "output_gain_db": 0},
   "preset": {"id": "clean", "path": "presets/clean.json"},
   "presets": [{"id": "clean", "path": "presets/clean.json"}],
@@ -48,14 +48,14 @@ std::string defaultUserPackageDir() {
     // loads plugins in (GarageBand, Logic) may not read it and cannot ask the user. The UI's folder button shows the folder.
 #if defined(_WIN32)
     const char* appData = std::getenv("APPDATA");
-    return (fs::path(appData ? appData : ".") / "Audio Node").string();
+    return (fs::path(appData ? appData : ".") / "JamZero").string();
 #elif defined(__APPLE__)
     const char* home = std::getenv("HOME");
-    return (fs::path(home ? home : ".") / "Library" / "Application Support" / "Audio Node").string();
+    return (fs::path(home ? home : ".") / "Library" / "Application Support" / "JamZero").string();
 #else
     const char* data = std::getenv("XDG_DATA_HOME");
     const char* home = std::getenv("HOME");
-    return ((data && *data ? fs::path(data) : fs::path(home ? home : ".") / ".local" / "share") / "audio-node").string();
+    return ((data && *data ? fs::path(data) : fs::path(home ? home : ".") / ".local" / "share") / "jamzero").string();
 #endif
 }
 
@@ -72,4 +72,4 @@ bool ensureUserPackage(const std::string& dir, std::string* error) {
     return writeNew(fs::path(dir) / "presets" / "clean.json", kCleanPreset, error) && writeNew(fs::path(dir) / "config.json", kConfig, error);
 }
 
-}  // namespace audionode::desktop
+}  // namespace jamzero::desktop

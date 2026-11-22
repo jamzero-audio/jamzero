@@ -1,10 +1,10 @@
-#include "audionode/dsp/pitch_shifter.hpp"
+#include "jamzero/dsp/pitch_shifter.hpp"
 
 #include <algorithm>
 #include <array>
 #include <cmath>
 
-namespace audionode::dsp {
+namespace jamzero::dsp {
 
 namespace {
 
@@ -483,4 +483,4 @@ float PitchShifter::match(int from, int lo, int hi, float& score) noexcept {
     return static_cast<float>(hi - best) + refine;
 }
 
-}  // namespace audionode::dsp
+}  // namespace jamzero::dsp

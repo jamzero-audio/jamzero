@@ -2,7 +2,7 @@
 
 #include <chrono>
 
-namespace audionode::uisim {
+namespace jamzero::uisim {
 
 namespace {
 constexpr auto kServicePeriod = std::chrono::milliseconds(5);
@@ -42,4 +42,4 @@ void SimAudio::callback(void* user, const float* in, uint32_t deviceChannels, fl
     self->pump_.render(out, frames);
 }
 
-}  // namespace audionode::uisim
+}  // namespace jamzero::uisim

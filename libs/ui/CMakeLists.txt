@@ -1,15 +1,15 @@
 # Presenter and view model: no LVGL, testable anywhere
-add_library(audionode_ui_core STATIC
+add_library(jamzero_ui_core STATIC
     src/presenter.cpp
     src/view_model.cpp
 )
-add_library(audionode::ui_core ALIAS audionode_ui_core)
-target_include_directories(audionode_ui_core PUBLIC include)
-target_link_libraries(audionode_ui_core PUBLIC audionode::domain)
-audionode_target_defaults(audionode_ui_core)
+add_library(jamzero::ui_core ALIAS jamzero_ui_core)
+target_include_directories(jamzero_ui_core PUBLIC include)
+target_link_libraries(jamzero_ui_core PUBLIC jamzero::domain)
+jamzero_target_defaults(jamzero_ui_core)
 
 # LVGL 9 screens rendered into a framebuffer
-add_library(audionode_ui STATIC src/ui_view.cpp)
-add_library(audionode::ui ALIAS audionode_ui)
-target_link_libraries(audionode_ui PUBLIC audionode::ui_core PRIVATE audionode_lvgl)
-audionode_target_defaults(audionode_ui)
+add_library(jamzero_ui STATIC src/ui_view.cpp)
+add_library(jamzero::ui ALIAS jamzero_ui)
+target_link_libraries(jamzero_ui PUBLIC jamzero::ui_core PRIVATE jamzero_lvgl)
+jamzero_target_defaults(jamzero_ui)

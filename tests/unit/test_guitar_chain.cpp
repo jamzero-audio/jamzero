@@ -2,20 +2,20 @@
 
 #include <cmath>
 
-#include "audionode/guitar/effect_table.hpp"
-#include "audionode/guitar/guitar_chain.hpp"
-#include "audionode/guitar/neural_model.hpp"
-#include "audionode/guitar/offline.hpp"
-#include "audionode/testkit/analysis.hpp"
-#include "audionode/testkit/reference_models.hpp"
-#include "audionode/testkit/signals.hpp"
+#include "jamzero/guitar/effect_table.hpp"
+#include "jamzero/guitar/guitar_chain.hpp"
+#include "jamzero/guitar/neural_model.hpp"
+#include "jamzero/guitar/offline.hpp"
+#include "jamzero/testkit/analysis.hpp"
+#include "jamzero/testkit/reference_models.hpp"
+#include "jamzero/testkit/signals.hpp"
 #include "guitar_fixtures.hpp"
 
-using namespace audionode;
-using namespace audionode::guitar;
-using namespace audionode::testkit;
-using audionode::testing::loadFixtureText;
-using audionode::testing::loadFixtureWav;
+using namespace jamzero;
+using namespace jamzero::guitar;
+using namespace jamzero::testkit;
+using jamzero::testing::loadFixtureText;
+using jamzero::testing::loadFixtureWav;
 
 namespace {
 
@@ -267,7 +267,7 @@ TEST_CASE("stages are part of the chain cost estimate") {
 }
 
 TEST_CASE("moveStage moves a stage within its zone and across the amp when the other zone has room") {
-    using namespace audionode::guitar;
+    using namespace jamzero::guitar;
     GuitarPreset p;
     appendStage(p.pre, defaultStage(dsp::StageType::DelaySingle));
     appendStage(p.pre, defaultStage(dsp::StageType::Pitch));

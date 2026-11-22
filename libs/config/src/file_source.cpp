@@ -1,8 +1,8 @@
-#include "audionode/config/file_source.hpp"
+#include "jamzero/config/file_source.hpp"
 
 #include <algorithm>
 
-namespace audionode::config {
+namespace jamzero::config {
 
 bool MemoryFileSource::fileSize(const std::string& path, uint64_t& size) {
     const auto it = files_.find(path);
@@ -81,4 +81,4 @@ bool MemoryFileSource::write(const std::string& path, const std::vector<uint8_t>
     return true;
 }
 
-}  // namespace audionode::config
+}  // namespace jamzero::config

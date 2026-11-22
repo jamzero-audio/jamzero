@@ -1,10 +1,10 @@
-#include "audionode/dsp/soft_clipper.hpp"
+#include "jamzero/dsp/soft_clipper.hpp"
 
 #include <algorithm>
 
-#include "audionode/dsp/db.hpp"
+#include "jamzero/dsp/db.hpp"
 
-namespace audionode::dsp {
+namespace jamzero::dsp {
 
 SoftClipper::SoftClipper(float driveDb) : driveDb_(driveDb) {}
 
@@ -22,4 +22,4 @@ void SoftClipper::process(const ConstAudioBlock& input, AudioBlock& output) noex
     output.samplePosition = input.samplePosition;
 }
 
-}  // namespace audionode::dsp
+}  // namespace jamzero::dsp

@@ -1,4 +1,4 @@
-#include "audionode/sim/simulator.hpp"
+#include "jamzero/sim/simulator.hpp"
 
 #include <algorithm>
 #include <chrono>
@@ -7,18 +7,18 @@
 #include <filesystem>
 #include <fstream>
 
-#include "audionode/guitar/guitar_chain.hpp"
-#include "audionode/desktop/directory_file_source.hpp"
-#include "audionode/sim/shield_rig.hpp"
-#include "audionode/node/node_controller.hpp"
-#include "audionode/node/node_host.hpp"
-#include "audionode/guitar/neural_model.hpp"
-#include "audionode/metrics/json_writer.hpp"
-#include "audionode/metrics/report.hpp"
-#include "audionode/testkit/analysis.hpp"
-#include "audionode/testkit/wav.hpp"
+#include "jamzero/guitar/guitar_chain.hpp"
+#include "jamzero/desktop/directory_file_source.hpp"
+#include "jamzero/sim/shield_rig.hpp"
+#include "jamzero/node/node_controller.hpp"
+#include "jamzero/node/node_host.hpp"
+#include "jamzero/guitar/neural_model.hpp"
+#include "jamzero/metrics/json_writer.hpp"
+#include "jamzero/metrics/report.hpp"
+#include "jamzero/testkit/analysis.hpp"
+#include "jamzero/testkit/wav.hpp"
 
-namespace audionode::sim {
+namespace jamzero::sim {
 
 namespace {
 
@@ -593,4 +593,4 @@ bool Simulator::writeOutputs(const std::string& directory, bool writeTrace, std:
     return true;
 }
 
-}  // namespace audionode::sim
+}  // namespace jamzero::sim

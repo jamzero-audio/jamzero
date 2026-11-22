@@ -4,10 +4,10 @@
 #include <thread>
 #include <vector>
 
-#include "audionode/block_ring.hpp"
-#include "audionode/spsc_queue.hpp"
+#include "jamzero/block_ring.hpp"
+#include "jamzero/spsc_queue.hpp"
 
-using namespace audionode;
+using namespace jamzero;
 
 TEST_CASE("SpscQueue preserves order and reports full/empty") {
     SpscQueue<int> q(4);

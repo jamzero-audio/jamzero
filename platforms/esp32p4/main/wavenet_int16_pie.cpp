@@ -3,7 +3,7 @@
 
 #include "wavenet_int16_kernel.hpp"
 
-namespace audionode::guitar {
+namespace jamzero::guitar {
 namespace {
 
 static_assert(sizeof(void*) == 4, "the kernel parameter block assumes 32-bit pointers");
@@ -251,9 +251,9 @@ void pieHead(const WaveNetInt16Head& H) {
 }
 
 }  // namespace
-}  // namespace audionode::guitar
+}  // namespace jamzero::guitar
 
-namespace audionode::guitar {
+namespace jamzero::guitar {
 
 void registerWaveNetInt16Pie() {
     registerWaveNetInt16Head(&pieHead);
@@ -261,4 +261,4 @@ void registerWaveNetInt16Pie() {
     registerWaveNetInt16Kernel(8, [](const WaveNetInt16Layer& L, uint64_t* s) { L.last ? pieLayer<8, true>(L, s) : pieLayer<8, false>(L, s); });
 }
 
-}  // namespace audionode::guitar
+}  // namespace jamzero::guitar

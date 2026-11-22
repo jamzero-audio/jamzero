@@ -1,8 +1,8 @@
-#include "audionode/testkit/signals.hpp"
+#include "jamzero/testkit/signals.hpp"
 
 #include <cmath>
 
-namespace audionode::testkit {
+namespace jamzero::testkit {
 
 namespace {
 constexpr double kTwoPi = 6.283185307179586476925286766559;
@@ -51,4 +51,4 @@ Signal makeSweep(double f0, double f1, double amplitude, uint32_t sampleRate, si
     return s;
 }
 
-}  // namespace audionode::testkit
+}  // namespace jamzero::testkit

@@ -22,10 +22,10 @@ struct TestPackage {
     fs::path dir;
 
     TestPackage() {
-        dir = fs::temp_directory_path() / ("audionode-plugin-test-" + std::to_string(std::rand()));
+        dir = fs::temp_directory_path() / ("jamzero-plugin-test-" + std::to_string(std::rand()));
         fs::remove_all(dir);
         fs::create_directories(dir / "models");
-        std::ofstream(dir / "models" / "amp.json") << audionode::testing::loadFixtureText("amp_lstm8.json");
+        std::ofstream(dir / "models" / "amp.json") << jamzero::testing::loadFixtureText("amp_lstm8.json");
         setenv(kPluginPackageEnv, dir.string().c_str(), 1);
     }
     ~TestPackage() {
@@ -36,11 +36,11 @@ struct TestPackage {
 };
 
 // A host that offers nothing: the plugin must work without any host extension
-const clap_host_t kHost = {CLAP_VERSION_INIT, nullptr, "test host", "audionode", "", "0", [](const clap_host_t*, const char*) -> const void* { return nullptr; },
+const clap_host_t kHost = {CLAP_VERSION_INIT, nullptr, "test host", "jamzero", "", "0", [](const clap_host_t*, const char*) -> const void* { return nullptr; },
                            [](const clap_host_t*) {}, [](const clap_host_t*) {}, [](const clap_host_t*) {}};
 
 const clap_plugin_t* makePlugin() {
-    const auto* factory = static_cast<const clap_plugin_factory_t*>(audionodeClapGetFactory(CLAP_PLUGIN_FACTORY_ID));
+    const auto* factory = static_cast<const clap_plugin_factory_t*>(jamzeroClapGetFactory(CLAP_PLUGIN_FACTORY_ID));
     REQUIRE(factory);
     REQUIRE(factory->get_plugin_count(factory) == 1);
     const clap_plugin_t* p = factory->create_plugin(factory, &kHost, kPluginId);

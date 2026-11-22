@@ -2,17 +2,17 @@
 
 #include <string>
 
-#include "audionode/config/authoring.hpp"
-#include "audionode/config/package.hpp"
-#include "audionode/config/paths.hpp"
-#include "audionode/domain/preset_name.hpp"
-#include "audionode/guitar/effect_table.hpp"
+#include "jamzero/config/authoring.hpp"
+#include "jamzero/config/package.hpp"
+#include "jamzero/config/paths.hpp"
+#include "jamzero/domain/preset_name.hpp"
+#include "jamzero/guitar/effect_table.hpp"
 #include "package_fixtures.hpp"
 
-using namespace audionode;
-using namespace audionode::config;
-using audionode::testing::PackageBuilder;
-using audionode::testing::makeStandardPackage;
+using namespace jamzero;
+using namespace jamzero::config;
+using jamzero::testing::PackageBuilder;
+using jamzero::testing::makeStandardPackage;
 
 namespace {
 

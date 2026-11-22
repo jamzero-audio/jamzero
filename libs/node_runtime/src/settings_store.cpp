@@ -1,6 +1,6 @@
-#include "audionode/node/settings_store.hpp"
+#include "jamzero/node/settings_store.hpp"
 
-namespace audionode::node {
+namespace jamzero::node {
 
 namespace {
 
@@ -46,4 +46,4 @@ bool decodeSettings(std::string_view text, SavedSettings& out) {
     return any;
 }
 
-}  // namespace audionode::node
+}  // namespace jamzero::node

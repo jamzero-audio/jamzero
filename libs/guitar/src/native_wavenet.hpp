@@ -7,7 +7,7 @@
 #include <cstring>
 #include <vector>
 
-namespace audionode::guitar {
+namespace jamzero::guitar {
 
 // Largest kernel (taps) the engine supports in a layer or in the head
 constexpr int kWaveNetMaxKernel = 32;
@@ -332,4 +332,4 @@ private:
     WaveNetRanges* ranges_ = nullptr;  // set only while a calibration signal runs
 };
 
-}  // namespace audionode::guitar
+}  // namespace jamzero::guitar

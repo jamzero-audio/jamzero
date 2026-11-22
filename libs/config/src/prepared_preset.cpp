@@ -1,9 +1,9 @@
-#include "audionode/config/prepared_preset.hpp"
+#include "jamzero/config/prepared_preset.hpp"
 
 #include <algorithm>
 #include <string_view>
 
-namespace audionode::config {
+namespace jamzero::config {
 
 namespace {
 
@@ -90,4 +90,4 @@ bool installPreset(guitar::GuitarChain& chain, PreparedPreset&& preset, uint32_t
     return true;
 }
 
-}  // namespace audionode::config
+}  // namespace jamzero::config

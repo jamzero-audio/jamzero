@@ -1,6 +1,6 @@
-#include "audionode/config/authoring.hpp"
+#include "jamzero/config/authoring.hpp"
 
-#include "audionode/guitar/effect_table.hpp"
+#include "jamzero/guitar/effect_table.hpp"
 
 #include <cmath>
 #include <cstdio>
@@ -8,10 +8,10 @@
 
 #include <nlohmann/json.hpp>
 
-#include "audionode/config/paths.hpp"
-#include "audionode/domain/preset_name.hpp"
+#include "jamzero/config/paths.hpp"
+#include "jamzero/domain/preset_name.hpp"
 
-namespace audionode::config {
+namespace jamzero::config {
 
 using ordered = nlohmann::ordered_json;
 
@@ -168,4 +168,4 @@ bool savePresetAsNew(IFileSource& source, LoadedPackage& package, const PresetDo
     return true;
 }
 
-}  // namespace audionode::config
+}  // namespace jamzero::config

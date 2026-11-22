@@ -8,15 +8,15 @@
 #include <string>
 #include <vector>
 
-#include "audionode/testkit/wav.hpp"
+#include "jamzero/testkit/wav.hpp"
 
-#ifndef AUDIONODE_FIXTURE_DIR
-#error "AUDIONODE_FIXTURE_DIR must point at tests/fixtures/guitar"
+#ifndef JAMZERO_FIXTURE_DIR
+#error "JAMZERO_FIXTURE_DIR must point at tests/fixtures/guitar"
 #endif
 
-namespace audionode::testing {
+namespace jamzero::testing {
 
-inline std::string fixturePath(const std::string& name) { return std::string(AUDIONODE_FIXTURE_DIR) + "/" + name; }
+inline std::string fixturePath(const std::string& name) { return std::string(JAMZERO_FIXTURE_DIR) + "/" + name; }
 
 // Whole text file; fails the test when it is missing
 inline std::string loadFixtureText(const std::string& name) {
@@ -44,4 +44,4 @@ inline std::vector<float> loadFixtureWav(const std::string& name, uint32_t expec
     return wav.channels[0];
 }
 
-}  // namespace audionode::testing
+}  // namespace jamzero::testing

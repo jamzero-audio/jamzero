@@ -1,10 +1,10 @@
-#include "audionode/sim/live_pump.hpp"
+#include "jamzero/sim/live_pump.hpp"
 
 #include <algorithm>
 #include <chrono>
 #include <cmath>
 
-namespace audionode::sim {
+namespace jamzero::sim {
 
 LivePump::LivePump(Simulator& simulator, std::string node, bool liveInput, uint32_t marginFrames)
     : simulator_(simulator),
@@ -67,4 +67,4 @@ LivePumpStats LivePump::stats() const {
     return s;
 }
 
-}  // namespace audionode::sim
+}  // namespace jamzero::sim

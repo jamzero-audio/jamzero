@@ -6,13 +6,13 @@
 #include <string>
 #include <vector>
 
-#include "audionode/desktop/png_io.hpp"
-#include "audionode/ui/ui_view.hpp"
+#include "jamzero/desktop/png_io.hpp"
+#include "jamzero/ui/ui_view.hpp"
 #include "ui_fixtures.hpp"
 
-using namespace audionode;
-using namespace audionode::ui;
-using audionode::testing::DeviceBackend;
+using namespace jamzero;
+using namespace jamzero::ui;
+using jamzero::testing::DeviceBackend;
 namespace fs = std::filesystem;
 
 namespace {
@@ -55,20 +55,20 @@ struct Harness {
     }
 };
 
-// Compares the rendered screen with tests/fixtures/ui/<name>.png; AUDIONODE_UPDATE_GOLDEN=1 rewrites the reference
+// Compares the rendered screen with tests/fixtures/ui/<name>.png; JAMZERO_UPDATE_GOLDEN=1 rewrites the reference
 void checkScreenshot(const UiView& view, const std::string& name) {
-    const fs::path golden = fs::path(AUDIONODE_UI_GOLDEN_DIR) / (name + ".png");
-    const std::string actualPath = (fs::path(AUDIONODE_UI_OUT_DIR) / (name + ".png")).string();
-    fs::create_directories(AUDIONODE_UI_OUT_DIR);
+    const fs::path golden = fs::path(JAMZERO_UI_GOLDEN_DIR) / (name + ".png");
+    const std::string actualPath = (fs::path(JAMZERO_UI_OUT_DIR) / (name + ".png")).string();
+    fs::create_directories(JAMZERO_UI_OUT_DIR);
 
-    if (std::getenv("AUDIONODE_UPDATE_GOLDEN")) {
-        fs::create_directories(AUDIONODE_UI_GOLDEN_DIR);
+    if (std::getenv("JAMZERO_UPDATE_GOLDEN")) {
+        fs::create_directories(JAMZERO_UI_GOLDEN_DIR);
         REQUIRE(desktop::writePng(golden.string(), view.pixels(), view.width(), view.height()));
         return;
     }
     std::vector<uint32_t> expected;
     uint32_t w = 0, h = 0;
-    REQUIRE_MESSAGE(desktop::readPng(golden.string(), expected, w, h), "missing reference " << golden << " (run with AUDIONODE_UPDATE_GOLDEN=1)");
+    REQUIRE_MESSAGE(desktop::readPng(golden.string(), expected, w, h), "missing reference " << golden << " (run with JAMZERO_UPDATE_GOLDEN=1)");
     REQUIRE(w == view.width());
     REQUIRE(h == view.height());
 

@@ -1,8 +1,8 @@
-add_library(audionode_audiobus STATIC
+add_library(jamzero_audiobus STATIC
     src/routing.cpp
     src/audio_bus.cpp
 )
-add_library(audionode::audiobus ALIAS audionode_audiobus)
-target_include_directories(audionode_audiobus PUBLIC include)
-target_link_libraries(audionode_audiobus PUBLIC audionode::audio_core audionode::dsp)
-audionode_target_defaults(audionode_audiobus)
+add_library(jamzero::audiobus ALIAS jamzero_audiobus)
+target_include_directories(jamzero_audiobus PUBLIC include)
+target_link_libraries(jamzero_audiobus PUBLIC jamzero::audio_core jamzero::dsp)
+jamzero_target_defaults(jamzero_audiobus)

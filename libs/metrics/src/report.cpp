@@ -1,12 +1,12 @@
-#include "audionode/metrics/report.hpp"
+#include "jamzero/metrics/report.hpp"
 
 #include <cstdio>
 #include <set>
 #include <string_view>
 
-#include "audionode/metrics/json_writer.hpp"
+#include "jamzero/metrics/json_writer.hpp"
 
-namespace audionode::metrics {
+namespace jamzero::metrics {
 
 const char* dataOriginName(DataOrigin origin) noexcept {
     switch (origin) {
@@ -178,4 +178,4 @@ std::string traceToCsv(const TraceBuffer& trace) {
     return out;
 }
 
-}  // namespace audionode::metrics
+}  // namespace jamzero::metrics

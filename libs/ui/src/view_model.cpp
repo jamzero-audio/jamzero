@@ -1,6 +1,6 @@
-#include "audionode/ui/view_model.hpp"
+#include "jamzero/ui/view_model.hpp"
 
-namespace audionode::ui {
+namespace jamzero::ui {
 
 const char* screenName(Screen screen) noexcept {
     switch (screen) {
@@ -104,4 +104,4 @@ std::string ViewModel::describe() const {
     return s;
 }
 
-}  // namespace audionode::ui
+}  // namespace jamzero::ui

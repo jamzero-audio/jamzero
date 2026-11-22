@@ -1,10 +1,10 @@
-#include "audionode/sim/virtual_audio.hpp"
+#include "jamzero/sim/virtual_audio.hpp"
 
 #include <algorithm>
 #include <cmath>
 #include <cstring>
 
-namespace audionode::sim {
+namespace jamzero::sim {
 
 namespace {
 constexpr double kTwoPi = 6.283185307179586476925286766559;
@@ -82,4 +82,4 @@ testkit::WavData CaptureOutput::toWav(uint32_t sampleRate) const {
     return wav;
 }
 
-}  // namespace audionode::sim
+}  // namespace jamzero::sim

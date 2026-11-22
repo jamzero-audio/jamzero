@@ -1,9 +1,9 @@
-#include "audionode/domain/device.hpp"
+#include "jamzero/domain/device.hpp"
 
 #include <algorithm>
 #include <cmath>
 
-namespace audionode::domain {
+namespace jamzero::domain {
 
 const char* connectionStateName(ConnectionState state) noexcept {
     switch (state) {
@@ -273,4 +273,4 @@ CommandStatus Device::apply(const Command& command) {
     return clamped ? CommandStatus::Clamped : CommandStatus::Ok;
 }
 
-}  // namespace audionode::domain
+}  // namespace jamzero::domain

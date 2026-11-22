@@ -4,7 +4,7 @@
 
 #include <nlohmann/json.hpp>
 
-namespace audionode::guitar {
+namespace jamzero::guitar {
 
 namespace {
 
@@ -231,4 +231,4 @@ bool parseNamModel(std::string_view text, WaveNetSpec& spec, NeuralModelInfo& in
     return true;
 }
 
-}  // namespace audionode::guitar
+}  // namespace jamzero::guitar

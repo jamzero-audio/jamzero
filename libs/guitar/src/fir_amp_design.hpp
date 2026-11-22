@@ -6,7 +6,7 @@
 
 // Filter design of the FIR amp: gain tables of a profile -> FIR taps. Runs at load time on the control thread, in single
 // precision (the ESP32-P4 has no double FPU). The constants are those of the reference model the golden fixtures come from.
-namespace audionode::guitar::firamp {
+namespace jamzero::guitar::firamp {
 
 constexpr int kBins = 256;              // values of a table: bin k at k * kTableRate / 512 Hz (86.13 Hz apart), bin 0 = DC
 constexpr uint32_t kTableRate = 44100;  // rate at which the tables are defined and the taps are designed
@@ -29,4 +29,4 @@ std::vector<float> designFir(const Table& target, int length, int firstCall);
 // below 20 kHz with about one sample of delay, nothing above 22.05 kHz
 std::vector<float> convertTaps(const std::vector<float>& taps, int length, uint32_t sampleRate);
 
-}  // namespace audionode::guitar::firamp
+}  // namespace jamzero::guitar::firamp

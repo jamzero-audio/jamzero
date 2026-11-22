@@ -1,10 +1,10 @@
-#include "audionode/desktop/file_settings_store.hpp"
+#include "jamzero/desktop/file_settings_store.hpp"
 
 #include <cstdio>
 #include <fstream>
 #include <sstream>
 
-namespace audionode::desktop {
+namespace jamzero::desktop {
 
 bool FileSettingsStore::load(node::SavedSettings& out) {
     std::ifstream in(path_, std::ios::binary);
@@ -25,4 +25,4 @@ bool FileSettingsStore::save(const node::SavedSettings& settings) {
     return std::rename(temp.c_str(), path_.c_str()) == 0;
 }
 
-}  // namespace audionode::desktop
+}  // namespace jamzero::desktop

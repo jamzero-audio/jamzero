@@ -2,17 +2,17 @@
 
 #include <cmath>
 
-#include "audionode/audiobus/audio_bus.hpp"
-#include "audionode/dsp/db.hpp"
-#include "audionode/dsp/gain.hpp"
-#include "audionode/testkit/analysis.hpp"
-#include "audionode/testkit/signals.hpp"
+#include "jamzero/audiobus/audio_bus.hpp"
+#include "jamzero/dsp/db.hpp"
+#include "jamzero/dsp/gain.hpp"
+#include "jamzero/testkit/analysis.hpp"
+#include "jamzero/testkit/signals.hpp"
 #include "test_helpers.hpp"
 
-using namespace audionode;
-using namespace audionode::audiobus;
-using audionode::testing::Buf;
-namespace tk = audionode::testkit;
+using namespace jamzero;
+using namespace jamzero::audiobus;
+using jamzero::testing::Buf;
+namespace tk = jamzero::testkit;
 
 namespace {
 

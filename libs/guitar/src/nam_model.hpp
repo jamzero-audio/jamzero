@@ -3,10 +3,10 @@
 #include <string>
 #include <string_view>
 
-#include "audionode/guitar/neural_model.hpp"
+#include "jamzero/guitar/neural_model.hpp"
 #include "native_wavenet.hpp"
 
-namespace audionode::guitar {
+namespace jamzero::guitar {
 
 // WaveNet channel counts the engine is built for (A2-Lite uses 3)
 bool isSupportedWaveNetChannels(uint32_t channels);
@@ -16,4 +16,4 @@ bool isSupportedWaveNetChannels(uint32_t channels);
 // Takes the text rather than a parsed document: this library may be built against a different nlohmann version than RTNeural's
 bool parseNamModel(std::string_view text, WaveNetSpec& spec, NeuralModelInfo& info, std::string* error);
 
-}  // namespace audionode::guitar
+}  // namespace jamzero::guitar

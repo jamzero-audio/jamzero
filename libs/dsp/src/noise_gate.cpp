@@ -1,11 +1,11 @@
-#include "audionode/dsp/noise_gate.hpp"
+#include "jamzero/dsp/noise_gate.hpp"
 
 #include <algorithm>
 #include <cmath>
 
-#include "audionode/dsp/db.hpp"
+#include "jamzero/dsp/db.hpp"
 
-namespace audionode::dsp {
+namespace jamzero::dsp {
 
 namespace {
 
@@ -83,4 +83,4 @@ void NoiseGate::process(const ConstAudioBlock& input, AudioBlock& output) noexce
     output.samplePosition = input.samplePosition;
 }
 
-}  // namespace audionode::dsp
+}  // namespace jamzero::dsp

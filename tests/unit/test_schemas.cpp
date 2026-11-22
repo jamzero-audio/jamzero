@@ -8,9 +8,9 @@
 
 #include <nlohmann/json.hpp>
 
-#include "audionode/config/documents.hpp"
+#include "jamzero/config/documents.hpp"
 
-using namespace audionode::config;
+using namespace jamzero::config;
 using json = nlohmann::json;
 
 namespace {

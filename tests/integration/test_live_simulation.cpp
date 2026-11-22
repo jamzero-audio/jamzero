@@ -6,13 +6,13 @@
 #include <thread>
 #include <vector>
 
-#include "audionode/network/aoo_runtime.hpp"
-#include "audionode/sim/live_pump.hpp"
-#include "audionode/sim/scenario.hpp"
-#include "audionode/sim/simulator.hpp"
+#include "jamzero/network/aoo_runtime.hpp"
+#include "jamzero/sim/live_pump.hpp"
+#include "jamzero/sim/scenario.hpp"
+#include "jamzero/sim/simulator.hpp"
 
-using namespace audionode;
-using namespace audionode::sim;
+using namespace jamzero;
+using namespace jamzero::sim;
 
 namespace {
 

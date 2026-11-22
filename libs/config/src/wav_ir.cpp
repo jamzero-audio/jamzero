@@ -1,9 +1,9 @@
-#include "audionode/config/wav_ir.hpp"
+#include "jamzero/config/wav_ir.hpp"
 
 #include <cmath>
 #include <cstring>
 
-namespace audionode::config {
+namespace jamzero::config {
 
 namespace {
 
@@ -94,4 +94,4 @@ bool decodeImpulseWav(const uint8_t* data, size_t size, uint32_t maxSamples, Imp
     return true;
 }
 
-}  // namespace audionode::config
+}  // namespace jamzero::config

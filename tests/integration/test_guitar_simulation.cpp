@@ -6,17 +6,17 @@
 #include <filesystem>
 #include <fstream>
 
-#include "audionode/guitar/guitar_chain.hpp"
-#include "audionode/guitar/neural_model.hpp"
-#include "audionode/guitar/offline.hpp"
-#include "audionode/network/aoo_runtime.hpp"
-#include "audionode/sim/scenario.hpp"
-#include "audionode/sim/simulator.hpp"
-#include "audionode/testkit/analysis.hpp"
-#include "audionode/testkit/wav.hpp"
+#include "jamzero/guitar/guitar_chain.hpp"
+#include "jamzero/guitar/neural_model.hpp"
+#include "jamzero/guitar/offline.hpp"
+#include "jamzero/network/aoo_runtime.hpp"
+#include "jamzero/sim/scenario.hpp"
+#include "jamzero/sim/simulator.hpp"
+#include "jamzero/testkit/analysis.hpp"
+#include "jamzero/testkit/wav.hpp"
 
-using namespace audionode;
-namespace tk = audionode::testkit;
+using namespace jamzero;
+namespace tk = jamzero::testkit;
 
 namespace {
 

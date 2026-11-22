@@ -1,11 +1,11 @@
-#include "audionode/dsp/fuzz_factory_effect.hpp"
+#include "jamzero/dsp/fuzz_factory_effect.hpp"
 
 #include <algorithm>
 #include <cmath>
 
 #include "fuzz_factory/fuzz_engine.hpp"
 
-namespace audionode::dsp {
+namespace jamzero::dsp {
 
 namespace {
 
@@ -103,4 +103,4 @@ CostEstimate FuzzFactoryEffect::estimateCost() const {
     return c;
 }
 
-}  // namespace audionode::dsp
+}  // namespace jamzero::dsp

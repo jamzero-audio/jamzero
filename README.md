@@ -3,17 +3,28 @@
 </p>
 
 <p align="center">
-  <b>Low-latency guitar processing and network jamming: on a pedal, in your DAW, on your computer.</b>
+  <b>Your whole rig, everywhere. Your band, one cable away.</b>
 </p>
 
 <p align="center">
-  ESP32-P4 device · CLAP / VST3 / AU plugin · Standalone app
+  Pedal · Plugin · App &nbsp;—&nbsp; open source, MIT
 </p>
 
 ---
 
-JamZero is a guitar processor and an audio-over-IP node built from one set of portable C++17 libraries. The same amps, effects, presets and
-touch interface run in three places:
+JamZero is a complete guitar rig: neural amp captures, cabinets, drives, pitch effects, delays, stereo reverbs, a tuner and a backing-track
+player. It also puts you in a room with your bandmates over the network, so you can rehearse together without sharing a building.
+
+**One rig, three ways to play it:**
+
+- 🎛️ **On stage, as a pedal.** It boots straight into your sound: no laptop, no drivers, just a touchscreen, an Ethernet jack and a microSD card.
+- 🎚️ **In the studio, as a plugin.** CLAP, VST3 and Audio Unit, with the pedal's own touch interface as its editor.
+- 💻 **At home, as an app.** Plug in your audio interface and play, or join a jam room.
+
+Same engine, same screens, same preset files everywhere: build a sound on one and take it to the others, because it is the same code.
+No subscription, no account, no cloud: rooms run on your local network without any server.
+
+### Where each one stands
 
 | Product | What it is | Status |
 | --- | --- | --- |

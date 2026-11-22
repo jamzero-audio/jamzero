@@ -35,8 +35,8 @@ No subscription, no account, no cloud: rooms run on your local network without a
 ## Features
 
 **Amps and cabinets**
-- [Neural Amp Modeler](https://github.com/sdatkinson/neural-amp-modeler) A2-Lite WaveNet models (`.nam`), run on a portable int16 engine with
-  ESP32-P4 SIMD kernels.
+- [Neural Amp Modeler](https://github.com/sdatkinson/neural-amp-modeler) A2 captures (`.nam`), running right on the ESP32-P4 pedal, not just
+  on your computer.
 - [RTNeural](https://github.com/jatinchowdhury18/RTNeural) LSTM models.
 - FIR amp profiles with 20 live knobs (gain, EQ, presence, volume, sag, pick, cabinet shifts and more).
 - Cabinet impulse responses with partitioned FFT convolution.

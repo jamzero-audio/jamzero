@@ -85,7 +85,7 @@ budget: DSP is sized for it, and latency or capacity claims need a measurement o
 
 - Waveshare ESP32-P4-ETH: dual-core RISC-V, FreeRTOS SMP, 100 Mbit Ethernet, PSRAM, I2S with DMA, I2C, SPI, microSD. Check clocks, memory and
   pin mappings against the board revision; not every peripheral is on the expansion connectors.
-- Audio shield: hardware definition in `/Users/baptistejamin/projects/pedal/board` (tscircuit): ES8388 at I2C 0x10, I2C on GPIO7/8, I2S on
+- Audio shield: hardware definition in the separate `board` repository (tscircuit): ES8388 at I2C 0x10, I2C on GPIO7/8, I2S on
   GPIO14 to 18, LINE_MODE on GPIO20 (high = line, low = instrument). The board model numbers come from the ngspice report in that repository;
   keep them in sync when the board changes. Codec ADC/DAC delays and the I2S block latency are assumptions until measured (M6).
 - Audio: 48 kHz, 24-bit, full duplex; float32 inside; conversion at the codec and network boundaries; the PCM depth on the wire is negotiated with
@@ -313,8 +313,7 @@ One firmware; the mode is configuration (it selects the audio graph, controls an
   steps) the steps heard at another interval than their own fell from 22 to 6 (the 6 are pick attacks inside a step, which the spectral check cannot
   tell), and the worst delay of a -12 step from 54 to 17 ms; `test_stages` checks every octave step of the pattern on a sustained 66 Hz note. Not measured on the ESP32-P4 (one pitch voice: see the pitch figures).
 - Delays (`DelayEffect`, five kinds, one shared character block): Single (one tap), Dual (two lines with cross feedback and a balance), TwoTap (two taps of one line),
-  Serial TwoTap (two taps, then a second line fed by the first tap) and Rhythm (four taps with their own ratios and volumes). The parameter vocabulary comes from
-  `/Users/baptistejamin/projects/pedal/kemper/analysis_effects` (names and grouping only: that folder has no ranges and no algorithm), the sound is our own model.
+  Serial TwoTap (two taps, then a second line fed by the first tap) and Rhythm (four taps with their own ratios and volumes). Parameter names and grouping follow common multi-effect practice; the sound is our own model.
   Every kind ends with the same 11 parameters: low cut, high cut (Hz, on everything written to a line, so the first echo is shaped like the repeats), modulation (slow wobble, up to 3 ms),
   flutter and flutter rate (fast, up to 0.6 ms), grit (saturation, linear for small signals), ducking (echoes lowered while the input is loud), swell (the input rises
   over up to 800 ms after a pause), reverse (blend of a backwards-read echo: two windowed heads, window = delay time capped at 0.6 s), infinity (feedback 100%) and freeze (input off,
@@ -323,7 +322,7 @@ One firmware; the mode is configuration (it selects the audio graph, controls an
   Not built: tempo sync (the node has no clock), stereo spread and panorama (mono chain), Chorus, Crystal, Quad and Legacy delays, anything with pitch or chromatic voices.
   Measured (host, Apple silicon, 64-frame blocks): about 0.7-0.8 us mean per block plain and 1.0-1.3 us with modulation, flutter, grit, ducking and reverse on, p99 under 1.4 us per 1333 us block.
   Not measured on the ESP32-P4; `estimateStageCost` is ASSUMED. Per-block cost does not depend on the delay time.
-- Fuzz Factory (`FuzzFactoryEffect`, `StageType::FuzzFactory`, key `fuzz_factory`): a transient circuit simulation of the ZVex pedal, vendored from `/Users/baptistejamin/projects/pedal/fuzz-factory`
+- Fuzz Factory (`FuzzFactoryEffect`, `StageType::FuzzFactory`, key `fuzz_factory`): a transient circuit simulation of the ZVex pedal, vendored from the separate fuzz-factory project
   (`cpp/fuzzcore` at commit b8efb76, in `libs/dsp/src/fuzz_factory/`; the only local change is `EngineT::recover()`, so a diverged circuit restarts on the audio thread without allocating).
   3 transistors (2N3904 + two AC128 germanium), 17 nodes, port-reduced Newton solver in single precision at 2x oversampling, knob laws and parts fitted on the real pedal by that project.
   Parameters: Volume, Gate, Comp, Drive, Stab (the five knobs, 0..10; defaults 6/0/5/5/3.7 are those of the fuzz-factory `Knobs` except Volume, which is 0 there (silent) and 6 here),

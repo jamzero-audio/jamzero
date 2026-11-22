@@ -75,6 +75,7 @@ void PitchSequencerEffect::process(const ConstAudioBlock& input, AudioBlock& out
         const float goal = target(step_);
         if (goal != goal_) {
             goal_ = goal;
+            shifter_.restart(ratioOf(goal));  // each step starts afresh: nothing of the old interval's head carries over
             slope_ = std::fabs(goal - semitones_) / glideSamples;
         }
         const float start = semitones_;

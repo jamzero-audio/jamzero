@@ -28,6 +28,8 @@ public:
 
     // Step playing now (0-based)
     int currentStep() const noexcept { return step_; }
+    // Delay of the shifted signal now, in samples
+    float delaySamples() const noexcept { return shifter_.delaySamples(); }
 
 private:
     PitchShifter shifter_;

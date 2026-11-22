@@ -384,6 +384,17 @@ void PitchShifter::maybeSplice(float speed, bool upward, bool trusted) noexcept 
     splice(target, fadeOver(static_cast<float>(std::min(jump, 2 * jump - room))));
 }
 
+void PitchShifter::restart(float ratio) noexcept {
+    if (buffer_.empty()) return;
+    const float speed = std::fabs(1.0f - ratio);
+    const bool upward = ratio > 1.0f + 1.0e-6f;
+    // Going up the head needs room for the fade and a first stretch before its first jump back; otherwise it sits at the write head
+    const int near = upward ? kMinDelay + 1 + static_cast<int>(speed * static_cast<float>(minCrossfade_)) + shortestJump_ : kMinDelay;
+    if (upward) jumpGuess_ = shortestJump_;
+    wait_ = 0;
+    splice(static_cast<float>(near), minCrossfade_);
+}
+
 // A pick attack well above what was ringing: the head goes next to the write head, what it was playing is masked
 void PitchShifter::attack(float speed, bool upward) noexcept {
     const int cur = static_cast<int>(current_ >> 32);

@@ -1108,3 +1108,28 @@ TEST_CASE("the pitch sequencer changes steps without clicks") {
         CHECK(worst < 0.006f);
     }
 }
+
+TEST_CASE("every octave-up step of the pattern is an octave up, also right after a unison step") {
+    // A sustained low C (66 Hz, a drop C string) with its harmonics through the Map of the Problematique pattern, fully wet.
+    // A head left behind by the unison step before ran into the write head and played the note unshifted for most of the step.
+    std::vector<float> in(static_cast<size_t>(10 * kRate));
+    for (size_t i = 0; i < in.size(); ++i) {
+        const double t = static_cast<double>(i) / kRate;
+        in[i] = static_cast<float>(0.15 * std::sin(2 * kPi * 65.41 * t) + 0.08 * std::sin(2 * kPi * 130.81 * t) + 0.04 * std::sin(2 * kPi * 196.22 * t));
+    }
+    const std::vector<float> pattern = {-12, 0, 12, 0, 12, 0, -12, 0, 12, 0, 12, 0, -12, 0, 12, 0};
+    dsp::PitchSequencerEffect fx;
+    fx.prepare(kRate, kBlock);
+    const auto out = run(fx, sequencer(124.0f, 3, pattern, 1.0f, 100.0f), in);
+    const double step = 60.0 / 124.0 / 4.0;
+    int octaveSteps = 0, shifted = 0;
+    for (int k = 8; (k + 1) * step < 9.5; ++k) {
+        if (pattern[static_cast<size_t>(k % 16)] != 12.0f) continue;
+        const auto part = window(out, k * step + 0.02, (k + 1) * step);
+        ++octaveSteps;
+        // An octave up has no 65 Hz left and its fundamental at 131 Hz; unshifted, the 65 Hz is the strongest
+        if (toneLevel(part, 0, 130.81) > 3.0 * toneLevel(part, 0, 65.41)) ++shifted;
+    }
+    REQUIRE(octaveSteps > 20);
+    CHECK(shifted == octaveSteps);
+}

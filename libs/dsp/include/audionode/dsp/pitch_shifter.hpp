@@ -90,6 +90,11 @@ public:
     // `tracker`, when given, must already have been pushed this very block.
     void process(float* samples, uint32_t frames, float ratioStart, float ratioEnd, const PeriodTracker* tracker = nullptr) noexcept;
 
+    // The ratio jumps to `ratio` (a sequencer step): the head starts afresh next to the write head, as after a pick attack, with the
+    // shortest fade. What the old ratio left (a long fade, a head far behind or about to hit the write head) does not carry over,
+    // and every step starts with the least delay.
+    void restart(float ratio) noexcept;
+
     // The input low-pass (against aliasing when shifting up) follows the ratio; a ratio that jumps (a sequencer) would switch its
     // coefficients at every step and ring. With a floor the filter is set for at least that ratio and stays put below it (1 = none).
     void setFilterFloor(float ratio) noexcept { filterFloor_ = ratio < 1.0f ? 1.0f : ratio; }

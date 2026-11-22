@@ -183,7 +183,11 @@ Hardware access goes through the interfaces in `libs/audio_core` and `libs/audio
   and mix 0 are transparent to 1e-5, no allocation. Clicks: the shifter's input low-pass followed the ratio and rang at every step change (heard a few ms
   later through the delay line); the sequencer now sets it once for its highest step (`PitchShifter::setFilterFloor`), and fully wet it keeps the shifted
   signal on unison steps instead of switching to the dry one. On a sustained E3 through the Map of the Problematique pattern at 124 BPM the largest
-  second difference fell from 0.22 to 0.0027 (a clean tone: 0.00037; the test bounds it at 0.006). Not measured on the ESP32-P4 (one pitch voice: see the pitch figures).
+  second difference fell from 0.22 to 0.0027 (a clean tone: 0.00037; the test bounds it at 0.006). Missing octaves: a fade sized for the step before
+  (at unison the head does not move, so it lasts 100 ms) kept the head from jumping and it ran into the write head, playing the note unshifted; each
+  step now restarts the head next to the write head with the shortest fade (`PitchShifter::restart`). On a recorded DI (drop C, 30 s, 247 played
+  steps) the steps heard at another interval than their own fell from 22 to 6 (the 6 are pick attacks inside a step, which the spectral check cannot
+  tell), and the worst delay of a -12 step from 54 to 17 ms; `test_stages` checks every octave step of the pattern on a sustained 66 Hz note. Not measured on the ESP32-P4 (one pitch voice: see the pitch figures).
 - Delays (`DelayEffect`, five kinds, one shared character block): Single (one tap), Dual (two lines with cross feedback and a balance), TwoTap (two taps of one line),
   Serial TwoTap (two taps, then a second line fed by the first tap) and Rhythm (four taps with their own ratios and volumes). The parameter vocabulary comes from
   `/Users/baptistejamin/projects/pedal/kemper/analysis_effects` (names and grouping only: that folder has no ranges and no algorithm), the sound is our own model.

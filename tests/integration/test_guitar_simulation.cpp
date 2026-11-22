@@ -122,36 +122,3 @@ TEST_CASE("scenario chain settings are validated") {
     CHECK_FALSE(simulator.build(&err));
     CHECK(err.find("does-not-exist.json") != std::string::npos);
 }
-
-TEST_CASE("guitar-tool renders the DI through the amp and cabinet into a validated WAV") {
-    const std::string out = std::string(GUITAR_TOOL_OUT_DIR) + "/di_cab.wav";
-    std::filesystem::create_directories(GUITAR_TOOL_OUT_DIR);
-    const std::string cmd = std::string(GUITAR_TOOL_PATH) + " process --in " + kFixtures + "di_pluck.wav --model " +
-                            kFixtures + "amp_lstm16.json --ir " + kFixtures + "cab_ir_long.wav --out " + out +
-                            " > /dev/null";
-    REQUIRE(std::system(cmd.c_str()) == 0);
-
-    tk::WavData wav;
-    std::string err;
-    REQUIRE_MESSAGE(tk::readWav(out, wav, &err), err);
-    REQUIRE(wav.channelCount() == 1);
-    CHECK(wav.sampleRate == kRate);
-    const tk::Signal golden = readMono(std::string(kFixtures) + "golden_chain_lstm16_cab_long.wav");
-    // The tool appends the IR tail, so compare the overlapping part
-    REQUIRE(wav.frames() >= golden.size());
-    const tk::Signal head(wav.channels[0].begin(), wav.channels[0].begin() + static_cast<std::ptrdiff_t>(golden.size()));
-    CHECK(tk::snrDb(golden, head) > 65.0);
-    for (float v : wav.channels[0]) REQUIRE(std::isfinite(v));
-    CHECK(wav.frames() == golden.size() + 3000);
-}
-
-TEST_CASE("guitar-tool rejects bad inputs with a non-zero exit code") {
-    const std::string base = std::string(GUITAR_TOOL_PATH) + " process --in " + kFixtures + "di_pluck.wav --out " +
-                             std::string(GUITAR_TOOL_OUT_DIR) + "/bad.wav";
-    CHECK(std::system((base + " --model does-not-exist.json 2> /dev/null > /dev/null").c_str()) != 0);
-    CHECK(std::system((base + " --model " + kFixtures + "cab_ir_long.wav 2> /dev/null > /dev/null").c_str()) != 0);
-    CHECK(std::system((base + " --model " + kFixtures + "amp_lstm8.json --ir does-not-exist.wav 2> /dev/null > /dev/null").c_str()) != 0);
-    // A gain boost that clips the output is an error unless explicitly allowed
-    CHECK(std::system((base + " --model " + kFixtures + "amp_lstm8.json --out-gain-db 20 2> /dev/null > /dev/null").c_str()) != 0);
-    CHECK(std::system((base + " --model " + kFixtures + "amp_lstm8.json --out-gain-db 20 --allow-clip 2> /dev/null > /dev/null").c_str()) == 0);
-}

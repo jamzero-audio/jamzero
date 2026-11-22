@@ -91,7 +91,7 @@ on macOS.
 ```text
 libs/         portable libraries: audio bus, DSP, guitar chain, AoO networking, config, tuner, player, UI (LVGL 9), metrics
 platforms/    esp32p4 (ESP-IDF), desktop (miniaudio, sockets, window), plugin (CLAP + clap-wrapper), sim (virtual devices and network)
-apps/         desktop app, UI simulator, scenario simulator, guitar-tool (offline rendering and reports), config and UDP tools
+apps/         desktop app, UI simulator, scenario simulator, UDP peer for the emulator
 tests/        unit, integration, scenarios, fixtures
 third_party/  AoO, RTNeural, LVGL, miniaudio, Pugl, clap, clap-wrapper, VST3 SDK, AudioUnitSDK, minimp3, pffft, doctest, nlohmann/json
 ```

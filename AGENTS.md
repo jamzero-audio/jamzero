@@ -101,7 +101,7 @@ Some code identifiers still carry the former name "Audio Node" (`audio-node`, `A
 ## Real-time
 
 - Block: 64 frames at 48 kHz (1.333 ms) by default; 32 and 128 also supported. Block length is a processing interval, not the analog latency.
-- Budget: the cost model plans 360 MHz (`guitar-tool --cpu-mhz`), the emulator models 400 MHz. Target: DSP under 60% of its core (provisional,
+- Budget: the cost model plans 360 MHz (`CycleModel::cpuHz`), the emulator models 400 MHz. Target: DSP under 60% of its core (provisional,
   to be set by measurement). Two cores do not speed up one sequential DSP chain.
 - P4 threads (`platforms/esp32p4/main/main.cpp`): audio on core 1 at the highest priority; network (priority 10), player (8) and control (5) on
   core 0. Placement stays configurable for benchmarks. ISRs only notify tasks and count: no DSP, JSON or networking there.
@@ -156,7 +156,7 @@ One firmware; the mode is configuration (it selects the audio graph, controls an
   `audionode::desktop` = the standalone node (miniaudio duplex device, UDP network thread, service thread); `desktop_window` = the window loop (Pugl + OpenGL, vendored in `third_party/pugl`, no system dependency).
 - `platforms/esp32p4/`: ESP-IDF project (platform layer only; the portable libs are pulled in by its CMake).
 - `platforms/plugin/`: the CLAP / VST3 / AU plugin (see Plugin).
-- `apps/`: `node_sim` (scenario simulator), `ui_sim` (touchscreen UI controlling a simulated node), `desktop` (`audio-node`: the standalone node), `udp_peer` (remote node process), `config_tool`, `guitar_tool`.
+- `apps/`: `node_sim` (scenario simulator), `ui_sim` (touchscreen UI controlling a simulated node), `desktop` (`audio-node`: the standalone node), `udp_peer` (remote node process, the room peers of `run_emu.sh`).
 - `tests/`: `unit`, `integration`, `scenarios` (JSON for the simulator), `fixtures`.
 - `third_party/`: AoO (develop branch), RTNeural, etc. Do not edit.
 
@@ -176,8 +176,6 @@ One firmware; the mode is configuration (it selects the audio graph, controls an
  about 40% and Standard-shape (8ch) about 61% of the budget in the engine probe, against about 59% / about 375% for float.
  `platforms/esp32p4/probes/wavenet_pie/run.sh` checks the PIE kernels against the portable ones (must print 0 samples differ) and prints cycles.
  PIE load/store need 16-byte aligned buffers (`AlignedI16`); avoid double and int64 per sample (no double FPU; 64-bit ops are soft).
-- `apps/quant_study` (`build/host/apps/quant_study/quant-study [--model f.nam] [--config wBits:aBits]... [--peaks 0.1,1] [--wav-dir d]`)
- compares a simulated integer WaveNet with the float engine (SNR, hiss, DC). It is a study tool, not firmware.
 - The ESP32-P4 emulator charges about one cycle per instruction and its timing moves by several percent with code layout, so
   compare variants on the same build and quote p99 from `run_emu.sh`; it is not silicon timing.
 - With `CONFIG_SPIRAM_MALLOC_ALWAYSINTERNAL=4096` the WaveNet history (about 110 KiB) lands in PSRAM on the board; place it in
@@ -201,8 +199,7 @@ One firmware; the mode is configuration (it selects the audio graph, controls an
     row of the effect table (`ampKnobsInfo()`), so `SetEffectParam`, revert and save work as for any effect. The first six (Gain,
     Bass, Middle, Treble, Presence, Volume) are the main ones (`EffectInfo::mainParams`, `EffectState::mainParams`): the Effects
     screen shows those and a "More settings" button for the others (`UiPresenter::toggleEffectDetails`).
-  - `guitar-tool process|report ... --knob gain=6.5 --knob bass=-2` renders with knobs set; `tests/fixtures/packages/guitarist` has
-    a preset on a synthetic profile ("Amp with knobs") to try them on the desktop node.
+  - `tests/fixtures/packages/guitarist` has a preset on a synthetic profile ("Amp with knobs") to try them on the desktop node.
   - Limits: the cost estimate is the one of the profile as loaded (turning Clarity on or off changes the oversampling, the estimate
     does not follow); the profile's cabinet cannot be switched off. Measured on the host control thread: a knob set takes about
     10 us, a cab knob 3 ms (the output FIR is designed again). ASSUMED: not measured on the ESP32-P4, where a cab knob may be slow
@@ -217,7 +214,7 @@ One firmware; the mode is configuration (it selects the audio graph, controls an
     repository, not by `guitar-fixture-gen`. Measured: -70 dB error against the reference at 44.1 kHz, harmonics of a steady note
     within 0.08 dB between 44.1 and 48 kHz.
   - Cost: 1090 multiply-accumulates per sample for the crunch fixture (the two FIR are 901 of them), host p50 7.4 us per 64-sample
-    block. ASSUMED on the ESP32-P4: the cost model of `guitar-tool report` gives 32% of one core; not measured on the emulator or
+    block. ASSUMED on the ESP32-P4: the cost model (`estimateCost`) gives 32% of one core; not measured on the emulator or
     the board, and the FIR runs as a plain float dot product (no PIE kernel).
 
 ## Backing track player
@@ -251,7 +248,6 @@ One firmware; the mode is configuration (it selects the audio graph, controls an
   `carryState` keeps the tuner on across a preset or room change; a mode without a guitar input refuses it (`Unsupported`).
 - UI: `Screen::Tuner` has no tab, the Home screen has a Tuner button (`home_tuner`). `ViewModel::tuner*` holds the note text, the cents, a hint and
   `tunerBubblePermille` (1000 = the ring; 1.2% per cent). In tune = within 3 cents (a UX choice). Opening sends `SetTuner(true)`, every other screen sends `SetTuner(false)`.
-- `guitar-tool pitch --in f.wav [--channel n] [--ref 440] [--csv trace.csv]` prints one line per analysis (level, Hz, clarity, note, cents).
 - Monophonic only: a chord gives the common period (a power chord reads two octaves low). Pluck one string and let it ring; the first 100 ms after the attack
   are less stable (the pitch of a plucked string glides).
 - Cost: about 37 us per analysis on the host (Apple silicon, vectorized; 0.09% of one core at 23 analyses/s); silence skips the search. Not measured on the ESP32-P4: about 330k multiply-adds per analysis, ASSUMED 2-3 cycles each when scalar, so 5-6% of one 400 MHz core.
@@ -334,7 +330,7 @@ One firmware; the mode is configuration (it selects the audio graph, controls an
   Parameters: Volume, Gate, Comp, Drive, Stab (the five knobs, 0..10; defaults 6/0/5/5/3.7 are those of the fuzz-factory `Knobs` except Volume, which is 0 there (silent) and 6 here),
   then Input and Output levels in dB (the circuit sees 4 V for a digital full scale of 1.0; the output volts are scaled by Output, default -12 dB as in the fuzz-factory app: ASSUMED, set by ear in that project).
   Knobs glide in the engine (30 ms); the level changes ramp over the block. Not modelled: temperature and battery voltage (fixed at 25 C and 9 V), a stereo pedal chain.
-  The pedal gates and self-oscillates by design (Gate, Stab): a silent input can sound. `guitar-tool process ... --fuzz v,g,c,d,s` renders it before the amp.
+  The pedal gates and self-oscillates by design (Gate, Stab): a silent input can sound.
   Measured (host, Apple silicon, 64-frame blocks, `FuzzFactoryEffect` alone, 220 Hz tone at 0.02 to 0.4, all drive and stab settings tried): mean 33-46 us per 1333 us block (about 2.6%), worst 154 us (11.5%), no solver failure.
   ESP32-P4 emulator figures come from the fuzz-factory project, not from this repository (400 MHz as modelled, about one cycle per instruction: not silicon timing): 95 to 114 % of a block on average
   and 185 % worst for the committed solver, so the stage does NOT fit one core of the P4 yet and `estimateCost` (ASSUMED 9000 cycles per sample) says so; its uncommitted "light" solver mode was not taken.
@@ -386,8 +382,7 @@ One firmware; the mode is configuration (it selects the audio graph, controls an
   then change; `EffectState::zone` / `position` let a surface follow a stage. Types belong to a category (`guitar::stageCategories`: Drive, Delay, Pitch (Pitch and Sequencer), Reverb (Reverb, Ambience and Spring);
   `EffectTypeInfo::category`, `categoryName`, `model`) and the controller lists them grouped by category; `stageMainParams` gives the controls a page shows
   first (a delay's own, the Fuzz Factory's five knobs).
-- `guitar-tool process ... --whammy <semitones> [--whammy-mix 0..1] [--harmony <semitones>] [--delay <ms> [--delay-type single|dual|twotap|serial|rhythm] [--delay-repeats %] [--delay-level %]] [--reverb <s>] [--reverb-type reverb|ambience|spring] [--reverb-mix %]`
-  renders offline. The stages are not on the P4 build yet: the library is linked through `dsp`, untested there.
+- The stages are not on the P4 build yet: the library is linked through `dsp`, untested there.
 - Not built: modulation, an expression pedal, other circuit models than the Fuzz Factory.
 
 ## Editing and saving presets

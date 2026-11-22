@@ -35,11 +35,3 @@ if(TARGET ui-sim)
         WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
     set_tests_properties(cli_ui_sim PROPERTIES PASS_REGULAR_EXPRESSION "mode jam, preset 1")
 endif()
-
-# Fixture packages must always pass the full import validation (stale hashes are caught here)
-if(TARGET config-tool)
-    foreach(package guitarist bassist listener)
-        add_test(NAME package_${package}
-            COMMAND config-tool validate ${CMAKE_SOURCE_DIR}/tests/fixtures/packages/${package})
-    endforeach()
-endif()

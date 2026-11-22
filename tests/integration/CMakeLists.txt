@@ -17,10 +17,6 @@ endif()
 audionode_add_test(test_guitar_simulation SOURCES test_guitar_simulation.cpp
     LIBS audionode::sim audionode::guitar audionode::testkit
     WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
-target_compile_definitions(test_guitar_simulation PRIVATE
-    GUITAR_TOOL_PATH="$<TARGET_FILE:guitar-tool>"
-    GUITAR_TOOL_OUT_DIR="${CMAKE_BINARY_DIR}/guitar-out")
-add_dependencies(test_guitar_simulation guitar-tool)
 
 audionode_add_test(test_node_controller SOURCES test_node_controller.cpp
     LIBS audionode::node_runtime audionode::sim_platform audionode::desktop_io audionode::testkit audionode::config audionode::alloc_guard)

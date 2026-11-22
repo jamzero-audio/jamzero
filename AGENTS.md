@@ -179,8 +179,11 @@ Hardware access goes through the interfaces in `libs/audio_core` and `libs/audio
   jump, as in motp), unison steps play the dry signal (no comb filter) and `mix` crossfades dry and shifted. The node has no clock: the pattern runs free from
   the moment the stage starts (no host tempo or transport, also in the plugin). The default pattern is motp's (Map of the Problematique octaves, 16ths).
   `EffectParamInfo::labels` names choice values (Division shows 1/16) and `guitar::stageSteps` marks the list of steps: the effect page shows the used steps
-  only, with Add step / Remove step (`UiPresenter::addStep`). Measured (host, `test_stages`): steps land on the tempo at any block size, unison and mix 0 are
-  bit-transparent to 1e-5, no allocation. Not measured on the ESP32-P4 (one pitch voice: see the pitch figures).
+  only, with Add step / Remove step (`UiPresenter::addStep`). Measured (host, `test_stages`): steps land on the tempo at any block size, unison (when mixed)
+  and mix 0 are transparent to 1e-5, no allocation. Clicks: the shifter's input low-pass followed the ratio and rang at every step change (heard a few ms
+  later through the delay line); the sequencer now sets it once for its highest step (`PitchShifter::setFilterFloor`), and fully wet it keeps the shifted
+  signal on unison steps instead of switching to the dry one. On a sustained E3 through the Map of the Problematique pattern at 124 BPM the largest
+  second difference fell from 0.22 to 0.0027 (a clean tone: 0.00037; the test bounds it at 0.006). Not measured on the ESP32-P4 (one pitch voice: see the pitch figures).
 - Delays (`DelayEffect`, five kinds, one shared character block): Single (one tap), Dual (two lines with cross feedback and a balance), TwoTap (two taps of one line),
   Serial TwoTap (two taps, then a second line fed by the first tap) and Rhythm (four taps with their own ratios and volumes). The parameter vocabulary comes from
   `/Users/baptistejamin/projects/pedal/kemper/analysis_effects` (names and grouping only: that folder has no ranges and no algorithm), the sound is our own model.

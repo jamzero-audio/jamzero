@@ -48,11 +48,15 @@ void PitchSequencerEffect::process(const ConstAudioBlock& input, AudioBlock& out
     const double quartersPerSample = bpm / 60.0 / static_cast<double>(sampleRate_);
 
     const auto target = [&](int s) { return std::clamp(params[static_cast<size_t>(kFirstStep + s)], -kMaxSemitones, kMaxSemitones); };
+    // The input filter is set once for the highest step: following each step would switch its coefficients at every change and ring
+    float highest = 0.0f;
+    for (int s = 0; s < steps; ++s) highest = std::max(highest, target(s));
+    shifter_.setFilterFloor(ratioOf(highest));
     if (first_) {
         semitones_ = goal_ = target(0);
         slope_ = 0.0f;
         mix_.setCurrentAndTarget(mixTarget);
-        direct_.setCurrentAndTarget(std::fabs(semitones_) < kUnisonSemitones ? 1.0f : 0.0f);
+        direct_.setCurrentAndTarget(std::fabs(semitones_) < kUnisonSemitones && mixTarget < 1.0f ? 1.0f : 0.0f);
     }
     mix_.setTarget(mixTarget);
 
@@ -78,8 +82,10 @@ void PitchSequencerEffect::process(const ConstAudioBlock& input, AudioBlock& out
         semitones_ = std::fabs(goal - start) <= move ? goal : start + std::copysign(move, goal - start);
         shifter_.process(shift_.data() + done, chunk, ratioOf(start), ratioOf(semitones_));
 
-        // At unison the dry signal plays: a delayed copy mixed with it would comb-filter
-        direct_.setTarget(std::fabs(semitones_) < kUnisonSemitones && std::fabs(goal) < kUnisonSemitones ? 1.0f : 0.0f);
+        // At unison the dry signal plays when it is mixed in: a delayed copy mixed with it would comb-filter. Fully wet there is
+        // nothing to comb with, and switching between the two (a period apart) at every unison step would be heard
+        const bool unison = std::fabs(semitones_) < kUnisonSemitones && std::fabs(goal) < kUnisonSemitones;
+        direct_.setTarget(unison && mixTarget < 1.0f ? 1.0f : 0.0f);
         for (uint32_t i = done; i < done + chunk; ++i) {
             const float d = direct_.next();
             const float shifted = shift_[i] * (1.0f - d) + in[i] * d;

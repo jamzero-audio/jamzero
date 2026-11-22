@@ -283,7 +283,7 @@ float PitchShifter::read(int64_t delayQ) const noexcept {
 
 // 4th-order Butterworth keeping the shifted-up spectrum under Nyquist
 void PitchShifter::updateFilters(float ratio) noexcept {
-    const float r = std::max(1.0f, ratio);
+    const float r = std::max(filterFloor_, ratio);
     if (std::fabs(r - filterRatio_) < 1.0e-3f) return;
     filterRatio_ = r;
     const float sr = static_cast<float>(sampleRate_);

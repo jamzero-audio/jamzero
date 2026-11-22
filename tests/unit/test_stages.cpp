@@ -1056,9 +1056,9 @@ TEST_CASE("the pitch sequencer counts its steps at the tempo and division, whate
     }
 }
 
-TEST_CASE("the pitch sequencer passes the guitar through on unison steps and with the mix at zero") {
+TEST_CASE("the pitch sequencer passes the guitar through on unison steps when mixed, and with the mix at zero") {
     const auto in = sine(196.0, 1.0, 0.2);
-    for (const float mix : {100.0f, 0.0f}) {
+    for (const float mix : {50.0f, 0.0f}) {
         dsp::PitchSequencerEffect fx;
         fx.prepare(kRate, kBlock);
         const auto out = run(fx, sequencer(120.0f, 3, mix > 0.0f ? std::vector<float>{0.0f, 0.0f} : std::vector<float>{12.0f, -7.0f}, 1.0f, mix), in);
@@ -1091,4 +1091,20 @@ TEST_CASE("the pitch sequencer glides between steps and does not allocate") {
     float peak = 0.0f;
     for (float v : out) peak = std::max(peak, std::fabs(v));
     CHECK(peak < 0.6f);
+}
+
+TEST_CASE("the pitch sequencer changes steps without clicks") {
+    // A sustained E3 through the Map of the Problematique pattern, fully wet, at 124 BPM in sixteenths. A clean tone has a small
+    // second difference (0.2 x (2 pi 330 / 48000)^2 = 0.00037 an octave up); a filter that switched its coefficients at every step
+    // rang at 0.22, a dry / shifted switch on the unison steps at about 0.01.
+    const std::vector<float> pattern = {-12, 0, 12, 0, 12, 0, -12, 0, 12, 0, 12, 0, -12, 0, 12, 0};
+    for (const auto& steps : {pattern, std::vector<float>{12, 7}, std::vector<float>{12, -12}}) {
+        dsp::PitchSequencerEffect fx;
+        fx.prepare(kRate, kBlock);
+        const auto out = run(fx, sequencer(124.0f, 3, steps, 1.0f, 100.0f), sine(164.81, 8.0, 0.2));
+        float worst = 0.0f;
+        for (size_t i = kRate; i < out.size(); ++i) worst = std::max(worst, std::fabs(out[i] - 2 * out[i - 1] + out[i - 2]));
+        CAPTURE(steps.size());
+        CHECK(worst < 0.006f);
+    }
 }

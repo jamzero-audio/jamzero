@@ -668,3 +668,29 @@ TEST_CASE("refreshing the library adds new files and forgets found presets that 
     CHECK(pkg.presets.size() == pkg.config.presets.size());
     CHECK(pkg.models.size() == 3);
 }
+
+TEST_CASE("a preset holds a pitch sequencer with its tempo, division and pattern") {
+    const std::string text = R"({"schema_version": 1, "id": "seq", "name": "Seq",
+      "stages": {"pre": [{"type": "pitch_sequencer", "enabled": true,
+        "params": {"tempo": 132, "division": 4, "steps": 6, "glide_ms": 20, "mix": 70, "step_1": -12, "step_2": 7, "step_6": 24}}]}})";
+    PresetDoc doc;
+    std::string err;
+    REQUIRE_MESSAGE(parsePreset(text, PackageLimits{}, doc, &err), err);
+    REQUIRE(doc.settings.pre.count == 1);
+    const auto& stage = doc.settings.pre.items[0];
+    CHECK(stage.type == dsp::StageType::PitchSequencer);
+    CHECK(stage.params[0] == 132.0f);
+    CHECK(stage.params[1] == 4.0f);
+    CHECK(stage.params[2] == 6.0f);
+    CHECK(stage.params[5] == -12.0f);
+    CHECK(stage.params[6] == 7.0f);
+    CHECK(stage.params[7] == 12.0f);  // step 3 keeps the default pattern
+    CHECK(stage.params[10] == 24.0f);
+    // A step outside -24..24 and a division past 1/32 are refused
+    CHECK_FALSE(parsePreset(replaceOnce(text, "\"step_6\": 24", "\"step_6\": 25"), PackageLimits{}, doc, &err));
+    CHECK_FALSE(parsePreset(replaceOnce(text, "\"division\": 4", "\"division\": 6"), PackageLimits{}, doc, &err));
+    // The sequence survives a save
+    PresetDoc again;
+    REQUIRE(parsePreset(serializePreset(doc), PackageLimits{}, again, &err));
+    CHECK(again.settings.pre.items[0].params == stage.params);
+}

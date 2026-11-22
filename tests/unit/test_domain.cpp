@@ -124,8 +124,8 @@ TEST_CASE("connection state changes publish snapshots only when different") {
 namespace {
 
 std::vector<EffectState> makeEffects() {
-    EffectState gate{"gate", "Noise gate", "", false, true, false, {{"Threshold", "dB", -100.0f, 0.0f, 1.0f, -50.0f}}};
-    EffectState trim{"trim", "Input trim", "", false, false, true, {{"Level", "dB", -24.0f, 24.0f, 1.0f, 0.0f}}};
+    EffectState gate{"gate", "Noise gate", "", false, true, false, {{"Threshold", "dB", -100.0f, 0.0f, 1.0f, -50.0f, {}}}};
+    EffectState trim{"trim", "Input trim", "", false, false, true, {{"Level", "dB", -24.0f, 24.0f, 1.0f, 0.0f, {}}}};
     return {gate, trim};
 }
 

@@ -31,10 +31,10 @@ inline void numberSlots(std::vector<domain::EffectState>& rows) {
 inline std::vector<domain::EffectState> makeUiEffects() {
     using domain::EffectParamState;
     using domain::EffectState;
-    auto level = [](const char* name, float lo, float hi, float value) { return EffectParamState{name, "dB", lo, hi, 1.0f, value}; };
+    auto level = [](const char* name, float lo, float hi, float value) { return EffectParamState{name, "dB", lo, hi, 1.0f, value, {}}; };
     std::vector<EffectState> rows = {
         EffectState{"trim", "Input trim", "", false, false, true, {level("Level", -24.0f, 24.0f, -2.0f)}},
-        EffectState{"gate", "Noise gate", "", false, true, false, {level("Threshold", -100.0f, 0.0f, -50.0f), EffectParamState{"Release", "ms", 10.0f, 1000.0f, 10.0f, 100.0f}}},
+        EffectState{"gate", "Noise gate", "", false, true, false, {level("Threshold", -100.0f, 0.0f, -50.0f), EffectParamState{"Release", "ms", 10.0f, 1000.0f, 10.0f, 100.0f, {}}}},
         EffectState{"", "", "", true, false, true, {}},  // empty slot before the amp
         EffectState{"amp", "Amp", "", false, true, true, {}},
         EffectState{"cab", "Cabinet", "", false, true, true, {}},
@@ -49,12 +49,12 @@ inline std::vector<domain::EffectState> makeUiEffects() {
 // The same chain with an amp model that has knobs: six main ones and fourteen behind "More settings" (same table as the amp's)
 inline std::vector<domain::EffectState> makeUiKnobAmpEffects() {
     using domain::EffectParamState;
-    auto knob = [](const char* name, float lo, float hi, float value) { return EffectParamState{name, "", lo, hi, 0.1f, value}; };
+    auto knob = [](const char* name, float lo, float hi, float value) { return EffectParamState{name, "", lo, hi, 0.1f, value, {}}; };
     std::vector<domain::EffectState> effects = makeUiEffects();
     domain::EffectState& amp = effects[3];
     amp.params = {
         knob("Gain", 0.0f, 10.0f, 6.5f), knob("Bass", -5.0f, 5.0f, 0.0f), knob("Middle", -5.0f, 5.0f, 1.2f), knob("Treble", -5.0f, 5.0f, -0.8f),
-        knob("Presence", -5.0f, 5.0f, 0.0f), EffectParamState{"Volume", "dB", -12.0f, 12.0f, 0.5f, -3.0f},
+        knob("Presence", -5.0f, 5.0f, 0.0f), EffectParamState{"Volume", "dB", -12.0f, 12.0f, 0.5f, -3.0f, {}},
         knob("Definition", 0.0f, 10.0f, 5.0f), knob("Clarity", 0.0f, 10.0f, 0.0f), knob("Power sagging", 0.0f, 10.0f, 0.0f), knob("Pick", -5.0f, 5.0f, 0.0f),
         knob("Compressor", 0.0f, 10.0f, 0.0f), knob("Tube shape", 0.0f, 10.0f, 3.3f), knob("Tube bias", 0.0f, 10.0f, 0.0f), knob("Direct mix", 0.0f, 10.0f, 0.0f),
         knob("Clean sense", -5.0f, 5.0f, 0.0f), knob("Distortion sense", -5.0f, 5.0f, 0.0f), knob("Noise gate", 0.0f, 10.0f, 0.0f),
@@ -104,6 +104,26 @@ inline domain::DeviceState makeUiLibraryState() {
     s.cabinets = {{"impulses/clean-cab.wav", "clean-cab", ""}};
     s.modelPath = "models/Marshall/Plexi.nam";
     s.cabinetPath = "impulses/clean-cab.wav";
+    return s;
+}
+
+// A guitar node whose preset has a pitch sequencer before the amp, four of its steps used
+inline domain::DeviceState makeUiSequencerState() {
+    using domain::EffectParamState;
+    domain::DeviceState s = makeUiDeviceState();
+    s.effectTypes.push_back({"pitch_sequencer", "Pitch sequencer", "pitch", "Pitch", "Sequencer"});
+    domain::EffectState e{"pitch_sequencer", "Pitch sequencer", "pitch_sequencer", true, true, true, {}};
+    e.params = {EffectParamState{"Tempo", "BPM", 40.0f, 300.0f, 1.0f, 120.0f, {}},
+                EffectParamState{"Division", "", 0.0f, 5.0f, 1.0f, 3.0f, {"1/4", "1/8", "1/8T", "1/16", "1/16T", "1/32"}},
+                EffectParamState{"Steps", "", 1.0f, 16.0f, 1.0f, 4.0f, {}},
+                EffectParamState{"Glide", "ms", 1.0f, 200.0f, 1.0f, 1.0f, {}},
+                EffectParamState{"Mix", "%", 0.0f, 100.0f, 5.0f, 55.0f, {}}};
+    const float pattern[16] = {-12, 0, 12, 0, 12, 0, -12, 0, 12, 0, 12, 0, -12, 0, 12, 0};
+    for (int i = 0; i < 16; ++i) e.params.push_back(EffectParamState{"Step " + std::to_string(i + 1), "st", -24.0f, 24.0f, 1.0f, pattern[i], {}});
+    e.stepCountParam = 2;
+    e.firstStepParam = 5;
+    s.effects.insert(s.effects.begin() + 2, e);
+    numberSlots(s.effects);
     return s;
 }
 
@@ -279,7 +299,7 @@ public:
             }
             if (!info) return domain::CommandStatus::InvalidArgument;
             const bool wasEmpty = rows[at].type.empty();
-            rows[at] = domain::EffectState{info->id, info->name, info->id, true, true, true, {domain::EffectParamState{"Level", "%", 0.0f, 100.0f, 1.0f, 35.0f}}};
+            rows[at] = domain::EffectState{info->id, info->name, info->id, true, true, true, {domain::EffectParamState{"Level", "%", 0.0f, 100.0f, 1.0f, 35.0f, {}}}};
             if (wasEmpty) rows.insert(rows.begin() + static_cast<std::ptrdiff_t>(at) + 1, domain::EffectState{"", "", "", true, false, true, {}});
         }
         numberSlots(rows);

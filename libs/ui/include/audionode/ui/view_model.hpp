@@ -69,6 +69,11 @@ struct EffectRow {
     std::string moreText;   // button that opens or closes the rest of the parameters, empty when the effect has no such split
     LibraryKind file = LibraryKind::None;  // the amp and the cabinet show the file they use and a button to choose another
     std::string fileText;   // that file's name, or "None"
+    // A list of steps (the sequencer): only the used steps are in `params`, and steps are added or removed at the end
+    bool hasSteps = false;
+    std::string stepsText;  // "16 steps"
+    bool canAddStep = false;
+    bool canRemoveStep = false;
 };
 
 // A type a free stage can hold

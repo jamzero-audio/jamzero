@@ -1467,3 +1467,56 @@ TEST_CASE("the move bar moves a held stage, follows it across the amp and stops 
     p.showScreen(Screen::Effects);
     CHECK_FALSE(p.view().moving);
 }
+
+namespace {
+
+// A sequencer stage before the amp: tempo, division (named), steps, glide, mix, then 16 steps of which `used` play
+domain::EffectState sequencerRow(int used) {
+    using domain::EffectParamState;
+    domain::EffectState e{"pitch_sequencer", "Pitch sequencer", "pitch_sequencer", true, true, true, {}};
+    e.params = {EffectParamState{"Tempo", "BPM", 40.0f, 300.0f, 1.0f, 120.0f, {}},
+                EffectParamState{"Division", "", 0.0f, 5.0f, 1.0f, 3.0f, {"1/4", "1/8", "1/8T", "1/16", "1/16T", "1/32"}},
+                EffectParamState{"Steps", "", 1.0f, 16.0f, 1.0f, static_cast<float>(used), {}},
+                EffectParamState{"Glide", "ms", 1.0f, 200.0f, 1.0f, 1.0f, {}},
+                EffectParamState{"Mix", "%", 0.0f, 100.0f, 5.0f, 55.0f, {}}};
+    for (int i = 0; i < 16; ++i) e.params.push_back(EffectParamState{"Step " + std::to_string(i + 1), "st", -24.0f, 24.0f, 1.0f, 0.0f, {}});
+    e.stepCountParam = 2;
+    e.firstStepParam = 5;
+    return e;
+}
+
+}  // namespace
+
+TEST_CASE("a sequencer's page shows its used steps, adds and removes one at the end, and names its division") {
+    domain::DeviceState s = testing::makeUiDeviceState();
+    s.effectTypes.push_back({"pitch_sequencer", "Pitch sequencer", "pitch", "Pitch", "Sequencer"});
+    s.effects.insert(s.effects.begin() + 2, sequencerRow(4));
+    testing::numberSlots(s.effects);
+    DeviceBackend backend(s);
+    UiPresenter p(backend);
+    p.refresh(0);
+    p.openEffectBlock(2);
+    const EffectRow& row = p.view().effects[2];
+    CHECK(p.view().pageTitle == "Pitch - Sequencer");
+    REQUIRE(row.hasSteps);
+    CHECK(row.stepsText == "4 steps");
+    REQUIRE(row.params.size() == 9);  // five settings and four steps
+    CHECK(row.params[8].name == "Step 4");
+    CHECK(row.params[1].valueText == "1/16");
+    CHECK(row.canAddStep);
+    CHECK(row.canRemoveStep);
+
+    p.addStep(2);
+    CHECK(backend.last.type == CommandType::SetEffectParam);
+    CHECK(backend.last.param == 2);
+    CHECK(backend.last.value == 5.0f);
+    CHECK(p.view().effects[2].params.size() == 10);
+    CHECK(p.view().effects[2].stepsText == "5 steps");
+
+    for (int i = 0; i < 5; ++i) p.removeStep(2);
+    CHECK(p.view().effects[2].stepsText == "1 step");  // at least one step stays
+    CHECK_FALSE(p.view().effects[2].canRemoveStep);
+    for (int i = 0; i < 20; ++i) p.addStep(2);
+    CHECK(p.view().effects[2].stepsText == "16 steps");
+    CHECK_FALSE(p.view().effects[2].canAddStep);
+}

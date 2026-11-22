@@ -26,7 +26,7 @@ enum class IntentType : uint8_t {
     EffectToggle, EffectParam, EffectType, EffectDetails, PresetRevert, SaveOverwriteAsk, SaveCloneAsk, SaveConfirm, SaveCancel, CloneText,
     TrackRow, TrackToggle, TrackGain, TrackSeek, PresetFolderOpen, LibraryOpen, LibraryRow, LibraryClose, LibraryFolderOpen,
     AudioOpen, AudioTab, AudioRow, AudioChannel, AudioClose,
-    BlockOpen, BlockHold, MoveStep, MoveDone, PageBack, PageType, PageRemove, PickerCategory, PickerModel, PickerBack
+    BlockOpen, BlockHold, MoveStep, MoveDone, PageBack, PageType, PageRemove, PickerCategory, PickerModel, PickerBack, StepAdd, StepRemove
 };
 
 // `value` is the row or screen it applies to (effect * 32 + parameter for EffectParam, effect * 32 + type + 1 for EffectType, 0 = remove), `arg` the level or state for the
@@ -195,6 +195,12 @@ struct UiView::Impl {
     lv_obj_t* pageFileLine = nullptr;
     lv_obj_t* pageFileLabel = nullptr;
     lv_obj_t* pageList = nullptr;
+    lv_obj_t* pageStepsBar = nullptr;
+    lv_obj_t* pageStepsLabel = nullptr;
+    lv_obj_t* pageAddStep = nullptr;
+    lv_obj_t* pageRemoveStep = nullptr;
+    std::unique_ptr<Hook> pageAddStepHook;
+    std::unique_ptr<Hook> pageRemoveStepHook;
     lv_obj_t* pageTypeButton = nullptr;
     lv_obj_t* pageRemoveButton = nullptr;
     std::string pageSignature;
@@ -666,6 +672,21 @@ struct UiView::Impl {
         lv_obj_t* change = button(pageFileLine, "Change", false, pageFileHook.get());
         lv_obj_set_style_pad_ver(change, 8, 0);
         name("page_file", change);
+
+        // A sequencer's steps: how many, and one more or less at the end
+        pageStepsBar = card(s);
+        lv_obj_set_width(pageStepsBar, lv_pct(100));
+        lv_obj_set_style_pad_ver(pageStepsBar, 6, 0);
+        pageStepsLabel = label(pageStepsBar, &lv_font_montserrat_16, colors.text);
+        lv_obj_set_flex_grow(pageStepsLabel, 1);
+        pageRemoveStepHook = std::make_unique<Hook>(Hook{this, IntentType::StepRemove, 0});
+        pageAddStepHook = std::make_unique<Hook>(Hook{this, IntentType::StepAdd, 0});
+        pageRemoveStep = button(pageStepsBar, LV_SYMBOL_MINUS " Remove step", false, pageRemoveStepHook.get());
+        pageAddStep = button(pageStepsBar, LV_SYMBOL_PLUS " Add step", true, pageAddStepHook.get());
+        for (lv_obj_t* b : {pageRemoveStep, pageAddStep}) lv_obj_set_style_pad_ver(b, 8, 0);
+        name("page_steps", pageStepsLabel);
+        name("page_add_step", pageAddStep);
+        name("page_remove_step", pageRemoveStep);
 
         pageList = box(s, LV_FLEX_FLOW_COLUMN, 8);
         lv_obj_set_size(pageList, lv_pct(100), 10);
@@ -1428,6 +1449,14 @@ struct UiView::Impl {
                 lv_slider_set_value(pageParams[p].slider, static_cast<int32_t>(std::lround((r.value - r.min) / r.step)), LV_ANIM_OFF);
             }
         }
+        lv_obj_set_hidden(pageStepsBar, !e.hasSteps);
+        setText(pageStepsLabel, e.stepsText);
+        pageAddStepHook->value = idx;
+        pageRemoveStepHook->value = idx;
+        if (e.canAddStep) lv_obj_remove_state(pageAddStep, LV_STATE_DISABLED);
+        else lv_obj_add_state(pageAddStep, LV_STATE_DISABLED);
+        if (e.canRemoveStep) lv_obj_remove_state(pageRemoveStep, LV_STATE_DISABLED);
+        else lv_obj_add_state(pageRemoveStep, LV_STATE_DISABLED);
         lv_obj_set_hidden(pageTypeButton, !v.pageCanChangeType);
         lv_obj_set_hidden(pageRemoveButton, !v.pageCanRemove);
     }
@@ -1677,6 +1706,8 @@ struct UiView::Impl {
             case IntentType::PickerCategory: presenter.pickCategory(i.value); break;
             case IntentType::PickerModel: presenter.pickModel(i.value); break;
             case IntentType::PickerBack: presenter.closePicker(); break;
+            case IntentType::StepAdd: presenter.addStep(i.value); break;
+            case IntentType::StepRemove: presenter.removeStep(i.value); break;
             case IntentType::Mode: {
                 constexpr domain::DeviceMode modes[] = {domain::DeviceMode::Guitar, domain::DeviceMode::Audio,
                                                         domain::DeviceMode::Monitor, domain::DeviceMode::Jam};

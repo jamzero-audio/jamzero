@@ -11,6 +11,7 @@ add_library(audionode_dsp STATIC
     src/convolver.cpp
     src/pitch_shifter.cpp
     src/pitch_effect.cpp
+    src/pitch_sequencer_effect.cpp
     src/delay_effect.cpp
     src/fuzz_factory_effect.cpp
     src/stage_slot.cpp

@@ -60,6 +60,7 @@ std::string ViewModel::describe() const {
         }
         if (!e.moreText.empty()) s += "    (" + e.moreText + ")\n";
         if (e.file != LibraryKind::None) s += "    file: " + e.fileText + "\n";
+        if (e.hasSteps) s += "    steps: " + e.stepsText + (e.canAddStep ? " +" : "") + (e.canRemoveStep ? " -" : "") + "\n";
     }
     for (const auto* chain : {&chainBeforeAmp, &chainAfterAmp}) {
         s += chain == &chainBeforeAmp ? "chain before:" : "chain after:";

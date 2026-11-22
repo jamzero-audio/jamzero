@@ -19,6 +19,9 @@ const EffectInfo kCore[static_cast<int>(CoreEffect::Count)] = {
 };
 
 // Parameter order must match the effect classes (PitchEffect::Param, DelayEffect specific parameters then DelayEffect::Common)
+// Note divisions of a sequencer step, in the order of dsp::PitchSequencerEffect::kDivisions
+const char* const kDivisionLabels[] = {"1/4", "1/8", "1/8T", "1/16", "1/16T", "1/32"};
+
 const EffectInfo kStages[static_cast<int>(dsp::StageType::Count)] = {
     {"", "Add effect", false, EffectNeeds::Nothing, 0, {}},
     {"pitch", "Pitch", true, EffectNeeds::Nothing, 5,
@@ -126,6 +129,29 @@ const EffectInfo kStages[static_cast<int>(dsp::StageType::Count)] = {
       {"Stab", "", 0.0f, 10.0f, 0.1f, "stab", 3.7f},
       {"Input", "dB", -24.0f, 24.0f, 1.0f, "input_db", 0.0f},
       {"Output", "dB", -36.0f, 12.0f, 1.0f, "output_db", -12.0f}}},
+    // The motp sequencer; its default pattern is the octave riff of Map of the Problematique (16ths, restarting every bar)
+    {"pitch_sequencer", "Pitch sequencer", true, EffectNeeds::Nothing, 21,
+     {{"Tempo", "BPM", 40.0f, 300.0f, 1.0f, "tempo", 120.0f},
+      {"Division", "", 0.0f, 5.0f, 1.0f, "division", 3.0f, kDivisionLabels},
+      {"Steps", "", 1.0f, 16.0f, 1.0f, "steps", 16.0f},
+      {"Glide", "ms", 1.0f, 200.0f, 1.0f, "glide_ms", 1.0f},
+      {"Mix", "%", 0.0f, 100.0f, 5.0f, "mix", 55.0f},
+      {"Step 1", "st", -24.0f, 24.0f, 1.0f, "step_1", -12.0f},
+      {"Step 2", "st", -24.0f, 24.0f, 1.0f, "step_2", 0.0f},
+      {"Step 3", "st", -24.0f, 24.0f, 1.0f, "step_3", 12.0f},
+      {"Step 4", "st", -24.0f, 24.0f, 1.0f, "step_4", 0.0f},
+      {"Step 5", "st", -24.0f, 24.0f, 1.0f, "step_5", 12.0f},
+      {"Step 6", "st", -24.0f, 24.0f, 1.0f, "step_6", 0.0f},
+      {"Step 7", "st", -24.0f, 24.0f, 1.0f, "step_7", -12.0f},
+      {"Step 8", "st", -24.0f, 24.0f, 1.0f, "step_8", 0.0f},
+      {"Step 9", "st", -24.0f, 24.0f, 1.0f, "step_9", 12.0f},
+      {"Step 10", "st", -24.0f, 24.0f, 1.0f, "step_10", 0.0f},
+      {"Step 11", "st", -24.0f, 24.0f, 1.0f, "step_11", 12.0f},
+      {"Step 12", "st", -24.0f, 24.0f, 1.0f, "step_12", 0.0f},
+      {"Step 13", "st", -24.0f, 24.0f, 1.0f, "step_13", -12.0f},
+      {"Step 14", "st", -24.0f, 24.0f, 1.0f, "step_14", 0.0f},
+      {"Step 15", "st", -24.0f, 24.0f, 1.0f, "step_15", 12.0f},
+      {"Step 16", "st", -24.0f, 24.0f, 1.0f, "step_16", 0.0f}}},
 };
 
 // The amp row with the knobs of the one kind of model that has some
@@ -394,6 +420,7 @@ const char* stageModelName(dsp::StageType type) noexcept {
         case dsp::StageType::DelaySerial: return "Serial TwoTap";
         case dsp::StageType::DelayRhythm: return "Rhythm";
         case dsp::StageType::FuzzFactory: return "Fuzz Factory";
+        case dsp::StageType::PitchSequencer: return "Sequencer";
         default: return "";
     }
 }
@@ -408,6 +435,13 @@ int stageMainParams(dsp::StageType type) noexcept {
         case dsp::StageType::FuzzFactory: return 5;  // the five knobs; the levels on request
         default: return 0;
     }
+}
+
+bool stageSteps(dsp::StageType type, int& countParam, int& firstStep) noexcept {
+    if (type != dsp::StageType::PitchSequencer) return false;
+    countParam = 2;  // PitchSequencerEffect::kSteps
+    firstStep = 5;   // PitchSequencerEffect::kFirstStep
+    return true;
 }
 
 int moveStage(GuitarPreset& p, int effect, int delta) {

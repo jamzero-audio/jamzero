@@ -815,7 +815,7 @@ TEST_CASE("Every stage type runs in the chain and sounds") {
     const double bare = playedPeak(rig, 200);
     REQUIRE(bare > 0.01);
     const auto types = stateOf(rig)->effectTypes;
-    REQUIRE(types.size() == 7);
+    REQUIRE(types.size() == 8);
     for (const auto& t : types) {
         CAPTURE(t.id);
         REQUIRE(rig.controller.submit(Command::setEffectType(kEffectAddPre, t.id)) == CommandStatus::Ok);

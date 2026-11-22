@@ -90,6 +90,7 @@ struct EffectParamState {
     float max = 1.0f;
     float step = 1.0f;
     float value = 0.0f;
+    std::vector<std::string> labels;  // names of the values min, min + step, ... (a choice); empty = a number
 };
 
 // An effect a stage can hold
@@ -116,6 +117,9 @@ struct EffectState {
     int mainParams = 0;  // a control surface shows this many parameters first and the rest on request (0 = no such split)
     EffectZone zone = EffectZone::Fixed;  // slot rows: before or after the amp
     int position = 0;                     // slot rows: place in the zone (an "add" row is after the stages)
+    // A list of steps (the sequencer): the parameter that counts the used ones and the first step; -1 = none
+    int stepCountParam = -1;
+    int firstStepParam = -1;
 };
 
 // The guitar tuner: `available` when the node has a guitar input to listen to, `active` while it listens

@@ -66,6 +66,9 @@ public:
     // Move bar: the held stage one place towards the input (-1) or the output (+1), across the amp at the edge
     void moveHeldEffect(int delta);
     void endMove();
+    // A step more or less at the end of a sequencer's list
+    void addStep(int effect);
+    void removeStep(int effect);
     // Effect page
     void closeEffectPage();
     void removePageEffect();

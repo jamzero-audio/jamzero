@@ -75,6 +75,10 @@ std::string gainText(float db) { return format("%+.0f dB", static_cast<double>(d
 
 // "+3 dB", "120 ms", "0.5 s", "6.5" (no unit): decimals follow the parameter step
 std::string paramText(const domain::EffectParamState& p) {
+    if (!p.labels.empty()) {
+        const long i = p.step > 0.0f ? std::lround((p.value - p.min) / p.step) : 0;
+        return p.labels[static_cast<size_t>(std::clamp<long>(i, 0, static_cast<long>(p.labels.size()) - 1))];
+    }
     const char* sign = p.unit == "dB" ? "+" : "";
     const std::string number = format((std::string("%") + sign + (p.step >= 1.0f ? ".0f" : ".1f")).c_str(), static_cast<double>(p.value));
     return p.unit.empty() ? number : number + " " + p.unit;
@@ -387,10 +391,19 @@ void UiPresenter::rebuild() {
         r.slot = e.slot;
         r.type = e.type;
         if (e.slot) r.zone = i < ampRow ? "Before the amp" : "After the amp";
-        // An effect with main parameters shows only those until its card is opened
+        // An effect with main parameters shows only those until its card is opened; a sequencer shows its used steps
         const bool split = e.mainParams > 0 && static_cast<size_t>(e.mainParams) < e.params.size();
         const bool open = split && openEffects_.count(e.id) != 0;
-        const size_t shown = split && !open ? static_cast<size_t>(e.mainParams) : e.params.size();
+        size_t shown = split && !open ? static_cast<size_t>(e.mainParams) : e.params.size();
+        if (e.stepCountParam >= 0 && static_cast<size_t>(e.stepCountParam) < e.params.size() && e.firstStepParam >= 0) {
+            const domain::EffectParamState& count = e.params[static_cast<size_t>(e.stepCountParam)];
+            const int used = static_cast<int>(std::lround(count.value));
+            shown = std::min(e.params.size(), static_cast<size_t>(e.firstStepParam + used));
+            r.hasSteps = true;
+            r.stepsText = format("%d step%s", used, used == 1 ? "" : "s");
+            r.canAddStep = count.value + count.step <= count.max;
+            r.canRemoveStep = count.value - count.step >= count.min;
+        }
         for (size_t k = 0; k < shown; ++k) {
             const domain::EffectParamState& p = e.params[k];
             r.params.push_back({p.name, paramText(p), p.value, p.min, p.max, p.step});
@@ -1218,6 +1231,24 @@ void UiPresenter::moveHeldEffect(int delta) {
 void UiPresenter::endMove() {
     moveEffect_ = -1;
     rebuild();
+}
+
+void UiPresenter::addStep(int effect) {
+    const auto state = backend_.state();
+    if (effect < 0 || effect >= static_cast<int>(state->effects.size())) return;
+    const domain::EffectState& e = state->effects[static_cast<size_t>(effect)];
+    if (e.stepCountParam < 0) return;
+    const auto& count = e.params[static_cast<size_t>(e.stepCountParam)];
+    setEffectParam(effect, e.stepCountParam, count.value + count.step);
+}
+
+void UiPresenter::removeStep(int effect) {
+    const auto state = backend_.state();
+    if (effect < 0 || effect >= static_cast<int>(state->effects.size())) return;
+    const domain::EffectState& e = state->effects[static_cast<size_t>(effect)];
+    if (e.stepCountParam < 0) return;
+    const auto& count = e.params[static_cast<size_t>(e.stepCountParam)];
+    setEffectParam(effect, e.stepCountParam, count.value - count.step);
 }
 
 void UiPresenter::closeEffectPage() {

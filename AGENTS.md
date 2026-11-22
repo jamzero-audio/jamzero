@@ -173,6 +173,14 @@ Hardware access goes through the interfaces in `libs/audio_core` and `libs/audio
     and 111% with one. What it took: the search spread over blocks and shared, windows
     copied out of the ring before the dot products (12 cycles per term in the ring, 3.75 on a plain array with four running sums), and no 64-bit to float
     conversion nor division per sample in the read (531 to 196 cycles per sample at unison). Not measured on silicon; the stages are not in the P4 build yet.
+- Pitch sequencer (`PitchSequencerEffect`, `StageType::PitchSequencer`, key `pitch_sequencer`, category Pitch, model "Sequencer"; ported from the motp project): one
+  `PitchShifter` voice with its own tracker whose interval steps through up to 16 steps (`step_1`..`step_16`, -24..24 semitones), `steps` of them used, each step
+  one note `division` long (0 = 1/4, 1/8, 1/8T, 1/16, 1/16T, 5 = 1/32) at `tempo` BPM; the interval glides linearly to the next step over `glide_ms` (the whole
+  jump, as in motp), unison steps play the dry signal (no comb filter) and `mix` crossfades dry and shifted. The node has no clock: the pattern runs free from
+  the moment the stage starts (no host tempo or transport, also in the plugin). The default pattern is motp's (Map of the Problematique octaves, 16ths).
+  `EffectParamInfo::labels` names choice values (Division shows 1/16) and `guitar::stageSteps` marks the list of steps: the effect page shows the used steps
+  only, with Add step / Remove step (`UiPresenter::addStep`). Measured (host, `test_stages`): steps land on the tempo at any block size, unison and mix 0 are
+  bit-transparent to 1e-5, no allocation. Not measured on the ESP32-P4 (one pitch voice: see the pitch figures).
 - Delays (`DelayEffect`, five kinds, one shared character block): Single (one tap), Dual (two lines with cross feedback and a balance), TwoTap (two taps of one line),
   Serial TwoTap (two taps, then a second line fed by the first tap) and Rhythm (four taps with their own ratios and volumes). The parameter vocabulary comes from
   `/Users/baptistejamin/projects/pedal/kemper/analysis_effects` (names and grouping only: that folder has no ranges and no algorithm), the sound is our own model.
@@ -199,7 +207,7 @@ Hardware access goes through the interfaces in `libs/audio_core` and `libs/audio
   absent keys take the type's defaults. The older `whammy` and `processors.whammy` keys are gone.
 - Commands: `SetEffectType(row, type id)` puts a type on an empty slot, replaces the type of a used slot (defaults restored) or removes the stage (empty id);
   `MoveEffect(row, ±1)` moves a stage one place (`guitar::moveStage`: within its zone, across the amp at the edge when the other zone has room). The rows
-  then change; `EffectState::zone` / `position` let a surface follow a stage. Types belong to a category (`guitar::stageCategories`: Drive, Delay, Pitch;
+  then change; `EffectState::zone` / `position` let a surface follow a stage. Types belong to a category (`guitar::stageCategories`: Drive, Delay, Pitch (Pitch and Sequencer);
   `EffectTypeInfo::category`, `categoryName`, `model`) and the controller lists them grouped by category; `stageMainParams` gives the controls a page shows
   first (a delay's own, the Fuzz Factory's five knobs).
 - `guitar-tool process ... --whammy <semitones> [--whammy-mix 0..1] [--harmony <semitones>] [--delay <ms> [--delay-type single|dual|twotap|serial|rhythm] [--delay-repeats %] [--delay-level %]]`

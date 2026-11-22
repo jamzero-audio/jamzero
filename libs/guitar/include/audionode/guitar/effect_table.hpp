@@ -16,6 +16,7 @@ struct EffectParamInfo {
     float step;
     const char* key = "";  // name in the preset file (stages only)
     float def = 0.0f;      // value of a new stage
+    const char* const* labels = nullptr;  // names of the values min, min + step, ... (a choice such as a note division); null = a number
 };
 
 // What an effect needs from the preset to be switched on
@@ -65,6 +66,9 @@ const StageCategory& stageCategory(dsp::StageType type) noexcept;
 const char* stageModelName(dsp::StageType type) noexcept;
 // How many parameters a control surface shows first (the rest on request); 0 = all of them
 int stageMainParams(dsp::StageType type) noexcept;
+// A type whose last parameters are a list of steps sets how many are used with one of its parameters (the sequencer's Steps):
+// true with that parameter and the first step; a control surface shows only the used steps
+bool stageSteps(dsp::StageType type, int& countParam, int& firstStep) noexcept;
 
 // Adds a stage at the end of a zone; false when the zone is full or the type is None
 bool appendStage(StageList& list, const StageSettings& stage) noexcept;

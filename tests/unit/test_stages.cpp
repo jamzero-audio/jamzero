@@ -7,6 +7,7 @@
 
 #include "audionode/dsp/delay_effect.hpp"
 #include "audionode/dsp/pitch_effect.hpp"
+#include "audionode/dsp/pitch_sequencer_effect.hpp"
 #include "audionode/dsp/stage_registry.hpp"
 #include "audionode/dsp/stage_slot.hpp"
 #include "audionode/testkit/alloc_guard.hpp"
@@ -1002,4 +1003,92 @@ TEST_CASE("a stage slot swaps to a new effect type while audio runs") {
     const std::vector<float> after(out.begin() + 2 * kRate, out.end());
     CHECK(toneLevel(before, 0, 392.0) > 4.0 * toneLevel(before, 0, 196.0));
     CHECK(toneLevel(after, 0, 196.0) > 4.0 * toneLevel(after, 0, 392.0));
+}
+
+namespace {
+
+// Parameters of a sequencer: tempo, division index, the steps used, glide, mix, then the pattern
+dsp::StageParams sequencer(float bpm, int division, std::vector<float> pattern, float glideMs = 1.0f, float mix = 100.0f) {
+    dsp::StageParams p{};
+    p[dsp::PitchSequencerEffect::kTempo] = bpm;
+    p[dsp::PitchSequencerEffect::kDivision] = static_cast<float>(division);
+    p[dsp::PitchSequencerEffect::kSteps] = static_cast<float>(pattern.size());
+    p[dsp::PitchSequencerEffect::kGlide] = glideMs;
+    p[dsp::PitchSequencerEffect::kMix] = mix;
+    for (size_t i = 0; i < pattern.size(); ++i) p[dsp::PitchSequencerEffect::kFirstStep + i] = pattern[i];
+    return p;
+}
+
+// The part of `x` between two times, in seconds
+std::vector<float> window(const std::vector<float>& x, double from, double to) {
+    return {x.begin() + static_cast<long>(from * kRate), x.begin() + static_cast<long>(to * kRate)};
+}
+
+}  // namespace
+
+TEST_CASE("the pitch sequencer plays each step's interval for the length of its division") {
+    dsp::PitchSequencerEffect fx;
+    fx.prepare(kRate, kBlock);
+    // 120 BPM in quarter notes: half a second per step, an octave up then an octave down
+    const auto out = run(fx, sequencer(120.0f, 0, {12.0f, -12.0f}), sine(220.0, 2.0, 0.2));
+    const auto up = window(out, 0.15, 0.45), down = window(out, 0.65, 0.95), upAgain = window(out, 1.15, 1.45);
+    CHECK(toneLevel(up, 0, 440.0) > 8.0 * toneLevel(up, 0, 110.0));
+    CHECK(toneLevel(up, 0, 440.0) > 8.0 * toneLevel(up, 0, 220.0));
+    CHECK(toneLevel(down, 0, 110.0) > 8.0 * toneLevel(down, 0, 440.0));
+    CHECK(toneLevel(upAgain, 0, 440.0) > 8.0 * toneLevel(upAgain, 0, 110.0));  // the pattern starts over
+}
+
+TEST_CASE("the pitch sequencer counts its steps at the tempo and division, whatever the block size") {
+    dsp::PitchSequencerEffect fx;
+    fx.prepare(kRate, kBlock);
+    // 150 BPM in sixteenths: 100 ms per step, three steps
+    const auto params = sequencer(150.0f, 3, {0.0f, 5.0f, 7.0f});
+    const auto in = sine(196.0, 1.0, 0.1);
+    std::vector<float> out(in.size());
+    for (size_t offset = 0; offset + kBlock <= in.size(); offset += kBlock) {
+        float* chans[1] = {out.data() + offset};
+        std::copy(in.begin() + static_cast<long>(offset), in.begin() + static_cast<long>(offset + kBlock), chans[0]);
+        AudioBlock block{chans, 1, kBlock, offset};
+        fx.process(block, block, params);
+        // The step of the last sample of the block
+        const double seconds = static_cast<double>(offset + kBlock - 1) / kRate;
+        CHECK(fx.currentStep() == static_cast<int>(seconds / 0.1) % 3);
+    }
+}
+
+TEST_CASE("the pitch sequencer passes the guitar through on unison steps and with the mix at zero") {
+    const auto in = sine(196.0, 1.0, 0.2);
+    for (const float mix : {100.0f, 0.0f}) {
+        dsp::PitchSequencerEffect fx;
+        fx.prepare(kRate, kBlock);
+        const auto out = run(fx, sequencer(120.0f, 3, mix > 0.0f ? std::vector<float>{0.0f, 0.0f} : std::vector<float>{12.0f, -7.0f}, 1.0f, mix), in);
+        float diff = 0.0f;
+        for (size_t i = 0; i < out.size(); ++i) diff = std::max(diff, std::fabs(out[i] - in[i]));
+        CAPTURE(mix);
+        CHECK(diff < 1e-5f);
+    }
+}
+
+TEST_CASE("the pitch sequencer glides between steps and does not allocate") {
+    dsp::PitchSequencerEffect fx;
+    fx.prepare(kRate, kBlock);
+    // A 300 ms glide over half-second steps: a quarter into the second step the pitch is between the two
+    const auto params = sequencer(120.0f, 0, {0.0f, 12.0f}, 300.0f);
+    const auto in = sine(220.0, 1.0, 0.2);
+    std::vector<float> out(in.size());
+    testkit::AllocGuard guard;
+    for (size_t offset = 0; offset + kBlock <= in.size(); offset += kBlock) {
+        float* chans[1] = {out.data() + offset};
+        std::copy(in.begin() + static_cast<long>(offset), in.begin() + static_cast<long>(offset + kBlock), chans[0]);
+        AudioBlock block{chans, 1, kBlock, offset};
+        fx.process(block, block, params);
+    }
+    CHECK(guard.allocations() == 0);
+    const auto gliding = window(out, 0.60, 0.70), arrived = window(out, 0.85, 0.99);
+    // Halfway the pitch is about 6 semitones up (311 Hz), neither at the start nor at the end
+    CHECK(toneLevel(gliding, 0, 440.0) < 0.5 * toneLevel(arrived, 0, 440.0));
+    CHECK(toneLevel(arrived, 0, 440.0) > 8.0 * toneLevel(arrived, 0, 220.0));
+    float peak = 0.0f;
+    for (float v : out) peak = std::max(peak, std::fabs(v));
+    CHECK(peak < 0.6f);
 }

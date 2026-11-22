@@ -943,3 +943,21 @@ TEST_CASE("without rooms the header, Home and the tabs leave the network out") {
     h.tapAt(x + w / 2, y + hh / 2);
     CHECK(h.presenter.view().screen == Screen::Home);
 }
+
+TEST_CASE("a sequencer's steps are added by touch on its page") {
+    Harness h({}, testing::makeUiSequencerState());
+    h.tap("nav_effects");
+    CHECK(h.presenter.view().chainBeforeAmp[2].title == "Sequencer");
+    h.tap("block_2");
+    REQUIRE(h.presenter.view().screen == Screen::EffectPage);
+    checkScreenshot(h.view, "effects_sequencer");
+    int x = 0, y = 0, w = 0, hh = 0;
+    CHECK_FALSE(h.view.widgetBounds("page_slider_9", x, y, w, hh));  // four steps used: sliders 0 to 8
+    h.tap("page_add_step");
+    CHECK(h.backend.last.type == domain::CommandType::SetEffectParam);
+    CHECK(h.backend.last.param == 2);
+    CHECK(h.backend.device().snapshot()->effects[2].params[2].value == 5.0f);
+    REQUIRE(h.view.widgetBounds("page_slider_9", x, y, w, hh));  // the fifth step is there
+    h.tap("page_remove_step");
+    CHECK(h.backend.device().snapshot()->effects[2].params[2].value == 4.0f);
+}

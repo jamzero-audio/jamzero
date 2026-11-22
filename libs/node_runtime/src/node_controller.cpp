@@ -1,6 +1,7 @@
 #include "audionode/node/node_controller.hpp"
 
 #include <algorithm>
+#include <cmath>
 
 #include "audionode/config/authoring.hpp"
 #include "audionode/config/prepared_preset.hpp"
@@ -45,7 +46,17 @@ std::vector<domain::EffectState> makeEffectStates(const config::PresetDoc& doc) 
                                                                     : 0;
         for (int i = 0; i < info.paramCount; ++i) {
             const guitar::EffectParamInfo& p = info.params[i];
-            state.params.push_back({p.name, p.unit, p.min, p.max, p.step, guitar::effectParam(doc.settings, e, i)});
+            domain::EffectParamState param{p.name, p.unit, p.min, p.max, p.step, guitar::effectParam(doc.settings, e, i), {}};
+            if (p.labels) {
+                const int count = static_cast<int>(std::lround((p.max - p.min) / p.step)) + 1;
+                for (int k = 0; k < count; ++k) param.labels.push_back(p.labels[k]);
+            }
+            state.params.push_back(std::move(param));
+        }
+        int countParam = -1, firstStep = -1;
+        if (state.slot && guitar::stageSteps(guitar::effectType(doc.settings, e), countParam, firstStep)) {
+            state.stepCountParam = countParam;
+            state.firstStepParam = firstStep;
         }
         out.push_back(std::move(state));
     }

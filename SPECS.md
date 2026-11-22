@@ -1388,7 +1388,7 @@ It must also support screenshot tests.
 `platforms/plugin`: the same node in a DAW, as a CLAP wrapped into VST3 and Audio Unit v2 by clap-wrapper (no JUCE).
 
 - The guitar chain runs at the package rate (48 kHz); the host's rate is converted on both sides and the delay is reported to the host.
-- Presets, models and impulse responses come from the user's package folder (`~/Documents/Audio Node`), shared with the standalone node.
+- Presets, models and impulse responses come from the user's package folder (`~/Library/Application Support/Audio Node` on macOS, `%APPDATA%\\Audio Node` on Windows; not Documents, which macOS denies to sandboxed Audio Unit hosts), shared with the standalone node.
 - The project keeps the active preset, its unsaved edits and the levels.
 - The editor is the LVGL UI in a child view of the host's window (Pugl); several instances and editors can be open at once.
 - Not yet: rooms (no network in the plugin), parameters the host can automate, Windows verification, signing and notarization.

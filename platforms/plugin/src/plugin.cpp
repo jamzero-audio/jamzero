@@ -22,9 +22,22 @@
 #include "audionode/ui/presenter.hpp"
 #include "audionode/ui/ui_view.hpp"
 
+#if defined(__APPLE__)
+#include <os/log.h>
+#endif
+
 namespace audionode::plugin {
 
 namespace {
+
+// What went wrong, where the user can find it: the system log on macOS (a host's stderr goes nowhere), stderr elsewhere
+void report(const std::string& text) {
+#if defined(__APPLE__)
+    static os_log_t log = os_log_create("org.audionode.audio-node", "plugin");
+    os_log_error(log, "Audio Node: %{public}s", text.c_str());
+#endif
+    std::fprintf(stderr, "Audio Node: %s\n", text.c_str());
+}
 
 constexpr uint32_t kUiWidth = 640;  // the panel; the host may resize the view, which keeps this aspect ratio
 constexpr uint32_t kUiHeight = 480;
@@ -88,7 +101,7 @@ public:
         packageDir_ = env && *env ? env : desktop::defaultUserPackageDir();
         std::string err;
         if (!desktop::ensureUserPackage(packageDir_, &err)) {
-            std::fprintf(stderr, "Audio Node: %s\n", err.c_str());
+            report(err);
             return true;  // passes the sound through, without a UI
         }
         desktop::DesktopNodeConfig config;
@@ -99,7 +112,7 @@ public:
         config.inputChannels = 1;
         node_ = std::make_unique<desktop::DesktopNode>(config);
         if (!node_->start(&err)) {
-            std::fprintf(stderr, "Audio Node: package %s: %s\n", packageDir_.c_str(), err.c_str());
+            report("package " + packageDir_ + ": " + err);
             node_.reset();
         }
         return true;
@@ -115,7 +128,7 @@ public:
             std::string err;
             if (!node_->setDeviceRate(hostRate_, &err)) {
                 // A rate the converter does not take (under 8 kHz, over 384 kHz, an odd ratio): the guitar goes through untouched
-                std::fprintf(stderr, "Audio Node: %s; passing the sound through\n", err.c_str());
+                report(err + "; passing the sound through");
                 passThrough_ = true;
                 active_ = true;
                 return true;
@@ -219,7 +232,7 @@ public:
                 std::string err;
                 const std::string edits = j["edits"].get<std::string>();
                 if (!config::parsePreset(edits, config::PackageLimits{}, doc, &err) || !controller.restoreEditedPreset(doc, &err)) {
-                    std::fprintf(stderr, "Audio Node: the edits saved with the project cannot be restored: %s\n", err.c_str());
+                    report("the edits saved with the project cannot be restored: " + err);
                 }
             }
         }
@@ -252,7 +265,7 @@ public:
         if (!editor_ || !window || std::strcmp(window->api, kWindowApi) != 0) return false;
         std::string err;
         if (!editor_->embedded->attach(window->ptr, width_, height_, &err)) {
-            std::fprintf(stderr, "Audio Node: %s\n", err.c_str());
+            report(err);
             return false;
         }
         return true;

@@ -285,7 +285,7 @@ Real audio in `ui-sim` (window mode only, miniaudio duplex device like `audio-no
 
 ## Desktop standalone node (macOS first)
 
-- `build/host/apps/desktop/audio-node --package tests/fixtures/packages/guitarist` (or without `--package`: `~/Documents/Audio Node`) runs a real node: miniaudio duplex device (callback = audio thread), a
+- `build/host/apps/desktop/audio-node --package tests/fixtures/packages/guitarist` (or without `--package`: the user package, see Plugin) runs a real node: miniaudio duplex device (callback = audio thread), a
   `network::UdpSocket` thread with a real monotonic clock, a service thread (player decoder, retired objects) and the LVGL window (or `--headless`).
   Options: `--list-devices`, `--input-device`, `--output-device` (substring), `--input-channel`, `--input-channels`, `--no-input`, `--no-audio`, `--buffer`,
   `--device-rate` (default: the device's own rate), `--margin`, `--port`, `--settings`, `--portrait`, `--light`, `--scale`, `--exit-after-ms`. Settings default to `~/.config/audio-node/<package>.settings`.
@@ -323,9 +323,11 @@ Real audio in `ui-sim` (window mode only, miniaudio duplex device like `audio-no
 - Audio: one stereo input (the guitar is the mean of its two channels) and one stereo output; 32-bit float only; no parameters for the host to
   automate yet. State: JSON with the active preset id, the volume and input gain, and the unsaved edits as a preset document
   (`NodeController::editedPreset` / `restoreEditedPreset`).
-- Package: `~/Documents/Audio Node` (Windows: Documents\Audio Node), created on first use with one plain preset (`desktop::ensureUserPackage`), or
+- Package: `~/Library/Application Support/Audio Node` (Windows: `%APPDATA%\Audio Node`, Linux: `~/.local/share/audio-node`), created on first use with one plain preset (`desktop::ensureUserPackage`), or
   the folder in `AUDIONODE_PLUGIN_PACKAGE`. `audio-node` without `--package` uses the same folder, so a preset saved in one is found by the other.
-  The plugin does not write the standalone's settings file.
+  The plugin does not write the standalone's settings file. Not ~/Documents: macOS (TCC) denies it to `AUHostingService`, the sandboxed process
+  GarageBand and Logic load Audio Units in, which then had no package and no editor (seen in the system log as a `System Policy ... deny
+  file-read-data` on config.json). Plugin errors go to the system log (`log show --predicate 'subsystem == "org.audionode.audio-node"'`).
 - Editor: the LVGL UI in a Pugl child view (`desktop::EmbeddedView`, OpenGL; Cocoa on macOS, Win32 on Windows), 640 x 480 logical, resizable
   with the panel's aspect ratio (the panel is drawn at 640 x 480 and scaled). Several `UiView`s now share LVGL (one display and pointer each,
   `UiConfig::realTimeClock` for the editors; the LVGL pool is 4 MiB when the plugin is built). Pugl's Objective-C classes carry an AudioNode prefix.

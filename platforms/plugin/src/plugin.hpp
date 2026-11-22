@@ -6,7 +6,7 @@ bool audionodeClapInit(const char* pluginPath);
 void audionodeClapDeinit();
 const void* audionodeClapGetFactory(const char* factoryId);
 
-// The plugin's package folder is ~/Documents/Audio Node (created when missing) unless the AUDIONODE_PLUGIN_PACKAGE
+// The plugin's package folder is desktop::defaultUserPackageDir() (created when missing) unless the AUDIONODE_PLUGIN_PACKAGE
 // environment variable names another one (tests, a shared studio folder)
 inline constexpr const char* kPluginPackageEnv = "AUDIONODE_PLUGIN_PACKAGE";
 inline constexpr const char* kPluginId = "org.audionode.audio-node";

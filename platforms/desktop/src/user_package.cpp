@@ -44,12 +44,19 @@ bool writeNew(const fs::path& path, const char* text, std::string* error) {
 }  // namespace
 
 std::string defaultUserPackageDir() {
+    // The application data folder of each system. Not ~/Documents: macOS guards it, and the sandboxed process an Audio Unit host
+    // loads plugins in (GarageBand, Logic) may not read it and cannot ask the user. The UI's folder button shows the folder.
 #if defined(_WIN32)
-    const char* home = std::getenv("USERPROFILE");
-#else
+    const char* appData = std::getenv("APPDATA");
+    return (fs::path(appData ? appData : ".") / "Audio Node").string();
+#elif defined(__APPLE__)
     const char* home = std::getenv("HOME");
+    return (fs::path(home ? home : ".") / "Library" / "Application Support" / "Audio Node").string();
+#else
+    const char* data = std::getenv("XDG_DATA_HOME");
+    const char* home = std::getenv("HOME");
+    return ((data && *data ? fs::path(data) : fs::path(home ? home : ".") / ".local" / "share") / "audio-node").string();
 #endif
-    return (fs::path(home ? home : ".") / "Documents" / "Audio Node").string();
 }
 
 bool ensureUserPackage(const std::string& dir, std::string* error) {

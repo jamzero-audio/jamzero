@@ -30,7 +30,7 @@ void printUsage() {
     std::fprintf(stderr,
                  "usage: audio-node [--package <dir>] [options]\n"
                  "  --package <dir>        the node's package (config.json, presets, models, tracks); presets are saved in it\n"
-                 "                         (default: ~/Documents/Audio Node, created on the first run)\n"
+                 "                         (default: ~/Library/Application Support/Audio Node, created on the first run)\n"
                  "  --port <n>             UDP port of the AoO socket (default 9000; the peers' configuration points at it)\n"
                  "  --settings <file>      last mode, preset and room (default: ~/.config/audio-node/<package folder>.settings)\n"
                  "  --list-devices         list the audio devices and exit\n"

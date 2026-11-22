@@ -1,19 +1,150 @@
 # AGENTS.md
 
-Audio Node firmware: a low-latency guitar/audio node (ESP32-P4 + custom ES8388 shield) with a native simulator.
-`SPECS.md` is the architectural contract; read the relevant section before a large change.
+JamZero: a low-latency guitar and audio-over-IP system. One set of portable C++ libraries, three products:
+
+- **ESP32-P4 device** (`platforms/esp32p4`): a standalone pedal/node on a Waveshare ESP32-P4-ETH with a custom ES8388 shield, touchscreen,
+  Ethernet and microSD; works without a computer.
+- **Plugin** (`platforms/plugin`): CLAP, VST3 and AU (clap-wrapper, no JUCE) for DAWs.
+- **Standalone app** (`apps/desktop`, `platforms/desktop`): the same node and UI on a computer's audio interface (macOS first, Windows later).
+
+The simulators (`node_sim`, `ui_sim`, the ESP32-P4 emulator) are development tools, not products. The ESP32-P4 has the tightest CPU and memory
+budget: DSP is sized for it, and latency or capacity claims need a measurement on it. This file is the only project document (it replaces SPECS.md).
+Some code identifiers still carry the former name "Audio Node" (`audio-node`, `Audio Node.clap`, the `Audio Node` package folder).
+
+## Principles
+
+- Portable real-time audio system first: the three products share the same audio, DSP, routing, network, configuration and UI libraries.
+- Modular small libraries with clear responsibilities; no framework for its own sake; no JUCE; conservative abstractions.
+- Testable without hardware (simulation is mandatory), instrumented (metrics are mandatory), explicit about CPU and memory budgets.
+- Every reported number says whether it is simulated, estimated (ASSUMED) or measured, and where (host, emulator, silicon).
+- Out of scope: MIDI (no MIDI library, no USB-MIDI, no keyboard or synth mode), loading arbitrary plugins or executable code, USB HID footswitches.
+  The command model stays open to future controls.
 
 ## Conventions
 
 - Code and comments are in English, even if the conversation is in French.
 - Use one-line comments, especially for function descriptions.
-- Do not create README or explanation markdown files for a feature (this file is the exception, requested explicitly).
+- Do not create README or explanation markdown files for a feature: features are documented here. The root `README.md` is the GitHub
+  front page (logo in `assets/jamzero-logo.svg`): keep it short, and keep its status table and commands true when a product changes.
 - Do not build UI, USB or other hardware-specific code before the native simulation covers it.
 - Never describe a placeholder as functional. Label unmeasured numbers as ASSUMED in the code.
 - Do not rewrite AoO or RTNeural, do not put JUCE in shared libraries, no MIDI library.
-- Implement milestones in order. M0 to M4 are done; the rest of M6 (hardware measurements) and M7 are not started unless asked.
+- Before a large feature: the CMake dependencies it adds, the public interfaces between libraries, external dependencies and versions, and the
+  hardware assumptions it cannot verify yet. Keep the native build working throughout.
 - Finish a milestone or feature with: what changed, the build commands actually run, test results, known limitations,
   performance assumptions, next step.
+
+## Milestones
+
+- Done: M0 modular architecture, M1 native AoO simulation (two nodes exchange real PCM through the real AoO library, reproducible), M2 guitar
+  engine, M3 modes and configuration, M4 UI simulation, M5 ESP32-P4 firmware (builds, emulator smoke test `run_emu.sh`).
+- M6 hardware audio integration (codec driver and I2S/DMA on the board, two boards exchanging audio, measured deadlines, underruns and CPU)
+  and M7 calibration and optimization (simulator compared with measurements, memory placement, multistream capacity, latency, sustained load):
+  not started unless asked. Live I2S compiles behind `CONFIG_AUDIONODE_REAL_I2S` but has not run on hardware.
+- Later, not now: the configuration generator (a browser app in TypeScript producing packages for several nodes, validated together; nothing
+  uploaded unless asked), Opus on the wire, packet redundancy (only after measurements).
+
+## Architecture
+
+```text
+ Device domain (modes, state, presets, commands)
+        |                           |
+     AudioBus  <---- commands ----  UI (presenter -> LVGL)
+ (routing, mixing)
+   |          |
+  DSP       Guitar (amps, cab, stages)
+   |
+ Local audio (I2S / device callback / host)   Network (AoO over UDP, bounded queues)
+        \___________ platform adapter ___________/
+         ESP-IDF | desktop (miniaudio, sockets) | plugin host | simulator
+```
+
+- Dependencies point one way: platforms depend on libs, libs never depend on platforms; no circular library dependencies; one CMake target per
+  library. The ESP-IDF project consumes the portable libraries through its CMake; never duplicate sources for a second build system.
+- Hardware access goes through `libs/audio_core` and `libs/audio_device/include/audionode/device/platform.hpp`.
+- `domain`: modes (Guitar, Audio, Monitor, Jam), state snapshots, presets, rooms, streams, commands. Commands do not depend on their origin
+  (touch, desktop, plugin, future controls). No RTNeural, AoO, LVGL or ESP-IDF here.
+- `audiobus`: mono and stereo sources, per-stream gain, mute and pan, local monitoring, master gain, stereo mix, optional processor per input.
+  Rules: no network feedback loops; local monitoring never goes through the network; guitar DSP only on the guitar input; gains smoothed;
+  defined behavior for a missing block (the last one faded out once, then silence); bounded buffers; no allocation in `process()`; no virtual
+  call per sample. It does not know how packets travel. Stress configurations (1, 4, 8, 16 sources) are tests, not P4 capacities.
+- `dsp`: portable processors (gain, bypass, gate, biquads, EQ, limiter, convolver, rate converter, the stage effects). No ESP-IDF, FreeRTOS,
+  JUCE, LVGL, AoO or storage. Convolution: short FIR or partitioned FFT, never an unbounded direct FIR; it reports rate, IR length, memory,
+  block size, latency and cost.
+- `guitar`: the chain and its presets (see the sections below). Models and IRs are validated and prepared off the audio thread; switching is
+  click-free; only explicitly supported model shapes load.
+- `network_aoo`: the AoO library (sources, sinks, several streams, peers, rooms, jitter buffer, drift, retransmission). The network thread never
+  calls the DSP graph: bounded queues in both directions. LAN without any Internet server; WAN through a configurable AoO server, without
+  assuming NAT traversal works everywhere. Metrics: packets sent, received, lost, late, sequence gaps, resend requests, jitter buffer and queue
+  depths, drift, active streams and peers. No blind packet duplication.
+- `config`: versioned JSON (schemas in `schemas/`), packages as plain folders (see Library and preset folders).
+- `ui`: see UI. `metrics`: preallocated trace buffers, the same logical events on every platform (`AUDIO_PROCESS_BEGIN/END`, `AOO_PACKET_*`,
+  `AUDIO_UNDERRUN`, `PRESET_CHANGE`, ...), JSON and CSV export; reports give min, mean, p50, p95, p99, p99.9, max, deadline misses, underruns,
+  buffer occupancy and the estimated margin.
+
+## Hardware (ESP32-P4 device)
+
+- Waveshare ESP32-P4-ETH: dual-core RISC-V, FreeRTOS SMP, 100 Mbit Ethernet, PSRAM, I2S with DMA, I2C, SPI, microSD. Check clocks, memory and
+  pin mappings against the board revision; not every peripheral is on the expansion connectors.
+- Audio shield: hardware definition in `/Users/baptistejamin/projects/pedal/board` (tscircuit): ES8388 at I2C 0x10, I2C on GPIO7/8, I2S on
+  GPIO14 to 18, LINE_MODE on GPIO20 (high = line, low = instrument). The board model numbers come from the ngspice report in that repository;
+  keep them in sync when the board changes. Codec ADC/DAC delays and the I2S block latency are assumptions until measured (M6).
+- Audio: 48 kHz, 24-bit, full duplex; float32 inside; conversion at the codec and network boundaries; the PCM depth on the wire is negotiated with
+  AoO (`audio.bit_depth`: 16, 24 or 32 float).
+- Display: the 480x640 DSI touch panel in landscape (640x480); LVGL is not built for the P4 yet.
+- Platform layer responsibilities: codec over I2C, I2S and DMA, Ethernet and lwIP, microSD, settings storage (none yet), display and touch, cycle
+  timing, startup. Boot: hardware, codec and I2S, Ethernet, configuration, models and IRs validated, graph prepared, audio started, room joined,
+  UI and control services. Rules: a network failure must not stop local processing and monitoring; audio must never need the UI; a missing
+  card, a bad configuration, a failed model, Ethernet loss, missing peers, an underrun, low memory and a display failure each need a defined
+  behavior, keeping the last valid configuration (not all of these are implemented on the P4 yet).
+
+## Real-time
+
+- Block: 64 frames at 48 kHz (1.333 ms) by default; 32 and 128 also supported. Block length is a processing interval, not the analog latency.
+- Budget: the cost model plans 360 MHz (`guitar-tool --cpu-mhz`), the emulator models 400 MHz. Target: DSP under 60% of its core (provisional,
+  to be set by measurement). Two cores do not speed up one sequential DSP chain.
+- P4 threads (`platforms/esp32p4/main/main.cpp`): audio on core 1 at the highest priority; network (priority 10), player (8) and control (5) on
+  core 0. Placement stays configurable for benchmarks. ISRs only notify tasks and count: no DSP, JSON or networking there.
+- In the audio hot path: no heap allocation, no blocking mutex, no filesystem, no sockets, no logging, no JSON parsing, no model loading, no UI
+  updates, no unbounded loops, no waiting on another task. Prepare every resource before processing starts; parameters and graph changes go
+  through bounded, lock-free handoffs.
+- Audio safety: smooth volume changes, no pops on preset changes, lost input becomes silence or a fade, no positive feedback through routing,
+  output within the configured limits (limiter).
+
+## Operating modes
+
+One firmware; the mode is configuration (it selects the audio graph, controls and UI), never a different build.
+
+- Guitar: guitar input -> chain -> output and the room stream; remote streams optional.
+- Audio: transparent line in/out over AoO, stereo, no neural processing required.
+- Monitor: receives several streams, per-stream levels, stereo mix, master and mute, connection health.
+- Jam: local monitoring with no network round trip, remote mix, short jitter buffer, guitar chain, room selection. A profile, not a protocol.
+
+## Security and stability
+
+- Validate all external data: JSON, packages, models, WAV IRs, network messages. Reject path traversal, oversized files, unsupported model
+  formats, invalid JSON, incompatible schema versions and executable content.
+- Bound stream counts, buffers, model sizes, IR lengths, total memory and configuration size (`limits` in the package).
+- Remote control (when it exists) needs authentication or pairing: no unauthenticated gain or preset changes. Room credentials are provisioned,
+  not stored in shared presets.
+
+## Simulation and performance
+
+- The simulators run the real shared libraries (real AudioBus, guitar chain, AoO, domain, config); no fake DSP or AoO. The simulated network
+  replaces the socket boundary only.
+- `node_sim`: several virtual nodes, WAV and synthetic inputs (sine, impulse, silence, recorded guitar), a deterministic virtual clock per node
+  with adjustable drift, seeded randomness, and a packet scheduler with delay, jitter, loss, bursts, duplication, reordering and bandwidth limits.
+  Scenarios in `tests/scenarios/` (two nodes, four-piece band, remote studio, stress); stream counts there are not P4 capacities.
+- Real UDP mode: nodes over localhost or the LAN (`udp_peer`, `test_udp_socket`, `test_desktop_node`); not deterministic.
+- ESP32-P4 emulator: boots the real ESP-IDF firmware and FreeRTOS; no I2S (synthetic audio), the ES8388 is a register file. Its time is not
+  silicon time.
+- Costs per processor: operations and MACs per sample, estimated cycles per block, working and model memory, latency (`estimateCost`). MAC counts
+  are not cycles; memory and cache effects are uncertain. When boards exist: measure codec round trip, DSP and model cycles, convolution,
+  Ethernet and AoO overhead, PSRAM contention, scheduling delays and underruns, and version the calibration by board, commit, ESP-IDF, clock,
+  flags and codec.
+- Test categories: unit (mixing, smoothing, DSP, commands, configuration, routing), integration (AoO, multistream, chain, presets, rooms),
+  simulation (loss, jitter, drift, disconnection, underruns), golden audio, UI screenshots, safety (invalid configurations, corrupted packages,
+  oversized models, malformed network data). Sanitizers on host builds; the firmware build is a separate target.
 
 ## Layout
 
@@ -29,8 +160,6 @@ Audio Node firmware: a low-latency guitar/audio node (ESP32-P4 + custom ES8388 s
 - `tests/`: `unit`, `integration`, `scenarios` (JSON for the simulator), `fixtures`.
 - `third_party/`: AoO (develop branch), RTNeural, etc. Do not edit.
 
-Dependencies point one way: platforms depend on libs, libs never depend on platforms.
-Hardware access goes through the interfaces in `libs/audio_core` and `libs/audio_device/include/audionode/device/platform.hpp`.
 
 ## Neural models
 
@@ -128,7 +257,7 @@ Hardware access goes through the interfaces in `libs/audio_core` and `libs/audio
 - Cost: about 37 us per analysis on the host (Apple silicon, vectorized; 0.09% of one core at 23 analyses/s); silence skips the search. Not measured on the ESP32-P4: about 330k multiply-adds per analysis, ASSUMED 2-3 cycles each when scalar, so 5-6% of one 400 MHz core.
   The P4 `main.cpp` has no tuner task yet: only the library is linked there.
 
-## Effect stages (pitch, delays)
+## Effect stages (pitch, delays, drive, reverbs)
 
 - Chain order: trim, gate, 4 free stages (before the amp), amp, cab, EQ, 4 free stages (after the amp), output gain. A free stage is a type (`dsp::StageType`)
   with up to 24 parameters (`dsp::kMaxStageParams`), or an empty slot; the effects list shows the used slots plus an "Add effect" row per zone while the zone has room.
@@ -303,12 +432,6 @@ Hardware access goes through the interfaces in `libs/audio_core` and `libs/audio
 - Limits: a found preset's model and IR are not checked before it is chosen, and it is not counted in the memory estimate of the package; files
   are not watched (the screens poll); dropping files into the folders of the card while the P4 runs is not a use case (no screen button there).
 
-## Real-time rules (SPECS 6.4)
-
-In the audio hot path: no heap allocation, no blocking mutex, no filesystem, no sockets, no logging,
-no JSON parsing, no model loading, no UI updates, no unbounded loops, no waiting on another task.
-Prepare every resource before processing starts.
-
 ## Build and test
 
 Every native build lives under `build/<preset>` (git-ignored), configured by `CMakePresets.json`; the presets are `host` (Release), `asan` (Debug, sanitizers, warnings as errors)
@@ -424,14 +547,12 @@ cd platforms/esp32p4 && ./run_emu.sh   # builds, runs in the emulator, prints AU
 - Live I2S audio is behind `CONFIG_AUDIONODE_REAL_I2S` (default off); it compiles but has not run on hardware.
 - The emulator build is slow (about 100 s); use the native tests for fast iteration.
 
-## Audio shield
-
-- Hardware definition lives in `/Users/baptistejamin/projects/pedal/board` (tscircuit): ES8388 at I2C 0x10, I2C on GPIO7/8,
-  I2S on GPIO14 to 18, LINE_MODE on GPIO20 (high = line, low = instrument).
-- The board model numbers come from the ngspice report in that repository; keep them in sync when the board changes.
-- Codec ADC/DAC delays and the I2S block latency are assumptions until measured on hardware (M6).
-
 ## Git
 
 - Commit in logical units (portable code and native platforms, then the ESP32-P4 platform side).
 - Build outputs (`build*/`, `sim-out/`, `platforms/esp32p4/build`) are git-ignored.
+
+## References
+
+RTNeural https://github.com/jatinchowdhury18/RTNeural, AoO https://aoo.iem.sh/, ESP-IDF https://github.com/espressif/esp-idf,
+ESP32-P4 emulator https://github.com/espressif/esp-emulator, LVGL https://github.com/lvgl/lvgl, clap-wrapper https://github.com/free-audio/clap-wrapper.

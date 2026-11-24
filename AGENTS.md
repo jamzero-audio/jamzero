@@ -41,6 +41,8 @@ budget: DSP is sized for it, and latency or capacity claims need a measurement o
 - M6 hardware audio integration (codec driver and I2S/DMA on the board, two boards exchanging audio, measured deadlines, underruns and CPU)
   and M7 calibration and optimization (simulator compared with measurements, memory placement, multistream capacity, latency, sustained load):
   not started unless asked. Live I2S compiles behind `CONFIG_JAMZERO_REAL_I2S` but has not run on hardware.
+- Next: rooms over an AoO server with dynamic peers (fixed receive slots, invitations on join, released on leave). The public AoO server
+  will live in a separate repository; this one holds the client side, and its tests run AoO's own server in process.
 - Later, not now: the configuration generator (a browser app in TypeScript producing packages for several nodes, validated together; nothing
   uploaded unless asked), Opus on the wire, packet redundancy (only after measurements).
 

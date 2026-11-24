@@ -1,0 +1,56 @@
+# Builds and tests every push and pull request: the native suite, the same under sanitizers, and the ESP32-P4 firmware build
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: Tests (macOS)
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Configure
+        run: cmake --preset host
+      - name: Build
+        run: cmake --build --preset host
+      - name: Test
+        run: ctest --preset host
+      - name: Keep the UI screenshots when a test fails
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ui-screenshots
+          path: build/host/ui-out/
+          if-no-files-found: ignore
+
+  sanitizers:
+    name: Tests under ASan and UBSan (macOS)
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Configure
+        run: cmake --preset asan
+      - name: Build
+        run: cmake --build --preset asan
+      - name: Test
+        run: ctest --preset asan
+
+  firmware:
+    name: ESP32-P4 firmware build
+    runs-on: ubuntu-latest
+    container: espressif/idf:v6.1
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build
+        shell: bash
+        working-directory: platforms/esp32p4
+        run: |
+          . "$IDF_PATH/export.sh"
+          idf.py build

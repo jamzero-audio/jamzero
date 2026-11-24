@@ -1,8 +1,8 @@
-build*/
-sim-out/
+# Native builds (root only: vendored libraries have folders named build-*)
+/build*/
+/sim-out/
 *.wav
 !tests/fixtures/**/*.wav
-samples/
 
 # ESP-IDF build outputs
 platforms/esp32p4/build/
@@ -10,6 +10,10 @@ platforms/esp32p4/sdkconfig
 platforms/esp32p4/sdkconfig.old
 platforms/esp32p4/managed_components/
 platforms/esp32p4/dependencies.lock
-ui-sim-*.png
+platforms/esp32p4/probes/*/build/
 platforms/esp32p4/probes/*/sdkconfig
 platforms/esp32p4/probes/*/sdkconfig.old
+ui-sim-*.png
+
+# Release packaging
+/dist/

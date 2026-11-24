@@ -38,7 +38,7 @@ JAMZERO_UPDATE_GOLDEN=1 build/host/tests/integration/test_ui_screens
 ## Recording for a pull request
 
 - **In your DAW:** put the JamZero plugin on a track with a dry guitar recording and bounce it before and after your change.
-- **Live:** run the standalone app with your audio interface (`build/host/apps/desktop/jamzero`) and record its output.
+- **Live:** run the standalone app with your audio interface (`open build/host/apps/desktop/JamZero.app`) and record its output.
 - **Without a guitar at hand:** `ui-sim --audio --input-wav your-di.wav` plays a recording through the simulated node (window mode).
 
 ## Adding an effect
@@ -64,6 +64,26 @@ build/host/apps/ui_sim/ui-sim                                   # the touch UI a
 build/host/apps/node_sim/jamzero-sim --scenario tests/scenarios/two-nodes.json --out out/   # network scenarios
 cd platforms/esp32p4 && ./run_emu.sh                             # the ESP32-P4 firmware in the emulator (ESP-IDF 6.1, esp-emu)
 ```
+
+## Continuous integration and releases
+
+Every push to `main` and every pull request runs `.github/workflows/ci.yml`: the test suite on macOS, the same under the sanitizers, and
+the ESP32-P4 firmware build (ESP-IDF 6.1). A pull request is reviewed once it is green.
+
+To publish a release:
+
+1. set the new version in `project(jamzero VERSION x.y.z)` in `CMakeLists.txt` and commit it;
+2. tag that commit `vx.y.z` and push the tag.
+
+`.github/workflows/release.yml` then runs the tests, builds the app and the plugins universal (Apple silicon and Intel), packages them with
+`tools/package_macos.sh` and publishes `JamZero-x.y.z-macos-universal.zip` on the Releases page. The same package locally:
+
+```sh
+cmake --preset release && cmake --build --preset release && tools/package_macos.sh
+```
+
+The release is signed and notarized when the repository has the secrets listed at the top of `release.yml` (a Developer ID certificate
+and an app-specific password); without them it is unsigned, and its `INSTALL.txt` explains how to open it anyway.
 
 ## License
 

@@ -47,7 +47,7 @@ constexpr int kStateVersion = 1;
 const char* const kFeatures[] = {CLAP_PLUGIN_FEATURE_AUDIO_EFFECT, CLAP_PLUGIN_FEATURE_DISTORTION, CLAP_PLUGIN_FEATURE_STEREO, nullptr};
 
 const clap_plugin_descriptor_t kDescriptor = {
-    CLAP_VERSION_INIT, kPluginId, "JamZero", "JamZero", "", "", "", "0.1.0",
+    CLAP_VERSION_INIT, kPluginId, "JamZero", "JamZero", "", "", "", JAMZERO_VERSION,
     "Guitar amp models, cabinets and effects of the JamZero pedal", kFeatures};
 
 #if defined(__APPLE__)

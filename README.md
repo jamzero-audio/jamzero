@@ -61,18 +61,22 @@ No subscription, no account, no cloud: rooms run on your local network without a
 
 ## Getting started
 
-Requirements: CMake 3.20 or newer and a C++17 compiler (Apple Clang on macOS). Every other dependency is vendored in `third_party/`.
+Prefer a ready-made build? Download the app and the plugins for macOS from the [Releases](../../releases) page.
+
+To build it yourself: CMake 3.25 or newer and a C++17 compiler (Apple Clang on macOS). Every other dependency is vendored in `third_party/`.
 
 ```sh
 cmake --preset host && cmake --build --preset host
 ```
 
-Play through the standalone app (it creates your package folder on the first run; add `--package tests/fixtures/packages/guitarist` to
-try the example presets):
+Play through the standalone app (it creates your package folder on the first run):
 
 ```sh
-build/host/apps/desktop/jamzero
+open build/host/apps/desktop/JamZero.app
 ```
+
+To try the example presets, start it from the terminal:
+`build/host/apps/desktop/JamZero.app/Contents/MacOS/JamZero --package tests/fixtures/packages/guitarist`.
 
 Install the plugins into your CLAP, VST3 and Audio Unit folders:
 

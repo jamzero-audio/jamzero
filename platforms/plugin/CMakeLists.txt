@@ -17,6 +17,7 @@ add_library(jamzero::plugin_impl ALIAS jamzero_plugin_impl)
 target_include_directories(jamzero_plugin_impl PUBLIC src)
 target_link_libraries(jamzero_plugin_impl PUBLIC clap jamzero::desktop_window jamzero::desktop jamzero::config jamzero_json)
 jamzero_target_defaults(jamzero_plugin_impl)
+target_compile_definitions(jamzero_plugin_impl PRIVATE JAMZERO_VERSION="${PROJECT_VERSION}")
 
 # A sanitized build keeps the implementation and its tests; instrumented bundles would not load in a host anyway
 if(JAMZERO_SANITIZE)

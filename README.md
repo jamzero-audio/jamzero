@@ -84,24 +84,6 @@ The plugin and the app share the same presets, models, impulses and tracks, in `
 
 Want to add an effect or fix something? See [CONTRIBUTING.md](CONTRIBUTING.md).
 
-## Repository
-
-```text
-libs/         portable libraries: audio bus, DSP, guitar chain, AoO networking, config, tuner, player, UI (LVGL 9), metrics
-platforms/    esp32p4 (ESP-IDF), desktop (miniaudio, sockets, window), plugin (CLAP + clap-wrapper), sim (virtual devices and network)
-apps/         desktop app, UI simulator, scenario simulator, UDP peer for the emulator
-tests/        unit, integration, scenarios, fixtures
-third_party/  AoO, RTNeural, LVGL, miniaudio, Pugl, clap, clap-wrapper, VST3 SDK, AudioUnitSDK, minimp3, pffft, doctest, nlohmann/json
-```
-
-[AGENTS.md](AGENTS.md) is the project's single technical document: architecture, real-time rules, how each feature works and what has
-(and has not) been measured.
-
-## Honest numbers
-
-Every figure in this project says where it comes from: measured on a Mac, measured on the ESP32-P4 emulator, or estimated by the cost model
-(marked ASSUMED). Nothing has been measured on the ESP32-P4 board yet, so the device's latency and CPU headroom are not claims.
-
 ## Acknowledgements
 
 Built on [AoO](https://aoo.iem.sh/), [RTNeural](https://github.com/jatinchowdhury18/RTNeural), [LVGL](https://lvgl.io/),

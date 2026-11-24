@@ -61,42 +61,28 @@ No subscription, no account, no cloud: rooms run on your local network without a
 
 ## Getting started
 
-Requirements: CMake 3.20 or newer and a C++17 compiler (Apple Clang on macOS). All other dependencies are vendored in `third_party/`.
+Requirements: CMake 3.20 or newer and a C++17 compiler (Apple Clang on macOS). Every other dependency is vendored in `third_party/`.
 
 ```sh
-cmake --preset host
-cmake --build --preset host
-ctest --preset host
+cmake --preset host && cmake --build --preset host
 ```
 
-Run the standalone app with the example package:
+Play through the standalone app (it creates your package folder on the first run; add `--package tests/fixtures/packages/guitarist` to
+try the example presets):
 
 ```sh
-build/host/apps/desktop/jamzero --package tests/fixtures/packages/guitarist
+build/host/apps/desktop/jamzero
 ```
 
-Build the plugins (they land in `build/host/plugins/`; add `-DJAMZERO_PLUGIN_INSTALL=ON` to copy them into your plugin folders):
+Install the plugins into your CLAP, VST3 and Audio Unit folders:
 
 ```sh
-cmake --build --preset host --target jamzero_plugin_all
+cmake --preset host -DJAMZERO_PLUGIN_INSTALL=ON && cmake --build --preset host --target jamzero_plugin_all
 ```
 
-Try the touch UI against simulated band members:
+The plugin and the app share the same presets, models, impulses and tracks, in `~/Library/Application Support/JamZero` on macOS.
 
-```sh
-build/host/apps/ui_sim/ui-sim              # 640x480 window, the mouse is your finger
-build/host/apps/ui_sim/ui-sim --audio      # also play it through your speakers
-```
-
-ESP32-P4 firmware in the emulator (needs ESP-IDF 6.1 and `esp-emu`):
-
-```sh
-. $IDF_PATH/export.sh
-cd platforms/esp32p4 && ./run_emu.sh
-```
-
-The plugin and the standalone app share a user package (presets, models, impulses, tracks) in `~/Library/Application Support/JamZero`
-on macOS.
+Want to add an effect or fix something? See [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## Repository
 

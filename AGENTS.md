@@ -24,7 +24,8 @@ budget: DSP is sized for it, and latency or capacity claims need a measurement o
 - Code and comments are in English, even if the conversation is in French.
 - Use one-line comments, especially for function descriptions.
 - Do not create README or explanation markdown files for a feature: features are documented here. The root `README.md` is the GitHub
-  front page (logo in `assets/jamzero-logo.svg`): keep it short, and keep its status table and commands true when a product changes.
+  front page (logo in `assets/jamzero-logo.svg`) and `CONTRIBUTING.md` the guide for pull requests (tests, recordings before and after a
+  change to the sound, how to add an effect): keep both short, and their status table and commands true when something changes.
 - Do not build UI, USB or other hardware-specific code before the native simulation covers it.
 - Never describe a placeholder as functional. Label unmeasured numbers as ASSUMED in the code.
 - Do not rewrite AoO or RTNeural, do not put JUCE in shared libraries, no MIDI library.

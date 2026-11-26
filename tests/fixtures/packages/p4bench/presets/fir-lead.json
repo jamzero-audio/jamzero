@@ -1,0 +1,5 @@
+{
+  "schema_version": 1, "id": "fir-lead", "name": "FIR amp lead",
+  "model": {"path": "models/fir_lead.json"},
+  "processors": {"gate": false}
+}

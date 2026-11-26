@@ -37,6 +37,18 @@
     {
       "id": "nam-lite-amp",
       "path": "presets/nam-lite-amp.json"
+    },
+    {
+      "id": "fir-crunch",
+      "path": "presets/fir-crunch.json"
+    },
+    {
+      "id": "fir-lead",
+      "path": "presets/fir-lead.json"
+    },
+    {
+      "id": "fir-clean",
+      "path": "presets/fir-clean.json"
     }
   ],
   "monitor": {

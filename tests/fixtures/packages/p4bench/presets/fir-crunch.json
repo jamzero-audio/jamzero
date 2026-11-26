@@ -1,0 +1,5 @@
+{
+  "schema_version": 1, "id": "fir-crunch", "name": "FIR amp crunch",
+  "model": {"path": "models/fir_crunch.json"},
+  "processors": {"gate": false}
+}

@@ -1,0 +1,5 @@
+{
+  "schema_version": 1, "id": "fir-clean", "name": "FIR amp clean",
+  "model": {"path": "models/fir_clean.json"},
+  "processors": {"gate": false}
+}

@@ -207,17 +207,22 @@ One firmware; the mode is configuration (it selects the audio graph, controls an
     10 us, a cab knob 3 ms (the output FIR is designed again). ASSUMED: not measured on the ESP32-P4, where a cab knob may be slow
     enough to lag behind a dragged slider.
   - The two FIR are designed at load on the control thread (256 and 512 taps at 44.1 kHz, the rate of the tables), then converted to
-    the device rate in the frequency domain (311 and 590 taps at 48 kHz). `loadNeuralModel(..., sampleRate)` takes the rate;
-    44100 and 48000 are supported.
+    the device rate in the frequency domain (311 and 590 taps at 48 kHz, padded with leading zero taps to 312 and 592).
+    `loadNeuralModel(..., sampleRate)` takes the rate; 44100 and 48000 are supported.
+  - `FirAmp::Fir::run` filters a group of four samples at once over a linear history (moved to its start every 256 samples): each
+    tap is loaded once for four outputs, and even and odd taps go to two sums, so eight multiply-add chains run side by side.
+    Measured on the ESP32-P4 silicon (throw-away probe, 592 taps): one running sum 7.05 cycles per tap (multiply-add latency;
+    PSRAM or internal RAM made no difference), this kernel 1.97. Outputs differ from one running sum by rounding only (4e-7).
   - Samples are processed in groups of four (the envelopes look at the last sample of each group), so the output is 3 samples late
     at any block size (`FirAmp::kLatencySamples`); the rate conversion adds about one sample of delay per FIR at 48 kHz.
   - `tests/fixtures/guitar/fir_amp_*.json` are synthetic profiles (tables from formulas) and `golden_fir_amp_*.f32` hold the input
     then the output (float32, 44.1 kHz) of the double precision reference model for them. They are generated outside this
     repository, not by `guitar-fixture-gen`. Measured: -70 dB error against the reference at 44.1 kHz, harmonics of a steady note
     within 0.08 dB between 44.1 and 48 kHz.
-  - Cost: 1090 multiply-accumulates per sample for the crunch fixture (the two FIR are 901 of them), host p50 7.4 us per 64-sample
-    block. ASSUMED on the ESP32-P4: the cost model (`estimateCost`) gives 32% of one core; not measured on the emulator or
-    the board, and the FIR runs as a plain float dot product (no PIE kernel).
+  - Cost: 1093 multiply-accumulates per sample for the crunch fixture (the two FIR are 904 of them), host p50 7.4 us per 64-sample
+    block. Measured on the ESP32-P4 board (rev v3.2, 400 MHz, `p4bench` presets `fir-crunch`, `fir-lead`, `fir-clean`, synthetic
+    audio, no shield): p99 46-48% of a 64-frame block, mean 238-252k cycles, 0 blocks over budget; with one running sum per output it
+    was 102-105%. `estimateCost` (ASSUMED) still says 32%: below what the board measures.
 
 ## Backing track player
 

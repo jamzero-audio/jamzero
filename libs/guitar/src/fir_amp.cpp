@@ -369,8 +369,8 @@ std::unique_ptr<NeuralModel> makeFirAmpModel(std::string_view text, uint32_t sam
 void FirAmp::Fir::set(const std::vector<float>& reversed) {
     count_ = reversed.size();
     reversed_ = reversed;
-    history_.assign(2 * count_, 0.0f);
-    pos_ = 0;
+    history_.assign(count_ + kSpan, 0.0f);
+    clear();
 }
 
 void FirAmp::Fir::swapTaps(std::vector<float>& reversed) noexcept {
@@ -379,18 +379,42 @@ void FirAmp::Fir::swapTaps(std::vector<float>& reversed) noexcept {
 
 void FirAmp::Fir::clear() noexcept {
     std::fill(history_.begin(), history_.end(), 0.0f);
-    pos_ = 0;
+    end_ = count_ - 1;
 }
 
-float FirAmp::Fir::run(float x) noexcept {
-    history_[pos_] = x;
-    history_[pos_ + count_] = x;
-    pos_ = pos_ + 1 == count_ ? 0 : pos_ + 1;
-    const float* h = history_.data() + pos_;  // oldest sample first
+void FirAmp::padTaps(std::vector<float>& reversed) {
+    const size_t extra = (kGroup - reversed.size() % kGroup) % kGroup;
+    reversed.insert(reversed.begin(), extra, 0.0f);
+}
+
+void FirAmp::Fir::run(float* x) noexcept {
+    static_assert(kGroup == 4, "the kernel computes four outputs");
+    if (end_ + kGroup > history_.size()) {
+        const float* last = history_.data() + end_;
+        std::copy(last + 1 - count_, last, history_.data());
+        end_ = count_ - 1;
+    }
+    std::copy(x, x + kGroup, history_.data() + end_);
+    const float* h = history_.data() + end_ + 1 - count_;  // window of the first output, oldest sample first
+    end_ += kGroup;
     const float* t = reversed_.data();
-    float acc = 0.0f;
-    for (size_t i = 0; i < count_; ++i) acc += h[i] * t[i];
-    return acc;
+    // Output j is the dot product of the taps with h + j; even and odd taps go to two sums, so eight chains run side by side
+    // (the P4 has a long multiply-add latency: one chain took 7 cycles per tap on silicon, this kernel 2)
+    float a0 = 0.0f, a1 = 0.0f, a2 = 0.0f, a3 = 0.0f, b0 = 0.0f, b1 = 0.0f, b2 = 0.0f, b3 = 0.0f;
+    float h0 = h[0], h1 = h[1], h2 = h[2];
+    for (size_t i = 0; i < count_; i += 4) {
+        const float c0 = t[i], c1 = t[i + 1], c2 = t[i + 2], c3 = t[i + 3];
+        const float h3 = h[i + 3], h4 = h[i + 4], h5 = h[i + 5], h6 = h[i + 6];
+        a0 += h0 * c0; a1 += h1 * c0; a2 += h2 * c0; a3 += h3 * c0;
+        b0 += h1 * c1; b1 += h2 * c1; b2 += h3 * c1; b3 += h4 * c1;
+        a0 += h2 * c2; a1 += h3 * c2; a2 += h4 * c2; a3 += h5 * c2;
+        b0 += h3 * c3; b1 += h4 * c3; b2 += h5 * c3; b3 += h6 * c3;
+        h0 = h4; h1 = h5; h2 = h6;
+    }
+    x[0] = a0 + b0;
+    x[1] = a1 + b1;
+    x[2] = a2 + b2;
+    x[3] = a3 + b3;
 }
 
 FirAmp::Settings FirAmp::computeSettings(const FirAmpProfile& profile, uint32_t sampleRate) {
@@ -553,12 +577,14 @@ std::vector<float> FirAmp::designPost(const FirAmpProfile& profile, uint32_t sam
     for (size_t k = 0; k < post.size(); ++k) post[k] *= cab[k];
     std::vector<float> taps = firamp::convertTaps(firamp::designFir(post, firamp::kPostTaps, firamp::kPostFirstCall), firamp::kPostTaps, sampleRate);
     std::reverse(taps.begin(), taps.end());
+    padTaps(taps);
     return taps;
 }
 
 FirAmp::FirAmp(const FirAmpProfile& profile, uint32_t sampleRate) : s_(computeSettings(profile, sampleRate)) {
     std::vector<float> pre = firamp::convertTaps(firamp::designFir(profile.ampInput, firamp::kPreTaps, firamp::kPreFirstCall), firamp::kPreTaps, sampleRate);
     std::reverse(pre.begin(), pre.end());
+    padTaps(pre);
     pre_.set(pre);
     post_.set(designPost(profile, sampleRate));
     hum_.assign(static_cast<size_t>(std::lround(kHumSeconds * sampleRate)), 0.0f);
@@ -790,7 +816,11 @@ void FirAmp::processGroup() noexcept {
     for (int i = 0; i < kGroup; ++i) {
         float s = inputShelf_.run(s_.inputShelf, in_[static_cast<size_t>(i)]);
         if (s_.gateOn) s = gate(s);
-        s = pre_.run(tilt_.run(s_.tilt, highPass_.run(s_.highPass, s)));
+        v[i] = tilt_.run(s_.tilt, highPass_.run(s_.highPass, s));
+    }
+    pre_.run(v);
+    for (int i = 0; i < kGroup; ++i) {
+        float s = v[i];
         if (s_.eqBeforeAmp) s = eq_[2].run(s_.eq[2], eq_[1].run(s_.eq[1], eq_[0].run(s_.eq[0], s)));
         v[i] = s * preGain_;
     }
@@ -812,8 +842,11 @@ void FirAmp::processGroup() noexcept {
     // Output filter: low cut, amp x cab, cab shelf, EQ, level
     for (int i = 0; i < kGroup; ++i) {
         const float gain = pickGain_ + (pick - pickGain_) * (static_cast<float>(i + 1) / kGroup);
-        float s = post_.run(lowCut2_.run(s_.lowCut2, lowCut1_.run(s_.lowCut1, y[i] * gain)));
-        s = cabShelf_.run(s_.cabShelf, s);
+        y[i] = lowCut2_.run(s_.lowCut2, lowCut1_.run(s_.lowCut1, y[i] * gain));
+    }
+    post_.run(y);
+    for (int i = 0; i < kGroup; ++i) {
+        float s = cabShelf_.run(s_.cabShelf, y[i]);
         if (!s_.eqBeforeAmp) s = eq_[2].run(s_.eq[2], eq_[1].run(s_.eq[1], eq_[0].run(s_.eq[0], s)));
         out_[static_cast<size_t>(i)] = s * postGain_;
     }

@@ -148,25 +148,30 @@ private:
         void clear() noexcept { s = dsp::BiquadState{}; }
     };
 
-    // Direct-form FIR over a doubled history, so every output is one contiguous dot product
+    static constexpr int kGroup = 4;  // the envelopes run on every 4th sample
+
+    // Direct-form FIR run on a group of samples at once over a linear history, so the four outputs share every tap load
     class Fir {
     public:
-        void set(const std::vector<float>& taps);
+        // Taps last first, their count a multiple of kGroup (see padTaps)
+        void set(const std::vector<float>& reversed);
         // Exchanges the taps (last first) with another set of the same length; the history stays
         void swapTaps(std::vector<float>& reversed) noexcept;
-        float run(float x) noexcept;
+        // Filters kGroup samples in place
+        void run(float* x) noexcept;
         void clear() noexcept;
         size_t size() const noexcept { return count_; }
         const std::vector<float>& coefficients() const noexcept { return reversed_; }
 
     private:
+        static constexpr size_t kSpan = 256;  // samples written between two moves of the history to its start
         std::vector<float> reversed_;  // taps, last first
-        std::vector<float> history_;   // 2 x count_ samples
+        std::vector<float> history_;   // count_ - 1 past samples, then up to kSpan new ones
         size_t count_ = 0;
-        size_t pos_ = 0;
+        size_t end_ = 0;  // first free place in history_
     };
-
-    static constexpr int kGroup = 4;  // the envelopes run on every 4th sample
+    // Prepends zero taps (on the oldest samples) up to a multiple of kGroup
+    static void padTaps(std::vector<float>& reversed);
 
     void processGroup() noexcept;
     float gate(float x) noexcept;

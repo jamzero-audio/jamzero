@@ -174,10 +174,23 @@ One firmware; the mode is configuration (it selects the audio graph, controls an
  float engine on a built-in signal) when `JAMZERO_WAVENET_INT16` is ON (default; host). `loadNeuralModel(..., WaveNetPrecision::Float32)`
  gives the float reference (golden tests use it). The layer and head loops run through a kernel registry
  (`wavenet_int16_kernel.hpp`: portable reference kernel, platform kernels must be bit-exact). On the ESP32-P4 the PIE kernels
- (`platforms/esp32p4/main/wavenet_int16_pie.cpp`, 3 and 8 channels, registered in `app_main`) measure on the emulator: Lite (3ch)
- about 40% and Standard-shape (8ch) about 61% of the budget in the engine probe, against about 59% / about 375% for float.
- `platforms/esp32p4/probes/wavenet_pie/run.sh` checks the PIE kernels against the portable ones (must print 0 samples differ) and prints cycles.
+ (`platforms/esp32p4/main/wavenet_int16_pie.cpp`, 3 and 8 channels, registered in `app_main`) measured on the emulator: Lite (3ch)
+ about 40% and Standard-shape (8ch) about 61% of the budget in the engine probe, against about 59% / about 375% for float (see silicon below).
+ `platforms/esp32p4/probes/wavenet_pie/run.sh` checks the PIE kernels against the portable ones (must print 0 samples differ) and prints cycles;
+ the same probe flashed on the board (`idf.py flash` in its folder) is the check that counts, since the emulator differs from silicon (below).
  PIE load/store need 16-byte aligned buffers (`AlignedI16`); avoid double and int64 per sample (no double FPU; 64-bit ops are soft).
+- PIE on silicon (rev v3.2, measured with throw-away probes): `esp.srcmb.s16.qacc` keeps the low 16 bits instead of saturating (the emulator
+ saturates) and shifts the QACC in place; `vadd.s16` and `vmul.s16` saturate. The layer kernel therefore extracts with `PIE_SAT16` (two more
+ srcmb give v >> 15 and v >> 31, then a select): before it, a layer that left the int16 range flipped sign at full scale (NAM Lite: 138 of
+ 2560 probe samples wrong, up to 0.49), which the emulator never showed. Cost per instruction is not one cycle there: a dependent load adds
+ about 2 cycles, srcmb about 2.5, vmul.s16 about 2.9, a taken loop branch about 5.
+ Board figures (probe, everything in internal RAM): Lite shape (3ch) 329k cycles per 64-frame block (62%), Standard shape (8ch) 517k (97%).
+- L2 cache: it caches both the flash code and the PSRAM data. At 128 KiB the NAM history (about 110 KiB in PSRAM) evicted the code: in the
+ firmware the model took 419k cycles instead of the probe's 329k and slowed the rest of the block from 42k to 116k. `sdkconfig.defaults`
+ sets 256 KiB (128 KiB less internal RAM; minimum free internal heap over the whole `run_emu.sh` sequence on the board: 167 KiB). Measured
+ on the board (p99 of a 64-frame block): `nam-lite-amp` 71% (was 107%), `nam-lite-cab` 96% (was 182%), 0 blocks over budget; LSTM and FIR
+ presets unchanged; paced run with live changes 82% (was 102%), with an MP3 playing 79% (was 158%). Both NAM presets are above the 60%
+ target: they fit, without margin for stages.
 - The ESP32-P4 emulator charges about one cycle per instruction and its timing moves by several percent with code layout, so
   compare variants on the same build and quote p99 from `run_emu.sh`; it is not silicon timing.
 - With `CONFIG_SPIRAM_MALLOC_ALWAYSINTERNAL=4096` the WaveNet history (about 110 KiB) lands in PSRAM on the board; place it in

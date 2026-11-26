@@ -3,6 +3,8 @@
 
 #include "wavenet_int16_kernel.hpp"
 
+#include <cstddef>
+
 namespace jamzero::guitar {
 namespace {
 
@@ -20,7 +22,9 @@ struct alignas(16) Block {
     uint32_t endOffset;                 // +40  samples * 16 bytes
     int sarHead;                        // +44
     int sarRes;                         // +48
+    alignas(16) int16_t limit[8];       // +64  0x7fff in every lane
 };
+static_assert(offsetof(Block, limit) == 64, "the assembly reads the limit vector at +64");
 
 // One layer in a single assembly block, looping over the samples. PIE address operands only accept a0-a5, s1, s8-s11 and
 // t3-t6, so the registers are pinned. Per sample: taps (broadcast input x weight vector into the QACC), mixin and offset,
@@ -82,6 +86,44 @@ struct alignas(16) Block {
     "bne %[tab], %[end], 1b\n"                                                       \
     "2:\n"
 
+// Three channels: the three broadcasts of a tap are loaded before its three multiplies, so no multiply waits on its load
+#define PIE_TAP3(W0, W1)                                                             \
+    "lw %[ph], 0(%[tab])\n"                                                          \
+    "addi %[tab], %[tab], 4\n"                                                       \
+    "add %[ph], %[ph], %[fo]\n"                                                      \
+    "esp.vldbc.16.ip q1, %[ph], 2\n"                                                 \
+    "esp.vldbc.16.ip q6, %[ph], 2\n"                                                 \
+    "esp.vldbc.16.ip q7, %[ph], 2\n"                                                 \
+    "esp.vmulas.s16.qacc.ld.ip " W1 ", %[w], 16, " W0 ", q1\n"                       \
+    "esp.vmulas.s16.qacc.ld.ip " W0 ", %[w], 16, " W1 ", q6\n"                       \
+    "esp.vmulas.s16.qacc.ld.ip " W1 ", %[w], 16, " W0 ", q7\n"
+#define PIE_TAPS_3                                                                   \
+    "1:\n" PIE_TAP3("q0", "q2")                                                      \
+    "beq %[tab], %[end], 2f\n" PIE_TAP3("q2", "q0")                                  \
+    "bne %[tab], %[end], 1b\n"                                                       \
+    "2:\n"
+
+// Saturating int16 extraction after `srcmb Y` (y = low 16 bits of v = QACC >> sh). On silicon srcmb wraps instead of saturating
+// (the emulator saturates), and it shifts the QACC in place, so two more srcmb give u = (v >> 15) mod 2^16 and p = v >> 31 (exact:
+// the QACC is 40 bits). v fits in int16 when u == p == (y < 0 ? -1 : 0); otherwise the result is 0x7fff ^ (p < 0). U, P, M, K are
+// scratch registers; q5 is zero. Correct whether srcmb saturates or wraps.
+#define PIE_SAT16(Y, U, P, M, K)                                                     \
+    "li %[ph], 15\n"                                                                 \
+    "esp.srcmb.s16.qacc " U ", %[ph], 0\n"                                           \
+    "li %[ph], 16\n"                                                                 \
+    "esp.srcmb.s16.qacc " P ", %[ph], 0\n"                                           \
+    "esp.vcmp.eq.s16 " M ", " U ", " P "\n"                                          \
+    "esp.vcmp.lt.s16 " K ", " Y ", q5\n"                                             \
+    "esp.vcmp.eq.s16 " K ", " U ", " K "\n"                                          \
+    "esp.andq " M ", " M ", " K "\n"                                                 \
+    "esp.vcmp.lt.s16 " P ", " P ", q5\n"                                             \
+    "addi %[ph], %[scr], 64\n"                                                       \
+    "esp.vld.128.ip " K ", %[ph], 0\n"                                               \
+    "esp.xorq " P ", " P ", " K "\n"                                                 \
+    "esp.xorq " Y ", " Y ", " P "\n"                                                 \
+    "esp.andq " Y ", " Y ", " M "\n"                                                 \
+    "esp.xorq " Y ", " Y ", " P "\n"
+
 // Mixin, accumulator offset, shift, leaky ReLU and head sum; leaves the activation in q3
 #define PIE_ACTIVATION(SAR_SLOPE, SAR_HEAD)                                                     \
     "esp.vldbc.16.ip q1, %[cd], 0\n"                                                 \
@@ -91,6 +133,7 @@ struct alignas(16) Block {
     "esp.vmulas.s16.qacc q4, q3\n"                                                   \
     "lw %[ph], 32(%[scr])\n"                                                         \
     "esp.srcmb.s16.qacc q2, %[ph], 0\n"                                              \
+    PIE_SAT16("q2", "q3", "q4", "q6", "q7")                                          \
     "esp.vmax.s16 q3, q2, q5\n"                                                      \
     "esp.vmin.s16 q4, q2, q5\n"                                                      \
     SAR_SLOPE                                                                        \
@@ -136,6 +179,7 @@ struct alignas(16) Block {
 #define PIE_RESIDUAL(SAR_RES)                                                        \
     "lw %[ph], 36(%[scr])\n"                                                         \
     "esp.srcmb.s16.qacc q4, %[ph], 0\n"                                              \
+    PIE_SAT16("q4", "q0", "q1", "q2", "q3")                                          \
     SAR_RES                                                                          \
     "esp.vld.128.ip q6, %[vp], 16\n"                                                 \
     "esp.vld.128.ip q7, %[x], 0\n"                                                   \
@@ -172,6 +216,7 @@ void pieLayer(const WaveNetInt16Layer& L, uint64_t*) {
     block.endOffset = L.samples * 16u;
     block.sarHead = L.headSar;
     block.sarRes = L.resSar;
+    for (int16_t& v : block.limit) v = 0x7fff;
     // The same shift (14) serves the leaky ReLU, the head term and the residual in almost every layer
     const bool uniform = L.headSar == 14 && (Last || L.resSar == 14);
 
@@ -197,6 +242,14 @@ void pieLayer(const WaveNetInt16Layer& L, uint64_t*) {
         } else {
             if (uniform) asm volatile(PIE_SET_SAR_14 PIE_PROLOGUE PIE_TAPS_EVEN PIE_ACTIVATION("", "") PIE_ONE_BY_ONE_EVEN PIE_RESIDUAL("") PIE_EPILOGUE PIE_OPERANDS PIE_INPUTS);
             else asm volatile(PIE_PROLOGUE PIE_TAPS_EVEN PIE_ACTIVATION(PIE_SET_SAR_14, PIE_SET_SAR_HEAD) PIE_ONE_BY_ONE_EVEN PIE_RESIDUAL(PIE_SET_SAR_RES) PIE_EPILOGUE PIE_OPERANDS PIE_INPUTS);
+        }
+    } else if constexpr (C == 3) {
+        if constexpr (Last) {
+            if (uniform) asm volatile(PIE_SET_SAR_14 PIE_PROLOGUE PIE_TAPS_3 PIE_ACTIVATION("", "") PIE_EPILOGUE PIE_OPERANDS PIE_INPUTS);
+            else asm volatile(PIE_PROLOGUE PIE_TAPS_3 PIE_ACTIVATION(PIE_SET_SAR_14, PIE_SET_SAR_HEAD) PIE_EPILOGUE PIE_OPERANDS PIE_INPUTS);
+        } else {
+            if (uniform) asm volatile(PIE_SET_SAR_14 PIE_PROLOGUE PIE_TAPS_3 PIE_ACTIVATION("", "") PIE_ONE_BY_ONE_ODD PIE_RESIDUAL("") PIE_EPILOGUE PIE_OPERANDS PIE_INPUTS);
+            else asm volatile(PIE_PROLOGUE PIE_TAPS_3 PIE_ACTIVATION(PIE_SET_SAR_14, PIE_SET_SAR_HEAD) PIE_ONE_BY_ONE_ODD PIE_RESIDUAL(PIE_SET_SAR_RES) PIE_EPILOGUE PIE_OPERANDS PIE_INPUTS);
         }
     } else {
         if constexpr (Last) {

@@ -590,7 +590,15 @@ cd platforms/esp32p4 && ./run_emu.sh   # builds, runs in the emulator, prints JA
   address after 11-13 s (two unanswered DHCP requests, `CONFIG_LWIP_AUTOIP_TRIES=2`; the same address at every boot), the other
   board's stream within about 1 s, each heard the other's tone, about 22,600 packets each way, 0 lost, 0 resent, at most 1 jitter
   buffer underrun (at start), p99 76% of a block, 0 blocks over budget once the first blocks after the mode change are past (those
-  reach 120-225%: cold caches with a new graph). Latency between the boards is not measured.
+  reach 120-225%: cold caches with a new graph).
+  Latency (same test, after the tone phase): each board sends a 1 ms click at every multiple of 200 ms of its own clock; the clocks
+  are related by NTP-style UDP pings every 50 ms (offset from the shortest round trip within 1 s, which follows crystal drift); the
+  receiver times the onsets on its output with its own input muted. Times run from the block read (input) to the block write
+  (output): no codec, no I2S. Measured (lstm12-cab, Jam: 5 ms AoO jitter buffer, 64-frame blocks): B -> A 13.8 ms (13.79-13.95),
+  A -> B 10.9 ms (10.84-10.96, one outlier at 109.7 ms not explained), the same board's input to its own output 0.97 ms (block
+  processing and the detection), ping round trip 0.29 ms. The two directions differ by the jitter buffer fill each session settled
+  at (A 0.75-0.88, B 0.50-0.63) and the receive queue; how a session starts decides it, and nothing re-centers it yet. ASSUMED on
+  the shield: about two more blocks of I2S DMA plus the ES8388 converters at each end (not measured).
 
 ## Git
 

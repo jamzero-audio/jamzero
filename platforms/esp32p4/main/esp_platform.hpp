@@ -78,6 +78,13 @@ public:
     uint64_t hash() const noexcept { return hash_.load(std::memory_order_relaxed); }
     // Upward zero crossings of the first channel since boot (a tone's frequency is their rate)
     uint64_t crossings() const noexcept { return crossings_.load(std::memory_order_relaxed); }
+
+    // Onsets of the first channel: the first sample at or above `threshold` after `holdoffFrames` quieter frames, timed in
+    // esp_timer microseconds as the time of the write call plus the sample's offset. Off until enabled; at most kMaxOnsets kept.
+    static constexpr uint32_t kMaxOnsets = 512;
+    void enableOnsets(float threshold, uint32_t holdoffFrames, uint32_t sampleRate) noexcept;
+    uint32_t onsetCount() const noexcept { return onsetCount_.load(std::memory_order_acquire); }
+    int64_t onsetUs(uint32_t i) const noexcept { return onsets_[i]; }
     void resetPeak() noexcept { peak_.store(0.0f, std::memory_order_relaxed); }
 
 private:
@@ -88,6 +95,10 @@ private:
     std::atomic<uint64_t> hash_{1469598103934665603ull};
     std::atomic<uint64_t> crossings_{0};
     float last_ = 0.0f;
+    std::atomic<float> onsetThreshold_{0.0f};
+    uint32_t onsetHoldoff_ = 0, onsetQuiet_ = 0, onsetRate_ = 48000;
+    int64_t onsets_[kMaxOnsets] = {};
+    std::atomic<uint32_t> onsetCount_{0};
 };
 
 // State of the wired network interface

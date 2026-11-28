@@ -179,6 +179,13 @@ void SineInput::read(AudioBlock& out) noexcept {
     }
 }
 
+void MeterOutput::enableOnsets(float threshold, uint32_t holdoffFrames, uint32_t sampleRate) noexcept {
+    onsetHoldoff_ = holdoffFrames;
+    onsetRate_ = sampleRate;
+    onsetQuiet_ = 0;
+    onsetThreshold_.store(threshold, std::memory_order_release);
+}
+
 void MeterOutput::write(const ConstAudioBlock& in) noexcept {
     float peak = peak_.load(std::memory_order_relaxed);
     uint64_t h = hash_.load(std::memory_order_relaxed);
@@ -202,6 +209,22 @@ void MeterOutput::write(const ConstAudioBlock& in) noexcept {
         last_ = last;
     }
     crossings_.fetch_add(up, std::memory_order_relaxed);
+    const float threshold = onsetThreshold_.load(std::memory_order_relaxed);
+    if (threshold > 0.0f && in.channelCount > 0) {
+        const int64_t t0 = esp_timer_get_time();
+        for (uint32_t i = 0; i < in.frames; ++i) {
+            if (std::fabs(in.channels[0][i]) < threshold) {
+                ++onsetQuiet_;
+                continue;
+            }
+            const uint32_t n = onsetCount_.load(std::memory_order_relaxed);
+            if (onsetQuiet_ >= onsetHoldoff_ && n < kMaxOnsets) {
+                onsets_[n] = t0 + static_cast<int64_t>(i) * 1000000 / onsetRate_;
+                onsetCount_.store(n + 1, std::memory_order_release);
+            }
+            onsetQuiet_ = 0;
+        }
+    }
     peak_.store(peak, std::memory_order_relaxed);
     hash_.store(h, std::memory_order_relaxed);
     frames_.fetch_add(in.frames, std::memory_order_relaxed);

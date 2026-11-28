@@ -95,11 +95,52 @@ private:
     uint32_t max_ = 0;
 };
 
+// Two-board test input: a tone, or for the latency phase clicks on a grid of this board's clock (one 1 kHz period every
+// kClickGridUs, starting at multiples of it), so the receiver knows when each click left without being told
+constexpr int64_t kClickGridUs = 200000;
+class PairInput final : public IAudioInput {
+public:
+    explicit PairInput(float hz) : step_(2.0f * 3.14159265f * hz / static_cast<float>(kRate)) {}
+    uint32_t channelCount() const noexcept override { return 1; }
+    void setClicks(bool on) noexcept { clicks_.store(on, std::memory_order_relaxed); }
+    // A sample is "captured" at the time the audio task reads its block plus its offset (no codec yet)
+    void read(AudioBlock& out) noexcept override {
+        const bool clicks = clicks_.load(std::memory_order_relaxed);
+        const int64_t t0 = esp_timer_get_time();
+        for (uint32_t i = 0; i < out.frames; ++i) {
+            float v;
+            if (clicks) {
+                const int64_t inGrid = (t0 + static_cast<int64_t>(i) * 1000000 / kRate) % kClickGridUs;
+                v = inGrid < 1000 ? 0.5f * std::sin(6.28318531f * static_cast<float>(inGrid) * 1e-3f) : 0.0f;
+            } else {
+                v = 0.3f * std::sin(phase_);
+                phase_ += step_;
+                if (phase_ > 6.28318531f) phase_ -= 6.28318531f;
+            }
+            for (uint32_t c = 0; c < out.channelCount; ++c) out.channels[c][i] = v;
+        }
+    }
+
+private:
+    std::atomic<bool> clicks_{false};
+    float phase_ = 0.0f;
+    float step_;
+};
+
+// NTP-style exchange between the two boards: t1 sent (ours), t2 answered (theirs), t3 received (ours)
+struct PingSample {
+    int64_t t1, t2, t3;
+};
+
 struct App {
     esp::EspClock clock;
     network::UdpSocket transport;  // opened once the Ethernet interface has an address
     // A different tone per board in the two-board test, so each one can tell the other's stream from its own
-    esp::SineInput input{1, CONFIG_JAMZERO_PAIR_ROLE == 2 ? 330.0f : 220.0f, 0.3f, kRate};
+#if CONFIG_JAMZERO_PAIR_ROLE
+    PairInput input{CONFIG_JAMZERO_PAIR_ROLE == 2 ? 330.0f : 220.0f};
+#else
+    esp::SineInput input{1, 220.0f, 0.3f, kRate};
+#endif
     IAudioInput* audioIn = &input;  // the I2S device on the board
     esp::MeterOutput output{2};
 
@@ -142,7 +183,14 @@ struct App {
     network::Endpoint sources[kMaxSources];
     std::atomic<uint32_t> sourceDatagrams[kMaxSources] = {};
     std::atomic<uint32_t> sourceCount{0};
-    uint32_t switchPeak = 0;  // worst block among the first kSwitchWindow blocks of a burst (preset crossfade runs there)
+    uint32_t switchPeak = 0;
+    // Two-board clock pings (network task writes; the control task reads the samples below pingCount)
+    static constexpr uint32_t kMaxPings = 2048;
+    PingSample pings[kMaxPings] = {};
+    std::atomic<uint32_t> pingCount{0};
+    network::Endpoint pingPeer;
+    bool pingPeerKnown = false;
+    int64_t nextPingUs = 0;  // worst block among the first kSwitchWindow blocks of a burst (preset crossfade runs there)
 };
 
 App* app = nullptr;
@@ -224,6 +272,35 @@ void noteSource(App& a, const network::Endpoint& from) {
     }
 }
 
+#if CONFIG_JAMZERO_PAIR_ROLE
+// Ping datagram: "JZPNG" | type (0 ping, 1 pong) | t1 | t2 (int64 little endian, esp_timer microseconds)
+void sendPing(App& a, uint8_t type, int64_t t1, int64_t t2, const network::Endpoint& to) {
+    uint8_t p[6 + 16];
+    std::memcpy(p, "JZPNG", 5);
+    p[5] = type;
+    std::memcpy(p + 6, &t1, 8);
+    std::memcpy(p + 14, &t2, 8);
+    a.transport.sendPacket(p, sizeof(p), to);
+}
+
+void handlePing(App& a, const uint8_t* p, uint32_t n, const network::Endpoint& from) {
+    if (n != 6 + 16) return;
+    int64_t t1, t2;
+    std::memcpy(&t1, p + 6, 8);
+    std::memcpy(&t2, p + 14, 8);
+    const int64_t now = esp_timer_get_time();
+    if (p[5] == 0) {
+        sendPing(a, 1, t1, now, from);  // answer at once with our time
+    } else if (p[5] == 1) {
+        const uint32_t k = a.pingCount.load(std::memory_order_relaxed);
+        if (k < App::kMaxPings) {
+            a.pings[k] = PingSample{t1, t2, now};
+            a.pingCount.store(k + 1, std::memory_order_release);
+        }
+    }
+}
+#endif
+
 // Network task: receives datagrams, then pumps and sends the AoO session, as in the simulator
 void networkTaskMain(void*) {
     App& a = *app;
@@ -236,12 +313,30 @@ void networkTaskMain(void*) {
             uint32_t n = a.transport.receive(packet, sizeof(packet), from, 1);
             for (int drained = 0; n > 0 && drained < 16; ++drained) {
                 noteSource(a, from);
+#if CONFIG_JAMZERO_PAIR_ROLE
+                if (n >= 6 && std::memcmp(packet, "JZPNG", 5) == 0) {
+                    handlePing(a, packet, n, from);
+                    n = a.transport.receive(packet, sizeof(packet), from, 0);
+                    continue;
+                }
+                // The other board is whoever sends AoO data (not an announce)
+                if (!a.pingPeerKnown && !(n >= 2 && packet[0] == 'J' && packet[1] == 'Z')) {
+                    a.pingPeer = from;
+                    a.pingPeerKnown = true;
+                }
+#endif
                 a.host.onPacket(packet, n, from);
                 n = a.transport.receive(packet, sizeof(packet), from, 0);
             }
         } else {
             vTaskDelayUntil(&last, 2);
         }
+#if CONFIG_JAMZERO_PAIR_ROLE
+        if (a.pingPeerKnown && esp_timer_get_time() >= a.nextPingUs) {
+            a.nextPingUs = esp_timer_get_time() + 50000;
+            sendPing(a, 0, esp_timer_get_time(), 0, a.pingPeer);
+        }
+#endif
         const double seconds = 3.9e9 + static_cast<double>(esp_timer_get_time()) * 1e-6;
         a.host.networkPump(network::AooSession::ntpFromSeconds(seconds));
         a.host.networkSend();
@@ -570,6 +665,73 @@ bool playerPhase(uint32_t cpuHz) {
 }
 
 #if CONFIG_JAMZERO_PAIR_ROLE
+// Offset of the other board's clock (ours minus theirs, us) from the ping with the shortest round trip near `at`, and that round trip
+bool clockOffset(const App& a, int64_t at, int64_t& offset, int64_t& rtt) {
+    const uint32_t n = a.pingCount.load(std::memory_order_acquire);
+    rtt = INT64_MAX;
+    for (uint32_t i = 0; i < n; ++i) {
+        const PingSample& p = a.pings[i];
+        if (p.t3 < at - 1000000 || p.t3 > at + 1000000 || p.t3 - p.t1 >= rtt) continue;
+        rtt = p.t3 - p.t1;
+        offset = (p.t1 + p.t3) / 2 - p.t2;
+    }
+    return rtt != INT64_MAX;
+}
+
+// Prints min, median, p95 and max of microsecond values
+void printSpread(const char* what, std::vector<int64_t> v) {
+    if (v.empty()) {
+        std::printf("  %-44s no value\n", what);
+        return;
+    }
+    std::sort(v.begin(), v.end());
+    std::printf("  %-44s n=%3u  min %6.2f  median %6.2f  p95 %6.2f  max %6.2f ms\n", what, static_cast<unsigned>(v.size()), v.front() / 1000.0,
+                v[v.size() / 2] / 1000.0, v[std::min(v.size() - 1, v.size() * 95 / 100)] / 1000.0, v.back() / 1000.0);
+}
+
+// Latency: both boards send clicks on their clock's 200 ms grid; with our input muted, each click heard on our output is the
+// other board's, converted to its clock with the ping offset; the distance to the grid is the latency from its input to our output.
+// A last phase hears only our own clicks: the same measure without the network (processing and the timing points).
+bool latencyPhase() {
+    App& a = *app;
+    std::printf("\n== Latency (clicks every %lld ms on each board's clock; times from the block read to the block write, no codec)\n",
+                static_cast<long long>(kClickGridUs / 1000));
+    a.input.setClicks(true);
+    a.output.enableOnsets(0.05f, kRate / 20, kRate);
+    startPacing();
+    const uint32_t remoteFrom = a.output.onsetCount();
+    vTaskDelay(pdMS_TO_TICKS(10000));
+    const uint32_t remoteTo = a.output.onsetCount();
+    bool pass = command("unmute own input", Command::setStreamMute(node::kLocalInputId, false));
+    pass &= command("mute the other board", Command::setStreamMute(node::kFirstPeerInputId, true));
+    vTaskDelay(pdMS_TO_TICKS(300));
+    const uint32_t localFrom = a.output.onsetCount();
+    vTaskDelay(pdMS_TO_TICKS(3000));
+    const uint32_t localTo = a.output.onsetCount();
+    stopPacing();
+
+    std::vector<int64_t> remote, local, rtts;
+    uint32_t noClock = 0;
+    for (uint32_t i = remoteFrom; i < remoteTo; ++i) {
+        int64_t offset = 0, rtt = 0;
+        const int64_t t = a.output.onsetUs(i);
+        if (!clockOffset(a, t, offset, rtt)) {
+            ++noClock;
+            continue;
+        }
+        const int64_t theirs = t - offset;
+        remote.push_back(((theirs % kClickGridUs) + kClickGridUs) % kClickGridUs);
+        rtts.push_back(rtt);
+    }
+    for (uint32_t i = localFrom; i < localTo; ++i) local.push_back(a.output.onsetUs(i) % kClickGridUs);
+    printSpread("other board's input -> our output", remote);
+    printSpread("our input -> our output (no network)", local);
+    printSpread("ping round trip used for the clock offset", rtts);
+    std::printf("  pings answered: %u, clicks without a clock offset: %u\n", static_cast<unsigned>(a.pingCount.load()), static_cast<unsigned>(noClock));
+    pass &= remote.size() >= 30 && noClock == 0;
+    return pass;
+}
+
 // Two-board test: both join the room "lan", whose peer has an "auto" address; each board gets its address from DHCP or, on a
 // direct cable, AutoIP (169.254.x.x), and they find each other through local-network announces. Jam, statistics every second.
 // Halfway both boards mute their own input, so the tone measured on the output is the other board's (220 Hz from A, 330 Hz from B).
@@ -655,6 +817,7 @@ bool pairPhase() {
     const bool heard = std::fabs(heardHz - otherHz) < 0.05f * otherHz;
     std::printf("  heard %.0f Hz with own input muted (median of %u s, expected %.0f): %s\n", heardHz, static_cast<unsigned>(mutedCount), otherHz, heard ? "the other board's stream" : "NOT the other board");
     pass &= bestStreams >= 1 && heard && a.stats.over() == 0 && s.malformedPackets == 0;
+    pass &= latencyPhase();
     return pass;
 }
 #endif

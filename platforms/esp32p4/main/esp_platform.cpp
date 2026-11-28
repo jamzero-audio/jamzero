@@ -11,6 +11,10 @@
 
 #include "jamzero/config/paths.hpp"
 #include "esp_cpu.h"
+#include "driver/sdmmc_host.h"
+#include "esp_vfs_fat.h"
+#include "sd_pwr_ctrl_by_on_chip_ldo.h"
+#include "sdmmc_cmd.h"
 #include "hal/cache_ll.h"
 #include "esp_eth.h"
 #include "esp_event.h"
@@ -179,6 +183,33 @@ void SineInput::read(AudioBlock& out) noexcept {
     }
 }
 
+void MeterInput::read(AudioBlock& out) noexcept {
+    const uint32_t t0 = esp_cpu_get_cycle_count();
+    inner_.read(out);
+    lastReadCycles_ = esp_cpu_get_cycle_count() - t0;
+    double sum = 0.0;
+    for (uint32_t c = 0; c < out.channelCount && c < 2; ++c) {
+        float peak = peak_[c].load(std::memory_order_relaxed);
+        for (uint32_t i = 0; i < out.frames; ++i) {
+            const float v = out.channels[c][i];
+            peak = std::fmax(peak, std::fabs(v));
+            if (c == 0) sum += static_cast<double>(v) * v;
+        }
+        peak_[c].store(peak, std::memory_order_relaxed);
+    }
+    sumSquares_.store(sumSquares_.load(std::memory_order_relaxed) + sum, std::memory_order_relaxed);
+    frames_.fetch_add(out.frames, std::memory_order_release);
+}
+
+MeterInput::Window MeterInput::takeWindow() noexcept {
+    Window w;
+    w.frames = frames_.exchange(0, std::memory_order_acquire);
+    const double sum = sumSquares_.exchange(0.0, std::memory_order_relaxed);
+    for (int c = 0; c < 2; ++c) w.peak[c] = peak_[c].exchange(0.0f, std::memory_order_relaxed);
+    w.rms = w.frames ? static_cast<float>(std::sqrt(sum / static_cast<double>(w.frames))) : 0.0f;
+    return w;
+}
+
 void MeterOutput::enableOnsets(float threshold, uint32_t holdoffFrames, uint32_t sampleRate) noexcept {
     onsetHoldoff_ = holdoffFrames;
     onsetRate_ = sampleRate;
@@ -228,7 +259,11 @@ void MeterOutput::write(const ConstAudioBlock& in) noexcept {
     peak_.store(peak, std::memory_order_relaxed);
     hash_.store(h, std::memory_order_relaxed);
     frames_.fetch_add(in.frames, std::memory_order_relaxed);
-    if (downstream_) downstream_->write(in);
+    if (downstream_) {
+        const uint32_t t0 = esp_cpu_get_cycle_count();
+        downstream_->write(in);
+        lastWriteCycles_ = esp_cpu_get_cycle_count() - t0;
+    }
 }
 
 namespace {
@@ -264,6 +299,45 @@ void ipEvent(void*, esp_event_base_t, int32_t, void* data) {
 }
 
 }  // namespace
+
+bool mountSdCard(const char* mountPoint, SdCardInfo& info, std::string* error) {
+    const auto fail = [&](const char* what, esp_err_t err) {
+        if (error) *error = std::string(what) + ": " + esp_err_to_name(err);
+        return false;
+    };
+    sdmmc_host_t host = SDMMC_HOST_DEFAULT();  // slot 0, 20 MHz
+    // The card and its IO pins are powered by the P4's LDO channel 4 on this board
+    sd_pwr_ctrl_ldo_config_t ldo = {};
+    ldo.ldo_chan_id = 4;
+    sd_pwr_ctrl_handle_t power = nullptr;
+    if (const esp_err_t err = sd_pwr_ctrl_new_on_chip_ldo(&ldo, &power); err != ESP_OK) return fail("SD power (LDO 4)", err);
+    host.pwr_ctrl_handle = power;
+
+    sdmmc_slot_config_t slot = SDMMC_SLOT_CONFIG_DEFAULT();
+    slot.width = 4;
+    slot.clk = GPIO_NUM_43;
+    slot.cmd = GPIO_NUM_44;
+    slot.d0 = GPIO_NUM_39;
+    slot.d1 = GPIO_NUM_40;
+    slot.d2 = GPIO_NUM_41;
+    slot.d3 = GPIO_NUM_42;
+    slot.flags |= SDMMC_SLOT_FLAG_INTERNAL_PULLUP;
+
+    esp_vfs_fat_sdmmc_mount_config_t mount = {};
+    mount.format_if_mount_failed = false;  // the user's card: never erase it
+    mount.max_files = 8;
+    mount.allocation_unit_size = 16 * 1024;
+    sdmmc_card_t* card = nullptr;
+    if (const esp_err_t err = esp_vfs_fat_sdmmc_mount(mountPoint, &host, &slot, &mount, &card); err != ESP_OK) {
+        sd_pwr_ctrl_del_on_chip_ldo(power);
+        return fail(err == ESP_FAIL ? "SD mount (no FAT file system?)" : "SD card", err);
+    }
+    info.name = card->cid.name;
+    info.bytes = static_cast<uint64_t>(card->csd.capacity) * card->csd.sector_size;
+    info.clockKhz = card->real_freq_khz;
+    info.busWidth = card->log_bus_width == 2 ? 4 : (card->log_bus_width == 3 ? 8 : 1);
+    return true;
+}
 
 bool refreshEthernetAddress(EthernetInfo& info) {
     esp_netif_ip_info_t ip = {};

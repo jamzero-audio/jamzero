@@ -14,6 +14,13 @@ menu "JamZero"
             With 1 or 2 the firmware skips the benchmark phases and runs a Jam session with the other board over a direct
             Ethernet cable: fixed addresses 10.0.0.1 (A) and 10.0.0.2 (B), rooms pair-a / pair-b of the package.
 
+    config JAMZERO_SD_TEST
+        bool "Read the package from the microSD card (SD card test)"
+        default n
+        help
+            Mounts the microSD card, prints its size and speed, writes and renames a temporary file in /JamZero, then imports
+            the package in /JamZero instead of the one in flash and measures the cost of each of its presets.
+
     config JAMZERO_SERVER_TEST
         bool "Join a room on an AoO server (Internet rooms test)"
         default n

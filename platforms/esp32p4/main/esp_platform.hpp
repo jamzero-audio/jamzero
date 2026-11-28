@@ -50,6 +50,30 @@ private:
     uint64_t streamPos_ = 0;
 };
 
+// Meters what is captured (peak per channel, mean square of the first channel) and passes it on unchanged; the audio thread
+// reads, takeWindow() hands the control thread what came since its last call
+class MeterInput final : public IAudioInput {
+public:
+    struct Window {
+        float peak[2] = {0.0f, 0.0f};
+        float rms = 0.0f;  // first channel
+        uint64_t frames = 0;
+    };
+    explicit MeterInput(IAudioInput& inner) : inner_(inner) {}
+    uint32_t channelCount() const noexcept override { return inner_.channelCount(); }
+    void read(AudioBlock& out) noexcept override;
+    Window takeWindow() noexcept;
+    // Cycles the last read() spent in the inner input (on the board: waiting for the I2S DMA); audio thread only
+    uint32_t lastReadCycles() const noexcept { return lastReadCycles_; }
+
+private:
+    IAudioInput& inner_;
+    uint32_t lastReadCycles_ = 0;
+    std::atomic<float> peak_[2] = {0.0f, 0.0f};
+    std::atomic<double> sumSquares_{0.0};
+    std::atomic<uint64_t> frames_{0};
+};
+
 // Stand-in for the I2S input: a sine wave on every channel
 class SineInput final : public IAudioInput {
 public:
@@ -86,6 +110,8 @@ public:
     uint32_t onsetCount() const noexcept { return onsetCount_.load(std::memory_order_acquire); }
     int64_t onsetUs(uint32_t i) const noexcept { return onsets_[i]; }
     void resetPeak() noexcept { peak_.store(0.0f, std::memory_order_relaxed); }
+    // Cycles the last write() spent in the downstream output (on the board: waiting for room in the I2S DMA); audio thread only
+    uint32_t lastWriteCycles() const noexcept { return lastWriteCycles_; }
 
 private:
     uint32_t channels_;
@@ -95,6 +121,7 @@ private:
     std::atomic<uint64_t> hash_{1469598103934665603ull};
     std::atomic<uint64_t> crossings_{0};
     float last_ = 0.0f;
+    uint32_t lastWriteCycles_ = 0;
     std::atomic<float> onsetThreshold_{0.0f};
     uint32_t onsetHoldoff_ = 0, onsetQuiet_ = 0, onsetRate_ = 48000;
     int64_t onsets_[kMaxOnsets] = {};
@@ -118,5 +145,17 @@ struct EthernetInfo {
 bool startEthernet(uint32_t timeoutMs, EthernetInfo& info, uint32_t staticIp = 0);
 // Reads the interface's current address into `info` (DHCP may replace a link-local address later); false without one
 bool refreshEthernetAddress(EthernetInfo& info);
+
+// The microSD card as mounted
+struct SdCardInfo {
+    std::string name;       // the card's product name
+    uint64_t bytes = 0;     // capacity
+    uint32_t clockKhz = 0;  // bus clock actually used
+    uint32_t busWidth = 0;
+};
+
+// Mounts the microSD card (FAT) at `mountPoint`, as wired on the Waveshare ESP32-P4-ETH: SDMMC slot 0, 4-bit, CLK 43, CMD 44,
+// D0-D3 39-42, internal pull-ups, powered through the on-chip LDO channel 4 (Waveshare's own SDMMC demo). Never formats.
+bool mountSdCard(const char* mountPoint, SdCardInfo& info, std::string* error);
 
 }  // namespace jamzero::esp

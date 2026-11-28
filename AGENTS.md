@@ -38,9 +38,10 @@ budget: DSP is sized for it, and latency or capacity claims need a measurement o
 
 - Done: M0 modular architecture, M1 native AoO simulation (two nodes exchange real PCM through the real AoO library, reproducible), M2 guitar
   engine, M3 modes and configuration, M4 UI simulation, M5 ESP32-P4 firmware (builds, emulator smoke test `run_emu.sh`).
-- M6 hardware audio integration (codec driver and I2S/DMA on the board, two boards exchanging audio, measured deadlines, underruns and CPU)
-  and M7 calibration and optimization (simulator compared with measurements, memory placement, multistream capacity, latency, sustained load):
-  not started unless asked. Live I2S compiles behind `CONFIG_JAMZERO_REAL_I2S` but has not run on hardware.
+- M6 hardware audio integration (codec driver and I2S/DMA on the board, two boards exchanging audio, measured deadlines, underruns and CPU):
+  started. Done on the board: the ES8388 over I2C, live I2S with a guitar on the Hi-Z input (no listening yet: nothing on the
+  output), two boards exchanging synthetic audio, measured costs and latency. M7 calibration and optimization (simulator compared
+  with measurements, memory placement, multistream capacity, sustained load): not started unless asked.
 - Done since: local-network rooms with dynamic members (fixed receive slots, each node announces the sink it reserved for every
   member, released on leave; see network_aoo). Next: the same rooms over an AoO server (Internet). The public AoO server will live
   in a separate repository; this one holds the client side, and its tests run AoO's own server in process.
@@ -107,7 +108,12 @@ budget: DSP is sized for it, and latency or capacity claims need a measurement o
 - Waveshare ESP32-P4-ETH: dual-core RISC-V, FreeRTOS SMP, 100 Mbit Ethernet, PSRAM, I2S with DMA, I2C, SPI, microSD. Check clocks, memory and
   pin mappings against the board revision; not every peripheral is on the expansion connectors.
 - Audio shield: hardware definition in the separate `board` repository (tscircuit): ES8388 at I2C 0x10, I2C on GPIO7/8, I2S on
-  GPIO14 to 18, LINE_MODE on GPIO20 (high = line, low = instrument). The board model numbers come from the ngspice report in that repository;
+  GPIO14 to 18, LINE_MODE on GPIO20 (high = line: 12 kohm behind a -16.3 dB attenuator; low = instrument: Hi-Z, about 1 Mohm, 0 dB;
+  pulled up, so the shield boots in line). The input follows the active mode (`node::instrumentInput`: Guitar and Jam are
+  instrument, Audio and Monitor line): `ControllerSettings::onModeActive` is called on the control thread after every
+  activation and the P4 switches the pin through `AudioShield::setInputMode` (ADC muted, pin, settle, unmuted). The shield
+  starts in line until a mode is active. A line source played in Guitar mode (a guitar through a preamp) would need a manual
+  setting, not built. The board model numbers come from the ngspice report in that repository;
   keep them in sync when the board changes. Codec ADC/DAC delays and the I2S block latency are assumptions until measured (M6).
 - Audio: 48 kHz, 24-bit, full duplex; float32 inside; conversion at the codec and network boundaries; the PCM depth on the wire is negotiated with
   AoO (`audio.bit_depth`: 16, 24 or 32 float).
@@ -426,7 +432,13 @@ One firmware; the mode is configuration (it selects the audio graph, controls an
   then change; `EffectState::zone` / `position` let a surface follow a stage. Types belong to a category (`guitar::stageCategories`: Drive, Delay, Pitch (Pitch and Sequencer), Reverb (Reverb, Ambience and Spring);
   `EffectTypeInfo::category`, `categoryName`, `model`) and the controller lists them grouped by category; `stageMainParams` gives the controls a page shows
   first (a delay's own, the Fuzz Factory's five knobs).
-- The stages are not on the P4 build yet: the library is linked through `dsp`, untested there.
+- On the ESP32-P4 board (silicon, synthetic 220 Hz input, 384 blocks, i.e. about 4 of the 16 steps): the pitch sequencer alone on
+  the chain 23.0% p99 of a 64-frame block (the bare chain 8.7%), so about 10% on average and 15% at p99 for the stage; a
+  user's "Map of the Problematique" preset (sequencer + a FIR amp profile from a Kemper + gate) 63.5% p99 from flash and 62.9%
+  from the SD card, 0 blocks over budget; sequencer + FIR crunch + a convolution cab 73.5%; sequencer + NAM Lite + cab 133%
+  (does not fit). Not measured on a real guitar signal (pick attacks make the shifter jump, which costs more) nor over a whole
+  pattern. Preparing a Fuzz Factory preset overflows the 32 KB stack of the P4's control task (`CircuitT::dc_point()`, about
+  4.4 KB short) and the firmware reboots in a loop: not fixed. The other stages were not measured on the board.
 - Not built: modulation, an expression pedal, other circuit models than the Fuzz Factory.
 
 ## Editing and saving presets
@@ -591,13 +603,26 @@ cd platforms/esp32p4 && ./run_emu.sh   # builds, runs in the emulator, prints JA
 ```
 
 - The emulator has no I2S: audio stays synthetic there, the ES8388 is a register-file I2C device (`--i2c-dev 0:0x10`).
-- Live I2S audio is behind `CONFIG_JAMZERO_REAL_I2S` (default off); it compiles but has not run on hardware.
+- Live I2S audio is behind `CONFIG_JAMZERO_REAL_I2S` (default off). First run on the board (shield fitted, a passive guitar on the
+  Hi-Z input, nothing on the output, preset lstm12-cab, volume -20 dB): the codec starts in 768 ms (input settle included),
+  48 kHz in and out, 0 rx overruns and 0 tx timeouts once the audio runs, 0 clipped samples. Guitar on the left input: strings
+  muted -80 to -83 dBFS RMS (peak -66 to -71), played hard peaks of -16 to -22 dBFS (RMS -34 to -43): at least 16 dB of headroom,
+  so +6 to +9 dB of PGA could be used (not done). Processing per block (the I2S read and write waits subtracted, `MeterInput` /
+  `MeterOutput`): mean 68%, worst 73%, against 72% p99 in the synthetic bench. The DMA runs during the package import before the
+  audio task reads, so about 9900 rx overruns are counted at start (reported apart). Not done: listening, the codec and I2S delays.
 - The emulator build is slow (about 100 s); use the native tests for fast iteration.
 - AoO's network client (`AooClient`: rooms on an AoO server, NAT traversal) is built on the P4 (`JAMZERO_AOO_NET`, off on the
   host): `compat/aoo_osc_int_compat.hpp` adds an `int` overload to oscpack's stream operators (int32_t is `long` on this
   toolchain, which made them ambiguous), `client.cpp` is built with `-fpermissive` for one int/long function-pointer
   conversion (same size and ABI here, guarded by a static_assert), and AoO's server sources are left out. The app partition
   is 3 MB minus 64 KB and the package moved to 0x300000 (the client pushed the firmware over 2 MB).
+- microSD card (`esp::mountSdCard`, Waveshare's own SDMMC demo): SDMMC slot 0, 4-bit, CLK 43, CMD 44, D0-D3 39-42, internal
+  pull-ups, card powered through the P4's on-chip LDO channel 4; never formats. `CONFIG_JAMZERO_SD_TEST` mounts it, lists
+  `/JamZero`, measures read and write, writes then renames a file (how a preset save replaces one), imports the package in
+  `/sdcard/JamZero` instead of the flash one and measures every preset, found ones included. Measured on a 16 GB FAT32 card:
+  mounted in 43 ms (4-bit, 20 MHz), read 6.9 MB/s, write 3.2 MB/s, rename and read-back correct, a 5 MB package imported in
+  82 ms. The normal firmware still loads its package from flash: booting from the card (with the flash package as fallback,
+  and presets saved to the card) is not built yet.
 - Internet rooms test: `CONFIG_JAMZERO_SERVER_TEST` (host `CONFIG_JAMZERO_SERVER_HOST`, default `relay.jamzero.audio`, port
   7078, room `jamzero-test`) skips the benchmark, waits for a DHCP lease, connects with `AooClient`, joins the room and prints
   AoO's events for a minute; AoO's threads get 16 KB stacks on core 0 (`esp_pthread_set_cfg`; the default 3 KB is too small).

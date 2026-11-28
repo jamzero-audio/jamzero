@@ -31,6 +31,8 @@
 #include "resample_pie.hpp"
 #include "wavenet_int16_pie.hpp"
 #include "esp_vfs_fat.h"
+#include <dirent.h>
+#include <sys/stat.h>
 #if CONFIG_JAMZERO_SERVER_TEST
 #include <netdb.h>
 #include <thread>
@@ -158,6 +160,11 @@ struct App {
     esp::EspDelay delay;
     esp::EspI2sPort i2sPort{kRate, kBlock};
     std::unique_ptr<device::I2sAudioDevice> i2sDevice;
+    std::unique_ptr<esp::MeterInput> inputMeter;  // between the I2S input and the node (live audio)
+    std::atomic<uint32_t> liveMaxCycles{0};       // live audio: slowest block and blocks over budget since the last status line
+    std::atomic<uint32_t> liveOver{0};
+    std::atomic<uint64_t> liveSum{0};
+    std::atomic<uint32_t> liveBlocks{0};
     std::unique_ptr<device::AudioShield> shield;
     node::NodeHost host{output, kBlock};
     std::unique_ptr<node::NodeController> controller;
@@ -223,7 +230,18 @@ void audioTaskMain(void*) {
 #if CONFIG_JAMZERO_REAL_I2S
     // On the board the I2S DMA paces the loop: reading a block waits for it. Starts once the node is active.
     ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
-    for (;;) a.host.processAudioBlock();
+    for (;;) {
+        const uint32_t t0 = esp_cpu_get_cycle_count();
+        a.host.processAudioBlock();
+        const uint32_t total = esp_cpu_get_cycle_count() - t0;
+        // The DMA paces the loop: the waits in the I2S read and write are not processing
+        const uint32_t waits = a.inputMeter->lastReadCycles() + a.output.lastWriteCycles();
+        const uint32_t cycles = total > waits ? total - waits : 0;
+        if (cycles > a.liveMaxCycles.load(std::memory_order_relaxed)) a.liveMaxCycles.store(cycles, std::memory_order_relaxed);
+        a.liveSum.fetch_add(cycles, std::memory_order_relaxed);
+        a.liveBlocks.fetch_add(1, std::memory_order_relaxed);
+        if (cycles > a.budgetCycles) a.liveOver.fetch_add(1, std::memory_order_relaxed);
+    }
 #endif
     for (;;) {
         const uint32_t pending = ulTaskNotifyTake(pdFALSE, portMAX_DELAY);
@@ -374,7 +392,8 @@ bool shieldPhase() {
         return false;
     }
     a.i2sDevice = std::make_unique<device::I2sAudioDevice>(a.i2sPort, kBlock);
-    a.audioIn = &a.i2sDevice->input();
+    a.inputMeter = std::make_unique<esp::MeterInput>(a.i2sDevice->input());
+    a.audioIn = a.inputMeter.get();
     a.output.setDownstream(&a.i2sDevice->output());
     std::printf("  I2S: master, 48 kHz, 32-bit slots, MCLK 256 x fs on GPIO%d\n", esp::ShieldPins::kMclk);
 #else
@@ -382,7 +401,8 @@ bool shieldPhase() {
 #endif
     a.shield = std::make_unique<device::AudioShield>(a.i2c, a.pins, a.delay);
     device::AudioShieldConfig config;
-    config.inputMode = device::InputMode::Instrument;
+    // Line (attenuated) until a mode is active: the safe state, and the hardware's own at boot; onModeActive sets the mode's input
+    config.inputMode = device::InputMode::Line;
     const int64_t t0 = esp_timer_get_time();
     const bool ok = a.shield->begin(config);
     std::printf("  ES8388 at 0x%02x: %s after %.0f ms (registers read back, input %s)\n", device::es8388::kAddress,
@@ -989,6 +1009,106 @@ bool serverTestPhase() {
 }
 #endif
 
+#if CONFIG_JAMZERO_SD_TEST
+// Files under `dir` (recursive, hidden entries skipped): count, bytes, and the largest one
+void scanFiles(const std::string& dir, size_t& files, uint64_t& bytes, std::string& largest, uint64_t& largestBytes) {
+    DIR* d = opendir(dir.c_str());
+    if (!d) return;
+    while (dirent* e = readdir(d)) {
+        if (e->d_name[0] == '.') continue;
+        const std::string path = dir + "/" + e->d_name;
+        struct stat st {};
+        if (stat(path.c_str(), &st) != 0) continue;
+        if (S_ISDIR(st.st_mode)) {
+            scanFiles(path, files, bytes, largest, largestBytes);
+        } else {
+            ++files;
+            bytes += static_cast<uint64_t>(st.st_size);
+            if (static_cast<uint64_t>(st.st_size) > largestBytes) {
+                largestBytes = static_cast<uint64_t>(st.st_size);
+                largest = path;
+            }
+        }
+    }
+    closedir(d);
+}
+
+// The microSD card: mount, contents of /JamZero, read and write speed, the write-then-rename a preset save uses
+bool sdTestPhase(const char* root) {
+    std::printf("\n== microSD card\n");
+    esp::SdCardInfo card;
+    std::string error;
+    int64_t t0 = esp_timer_get_time();
+    if (!esp::mountSdCard("/sdcard", card, &error)) {
+        std::printf("  mount failed: %s\n", error.c_str());
+        return false;
+    }
+    std::printf("  mounted in %.0f ms: \"%s\", %.1f GB, %u-bit bus at %u kHz\n", (esp_timer_get_time() - t0) / 1000.0, card.name.c_str(),
+                card.bytes / 1e9, static_cast<unsigned>(card.busWidth), static_cast<unsigned>(card.clockKhz));
+
+    DIR* d = opendir(root);
+    if (!d) {
+        std::printf("  no %s folder on the card\n", root);
+        return false;
+    }
+    std::printf("  %s:", root);
+    while (dirent* e = readdir(d)) {
+        if (e->d_name[0] != '.') std::printf(" %s", e->d_name);
+    }
+    closedir(d);
+    size_t files = 0;
+    uint64_t bytes = 0, largestBytes = 0;
+    std::string largest;
+    scanFiles(root, files, bytes, largest, largestBytes);
+    std::printf("\n  %u files, %.1f MB\n", static_cast<unsigned>(files), bytes / 1e6);
+
+    // Read speed: the largest file, 32 KB at a time
+    static uint8_t buf[32768];
+    if (!largest.empty()) {
+        t0 = esp_timer_get_time();
+        FILE* f = std::fopen(largest.c_str(), "rb");
+        uint64_t read = 0;
+        while (f) {
+            const size_t n = std::fread(buf, 1, sizeof(buf), f);
+            if (n == 0) break;
+            read += n;
+        }
+        if (f) std::fclose(f);
+        const double s = (esp_timer_get_time() - t0) / 1e6;
+        std::printf("  read %s: %.1f MB in %.0f ms, %.2f MB/s\n", largest.c_str() + std::strlen(root) + 1, read / 1e6, s * 1000.0, read / 1e6 / s);
+    }
+
+    // Write 1 MB, rename it (how a preset save replaces a file), read it back, delete it
+    const std::string tmp = std::string(root) + "/.sdtest.tmp", moved = std::string(root) + "/.sdtest2.tmp";
+    for (size_t i = 0; i < sizeof(buf); ++i) buf[i] = static_cast<uint8_t>(i * 7 + 3);
+    t0 = esp_timer_get_time();
+    FILE* w = std::fopen(tmp.c_str(), "wb");
+    bool ok = w != nullptr;
+    for (int i = 0; ok && i < 32; ++i) ok = std::fwrite(buf, 1, sizeof(buf), w) == sizeof(buf);
+    if (w) ok &= std::fclose(w) == 0;
+    const double ws = (esp_timer_get_time() - t0) / 1e6;
+    ok &= std::rename(tmp.c_str(), moved.c_str()) == 0;
+    uint64_t back = 0;
+    bool same = ok;
+    if (FILE* r = std::fopen(moved.c_str(), "rb")) {
+        static uint8_t chk[32768];
+        while (const size_t n = std::fread(chk, 1, sizeof(chk), r)) {
+            same &= std::memcmp(chk, buf, n) == 0;
+            back += n;
+        }
+        std::fclose(r);
+    }
+    std::remove(moved.c_str());
+    std::remove(tmp.c_str());
+    std::printf("  write 1 MB: %s, %.2f MB/s; rename %s; read back %s\n", ok ? "ok" : "FAILED", 1.048576 / ws, ok ? "ok" : "FAILED",
+                same && back == 32 * sizeof(buf) ? "identical" : "DIFFERENT");
+    struct stat st {};
+    const bool hasConfig = stat((std::string(root) + "/config.json").c_str(), &st) == 0;
+    std::printf("  %s/config.json %s\n", root, hasConfig ? "found: the package is read from the card" : "missing");
+    return ok && same && hasConfig;
+}
+#endif
+
 void controlTaskMain(void*) {
     App& a = *app;
     bool pass = true;
@@ -1013,7 +1133,13 @@ void controlTaskMain(void*) {
     std::printf("\n== Audio shield (ES8388 over I2C)\n");
     pass &= shieldPhase();
 
-    // Package in flash (a microSD card later: only the mount call changes)
+    // Package in flash, or on the microSD card in the SD test
+    const char* packageRoot = "/package";
+#if CONFIG_JAMZERO_SD_TEST
+    const bool sdOk = sdTestPhase("/sdcard/JamZero");
+    if (sdOk) packageRoot = "/sdcard/JamZero";
+    pass &= sdOk;
+#endif
     esp_vfs_fat_mount_config_t mount{};
     mount.max_files = 4;
     const esp_err_t err = esp_vfs_fat_spiflash_mount_ro("/package", "package", &mount);
@@ -1028,6 +1154,16 @@ void controlTaskMain(void*) {
     settings.costUnit = "cycles";
     settings.instanceId = esp_random();  // tells this board's announces from the other boards' (local-network discovery)
     settings.deadlineTicks = a.budgetCycles;
+    // The shield's input follows the active mode: Hi-Z instrument for Guitar and Jam, line for Audio and Monitor (I2C, control thread)
+    settings.onModeActive = [](DeviceMode mode) {
+        App& app_ = *app;
+        if (!app_.shield) return;
+        const auto wanted = node::instrumentInput(mode) ? device::InputMode::Instrument : device::InputMode::Line;
+        if (app_.shield->inputMode() == wanted) return;
+        const bool ok = app_.shield->setInputMode(wanted);
+        std::printf("  shield input: %s%s\n", wanted == device::InputMode::Instrument ? "instrument (Hi-Z, 1 Mohm)" : "line (12 kohm, -16 dB)",
+                    ok ? "" : " (shield not running: not applied)");
+    };
     a.controller = std::make_unique<node::NodeController>(a.host, *a.audioIn, a.transport, a.clock, settings);
 
     xTaskCreatePinnedToCore(audioTaskMain, "audio", 12288, nullptr, kAudioPriority, &a.audioTask, kAudioCore);
@@ -1035,7 +1171,8 @@ void controlTaskMain(void*) {
 
     const int64_t importStart = esp_timer_get_time();
     std::string error;
-    if (!a.controller->importPackage(std::make_shared<esp::PosixFileSource>("/package"), &error)) {
+    std::printf("\n== Package from %s\n", packageRoot);
+    if (!a.controller->importPackage(std::make_shared<esp::PosixFileSource>(packageRoot), &error)) {
         std::printf("import failed: %s\n", error.c_str());
         std::printf("JAMZERO_P4_RESULT FAIL\n");
         vTaskDelete(nullptr);
@@ -1063,17 +1200,29 @@ void controlTaskMain(void*) {
 
 #if CONFIG_JAMZERO_REAL_I2S
     // Live audio: the benchmark phases drive the audio task with synthetic pacing, so on the board it just runs and reports
+    command("set_volume -20 dB (headphones may be plugged in later)", Command::setVolume(-20.0f));
     xTaskNotifyGive(a.audioTask);
     std::printf("\n== Live audio through the shield (status every 5 s)\n");
+    uint64_t lastOverruns = a.i2sPort.stats().rxOverruns, lastTimeouts = a.i2sPort.stats().txTimeouts;
+    std::printf("  rx overruns before the audio started (the DMA ran during the import): %llu\n", static_cast<unsigned long long>(lastOverruns));
     for (;;) {
         vTaskDelay(pdMS_TO_TICKS(5000));
+        const auto in = a.inputMeter->takeWindow();
+        const auto dbfs = [](float v) { return 20.0 * std::log10(std::fmax(v, 1e-9f)); };
+        const uint32_t maxCycles = a.liveMaxCycles.exchange(0), over = a.liveOver.exchange(0), blocks = a.liveBlocks.exchange(0);
+        const uint64_t sum = a.liveSum.exchange(0);
+        std::printf("  input: peak L %.1f R %.1f dBFS, RMS L %.1f dBFS | processing per block: mean %.1f%%, worst %.1f%% of budget, %u over\n",
+                    dbfs(in.peak[0]), dbfs(in.peak[1]), dbfs(in.rms), blocks ? 100.0 * sum / blocks / a.budgetCycles : 0.0,
+                    100.0 * maxCycles / a.budgetCycles, static_cast<unsigned>(over));
         const auto io = a.i2sPort.stats();
         const auto conv = a.i2sDevice->conversionStats();
-        std::printf("  i2s: %llu in / %llu out frames, rx overruns %llu, tx timeouts %llu, clipped %llu, read/write failures %llu/%llu, peak %.1f dBFS\n",
+        std::printf("  i2s: %llu in / %llu out frames, rx overruns +%llu, tx timeouts +%llu, clipped %llu, read/write failures %llu/%llu, out peak %.1f dBFS\n",
                     static_cast<unsigned long long>(io.framesRead), static_cast<unsigned long long>(io.framesWritten),
-                    static_cast<unsigned long long>(io.rxOverruns), static_cast<unsigned long long>(io.txTimeouts),
+                    static_cast<unsigned long long>(io.rxOverruns - lastOverruns), static_cast<unsigned long long>(io.txTimeouts - lastTimeouts),
                     static_cast<unsigned long long>(conv.clippedSamples), static_cast<unsigned long long>(conv.readFailures),
                     static_cast<unsigned long long>(conv.writeFailures), 20.0 * std::log10(std::fmax(a.output.peak(), 1e-9f)));
+        lastOverruns = io.rxOverruns;
+        lastTimeouts = io.txTimeouts;
     }
 #endif
 
@@ -1088,6 +1237,20 @@ void controlTaskMain(void*) {
         vTaskDelay(pdMS_TO_TICKS(50));
         runBurst(400, report.presets[i].id.c_str());
     }
+#if CONFIG_JAMZERO_SD_TEST
+    // The presets found in presets/ (not listed in config.json) are prepared when chosen: measure them too
+    {
+        const auto presets = a.host.current()->node->device().snapshot()->presets;
+        for (size_t i = presetCount; i < presets.size(); ++i) {
+            const std::string label = presets[i].folder.empty() ? presets[i].id : presets[i].folder + "/" + presets[i].id;
+            if (!command(("select_preset " + label).c_str(), Command::selectPreset(static_cast<int32_t>(i)))) continue;
+            vTaskDelay(pdMS_TO_TICKS(50));
+            runBurst(400, label.c_str());
+        }
+    }
+    std::printf("\nJAMZERO_SD_RESULT DONE\n");
+    vTaskDelete(nullptr);
+#endif
     pass &= command("change_mode jam", Command::changeMode(DeviceMode::Jam));
     vTaskDelay(pdMS_TO_TICKS(50));
     runBurst(400, "jam (last preset)");

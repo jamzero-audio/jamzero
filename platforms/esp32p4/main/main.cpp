@@ -31,6 +31,14 @@
 #include "resample_pie.hpp"
 #include "wavenet_int16_pie.hpp"
 #include "esp_vfs_fat.h"
+#if CONFIG_JAMZERO_SERVER_TEST
+#include <netdb.h>
+#include <thread>
+#include "aoo.h"
+#include "aoo_client.hpp"
+#include "aoo_events.h"
+#include "esp_pthread.h"
+#endif
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
 #include "freertos/task.h"
@@ -835,6 +843,152 @@ bool pairPhase() {
 }
 #endif
 
+#if CONFIG_JAMZERO_SERVER_TEST
+// Internet rooms test: DHCP, then AoO's client connects to the server, joins the test room and prints its events for a minute
+const char* aooErr(AooError e) { return e == kAooOk ? "ok" : aoo_strerror(e); }
+
+std::string addressText(const AooSockAddr& a) {
+    char text[64] = "?";
+    if (a.data && a.size >= sizeof(sockaddr_in) && static_cast<const sockaddr*>(a.data)->sa_family == AF_INET) {
+        const auto* in = static_cast<const sockaddr_in*>(a.data);
+        std::snprintf(text, sizeof(text), "%s:%u", ipText(ntohl(in->sin_addr.s_addr)).c_str(), static_cast<unsigned>(ntohs(in->sin_port)));
+    }
+    return text;
+}
+
+void onClientEvent(void*, const AooEvent* e, AooThreadLevel) {
+    const int64_t ms = esp_timer_get_time() / 1000;
+    switch (e->type) {
+        case kAooEventPeerHandshake:
+            std::printf("  [%lld ms] peer %s handshake started (%s)\n", static_cast<long long>(ms), e->peerHandshake.userName,
+                        addressText(e->peerHandshake.address).c_str());
+            break;
+        case kAooEventPeerJoin:
+            std::printf("  [%lld ms] PEER JOINED: %s, direct path at %s\n", static_cast<long long>(ms), e->peerJoin.userName,
+                        addressText(e->peerJoin.address).c_str());
+            break;
+        case kAooEventPeerTimeout:
+            std::printf("  [%lld ms] peer %s: handshake timed out (no direct path)\n", static_cast<long long>(ms), e->peerTimeout.userName);
+            break;
+        case kAooEventPeerLeave:
+            std::printf("  [%lld ms] peer %s left\n", static_cast<long long>(ms), e->peerLeave.userName);
+            break;
+        case kAooEventDisconnect:
+            std::printf("  [%lld ms] DISCONNECTED from the server: %s\n", static_cast<long long>(ms), e->disconnect.errorMessage);
+            break;
+        default:
+            break;
+    }
+    std::fflush(stdout);
+}
+
+bool serverTestPhase() {
+    std::printf("\n== Internet room test: server %s:%d, room %s\n", CONFIG_JAMZERO_SERVER_HOST, CONFIG_JAMZERO_SERVER_PORT, CONFIG_JAMZERO_SERVER_ROOM);
+    esp::EthernetInfo eth;
+    int64_t t0 = esp_timer_get_time();
+    const bool up = esp::startEthernet(60000, eth);
+    std::printf("  ethernet: link %s, address %s (gateway %s) after %.0f ms\n", eth.linkUp ? "up" : "down",
+                eth.hasAddress ? ipText(eth.ipv4).c_str() : "none", ipText(eth.gateway).c_str(), (esp_timer_get_time() - t0) / 1000.0);
+    if (!up) return false;
+    // A 169.254 address (AutoIP) has no route to the Internet; DHCP keeps trying behind it and takes over when it gets a lease
+    if ((eth.ipv4 >> 16) == 0xA9FE) {
+        std::printf("  link-local address for now: waiting for a DHCP lease from the router (60 s at most)\n");
+        std::fflush(stdout);
+        for (int i = 0; i < 600 && (eth.ipv4 >> 16) == 0xA9FE; ++i) {
+            vTaskDelay(pdMS_TO_TICKS(100));
+            esp::refreshEthernetAddress(eth);
+        }
+        std::printf("  address %s (gateway %s) after %.0f ms\n", ipText(eth.ipv4).c_str(), ipText(eth.gateway).c_str(),
+                    (esp_timer_get_time() - t0) / 1000.0);
+        if ((eth.ipv4 >> 16) == 0xA9FE) {
+            std::printf("  no DHCP lease: is this board plugged into the router (not into the other board)?\n");
+            return false;
+        }
+    }
+
+    t0 = esp_timer_get_time();
+    addrinfo hints{};
+    hints.ai_family = AF_INET;
+    addrinfo* res = nullptr;
+    const int gai = getaddrinfo(CONFIG_JAMZERO_SERVER_HOST, nullptr, &hints, &res);
+    if (gai != 0 || res == nullptr) {
+        std::printf("  DNS: cannot resolve %s (error %d)\n", CONFIG_JAMZERO_SERVER_HOST, gai);
+        return false;
+    }
+    std::printf("  DNS: %s is %s (%.0f ms)\n", CONFIG_JAMZERO_SERVER_HOST,
+                ipText(ntohl(reinterpret_cast<sockaddr_in*>(res->ai_addr)->sin_addr.s_addr)).c_str(), (esp_timer_get_time() - t0) / 1000.0);
+    freeaddrinfo(res);
+
+    // AoO's threads put 4 KB packet buffers on their stacks; ESP-IDF's default std::thread stack is 3 KB. Core 0: never the audio core.
+    esp_pthread_cfg_t cfg = esp_pthread_get_default_config();
+    cfg.stack_size = 16384;
+    cfg.prio = 6;
+    cfg.pin_to_core = kControlCore;
+    cfg.thread_name = "aoo";
+    esp_pthread_set_cfg(&cfg);
+
+    aoo_initialize(nullptr);
+    AooClient::Ptr client = AooClient::create();
+    if (!client) {
+        std::printf("  AooClient::create failed\n");
+        return false;
+    }
+    client->setEventHandler(onClientEvent, nullptr, kAooEventModeCallback);
+    AooClientSettings settings;
+    settings.portNumber = 0;
+    const AooError setupErr = client->setup(settings);
+    std::printf("  AoO client: UDP port %u, setup %s\n", static_cast<unsigned>(settings.portNumber), aooErr(setupErr));
+    if (setupErr != kAooOk) return false;
+    std::thread sendThread([&] { client->send(kAooInfinite); });
+    std::thread receiveThread([&] { client->receive(kAooInfinite); });
+    std::thread runThread([&] { client->run(kAooInfinite); });
+
+    static std::atomic<int> connected{-1}, joined{-1};
+    static char user[32];
+    std::snprintf(user, sizeof(user), "p4-%02x%02x%02x", eth.mac[3], eth.mac[4], eth.mac[5]);
+    static AooClient* self = nullptr;
+    self = client.get();
+    t0 = esp_timer_get_time();
+    static int64_t connectStart = 0;
+    connectStart = t0;
+    AooClientConnect args;
+    args.hostName = CONFIG_JAMZERO_SERVER_HOST;
+    args.port = CONFIG_JAMZERO_SERVER_PORT;
+    client->connect(args, [](void*, const AooRequest*, AooError result, const AooResponse* response) {
+        std::printf("  connect: %s after %.0f ms", aooErr(result), (esp_timer_get_time() - connectStart) / 1000.0);
+        if (result == kAooOk) std::printf(" (client id %d, server %s)", static_cast<int>(response->connect.clientId), response->connect.version);
+        std::printf("\n");
+        std::fflush(stdout);
+        connected = result == kAooOk ? 1 : 0;
+        if (result != kAooOk) return;
+        AooClientJoinGroup join;
+        join.groupName = CONFIG_JAMZERO_SERVER_ROOM;
+        join.userName = user;
+        self->joinGroup(join, [](void*, const AooRequest*, AooError r, const AooResponse* resp) {
+            std::printf("  join room %s as %s: %s", CONFIG_JAMZERO_SERVER_ROOM, user, aooErr(r));
+            if (r == kAooOk) std::printf(" (room id %d, user id %d)", static_cast<int>(resp->groupJoin.groupId), static_cast<int>(resp->groupJoin.userId));
+            std::printf("\n");
+            std::fflush(stdout);
+            joined = r == kAooOk ? 1 : 0;
+        }, nullptr);
+    }, nullptr);
+
+    for (int i = 0; i < 300 && joined < 0 && connected != 0; ++i) vTaskDelay(pdMS_TO_TICKS(100));
+    if (connected < 0) std::printf("  connect: no answer after 30 s (is TCP %d reachable?)\n", CONFIG_JAMZERO_SERVER_PORT);
+    const bool ok = connected == 1 && joined == 1;
+    if (ok) {
+        std::printf("  in the room: other members joining %s appear below for 60 s\n", CONFIG_JAMZERO_SERVER_ROOM);
+        std::fflush(stdout);
+        vTaskDelay(pdMS_TO_TICKS(60000));
+    }
+    client->stop();
+    sendThread.join();
+    receiveThread.join();
+    runThread.join();
+    return ok;
+}
+#endif
+
 void controlTaskMain(void*) {
     App& a = *app;
     bool pass = true;
@@ -847,6 +1001,14 @@ void controlTaskMain(void*) {
     std::printf("\n== JamZero on ESP32-P4: cpu %u MHz, block %u frames, budget %u cycles (%.3f ms)\n",
                 static_cast<unsigned>(cpuHz / 1000000), static_cast<unsigned>(kBlock), static_cast<unsigned>(a.budgetCycles),
                 1000.0 * kBlock / kRate);
+
+#if CONFIG_JAMZERO_SERVER_TEST
+    {
+        const bool ok = serverTestPhase();
+        std::printf("\nJAMZERO_SERVER_RESULT %s\n", ok ? "PASS" : "FAIL");
+        vTaskDelete(nullptr);
+    }
+#endif
 
     std::printf("\n== Audio shield (ES8388 over I2C)\n");
     pass &= shieldPhase();
@@ -947,7 +1109,7 @@ void controlTaskMain(void*) {
     vTaskDelay(pdMS_TO_TICKS(1000));
     pass &= command("change_mode jam", Command::changeMode(DeviceMode::Jam));
     vTaskDelay(pdMS_TO_TICKS(1000));
-    pass &= command("select_preset 9 (invalid)", Command::selectPreset(9), CommandStatus::InvalidArgument);
+    pass &= command("select_preset 999 (invalid)", Command::selectPreset(999), CommandStatus::InvalidArgument);
     pass &= command("change_mode guitar", Command::changeMode(DeviceMode::Guitar));
     pass &= command("select_preset lstm12-cab", Command::selectPreset(0));
     vTaskDelay(pdMS_TO_TICKS(2000));

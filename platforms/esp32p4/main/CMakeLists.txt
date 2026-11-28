@@ -5,6 +5,8 @@ if(NOT CMAKE_BUILD_EARLY_EXPANSION)
     set(JAMZERO_WITH_RTNEURAL OFF CACHE BOOL "" FORCE)
     # int16 WaveNet models run on the PIE kernels of wavenet_int16_pie.cpp (the portable int16 kernel is about 5x slower than float32 here)
     set(JAMZERO_WAVENET_INT16 ON CACHE BOOL "" FORCE)
+    # AoO's client: rooms on an AoO server over the Internet (relay.jamzero.audio)
+    set(JAMZERO_AOO_NET ON CACHE BOOL "" FORCE)
 
     # IDF only optimizes its own components; the portable libraries need the same release flags as the host build
     add_compile_options(-O3 -DNDEBUG)
@@ -29,6 +31,16 @@ if(NOT CMAKE_BUILD_EARLY_EXPANSION)
             endif()
         endif()
     endforeach()
+    if(JAMZERO_AOO_NET)
+        # AoO's network client: oscpack's int overloads (see the header), and no AoO server on the board
+        # SHELL: keeps "-include file" together (CMake merges repeated options, which would split it from the lwIP one above)
+        target_compile_options(aoo PRIVATE "SHELL:-include ${CMAKE_CURRENT_LIST_DIR}/../compat/aoo_osc_int_compat.hpp")
+        # client.cpp converts an int-returning function to AooSendFunc (long); same size and ABI here, see the header
+        set_source_files_properties(${JAMZERO_ROOT}/third_party/aoo/aoo/src/net/client.cpp TARGET_DIRECTORY aoo PROPERTIES COMPILE_OPTIONS -fpermissive)
+        get_target_property(aoo_sources aoo SOURCES)
+        list(FILTER aoo_sources EXCLUDE REGEX "src/net/(server|tcp_server)\\.cpp$")
+        set_target_properties(aoo PROPERTIES SOURCES "${aoo_sources}")
+    endif()
     target_link_libraries(${COMPONENT_LIB} PRIVATE jamzero::node_runtime jamzero::audio_device)
 endif()
 

@@ -5,9 +5,11 @@ if(NOT DEFINED JAMZERO_ROOT)
     set(JAMZERO_ROOT ${CMAKE_SOURCE_DIR})
 endif()
 
-# AoO (Audio over OSC): only the source/sink library, no Opus, no examples
+# AoO (Audio over OSC): the source/sink library, no Opus, no examples. JAMZERO_AOO_NET adds AoO's client (rooms on an AoO
+# server, NAT traversal); off unless a build needs it
+option(JAMZERO_AOO_NET "Build AoO's network client (Internet rooms)" OFF)
 set(AOO_USE_OPUS OFF CACHE BOOL "" FORCE)
-set(AOO_NET OFF CACHE BOOL "" FORCE)
+set(AOO_NET ${JAMZERO_AOO_NET} CACHE BOOL "" FORCE)
 set(AOO_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
 set(AOO_BUILD_TESTS OFF CACHE BOOL "" FORCE)
 set(AOO_BUILD_SERVER OFF CACHE BOOL "" FORCE)

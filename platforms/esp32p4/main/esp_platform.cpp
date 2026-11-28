@@ -265,6 +265,15 @@ void ipEvent(void*, esp_event_base_t, int32_t, void* data) {
 
 }  // namespace
 
+bool refreshEthernetAddress(EthernetInfo& info) {
+    esp_netif_ip_info_t ip = {};
+    if (gEth.netif == nullptr || esp_netif_get_ip_info(gEth.netif, &ip) != ESP_OK || ip.ip.addr == 0) return false;
+    info.ipv4 = ntohl(ip.ip.addr);
+    info.gateway = ntohl(ip.gw.addr);
+    info.hasAddress = true;
+    return true;
+}
+
 bool startEthernet(uint32_t timeoutMs, EthernetInfo& info, uint32_t staticIp) {
     gEth.events = xEventGroupCreate();
     gEth.info = &info;

@@ -593,6 +593,18 @@ cd platforms/esp32p4 && ./run_emu.sh   # builds, runs in the emulator, prints JA
 - The emulator has no I2S: audio stays synthetic there, the ES8388 is a register-file I2C device (`--i2c-dev 0:0x10`).
 - Live I2S audio is behind `CONFIG_JAMZERO_REAL_I2S` (default off); it compiles but has not run on hardware.
 - The emulator build is slow (about 100 s); use the native tests for fast iteration.
+- AoO's network client (`AooClient`: rooms on an AoO server, NAT traversal) is built on the P4 (`JAMZERO_AOO_NET`, off on the
+  host): `compat/aoo_osc_int_compat.hpp` adds an `int` overload to oscpack's stream operators (int32_t is `long` on this
+  toolchain, which made them ambiguous), `client.cpp` is built with `-fpermissive` for one int/long function-pointer
+  conversion (same size and ABI here, guarded by a static_assert), and AoO's server sources are left out. The app partition
+  is 3 MB minus 64 KB and the package moved to 0x300000 (the client pushed the firmware over 2 MB).
+- Internet rooms test: `CONFIG_JAMZERO_SERVER_TEST` (host `CONFIG_JAMZERO_SERVER_HOST`, default `relay.jamzero.audio`, port
+  7078, room `jamzero-test`) skips the benchmark, waits for a DHCP lease, connects with `AooClient`, joins the room and prints
+  AoO's events for a minute; AoO's threads get 16 KB stacks on core 0 (`esp_pthread_set_cfg`; the default 3 KB is too small).
+  Measured on a board behind a home router (the server on Fly.io, from the separate `jamzero-relay` repository): DNS 12 ms,
+  connected in 123 ms, room joined. The lease took 22 s: AutoIP gives 169.254 after two DHCP requests and DHCP then retries
+  more slowly behind it (`CONFIG_LWIP_AUTOIP_TRIES=2`, chosen for the direct cable). Not tested: a second member meeting the
+  board through NAT, and the node itself (Jam) using the client.
 - Two boards: `CONFIG_JAMZERO_PAIR_ROLE` = 1 (A, sends 220 Hz) or 2 (B, 330 Hz) skips the benchmark phases and joins room `lan`
   (one peer, `auto:9000`) in Jam: DHCP, else AutoIP; the boards find each other (local-network discovery, below), then 30 s with
   statistics every second; after 15 s each mutes its own input and must hear the other's tone (median of the muted seconds).

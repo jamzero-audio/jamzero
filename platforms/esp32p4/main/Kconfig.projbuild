@@ -14,4 +14,26 @@ menu "JamZero"
             With 1 or 2 the firmware skips the benchmark phases and runs a Jam session with the other board over a direct
             Ethernet cable: fixed addresses 10.0.0.1 (A) and 10.0.0.2 (B), rooms pair-a / pair-b of the package.
 
+    config JAMZERO_SERVER_TEST
+        bool "Join a room on an AoO server (Internet rooms test)"
+        default n
+        help
+            Skips the benchmark phases: gets an address over Ethernet (DHCP), connects to the server below with AoO's client,
+            joins the test room and prints what happens for a minute.
+
+    config JAMZERO_SERVER_HOST
+        string "AoO server host"
+        default "relay.jamzero.audio"
+        depends on JAMZERO_SERVER_TEST
+
+    config JAMZERO_SERVER_PORT
+        int "AoO server port"
+        default 7078
+        depends on JAMZERO_SERVER_TEST
+
+    config JAMZERO_SERVER_ROOM
+        string "Room to join"
+        default "jamzero-test"
+        depends on JAMZERO_SERVER_TEST
+
 endmenu

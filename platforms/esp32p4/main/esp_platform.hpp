@@ -116,5 +116,7 @@ struct EthernetInfo {
 // With staticIp (host order, not 0) the DHCP client stays off and the interface takes that address with a /24 mask
 // as soon as the link is up (a direct cable between two boards has no DHCP server).
 bool startEthernet(uint32_t timeoutMs, EthernetInfo& info, uint32_t staticIp = 0);
+// Reads the interface's current address into `info` (DHCP may replace a link-local address later); false without one
+bool refreshEthernetAddress(EthernetInfo& info);
 
 }  // namespace jamzero::esp

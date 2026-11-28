@@ -15,9 +15,9 @@ namespace jamzero::network {
 // stream goes there. A member silent for the timeout leaves and its slot is freed. A node with no free slot ignores the
 // newcomer entirely (it neither hears nor sends to it), so both sides stay consistent. Nothing here touches a socket.
 
-// Announce datagram (version 2): "JZLAN" | version | instance (u32 BE) | room length (u8) | room id (1..32 bytes, [a-z0-9_-])
+// Announce datagram: "JZLAN" | version | instance (u32 BE) | room length (u8) | room id (1..32 bytes, [a-z0-9_-])
 // | route count (u8, at most kLanMaxRoutes) | per route: member instance (u32 BE), sink reserved for it (u16 BE, not 0)
-constexpr uint8_t kLanAnnounceVersion = 2;
+constexpr uint8_t kLanAnnounceVersion = 1;
 constexpr size_t kLanMaxRoutes = 8;
 constexpr size_t kLanAnnounceMaxBytes = 5 + 1 + 4 + 1 + 32 + 1 + kLanMaxRoutes * 6;
 

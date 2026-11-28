@@ -79,7 +79,7 @@ budget: DSP is sized for it, and latency or capacity claims need a measurement o
 - `network_aoo`: the AoO library (sources, sinks, several streams, peers, rooms, jitter buffer, drift, retransmission). Local-network
   rooms (`lan_discovery.hpp`), without a server: a room peer whose address is `auto:port` is a receive slot (its
   `receive_sink`, gain, pan and mute; `send_sink` is not allowed there). Every node broadcasts an announce to that port each
-  second (magic "JZLAN", version 2, random instance id, room id, and per member it holds a slot for: that member's instance
+  second (magic "JZLAN", version 1, random instance id, room id, and per member it holds a slot for: that member's instance
   and the sink reserved for it). A node hearing another instance of its room gives it a free slot; once that member's
   announce lists a sink for us, our stream goes there (`AudioNode::applyDiscovery`), so each node only ever sends to a sink
   the receiver reserved for it. A member silent for 3 s leaves and frees its slot; a new address moves the stream. A node

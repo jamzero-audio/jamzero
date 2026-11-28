@@ -33,7 +33,7 @@ TEST_CASE("Announces round-trip and malformed ones are rejected") {
     const size_t m = encodeLanAnnounce({7, "room", {{3, 5}}}, bad, sizeof(bad));
     REQUIRE(m > 0);
     CHECK_FALSE(decodeLanAnnounce(bad, static_cast<uint32_t>(m - 1), a));  // truncated
-    bad[5] = 1;                                                           // version 1 (no routes) is not read
+    bad[5] = 2;                                                           // an unknown version
     CHECK_FALSE(decodeLanAnnounce(bad, static_cast<uint32_t>(m), a));
     bad[5] = kLanAnnounceVersion;
     bad[11] = 'R';  // upper case is not a room id

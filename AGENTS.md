@@ -41,8 +41,9 @@ budget: DSP is sized for it, and latency or capacity claims need a measurement o
 - M6 hardware audio integration (codec driver and I2S/DMA on the board, two boards exchanging audio, measured deadlines, underruns and CPU)
   and M7 calibration and optimization (simulator compared with measurements, memory placement, multistream capacity, latency, sustained load):
   not started unless asked. Live I2S compiles behind `CONFIG_JAMZERO_REAL_I2S` but has not run on hardware.
-- Next: rooms over an AoO server with dynamic peers (fixed receive slots, invitations on join, released on leave). The public AoO server
-  will live in a separate repository; this one holds the client side, and its tests run AoO's own server in process.
+- Done since: local-network rooms with dynamic members (fixed receive slots, each node announces the sink it reserved for every
+  member, released on leave; see network_aoo). Next: the same rooms over an AoO server (Internet). The public AoO server will live
+  in a separate repository; this one holds the client side, and its tests run AoO's own server in process.
 - Later, not now: the configuration generator (a browser app in TypeScript producing packages for several nodes, validated together; nothing
   uploaded unless asked), Opus on the wire, packet redundancy (only after measurements).
 
@@ -76,13 +77,17 @@ budget: DSP is sized for it, and latency or capacity claims need a measurement o
 - `guitar`: the chain and its presets (see the sections below). Models and IRs are validated and prepared off the audio thread; switching is
   click-free; only explicitly supported model shapes load.
 - `network_aoo`: the AoO library (sources, sinks, several streams, peers, rooms, jitter buffer, drift, retransmission). Local-network
-  discovery (`lan_discovery.hpp`): a room peer whose address is `auto:port` is found without a server: every node broadcasts a
-  short announce (magic "JZLAN", version, random instance id, room id) to that port every second; a node hearing another
-  instance of its room gives it the first free `auto` slot and adds it as an AoO destination (`send_sink` of that slot),
-  moves it on a new address and removes it after 3 s of silence. Receiving needs nothing (an AoO sink takes any source).
-  Announces are validated and never reach AoO. Limit: the sink numbers are static, so it is correct for two nodes or for
-  rooms where every node uses the same numbers; three or more need each node to tell which sink it gave the other (the
-  dynamic-room milestone).
+  rooms (`lan_discovery.hpp`), without a server: a room peer whose address is `auto:port` is a receive slot (its
+  `receive_sink`, gain, pan and mute; `send_sink` is not allowed there). Every node broadcasts an announce to that port each
+  second (magic "JZLAN", version 2, random instance id, room id, and per member it holds a slot for: that member's instance
+  and the sink reserved for it). A node hearing another instance of its room gives it a free slot; once that member's
+  announce lists a sink for us, our stream goes there (`AudioNode::applyDiscovery`), so each node only ever sends to a sink
+  the receiver reserved for it. A member silent for 3 s leaves and frees its slot; a new address moves the stream. A node
+  with no free slot ignores the newcomer (nothing flows either way; the newcomer keeps its own slots ready). At most 8
+  routes per announce; announces are validated and never reach AoO. `SimNetwork` delivers 255.255.255.255 to every node on
+  the port (`test_lan_room`: three nodes hear each other, one leaves, a fourth takes its slot; a full room leaves the
+  newcomer out). Not built: the musician's name in the announce (the Rooms screen shows the slot's name), rooms through the
+  AoO server.
   Measured jitter buffer (`latency_policy.hpp`, `AooSessionConfig::adaptiveLatency`, on in Jam): a stream starts at the
   configured depth (Jam: at most 5 ms), the sink pings each new source every 50 ms for 2 s, then the depth drops to
   (p95 - min of the round trips + one block) x 2, at least one block (the factor 2 and the block are ASSUMED margins); an

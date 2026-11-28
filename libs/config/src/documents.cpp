@@ -330,6 +330,9 @@ bool parseDeviceConfig(std::string_view text, const PackageLimits& limits, Devic
                     peer.hasReceive = p.has("receive_sink");
                     peer.receiveSink = p.u32("receive_sink", 0, 1, 65535);
                     if (!peer.hasSend && !peer.hasReceive) fail(p.path(), "a peer needs send_sink, receive_sink or both");
+                    // An "auto" peer is a receive slot of a local-network room: each member tells which of its sinks is ours
+                    if (peer.discover && peer.hasSend) fail(p.path() + "/send_sink", "learned from the room for an auto address");
+                    if (peer.discover && !peer.hasReceive) fail(p.path() + "/receive_sink", "required for an auto address (its receive slot)");
                     if (peer.hasReceive && !receiveSinks.insert(peer.receiveSink).second) {
                         fail(p.path() + "/receive_sink", "receive sink used by two peers");
                     }

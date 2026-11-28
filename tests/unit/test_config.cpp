@@ -205,6 +205,7 @@ TEST_CASE("Configuration values are validated") {
         {"\"address\": \"10.0.0.2:9000\"", "\"address\": \"auto\"", "IPv4"},
         {"\"address\": \"10.0.0.2:9000\"", "\"address\": \"auto:0\"", "invalid port"},
         {"\"address\": \"10.0.0.2:9000\"", "\"address\": \"auto:9000x\"", "invalid port"},
+        {"\"address\": \"10.0.0.2:9000\"", "\"address\": \"auto:9000\"", "learned from the room"},
         {"\"receive_sink\": 11", "\"receive_sink\": 12", "used by two peers"},
         {"\"receive_sink\": 11", "\"receive_sink\": 70000", "/receive_sink"},
         {"\"channels\": 2", "\"channels\": 3", "/channels"},
@@ -233,7 +234,7 @@ TEST_CASE("Configuration values are validated") {
 }
 
 TEST_CASE("A room peer can be found on the local network") {
-    PackageBuilder b = packageWithConfig("\"address\": \"10.0.0.2:9000\"", "\"address\": \"auto:9100\"");
+    PackageBuilder b = packageWithConfig("\"address\": \"10.0.0.2:9000\", \"send_sink\": 1,", "\"address\": \"auto:9100\",");
     PackageReport report;
     LoadedPackage pkg;
     REQUIRE_MESSAGE(load(b, report, &pkg), report.message());

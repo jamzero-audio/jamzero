@@ -1,81 +1,188 @@
 #include <doctest.h>
 
-#include <cstring>
+#include <map>
+#include <memory>
+#include <vector>
 
 #include "jamzero/network/lan_discovery.hpp"
 
 using namespace jamzero::network;
+using Kind = LanDiscovery::Event::Kind;
 
 TEST_CASE("Announces round-trip and malformed ones are rejected") {
     uint8_t buf[kLanAnnounceMaxBytes];
-    const size_t n = encodeLanAnnounce({0xA1B2C3D4u, "jam-room_2"}, buf, sizeof(buf));
-    REQUIRE(n == 11 + 10);
+    const size_t n = encodeLanAnnounce({0xA1B2C3D4u, "jam-room_2", {{7, 1}, {9, 300}}}, buf, sizeof(buf));
+    REQUIRE(n == 11 + 10 + 1 + 12);
     CHECK(isLanAnnounce(buf, static_cast<uint32_t>(n)));
     LanAnnounce a;
     REQUIRE(decodeLanAnnounce(buf, static_cast<uint32_t>(n), a));
     CHECK(a.instance == 0xA1B2C3D4u);
     CHECK(a.room == "jam-room_2");
+    REQUIRE(a.routes.size() == 2);
+    CHECK(a.routes[1].instance == 9);
+    CHECK(a.routes[1].sink == 300);
 
-    CHECK(encodeLanAnnounce({1, ""}, buf, sizeof(buf)) == 0);
-    CHECK(encodeLanAnnounce({1, "Bad Room"}, buf, sizeof(buf)) == 0);
-    CHECK(encodeLanAnnounce({1, std::string(33, 'a')}, buf, sizeof(buf)) == 0);
-    CHECK(encodeLanAnnounce({1, "room"}, buf, 10) == 0);
+    CHECK(encodeLanAnnounce({1, "", {}}, buf, sizeof(buf)) == 0);
+    CHECK(encodeLanAnnounce({1, "Bad Room", {}}, buf, sizeof(buf)) == 0);
+    CHECK(encodeLanAnnounce({1, std::string(33, 'a'), {}}, buf, sizeof(buf)) == 0);
+    CHECK(encodeLanAnnounce({1, "room", {{2, 0}}}, buf, sizeof(buf)) == 0);   // sink 0
+    CHECK(encodeLanAnnounce({1, "room", std::vector<LanAnnounce::Route>(kLanMaxRoutes + 1, {2, 1})}, buf, sizeof(buf)) == 0);
+    CHECK(encodeLanAnnounce({1, "room", {}}, buf, 10) == 0);
 
     uint8_t bad[kLanAnnounceMaxBytes];
-    const size_t m = encodeLanAnnounce({7, "room"}, bad, sizeof(bad));
+    const size_t m = encodeLanAnnounce({7, "room", {{3, 5}}}, bad, sizeof(bad));
+    REQUIRE(m > 0);
     CHECK_FALSE(decodeLanAnnounce(bad, static_cast<uint32_t>(m - 1), a));  // truncated
-    bad[5] = 2;                                                           // unknown version
+    bad[5] = 1;                                                           // version 1 (no routes) is not read
     CHECK_FALSE(decodeLanAnnounce(bad, static_cast<uint32_t>(m), a));
     bad[5] = kLanAnnounceVersion;
     bad[11] = 'R';  // upper case is not a room id
     CHECK_FALSE(decodeLanAnnounce(bad, static_cast<uint32_t>(m), a));
     bad[11] = 'r';
-    bad[10] = 40;  // length beyond the datagram
+    bad[15] = 9;  // more routes than the datagram holds
+    CHECK_FALSE(decodeLanAnnounce(bad, static_cast<uint32_t>(m), a));
+    bad[15] = 1;
+    bad[20] = 0;
+    bad[21] = 0;  // sink 0
     CHECK_FALSE(decodeLanAnnounce(bad, static_cast<uint32_t>(m), a));
 
     const uint8_t aoo[] = {'/', 'a', 'o', 'o', '/'};
     CHECK_FALSE(isLanAnnounce(aoo, sizeof(aoo)));
-    CHECK_FALSE(isLanAnnounce(buf, 4));
 }
 
-TEST_CASE("Discovery fills slots with members of its room and releases silent ones") {
-    LanDiscovery d(100, "lan", 2, 1000, 3000);
-    const Endpoint b = Endpoint::make(169, 254, 1, 2, 9000), c = Endpoint::make(169, 254, 7, 9, 9000), e = Endpoint::make(169, 254, 3, 3, 9000);
-    LanDiscovery::Event ev;
+namespace {
 
-    uint8_t buf[kLanAnnounceMaxBytes];
-    CHECK(d.announceDue(0, buf, sizeof(buf)) > 0);
-    CHECK(d.announceDue(500, buf, sizeof(buf)) == 0);
-    CHECK(d.announceDue(1000, buf, sizeof(buf)) > 0);
+// Nodes exchanging their announces directly (no network), with the destinations each one would send to
+struct Room {
+    struct Node {
+        std::unique_ptr<LanDiscovery> d;
+        Endpoint ep;
+        bool alive = true;
+        std::map<Endpoint, uint32_t> sendTo;    // member -> its sink for our stream
+        std::map<size_t, Endpoint> slotOwner;  // our slot -> member
+    };
+    std::vector<Node> nodes;
 
-    CHECK_FALSE(d.onAnnounce({100, "lan"}, b, 0, ev));    // our own echo
-    CHECK_FALSE(d.onAnnounce({200, "other"}, b, 0, ev));  // another room
-    CHECK(d.announcesIgnored() == 2);
+    void add(uint32_t instance, std::vector<uint32_t> sinks) {
+        Node n;
+        n.d = std::make_unique<LanDiscovery>(instance, "band", std::move(sinks));
+        n.ep = Endpoint::make(169, 254, 0, static_cast<uint8_t>(nodes.size() + 1), 9000);
+        nodes.push_back(std::move(n));
+    }
 
-    REQUIRE(d.onAnnounce({200, "lan"}, b, 0, ev));
-    CHECK(ev.kind == LanDiscovery::Event::Kind::Joined);
-    CHECK(ev.slot == 0);
-    CHECK(ev.peer == b);
-    CHECK_FALSE(d.onAnnounce({200, "lan"}, b, 900, ev));  // already a member
-    REQUIRE(d.onAnnounce({300, "lan"}, c, 1000, ev));
-    CHECK(ev.slot == 1);
-    CHECK_FALSE(d.onAnnounce({400, "lan"}, e, 1000, ev));  // no free slot
-    CHECK(d.members() == 2);
+    void apply(Node& n, const LanDiscovery::Event& e) {
+        switch (e.kind) {
+            case Kind::Joined: n.slotOwner[e.slot] = e.peer; break;
+            case Kind::Route:
+                if (e.remoteSink) n.sendTo[e.peer] = e.remoteSink;
+                else n.sendTo.erase(e.peer);
+                break;
+            case Kind::Moved: break;
+            case Kind::Left:
+                n.sendTo.erase(e.peer);
+                n.slotOwner.erase(e.slot);
+                break;
+        }
+    }
 
-    // A new address for the same instance moves its slot
-    REQUIRE(d.onAnnounce({200, "lan"}, e, 2000, ev));
-    CHECK(ev.kind == LanDiscovery::Event::Kind::Moved);
-    CHECK(ev.previous == b);
-    CHECK(ev.peer == e);
+    // Runs every node's announces and expiries for `ms`, 100 ms steps
+    void run(uint64_t& now, uint64_t ms) {
+        for (const uint64_t end = now + ms; now < end; now += 100) {
+            for (Node& from : nodes) {
+                if (!from.alive) continue;
+                uint8_t buf[kLanAnnounceMaxBytes];
+                const size_t size = from.d->announceDue(now, buf, sizeof(buf));
+                if (size == 0) continue;
+                LanAnnounce a;
+                REQUIRE(decodeLanAnnounce(buf, static_cast<uint32_t>(size), a));
+                for (Node& to : nodes) {
+                    if (&to == &from || !to.alive) continue;
+                    LanDiscovery::Event ev[LanDiscovery::kMaxEventsPerAnnounce];
+                    const size_t k = to.d->onAnnounce(a, from.ep, now, ev);
+                    for (size_t i = 0; i < k; ++i) apply(to, ev[i]);
+                }
+            }
+            for (Node& n : nodes) {
+                LanDiscovery::Event e;
+                while (n.d->expire(now, e)) apply(n, e);
+            }
+        }
+    }
 
-    // 300 was last heard at 1000: gone after 4000, its slot is free again
-    CHECK_FALSE(d.expire(4000, ev));
-    REQUIRE(d.expire(4001, ev));
-    CHECK(ev.kind == LanDiscovery::Event::Kind::Left);
-    CHECK(ev.slot == 1);
-    CHECK(ev.peer == c);
-    CHECK_FALSE(d.expire(4001, ev));
-    CHECK(d.members() == 1);
-    REQUIRE(d.onAnnounce({400, "lan"}, e, 4100, ev));
-    CHECK(ev.slot == 1);
+    // j's sink for i's stream (0 if j holds no slot for i)
+    uint32_t sinkOf(const Node& j, const Node& i, const std::vector<uint32_t>& sinksOfJ) const {
+        for (const auto& [slot, owner] : j.slotOwner) {
+            if (owner == i.ep) return sinksOfJ[slot];
+        }
+        return 0;
+    }
+};
+
+}  // namespace
+
+TEST_CASE("Three nodes send each other's stream to the sink the receiver reserved") {
+    Room room;
+    const std::vector<uint32_t> sinks{1, 2};
+    room.add(100, sinks);
+    room.add(200, sinks);
+    room.add(300, sinks);
+    uint64_t now = 0;
+    room.run(now, 2500);
+    for (const auto& i : room.nodes) {
+        CHECK(i.d->members() == 2);
+        for (const auto& j : room.nodes) {
+            if (&i == &j) continue;
+            const uint32_t expected = room.sinkOf(j, i, sinks);
+            CHECK(expected != 0);
+            REQUIRE(i.sendTo.count(j.ep) == 1);
+            CHECK(i.sendTo.at(j.ep) == expected);  // i sends to the sink j holds for i, never to one j gave a third node
+        }
+    }
+}
+
+TEST_CASE("A full room ignores a newcomer on both sides until a slot is freed") {
+    Room room;
+    const std::vector<uint32_t> one{5};
+    room.add(100, one);
+    room.add(200, one);
+    uint64_t now = 0;
+    room.run(now, 2500);
+    REQUIRE(room.nodes[0].sendTo.at(room.nodes[1].ep) == 5);
+
+    room.add(300, one);  // both members are full
+    room.run(now, 2500);
+    const auto& late = room.nodes[2];
+    CHECK(late.sendTo.empty());  // nobody lists it: it sends to no one
+    CHECK(room.nodes[0].sendTo.count(late.ep) == 0);
+    CHECK(room.nodes[0].d->announcesIgnored() > 0);
+
+    room.nodes[1].alive = false;  // 200 leaves: its slot on 100 is freed after the timeout, and 300 takes it
+    room.run(now, 5000);
+    CHECK(room.nodes[0].sendTo.count(room.nodes[1].ep) == 0);
+    CHECK(room.nodes[0].sendTo.at(late.ep) == 5);
+    CHECK(late.sendTo.at(room.nodes[0].ep) == 5);
+}
+
+TEST_CASE("A member that stops receiving is no longer sent to") {
+    LanDiscovery d(100, "band", {1});
+    const Endpoint b = Endpoint::make(169, 254, 1, 2, 9000);
+    LanDiscovery::Event ev[LanDiscovery::kMaxEventsPerAnnounce];
+    REQUIRE(d.onAnnounce({200, "band", {{100, 4}}}, b, 0, ev) == 2);
+    CHECK(ev[0].kind == Kind::Joined);
+    CHECK(ev[1].kind == Kind::Route);
+    CHECK(ev[1].remoteSink == 4);
+    CHECK(d.onAnnounce({200, "band", {{100, 4}}}, b, 500, ev) == 0);
+    REQUIRE(d.onAnnounce({200, "band", {}}, b, 1000, ev) == 1);  // its slot for us is gone
+    CHECK(ev[0].kind == Kind::Route);
+    CHECK(ev[0].remoteSink == 0);
+    CHECK(ev[0].previousSink == 4);
+    const Endpoint moved = Endpoint::make(169, 254, 9, 9, 9000);
+    REQUIRE(d.onAnnounce({200, "band", {{100, 6}}}, moved, 1500, ev) == 2);
+    CHECK(ev[0].kind == Kind::Moved);
+    CHECK(ev[0].previous == b);
+    CHECK(ev[1].kind == Kind::Route);
+    CHECK(ev[1].peer == moved);
+    CHECK(ev[1].remoteSink == 6);
+    CHECK_FALSE(d.onAnnounce({100, "band", {}}, b, 1600, ev));    // our own echo
+    CHECK_FALSE(d.onAnnounce({300, "other", {}}, b, 1600, ev));   // another room
 }

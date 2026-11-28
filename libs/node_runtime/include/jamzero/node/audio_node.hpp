@@ -45,13 +45,13 @@ struct ReceiveStreamConfig {
     audiobus::StreamId busInputId = 0;
 };
 
-// Peers found on the local network (room peers with an "auto:port" address); see network::LanDiscovery
+// Room members found on the local network (room peers with an "auto:port" address are receive slots); see network::LanDiscovery
 struct DiscoveryConfig {
-    std::string room;                   // empty: no discovery
-    uint16_t port = 0;                  // announces go to the broadcast address on this port
-    uint32_t instance = 0;              // random id of this node; 0: derived from the clock at prepare()
-    uint32_t sendStreamId = 0;          // the local stream sent to every member
-    std::vector<uint32_t> remoteSinks;  // per slot: the member's sink for our stream (0: we do not send to it)
+    std::string room;                  // empty: no discovery
+    uint16_t port = 0;                 // announces go to the broadcast address on this port
+    uint32_t instance = 0;             // random id of this node; 0: derived from the clock at prepare()
+    uint32_t sendStreamId = 0;         // the local stream sent to every member (0: we only listen)
+    std::vector<uint32_t> localSinks;  // per slot: our sink for that member's stream (0: we do not hear it)
 };
 
 struct NodeConfig {

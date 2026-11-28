@@ -98,7 +98,7 @@ bool AudioNode::prepare(std::string* error) {
     if (!config_.discovery.room.empty()) {
         uint32_t instance = config_.discovery.instance;
         if (instance == 0) instance = static_cast<uint32_t>(clock_.cycles() * 2654435761u) | 1u;
-        discovery_ = std::make_unique<network::LanDiscovery>(instance, config_.discovery.room, config_.discovery.remoteSinks.size());
+        discovery_ = std::make_unique<network::LanDiscovery>(instance, config_.discovery.room, config_.discovery.localSinks);
     }
 
     // Planar scratch buffers; the audio path never allocates
@@ -350,25 +350,38 @@ void AudioNode::networkSend() {
 void AudioNode::onPacket(const uint8_t* data, uint32_t size, const network::Endpoint& from) {
     if (network::isLanAnnounce(data, size)) {
         network::LanAnnounce announce;
-        network::LanDiscovery::Event event;
-        if (discovery_ && network::decodeLanAnnounce(data, size, announce) &&
-            discovery_->onAnnounce(announce, from, static_cast<uint64_t>(network::AooSession::secondsFromNtp(lastNtp_) * 1000.0), event)) {
-            applyDiscovery(event);
+        network::LanDiscovery::Event events[network::LanDiscovery::kMaxEventsPerAnnounce];
+        if (discovery_ && network::decodeLanAnnounce(data, size, announce)) {
+            const uint64_t nowMs = static_cast<uint64_t>(network::AooSession::secondsFromNtp(lastNtp_) * 1000.0);
+            const size_t n = discovery_->onAnnounce(announce, from, nowMs, events);
+            for (size_t i = 0; i < n; ++i) applyDiscovery(events[i]);
         }
         return;  // never handed to AoO
     }
     if (session_) session_->onPacket(data, size, from);
 }
 
-// A member joined, moved or left: our stream follows it (receiving needs nothing, an AoO sink takes any source)
+// Our stream follows the sink each member reserved for us (receiving needs nothing: an AoO sink takes any source)
 void AudioNode::applyDiscovery(const network::LanDiscovery::Event& event) {
-    const uint32_t sink = config_.discovery.remoteSinks[event.slot];
-    if (sink == 0 || !session_) return;
+    const uint32_t stream = config_.discovery.sendStreamId;
+    if (stream == 0 || !session_) return;
     using Kind = network::LanDiscovery::Event::Kind;
-    if (event.kind == Kind::Moved || event.kind == Kind::Left) {
-        session_->removeDestination(config_.discovery.sendStreamId, event.kind == Kind::Moved ? event.previous : event.peer, sink);
+    switch (event.kind) {
+        case Kind::Joined: break;  // nothing to send until it tells us its sink
+        case Kind::Route:
+            if (event.previousSink != 0) session_->removeDestination(stream, event.peer, event.previousSink);
+            if (event.remoteSink != 0) session_->addDestination(stream, event.peer, event.remoteSink);
+            break;
+        case Kind::Moved:
+            if (event.remoteSink != 0) {
+                session_->removeDestination(stream, event.previous, event.remoteSink);
+                session_->addDestination(stream, event.peer, event.remoteSink);
+            }
+            break;
+        case Kind::Left:
+            if (event.remoteSink != 0) session_->removeDestination(stream, event.peer, event.remoteSink);
+            break;
     }
-    if (event.kind != Kind::Left) session_->addDestination(config_.discovery.sendStreamId, event.peer, sink);
 }
 
 metrics::Report AudioNode::buildReport(metrics::DataOrigin origin, metrics::DataOrigin costOrigin) const {

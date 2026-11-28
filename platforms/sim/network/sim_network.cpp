@@ -84,6 +84,17 @@ std::vector<std::tuple<network::Endpoint, network::Endpoint, LinkStats>> SimNetw
 void SimNetwork::send(const network::Endpoint& from, const network::Endpoint& to, const uint8_t* data,
                       uint32_t size) {
     std::lock_guard<std::mutex> lock(mutex_);
+    if (to.ipv4 == 0xFFFFFFFFu) {
+        // Limited broadcast: every other endpoint attached on that port gets a copy through its own link
+        for (const auto& entry : receivers_) {
+            if (entry.first.port == to.port && entry.first != from) sendLocked(from, entry.first, data, size);
+        }
+        return;
+    }
+    sendLocked(from, to, data, size);
+}
+
+void SimNetwork::sendLocked(const network::Endpoint& from, const network::Endpoint& to, const uint8_t* data, uint32_t size) {
     LinkState& ls = link(from, to);
     const LinkConfig& cfg = ls.config;
     const uint64_t now = scheduler_.nowNs();

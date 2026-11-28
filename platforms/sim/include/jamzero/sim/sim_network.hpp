@@ -44,7 +44,8 @@ struct LinkStats {
     uint64_t lostTotal() const { return lostRandom + lostBurst + lostQueue + lostLinkDown + lostNoReceiver; }
 };
 
-// Deterministic packet delivery scheduler replacing the UDP socket boundary.
+// Deterministic packet delivery scheduler replacing the UDP socket boundary. A send to 255.255.255.255 reaches every other
+// endpoint attached on that port, each through its own link (local-network announces).
 // It carries real AoO datagrams; nothing about the protocol is faked.
 // Sending and link changes are serialized by a mutex so a control thread may send while the audio thread delivers.
 class SimNetwork {
@@ -92,6 +93,7 @@ private:
 
     LinkState& link(const network::Endpoint& from, const network::Endpoint& to);
     void send(const network::Endpoint& from, const network::Endpoint& to, const uint8_t* data, uint32_t size);
+    void sendLocked(const network::Endpoint& from, const network::Endpoint& to, const uint8_t* data, uint32_t size);
     void deliver(const network::Endpoint& from, const network::Endpoint& to,
                  const std::shared_ptr<std::vector<uint8_t>>& payload);
 

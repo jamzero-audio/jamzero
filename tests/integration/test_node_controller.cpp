@@ -1481,3 +1481,29 @@ TEST_CASE("A stage moves within its zone and across the amp, and the sound follo
     const std::string saved(file->begin(), file->end());
     CHECK(saved.find("\"post\": [\n      {\n        \"type\": \"delay_single\"") != std::string::npos);
 }
+
+TEST_CASE("The platform hears of every active mode, to set the shield's input impedance") {
+    CHECK(node::instrumentInput(DeviceMode::Guitar));
+    CHECK(node::instrumentInput(DeviceMode::Jam));
+    CHECK_FALSE(node::instrumentInput(DeviceMode::Audio));
+    CHECK_FALSE(node::instrumentInput(DeviceMode::Monitor));
+
+    std::vector<DeviceMode> active;
+    node::ControllerSettings settings;
+    settings.onModeActive = [&](DeviceMode m) { active.push_back(m); };
+    Rig rig(standardPackage(), settings);
+    REQUIRE_MESSAGE(rig.import(), rig.error);
+    REQUIRE(active.size() == 1);
+    CHECK(active.back() == DeviceMode::Guitar);  // the package's mode
+
+    CHECK(rig.controller.submit(Command::changeMode(DeviceMode::Audio)) == CommandStatus::Ok);
+    REQUIRE(active.size() == 2);
+    CHECK(active.back() == DeviceMode::Audio);
+    CHECK(rig.controller.submit(Command::changeMode(DeviceMode::Jam)) == CommandStatus::Ok);
+    CHECK(active.back() == DeviceMode::Jam);
+
+    // A refused change leaves the hardware as it is
+    const size_t before = active.size();
+    CHECK(rig.controller.submit(Command::changeMode(static_cast<DeviceMode>(42))) != CommandStatus::Ok);
+    CHECK(active.size() == before);
+}

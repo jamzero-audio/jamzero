@@ -354,6 +354,7 @@ bool NodeController::importPackage(std::shared_ptr<config::IFileSource> source, 
     resetWorking(instance->node->device());
     host_.activate(instance);
     host_.collectRetired();
+    if (settings_.onModeActive) settings_.onModeActive(instance->mode);
     return true;
 }
 
@@ -392,6 +393,7 @@ CommandStatus NodeController::rebuild(domain::DeviceMode mode, const std::string
     resetWorking(instance->node->device());
     host_.activate(instance);
     host_.collectRetired();
+    if (settings_.onModeActive) settings_.onModeActive(instance->mode);
     return CommandStatus::Ok;
 }
 

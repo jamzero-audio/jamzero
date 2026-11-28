@@ -13,6 +13,12 @@ constexpr audiobus::StreamId kTrackInputId = domain::kTrackStreamId;       // ba
 constexpr audiobus::StreamId kFirstPeerInputId = 100;  // peer N of the room is kFirstPeerInputId + N
 constexpr uint32_t kLocalSendStreamId = 1;             // AoO source id of the local input
 
+// The local input of a mode is a guitar (the shield's Hi-Z instrument input, about 1 Mohm at 0 dB) in the modes that run the
+// guitar chain, and a line source (12 kohm behind the attenuator) in the others
+inline bool instrumentInput(domain::DeviceMode mode) noexcept {
+    return mode == domain::DeviceMode::Guitar || mode == domain::DeviceMode::Jam;
+}
+
 struct ModeOptions {
     domain::DeviceMode mode = domain::DeviceMode::Guitar;
     std::string room;                // effective room id; empty = standalone

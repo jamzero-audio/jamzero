@@ -1,5 +1,6 @@
 #pragma once
 
+#include <functional>
 #include <memory>
 #include <mutex>
 #include <string>
@@ -23,6 +24,9 @@ struct ControllerSettings {
     domain::DeviceMode mode = domain::DeviceMode::Guitar;
     // Remembers the last mode, preset and room across reboots; applied on the first import after boot only. May be null.
     std::shared_ptr<ISettingsStore> store;
+    // Called on the control thread each time a mode becomes active (import, mode or room change): the platform sets what the
+    // mode needs from the hardware, such as the shield's input impedance (instrumentInput). May be empty.
+    std::function<void(domain::DeviceMode)> onModeActive;
 };
 
 struct ControllerStats {

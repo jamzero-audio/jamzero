@@ -7,6 +7,8 @@ if(NOT CMAKE_BUILD_EARLY_EXPANSION)
     set(JAMZERO_WAVENET_INT16 ON CACHE BOOL "" FORCE)
     # AoO's client: rooms on an AoO server over the Internet (relay.jamzero.audio)
     set(JAMZERO_AOO_NET ON CACHE BOOL "" FORCE)
+    # The Fuzz Factory's circuit solver takes 95 to 114% of a core here: the type is left out of the firmware
+    set(JAMZERO_FUZZ_FACTORY OFF CACHE BOOL "" FORCE)
 
     # IDF only optimizes its own components; the portable libraries need the same release flags as the host build
     add_compile_options(-O3 -DNDEBUG)

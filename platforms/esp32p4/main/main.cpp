@@ -1212,7 +1212,10 @@ void controlTaskMain(void*) {
     controlConfig.firmware = "ESP32-P4";
     esp::startSerialControl(*controlApi, controlConfig);
     std::printf("  control: on the USB serial console (%u baud)\n", static_cast<unsigned>(CONFIG_ESP_CONSOLE_UART_BAUDRATE));
-    // A package with a room plays it: the network comes up before the audio (DHCP, else AutoIP on a direct cable)
+    command("set_volume 0 dB", Command::setVolume(0.0f));
+    xTaskNotifyGive(a.audioTask);
+    // A package with a room plays it once the network is up (DHCP, else AutoIP on a direct cable); the audio plays meanwhile,
+    // and on its own when there is no cable
     if (!a.host.current()->node->config().discovery.room.empty() || !a.host.current()->node->config().sendStreams.empty()) {
         esp::EthernetInfo eth;
         const int64_t t0 = esp_timer_get_time();
@@ -1232,8 +1235,6 @@ void controlTaskMain(void*) {
             }
         }
     }
-    command("set_volume 0 dB", Command::setVolume(0.0f));
-    xTaskNotifyGive(a.audioTask);
     std::printf("\n== Live audio through the shield (status every 5 s)\n");
     uint64_t lastOverruns = a.i2sPort.stats().rxOverruns, lastTimeouts = a.i2sPort.stats().txTimeouts;
     std::printf("  rx overruns before the audio started (the DMA ran during the import): %llu\n", static_cast<unsigned long long>(lastOverruns));

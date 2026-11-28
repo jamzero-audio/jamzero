@@ -19,6 +19,8 @@ namespace {
 constexpr int kCore = 0;              // the control core
 constexpr UBaseType_t kPriority = 4;  // under the control task (5) and the player (8)
 constexpr uart_port_t kUart = UART_NUM_0;
+// Commands run on these threads: preparing an effect can be deep (the Fuzz Factory's DC solve alone takes about 20 KB)
+constexpr uint32_t kStackBytes = 49152;
 
 struct Serial {
     control::Api* api = nullptr;
@@ -60,13 +62,13 @@ void startSerialControl(control::Api& api, const control::SessionConfig& config)
     auto* s = new Serial;
     s->api = &api;
     s->config = config;
-    xTaskCreatePinnedToCore(serialTaskMain, "ctl-serial", 16384, s, kPriority, nullptr, kCore);
+    xTaskCreatePinnedToCore(serialTaskMain, "ctl-serial", kStackBytes, s, kPriority, nullptr, kCore);
 }
 
 bool startTcpControl(control::Api& api, const control::SessionConfig& config, uint16_t port, std::string* error) {
-    // ESP-IDF's default std::thread stack is 3 KB: the session encodes the state as JSON
+    // ESP-IDF's default std::thread stack is 3 KB; commands prepare effects on this thread
     esp_pthread_cfg_t cfg = esp_pthread_get_default_config();
-    cfg.stack_size = 16384;
+    cfg.stack_size = kStackBytes;
     cfg.prio = kPriority;
     cfg.pin_to_core = kCore;
     cfg.thread_name = "ctl-tcp";

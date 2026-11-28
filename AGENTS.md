@@ -605,6 +605,9 @@ cd platforms/esp32p4 && ./run_emu.sh   # builds, runs in the emulator, prints JA
   processing and the detection), ping round trip 0.29 ms. The two directions differ by the jitter buffer fill each session settled
   at (A 0.75-0.88, B 0.50-0.63) and the receive queue; how a session starts decides it, and nothing re-centers it yet. ASSUMED on
   the shield: about two more blocks of I2S DMA plus the ES8388 converters at each end (not measured).
+  With the measured jitter buffer (same test, audio running without a pause between the phases): the depth dropped from 5 ms
+  to 3.90 / 3.68 ms after the 2 s probe, 0 underruns and 0 losses after that; latency 7.55 ms (B -> A) and 9.19 ms (A -> B).
+  A fixed 2 ms depth gave 6.7-7.4 ms on the same cable. The two directions still differ by the fill each session settles at.
 
 ## Git
 

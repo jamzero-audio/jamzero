@@ -172,6 +172,10 @@ struct App {
     int64_t overAtUs[kMaxOver] = {};
     uint32_t overCycles[kMaxOver] = {};
     std::atomic<uint32_t> overCount{0};
+    // Paced statistics without stopping the audio (a pause is a real gap for the other board): the control task asks for a
+    // reset, or freezes them while it prints; the audio task applies both
+    std::atomic<bool> statsResetRequest{false};
+    std::atomic<bool> statsFrozen{false};
 
     // Written by the player task, reset by the control task between phases
     std::atomic<uint32_t> playerMaxCycles{0};  // slowest servicePlayer() call
@@ -232,8 +236,12 @@ void audioTaskMain(void*) {
         if (pending > 1 && a.pacing.load()) a.lateBlocks.fetch_add(1);  // woke up with a backlog: a deadline was missed
         const uint32_t t0 = esp_cpu_get_cycle_count();
         a.host.processAudioBlock();
-        if (a.pacing.load()) {
+        if (a.pacing.load() && !a.statsFrozen.load(std::memory_order_acquire)) {
             const uint32_t cycles = esp_cpu_get_cycle_count() - t0;
+            if (a.statsResetRequest.exchange(false, std::memory_order_acq_rel)) {
+                a.stats.reset();
+                a.overCount.store(0, std::memory_order_relaxed);
+            }
             a.stats.add(cycles, a.budgetCycles);
             const uint32_t n = a.overCount.load(std::memory_order_relaxed);
             if (cycles > a.budgetCycles && n < App::kMaxOver) {
@@ -698,7 +706,7 @@ bool latencyPhase() {
                 static_cast<long long>(kClickGridUs / 1000));
     a.input.setClicks(true);
     a.output.enableOnsets(0.05f, kRate / 20, kRate);
-    startPacing();
+    vTaskDelay(pdMS_TO_TICKS(300));  // the end of the tone already on its way is not a click
     const uint32_t remoteFrom = a.output.onsetCount();
     vTaskDelay(pdMS_TO_TICKS(10000));
     const uint32_t remoteTo = a.output.onsetCount();
@@ -708,7 +716,6 @@ bool latencyPhase() {
     const uint32_t localFrom = a.output.onsetCount();
     vTaskDelay(pdMS_TO_TICKS(3000));
     const uint32_t localTo = a.output.onsetCount();
-    stopPacing();
 
     std::vector<int64_t> remote, local, rtts;
     uint32_t noClock = 0;
@@ -727,6 +734,9 @@ bool latencyPhase() {
     printSpread("other board's input -> our output", remote);
     printSpread("our input -> our output (no network)", local);
     printSpread("ping round trip used for the clock offset", rtts);
+    const auto ns = a.host.current()->node->session().stats();
+    std::printf("  jitter buffer at the end: %.2f ms after %u changes, underruns %llu\n", ns.sinkLatencySeconds * 1000.0,
+                static_cast<unsigned>(ns.latencyChanges), static_cast<unsigned long long>(ns.bufferUnderruns));
     std::printf("  pings answered: %u, clicks without a clock offset: %u\n", static_cast<unsigned>(a.pingCount.load()), static_cast<unsigned>(noClock));
     pass &= remote.size() >= 30 && noClock == 0;
     return pass;
@@ -766,9 +776,8 @@ bool pairPhase() {
     const int64_t findUs = esp_timer_get_time();
     while (a.host.current()->node->session().stats().activeStreams == 0 && esp_timer_get_time() - findUs < 20000000) vTaskDelay(pdMS_TO_TICKS(10));
     std::printf("  other board's stream active after %.0f ms\n", (esp_timer_get_time() - findUs) / 1000.0);
-    stopPacing();
-    a.overCount.store(0);
-    startPacing();
+    a.statsResetRequest.store(true, std::memory_order_release);  // the blocks of the mode change are not counted
+    vTaskDelay(pdMS_TO_TICKS(5));
     const int64_t startUs = esp_timer_get_time();
     int64_t muteUs = 0;
     uint64_t lastCrossings = a.output.crossings();
@@ -791,13 +800,15 @@ bool pairPhase() {
         if (second > kMuteAt + 1 && second + 2 <= kSeconds) mutedHz[mutedCount++] = hz;
         const auto s = a.host.current()->node->session().stats();
         bestStreams = std::max(bestStreams, s.activeStreams);
-        std::printf("  t=%2us%s udp sent %6u recv %6u | streams %u, jitter fill %.2f, dropped %u, resent %u, underruns %u, rx starved %u | out peak %.3f, %.0f Hz\n",
+        std::printf("  t=%2us%s udp sent %6u recv %6u | streams %u, jitter buffer %.2f ms fill %.2f, dropped %u, resent %u, underruns %u, rx starved %u | out peak %.3f, %.0f Hz\n",
                     static_cast<unsigned>(second), second > kMuteAt ? "*" : " ", static_cast<unsigned>(a.transport.sent()),
-                    static_cast<unsigned>(a.transport.received()), static_cast<unsigned>(s.activeStreams), s.jitterBufferFill,
+                    static_cast<unsigned>(a.transport.received()), static_cast<unsigned>(s.activeStreams), s.sinkLatencySeconds * 1000.0, s.jitterBufferFill,
                     static_cast<unsigned>(s.blocksDropped), static_cast<unsigned>(s.blocksResent), static_cast<unsigned>(s.bufferUnderruns),
                     static_cast<unsigned>(s.rxQueueUnderruns), a.output.peak(), hz);
     }
-    stopPacing();
+    // Audio keeps running into the latency phase; only the statistics stop while printed
+    a.statsFrozen.store(true, std::memory_order_release);
+    vTaskDelay(pdMS_TO_TICKS(5));
     const auto s = a.host.current()->node->session().stats();
     printStats("jam with the other board", a.stats, a.budgetCycles);
     std::printf("  (* = own input muted: the output is the other board's stream)\n");
@@ -817,7 +828,9 @@ bool pairPhase() {
     const bool heard = std::fabs(heardHz - otherHz) < 0.05f * otherHz;
     std::printf("  heard %.0f Hz with own input muted (median of %u s, expected %.0f): %s\n", heardHz, static_cast<unsigned>(mutedCount), otherHz, heard ? "the other board's stream" : "NOT the other board");
     pass &= bestStreams >= 1 && heard && a.stats.over() == 0 && s.malformedPackets == 0;
+    a.statsFrozen.store(false, std::memory_order_release);
     pass &= latencyPhase();
+    stopPacing();
     return pass;
 }
 #endif

@@ -1474,12 +1474,12 @@ namespace {
 domain::EffectState sequencerRow(int used) {
     using domain::EffectParamState;
     domain::EffectState e{"pitch_sequencer", "Pitch sequencer", "pitch_sequencer", true, true, true, {}};
-    e.params = {EffectParamState{"Tempo", "BPM", 40.0f, 300.0f, 1.0f, 120.0f, {}},
-                EffectParamState{"Division", "", 0.0f, 5.0f, 1.0f, 3.0f, {"1/4", "1/8", "1/8T", "1/16", "1/16T", "1/32"}},
-                EffectParamState{"Steps", "", 1.0f, 16.0f, 1.0f, static_cast<float>(used), {}},
-                EffectParamState{"Glide", "ms", 1.0f, 200.0f, 1.0f, 1.0f, {}},
-                EffectParamState{"Mix", "%", 0.0f, 100.0f, 5.0f, 55.0f, {}}};
-    for (int i = 0; i < 16; ++i) e.params.push_back(EffectParamState{"Step " + std::to_string(i + 1), "st", -24.0f, 24.0f, 1.0f, 0.0f, {}});
+    e.params = {EffectParamState{"Tempo", "BPM", 40.0f, 300.0f, 1.0f, 120.0f, {}, {}},
+                EffectParamState{"Division", "", 0.0f, 5.0f, 1.0f, 3.0f, {"1/4", "1/8", "1/8T", "1/16", "1/16T", "1/32"}, {}},
+                EffectParamState{"Steps", "", 1.0f, 16.0f, 1.0f, static_cast<float>(used), {}, {}},
+                EffectParamState{"Glide", "ms", 1.0f, 200.0f, 1.0f, 1.0f, {}, {}},
+                EffectParamState{"Mix", "%", 0.0f, 100.0f, 5.0f, 55.0f, {}, {}}};
+    for (int i = 0; i < 16; ++i) e.params.push_back(EffectParamState{"Step " + std::to_string(i + 1), "st", -24.0f, 24.0f, 1.0f, 0.0f, {}, {}});
     e.stepCountParam = 2;
     e.firstStepParam = 5;
     return e;

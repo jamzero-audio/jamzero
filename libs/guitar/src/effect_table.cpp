@@ -10,12 +10,14 @@ namespace jamzero::guitar {
 namespace {
 
 const EffectInfo kCore[static_cast<int>(CoreEffect::Count)] = {
-    {"trim", "Input trim", false, EffectNeeds::Nothing, 1, {{"Level", "dB", -24.0f, 24.0f, 1.0f}}},
-    {"gate", "Noise gate", true, EffectNeeds::Nothing, 2, {{"Threshold", "dB", -100.0f, 0.0f, 1.0f}, {"Release", "ms", 10.0f, 1000.0f, 10.0f}}},
+    {"trim", "Input trim", false, EffectNeeds::Nothing, 1, {{"Level", "dB", -24.0f, 24.0f, 1.0f, "level"}}},
+    {"gate", "Noise gate", true, EffectNeeds::Nothing, 2,
+     {{"Threshold", "dB", -100.0f, 0.0f, 1.0f, "threshold"}, {"Release", "ms", 10.0f, 1000.0f, 10.0f, "release"}}},
     {"amp", "Amp", true, EffectNeeds::Model, 0, {}},
     {"cab", "Cabinet", true, EffectNeeds::Cabinet, 0, {}},
-    {"eq", "EQ", true, EffectNeeds::Nothing, 3, {{"Low", "dB", -18.0f, 18.0f, 1.0f}, {"Mid", "dB", -18.0f, 18.0f, 1.0f}, {"High", "dB", -18.0f, 18.0f, 1.0f}}},
-    {"output", "Output level", false, EffectNeeds::Nothing, 1, {{"Level", "dB", -60.0f, 12.0f, 1.0f}}},
+    {"eq", "EQ", true, EffectNeeds::Nothing, 3,
+     {{"Low", "dB", -18.0f, 18.0f, 1.0f, "low"}, {"Mid", "dB", -18.0f, 18.0f, 1.0f, "mid"}, {"High", "dB", -18.0f, 18.0f, 1.0f, "high"}}},
+    {"output", "Output level", false, EffectNeeds::Nothing, 1, {{"Level", "dB", -60.0f, 12.0f, 1.0f, "level"}}},
 };
 
 // Parameter order must match the effect classes (PitchEffect::Param, DelayEffect specific parameters then DelayEffect::Common)

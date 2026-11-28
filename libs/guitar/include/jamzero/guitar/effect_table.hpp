@@ -14,7 +14,7 @@ struct EffectParamInfo {
     float min;
     float max;
     float step;
-    const char* key = "";  // name in the preset file (stages only)
+    const char* key = "";  // stable name: the preset file's for stages and amp knobs, the control protocol's for every parameter
     float def = 0.0f;      // value of a new stage
     const char* const* labels = nullptr;  // names of the values min, min + step, ... (a choice such as a note division); null = a number
 };

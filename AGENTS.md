@@ -101,6 +101,12 @@ budget: DSP is sized for it, and latency or capacity claims need a measurement o
 - Audio: 48 kHz, 24-bit, full duplex; float32 inside; conversion at the codec and network boundaries; the PCM depth on the wire is negotiated with
   AoO (`audio.bit_depth`: 16, 24 or 32 float).
 - Display: the 480x640 DSI touch panel in landscape (640x480); LVGL is not built for the P4 yet.
+- Cache arbiter livelock (all P4 revisions, confirmed by Espressif in esp-idf#19369, not fixed in IDF 6.1): with the L1 D-cache
+  preload arbitration that `cache_hal_init()` sets ("arbitrary"), one core spinning on a cached address while the other misses can
+  livelock, seen as a store/load access fault at a valid address. At boot it hit the ROM memset of `prvInitialiseNewTask` on 28 of 60
+  resets (two v3.2 boards). `esp_platform.cpp` sets the L1 D-cache back to round-robin in a constructor (Espressif's recommendation;
+  L2 unchanged): 0 of 160 resets. Cost measured on the board: `nam-lite-cab` mean +2.7% (p99 97% -> 101%, 7 blocks over budget),
+  the paced LSTM run p99 86% -> 96%; the other presets within 0.5%. Drop the constructor once ESP-IDF ships its fix.
 - Platform layer responsibilities: codec over I2C, I2S and DMA, Ethernet and lwIP, microSD, settings storage (none yet), display and touch, cycle
   timing, startup. Boot: hardware, codec and I2S, Ethernet, configuration, models and IRs validated, graph prepared, audio started, room joined,
   UI and control services. Rules: a network failure must not stop local processing and monitoring; audio must never need the UI; a missing
@@ -194,7 +200,8 @@ One firmware; the mode is configuration (it selects the audio graph, controls an
  Board figures (probe, everything in internal RAM): Lite shape (3ch) 329k cycles per 64-frame block (62%), Standard shape (8ch) 517k (97%).
 - L2 cache: it caches both the flash code and the PSRAM data. At 128 KiB the NAM history (about 110 KiB in PSRAM) evicted the code: in the
  firmware the model took 419k cycles instead of the probe's 329k and slowed the rest of the block from 42k to 116k. `sdkconfig.defaults`
- sets 256 KiB (128 KiB less internal RAM; minimum free internal heap over the whole `run_emu.sh` sequence on the board: 167 KiB). Measured
+ sets 256 KiB (128 KiB less internal RAM; minimum free internal heap over the whole `run_emu.sh` sequence on the board: 167 KiB
+ with the Ethernet link down, 73 KiB when the network phase runs a Jam session over a live link). Measured
  on the board (p99 of a 64-frame block): `nam-lite-amp` 71% (was 107%), `nam-lite-cab` 96% (was 182%), 0 blocks over budget; LSTM and FIR
  presets unchanged; paced run with live changes 82% (was 102%), with an MP3 playing 79% (was 158%). Both NAM presets are above the 60%
  target: they fit, without margin for stages.

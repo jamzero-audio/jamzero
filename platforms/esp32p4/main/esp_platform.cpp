@@ -11,12 +11,23 @@
 
 #include "jamzero/config/paths.hpp"
 #include "esp_cpu.h"
+#include "hal/cache_ll.h"
 #include "esp_eth.h"
 #include "esp_event.h"
 #include "esp_netif.h"
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/event_groups.h"
+
+// ESP32-P4 cache arbiter livelock (all revisions, confirmed by Espressif in esp-idf#19369, no fix in IDF 6.1): with the L1
+// D-cache preload in "arbitrary" mode, one core spinning on a cached address while the other misses can livelock, which surfaces
+// as a store/load access fault at a valid address. At boot CPU1 spins waiting for the scheduler while CPU0 fills the first task
+// stacks: measured on two v3.2 boards, 28 of 60 resets panicked in ROM memset (prvInitialiseNewTask). cache_hal_init() sets
+// "arbitrary" for every cache; Espressif's recommended setting is round-robin (UNTIL_FETCH_DONE) for the L1 D-cache, the L2 cache
+// unchanged. Runs as a constructor: before the scheduler and the first task stacks.
+__attribute__((constructor(101))) static void useRoundRobinL1DcacheArbitration() {
+    cache_ll_preload_set_strategy(1, CACHE_TYPE_DATA, CACHE_LL_ID_ALL, CACHE_LL_PRELOAD_UNTIL_FETCH_DONE);
+}
 
 namespace jamzero::esp {
 

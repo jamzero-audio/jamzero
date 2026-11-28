@@ -461,6 +461,49 @@ One firmware; the mode is configuration (it selects the audio graph, controls an
 - The Effects tab shows only when the device reports effects; the clone name dialog uses `lv_keyboard` (ASCII, 64 characters). Tests drive the
  keyboard through `UiView::keyboardKeyBounds`.
 
+## Control protocol (specification, not built yet)
+
+- One control model for every way of driving a node: the touch screen, footswitches, the desktop app driving a pedal, a web page,
+  a MIDI bridge or an MCP adapter on a computer. It lives in a portable library (`libs/control`, above `NodeController`, which
+  stays the only place commands are executed). Local clients (the pedal's own screen and controls) call it directly, without
+  encoding; remote clients speak JSON-RPC 2.0 to it. MIDI stays out of scope on the device: a MIDI bridge is a client on a
+  computer. Not in this protocol: the audio between nodes (AoO), the local-network room announces (binary UDP) and large files
+  (models, impulse responses, firmware: their own chunked transfer, which this protocol only starts and follows).
+- Transport (v1): TCP port 9001 (AoO keeps 9000), one JSON object per line (UTF-8, at most 64 KiB; a longer line closes the
+  connection), at most 4 connections. The same messages later over a WebSocket (web page) or the USB serial link.
+- Session: `hello` {`protocol`: 1, `client`} answers {`protocol`, `device`, `firmware`, `paired`}; `pair` {`key`}. Before
+  pairing nothing but `hello` and `pair` is answered. The key is `control.key` in the package's config.json (16 to 64
+  characters, kept on the device's card, never in a preset); without it the server does not start. Keys are compared in
+  constant time; 5 wrong keys close the connection and refuse that address for 10 s. Plain text on the local network: no
+  encryption in v1 (a stated limit).
+- Stable identifiers, translated to the node's indices at the boundary: presets, rooms and tracks by id; streams by their
+  number; effects by `trim`, `gate`, `amp`, `cab`, `eq`, `output` for the fixed stages and `pre.N` / `post.N` (1-based place in
+  its zone) for the free ones; a parameter by `<effect>.<key>` (`amp.gain`, `pre.1.tempo`, `gate.threshold`). Stage parameters
+  and amp knobs already have their key (the preset file's); the fixed stages get keys in the effect table (`trim.level`,
+  `gate.threshold`, `gate.release`, `eq.low`, `eq.mid`, `eq.high`, `output.level`). A free stage's place moves when stages are
+  moved: a client that must not follow moves (a MIDI mapping) also accepts `stage:<type>` (the first stage of that type).
+- Methods (v1), one per existing command, plus reading: `describe` (modes, limits, effect types and every parameter with its key,
+  name, unit, min, max, step, labels and default), `state.get` (the device state with the identifiers above, and its revision),
+  `subscribe` {`topics`: `state`, `health`, `tuner`, `player`}, `mode.set`, `preset.select`, `room.select`, `volume.set`,
+  `mute.set`, `gain.set`, `stream.set`, `effect.enable`, `param.set`, `effect.set_type`, `effect.move`, `preset.save`,
+  `preset.clone`, `model.set`, `cabinet.set`, `library.rescan`, `track.play`, `track.stop`, `track.seek`, `tuner.set`. A
+  result is `ok` or `clamped`; errors use the JSON-RPC codes for malformed requests and, for the command statuses,
+  `invalid_argument`, `unknown_stream`, `unsupported`, `failed`, plus `not_paired` and `unknown_id`.
+- Notifications to subscribers: `state` (the whole state on a change, at most 10 per second, coalesced, with its revision: a
+  client that sees a gap calls `state.get`), `health` (once a second), `tuner` (while it listens, up to 25 per second),
+  `player` (while a track plays, 10 per second). The library lists go out only when they change.
+- Continuous controls (a knob, a MIDI controller): `param.set` values for one parameter are coalesced on the device (the last
+  one wins at each pass of the control thread), so a fast stream of values cannot queue up behind a preset load; the audio
+  side already smooths every change.
+- Threads: the server runs on the control core of the P4 (the network thread of the desktop node), never on the audio thread;
+  a command waits like a touch on the screen (a preset or mode switch prepares first).
+- Versions: `protocol` is an integer; additions keep it, a breaking change raises it, and `hello` tells both sides' numbers.
+- Plan: (1) `libs/control` (model, identifiers, describe, subscriptions) with host tests; (2) the JSON-RPC encoding and dispatch,
+  with malformed, oversized, unpaired and unknown-method tests; (3) a remote `ui::IUiBackend` for the desktop app, tested against a
+  simulated node over a loopback socket; (4) the server in the P4 firmware. Later, on the same protocol: the web page, the MIDI
+  bridge, the MCP adapter, the pedal's LVGL screen as a local client, discovery (the room announce carrying the control port;
+  v1 takes an address).
+
 ## Library and preset folders
 
 - The package folders `models/` (`.nam`, `.json`), `impulses/` (`.wav`) and `presets/` (`.json`) are listed with their subfolders (up to 4 levels,

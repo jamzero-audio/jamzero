@@ -1,10 +1,10 @@
-#include "jamzero/desktop/control_server.hpp"
+#include "jamzero/control/tcp_server.hpp"
 
 #include <arpa/inet.h>
 #include <fcntl.h>
 #include <netinet/in.h>
 #include <netinet/tcp.h>
-#include <poll.h>
+#include <sys/poll.h>
 #include <sys/socket.h>
 #include <unistd.h>
 
@@ -13,7 +13,7 @@
 #include <cstring>
 #include <vector>
 
-namespace jamzero::desktop {
+namespace jamzero::control {
 
 namespace {
 
@@ -38,8 +38,8 @@ constexpr int kSendFlags = 0;
 
 struct Client {
     int fd = -1;
-    std::unique_ptr<control::Session> session;
-    control::LineReader reader;
+    std::unique_ptr<Session> session;
+    LineReader reader;
     std::string pending;  // bytes not written yet
     bool closing = false;  // close once the pending bytes are out
     double closeBy = 0.0;  // or at this time, whatever is left
@@ -47,7 +47,7 @@ struct Client {
 
 }  // namespace
 
-ControlServer::ControlServer(control::Api& api, control::SessionConfig config) : api_(api), config_(std::move(config)) {}
+ControlServer::ControlServer(Api& api, SessionConfig config) : api_(api), config_(std::move(config)) {}
 
 ControlServer::~ControlServer() { stop(); }
 
@@ -100,7 +100,7 @@ void ControlServer::run() {
             socklen_t len = sizeof(peer);
             const int fd = accept(listen_, reinterpret_cast<sockaddr*>(&peer), &len);
             if (fd >= 0) {
-                auto session = std::make_unique<control::Session>(api_, config_, guard_, ntohl(peer.sin_addr.s_addr));
+                auto session = std::make_unique<Session>(api_, config_, guard_, ntohl(peer.sin_addr.s_addr));
                 if (clients.size() >= kMaxClients || !session->admitted(now)) {
                     close(fd);
                     refused_.fetch_add(1);
@@ -166,4 +166,4 @@ void ControlServer::run() {
     clients_.store(0);
 }
 
-}  // namespace jamzero::desktop
+}  // namespace jamzero::control

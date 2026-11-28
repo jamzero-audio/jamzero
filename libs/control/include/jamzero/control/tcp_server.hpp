@@ -8,16 +8,16 @@
 
 #include "jamzero/control/session.hpp"
 
-namespace jamzero::desktop {
+namespace jamzero::control {
 
-// The control protocol over TCP on a computer (POSIX sockets): one thread polls the listening socket and at most 4 clients,
+// The control protocol over TCP, on BSD sockets (POSIX on a computer, lwIP on the ESP32-P4; not Windows): one thread polls the listening socket and at most 4 clients,
 // hands their lines to a control::Session each and writes back the replies and notifications
 class ControlServer {
 public:
     static constexpr size_t kMaxClients = 4;
     static constexpr size_t kMaxPendingBytes = 4u << 20;  // a client that reads slower than this is dropped
 
-    ControlServer(control::Api& api, control::SessionConfig config);
+    ControlServer(Api& api, SessionConfig config);
     ~ControlServer();
     ControlServer(const ControlServer&) = delete;
     ControlServer& operator=(const ControlServer&) = delete;
@@ -32,9 +32,9 @@ public:
 private:
     void run();
 
-    control::Api& api_;
-    control::SessionConfig config_;
-    control::AuthGuard guard_;
+    Api& api_;
+    SessionConfig config_;
+    AuthGuard guard_;
     int listen_ = -1;
     uint16_t port_ = 0;
     std::atomic<bool> running_{false};
@@ -43,4 +43,4 @@ private:
     std::thread thread_;
 };
 
-}  // namespace jamzero::desktop
+}  // namespace jamzero::control

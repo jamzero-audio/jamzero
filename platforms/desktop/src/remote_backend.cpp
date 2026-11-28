@@ -4,9 +4,15 @@
 #include <netdb.h>
 #include <netinet/in.h>
 #include <netinet/tcp.h>
-#include <poll.h>
+#include <sys/poll.h>
 #include <sys/socket.h>
+#include <fcntl.h>
+#include <termios.h>
 #include <unistd.h>
+#if defined(__APPLE__)
+#include <IOKit/serial/ioss.h>
+#include <sys/ioctl.h>
+#endif
 
 #include <chrono>
 #include <cstring>
@@ -25,17 +31,24 @@ constexpr int kSendFlags = MSG_NOSIGNAL;
 constexpr int kSendFlags = 0;
 #endif
 
-bool sendAll(int fd, const std::string& text) {
+bool sendAll(int fd, const std::string& text, bool serial) {
     size_t sent = 0;
     while (sent < text.size()) {
-        const ssize_t n = send(fd, text.data() + sent, text.size() - sent, kSendFlags);
+        const ssize_t n = serial ? write(fd, text.data() + sent, text.size() - sent)
+                                 : send(fd, text.data() + sent, text.size() - sent, kSendFlags);
         if (n <= 0) {
-            if (n < 0 && errno == EINTR) continue;
+            if (n < 0 && (errno == EINTR || errno == EAGAIN)) continue;
             return false;
         }
         sent += static_cast<size_t>(n);
     }
     return true;
+}
+
+// A JSON-RPC message, not a log line
+bool isMessage(const std::string& line) {
+    const size_t first = line.find_first_not_of(" \t\r");
+    return first != std::string::npos && line[first] == '{';
 }
 
 // Commands a slider sends many times a second: their effect is applied to the local copy instead of reading the state again
@@ -84,7 +97,7 @@ json RemoteBackend::callDirect(const std::string& method, const json& params, st
         std::lock_guard<std::mutex> lock(mutex_);
         id = nextId_++;
     }
-    if (!sendAll(fd, json{{"jsonrpc", "2.0"}, {"id", id}, {"method", method}, {"params", params}}.dump() + "\n")) {
+    if (!sendAll(fd, json{{"jsonrpc", "2.0"}, {"id", id}, {"method", method}, {"params", params}}.dump() + "\n", serial())) {
         if (error) *error = "connection lost";
         return nullptr;
     }
@@ -93,8 +106,13 @@ json RemoteBackend::callDirect(const std::string& method, const json& params, st
     while (std::chrono::steady_clock::now() < deadline) {
         size_t eol;
         while ((eol = buffer.find('\n')) != std::string::npos) {
-            const json reply = json::parse(buffer.substr(0, eol), nullptr, false);
+            const std::string line = buffer.substr(0, eol);
             buffer.erase(0, eol + 1);
+            if (!isMessage(line)) {
+                if (config_.onLog) config_.onLog(line);
+                continue;
+            }
+            const json reply = json::parse(line, nullptr, false);
             if (reply.is_object() && reply.contains("id") && reply["id"] == id) {
                 if (reply.contains("error") && error) *error = reply["error"].value("message", std::string("refused"));
                 return reply;
@@ -102,13 +120,69 @@ json RemoteBackend::callDirect(const std::string& method, const json& params, st
         }
         pollfd p{fd, POLLIN, 0};
         if (poll(&p, 1, 100) <= 0) continue;
-        const ssize_t n = recv(fd, buf, sizeof(buf), 0);
+        const ssize_t n = read(fd, buf, sizeof(buf));
+        if (n < 0 && (errno == EAGAIN || errno == EINTR)) continue;
         if (n <= 0) break;
         buffer.append(buf, static_cast<size_t>(n));
         if (buffer.size() > (8u << 20)) break;
     }
     if (error && error->empty()) *error = "no answer from the node";
     return nullptr;
+}
+
+bool RemoteBackend::writeAll(const std::string& text) { return sendAll(fd_.load(), text, serial()); }
+
+int RemoteBackend::openLink(std::string* error) {
+    if (serial()) {
+        const int fd = open(config_.host.c_str(), O_RDWR | O_NOCTTY | O_NONBLOCK);
+        if (fd < 0) {
+            if (error) *error = "cannot open " + config_.host + ": " + std::strerror(errno);
+            return -1;
+        }
+        termios t{};
+        tcgetattr(fd, &t);
+        cfmakeraw(&t);
+        t.c_cflag |= CLOCAL | CREAD;
+        t.c_cflag &= ~static_cast<tcflag_t>(HUPCL);  // closing must not toggle the lines that reset the board
+        t.c_cc[VMIN] = 0;
+        t.c_cc[VTIME] = 0;
+        tcsetattr(fd, TCSANOW, &t);
+#if defined(__APPLE__)
+        speed_t speed = config_.baud;
+        if (ioctl(fd, IOSSIOSPEED, &speed) != 0) {
+            if (error) *error = "cannot set " + std::to_string(config_.baud) + " baud on " + config_.host;
+            close(fd);
+            return -1;
+        }
+#else
+        cfsetspeed(&t, B921600);
+        tcsetattr(fd, TCSANOW, &t);
+#endif
+        tcflush(fd, TCIOFLUSH);
+        return fd;
+    }
+    addrinfo hints{};
+    hints.ai_family = AF_INET;
+    hints.ai_socktype = SOCK_STREAM;
+    addrinfo* found = nullptr;
+    if (getaddrinfo(config_.host.c_str(), std::to_string(config_.port).c_str(), &hints, &found) != 0 || !found) {
+        if (error) *error = "cannot resolve " + config_.host;
+        return -1;
+    }
+    const int fd = socket(AF_INET, SOCK_STREAM, 0);
+    const bool connectedNow = fd >= 0 && ::connect(fd, found->ai_addr, found->ai_addrlen) == 0;
+    freeaddrinfo(found);
+    if (!connectedNow) {
+        if (fd >= 0) close(fd);
+        if (error) *error = "cannot connect to " + config_.host + ":" + std::to_string(config_.port) + ": " + std::strerror(errno);
+        return -1;
+    }
+    int one = 1;
+    setsockopt(fd, IPPROTO_TCP, TCP_NODELAY, &one, sizeof(one));
+#ifdef SO_NOSIGPIPE
+    setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &one, sizeof(one));
+#endif
+    return fd;
 }
 
 bool RemoteBackend::connectOnce(std::string* error) {
@@ -118,25 +192,8 @@ bool RemoteBackend::connectOnce(std::string* error) {
         disconnect();
         return false;
     };
-    addrinfo hints{};
-    hints.ai_family = AF_INET;
-    hints.ai_socktype = SOCK_STREAM;
-    addrinfo* found = nullptr;
-    if (getaddrinfo(config_.host.c_str(), std::to_string(config_.port).c_str(), &hints, &found) != 0 || !found) {
-        return fail("cannot resolve " + config_.host);
-    }
-    const int fd = socket(AF_INET, SOCK_STREAM, 0);
-    const bool connectedNow = fd >= 0 && ::connect(fd, found->ai_addr, found->ai_addrlen) == 0;
-    freeaddrinfo(found);
-    if (!connectedNow) {
-        if (fd >= 0) close(fd);
-        return fail("cannot connect to " + config_.host + ":" + std::to_string(config_.port) + ": " + std::strerror(errno));
-    }
-    int one = 1;
-    setsockopt(fd, IPPROTO_TCP, TCP_NODELAY, &one, sizeof(one));
-#ifdef SO_NOSIGPIPE
-    setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &one, sizeof(one));
-#endif
+    const int fd = openLink(&err);
+    if (fd < 0) return fail(err);
     fd_ = fd;
 
     std::string buffer;
@@ -180,6 +237,10 @@ void RemoteBackend::publish(domain::DeviceState next) {
 }
 
 void RemoteBackend::handleLine(const std::string& line) {
+    if (!isMessage(line)) {
+        if (config_.onLog) config_.onLog(line);
+        return;
+    }
     const json m = json::parse(line, nullptr, false);
     if (!m.is_object()) return;
     if (m.contains("id") && m["id"].is_number_integer()) {
@@ -242,7 +303,8 @@ void RemoteBackend::readerMain() {
         const int fd = fd_.load();
         pollfd p{fd, POLLIN, 0};
         if (fd < 0 || poll(&p, 1, 100) <= 0) continue;
-        const ssize_t n = recv(fd, buf, sizeof(buf), 0);
+        const ssize_t n = read(fd, buf, sizeof(buf));
+        if (n < 0 && (errno == EAGAIN || errno == EINTR)) continue;
         if (n <= 0 || buffer.size() > (8u << 20)) {
             disconnect();
             buffer.clear();
@@ -263,7 +325,7 @@ json RemoteBackend::call(const std::string& method, const json& params) {
     bool sent;
     {
         std::lock_guard<std::mutex> lock(writeMutex_);
-        sent = sendAll(fd_.load(), json{{"jsonrpc", "2.0"}, {"id", id}, {"method", method}, {"params", params}}.dump() + "\n");
+        sent = writeAll(json{{"jsonrpc", "2.0"}, {"id", id}, {"method", method}, {"params", params}}.dump() + "\n");
     }
     std::unique_lock<std::mutex> lock(mutex_);
     if (sent) {
@@ -301,7 +363,7 @@ ui::DeviceInfo RemoteBackend::info() {
     ui::DeviceInfo i;
     i.firmwareVersion = firmware_ + " (remote)";
     i.hardware = device_;
-    i.address = config_.host + ":" + std::to_string(config_.port) + (connected_.load() ? "" : " (disconnected)");
+    i.address = (serial() ? config_.host : config_.host + ":" + std::to_string(config_.port)) + (connected_.load() ? "" : " (disconnected)");
     return i;
 }
 

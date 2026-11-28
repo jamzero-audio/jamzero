@@ -3,6 +3,7 @@
 #include <atomic>
 #include <condition_variable>
 #include <cstdint>
+#include <functional>
 #include <map>
 #include <memory>
 #include <mutex>
@@ -16,10 +17,12 @@
 namespace jamzero::desktop {
 
 struct RemoteConfig {
-    std::string host;          // IPv4 address or name of the node
+    std::string host;          // IPv4 address or name of the node, or a serial device ("/dev/cu.usbmodem...": the board's USB cable)
     uint16_t port = 9001;
+    uint32_t baud = 921600;    // serial only: the board's console rate
     std::string password;      // when the node asks for one
     double timeoutSeconds = 15.0;  // a command that gets no answer by then fails (a preset switch prepares first)
+    std::function<void(const std::string&)> onLog;  // the other lines (the board's console log on a serial link)
 };
 
 // The UI of a node running elsewhere (a pedal on the local network): an IUiBackend speaking the control protocol over TCP.
@@ -51,6 +54,10 @@ private:
     };
 
     bool connectOnce(std::string* error);
+    bool serial() const { return config_.host.rfind("/dev/", 0) == 0; }
+    // Opens the serial device or the TCP connection; -1 with a reason
+    int openLink(std::string* error);
+    bool writeAll(const std::string& text);
     void readerMain();
     void handleLine(const std::string& line);
     // Sends a request and waits for its answer; null when the connection fails or the answer is late

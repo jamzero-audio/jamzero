@@ -16,7 +16,7 @@
 #include "jamzero/desktop/user_package.hpp"
 
 #ifdef JAMZERO_DESKTOP_CONTROL
-#include "jamzero/desktop/control_server.hpp"
+#include "jamzero/control/tcp_server.hpp"
 #include "jamzero/desktop/remote_backend.hpp"
 #endif
 
@@ -52,7 +52,8 @@ void printUsage() {
                  "  --device-rate <hz>     ask the device for this rate (default: its own rate; the node converts to and from the package rate)\n"
                  "  --margin <frames>      extra capture frames kept against device jitter (default 0)\n"
                  "  --control-port <n>     TCP port of the remote control (default: the package's control.port, 9001; 0 = none)\n"
-                 "  --remote <host[:port]> no node here: the window drives the node at that address (a pedal on the network)\n"
+                 "  --remote <host[:port]> no node here: the window drives the node at that address (a pedal on the network),\n"
+                 "                         or on a serial device (/dev/cu.usbmodem...: a board on its USB cable, 921600 baud)\n"
                  "  --password <text>      with --remote, when that node asks for one\n"
                  "  --headless             no window: run until Ctrl-C (or --exit-after-ms)\n"
                  "  --portrait --light --scale <f>   window layout\n"
@@ -101,18 +102,22 @@ int runRemote(const std::string& target, const std::string& password, bool portr
     desktop::RemoteConfig remote;
     remote.host = target;
     const size_t colon = target.rfind(':');
-    if (colon != std::string::npos) {
+    if (colon != std::string::npos && target.rfind("/dev/", 0) != 0) {
         remote.host = target.substr(0, colon);
         remote.port = static_cast<uint16_t>(std::strtoul(target.c_str() + colon + 1, nullptr, 10));
     }
     remote.password = password;
+    remote.onLog = [](const std::string& line) {
+        if (!line.empty()) std::printf("node| %s\n", line.c_str());
+        std::fflush(stdout);
+    };
     desktop::RemoteBackend backend(remote);
     std::string error;
     if (!backend.start(&error)) {
         std::fprintf(stderr, "%s\n", error.c_str());
         return 1;
     }
-    std::printf("remote: driving %s:%u\n", remote.host.c_str(), static_cast<unsigned>(remote.port));
+    std::printf("remote: driving %s\n", backend.info().address.c_str());
     ui::UiPresenter presenter(backend);
     ui::UiConfig uiConfig;
     if (portrait) uiConfig.width = 480, uiConfig.height = 640;
@@ -228,7 +233,7 @@ int main(int argc, char** argv) {
     // Remote control: a failure to listen leaves the node playing
     control::NodeTarget controlTarget(node.host(), node.controller());
     control::Api controlApi(controlTarget);
-    std::unique_ptr<desktop::ControlServer> controlServer;
+    std::unique_ptr<control::ControlServer> controlServer;
     {
         const config::ControlSettings settings = node.controller().controlSettings();
         const uint16_t port = controlPort >= 0 ? static_cast<uint16_t>(controlPort) : settings.port;
@@ -237,7 +242,7 @@ int main(int argc, char** argv) {
             sc.password = settings.password;
             sc.device = controlApi.state()->name;
             sc.firmware = JAMZERO_VERSION " (desktop)";
-            controlServer = std::make_unique<desktop::ControlServer>(controlApi, sc);
+            controlServer = std::make_unique<control::ControlServer>(controlApi, sc);
             if (controlServer->start(port, &error)) {
                 std::printf("control: TCP port %u, %s\n", static_cast<unsigned>(controlServer->port()),
                             sc.password.empty() ? "open to the local network" : "password required");

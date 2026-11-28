@@ -12,7 +12,7 @@
 #include <thread>
 
 #include "control_fixtures.hpp"
-#include "jamzero/desktop/control_server.hpp"
+#include "jamzero/control/tcp_server.hpp"
 #include "jamzero/desktop/remote_backend.hpp"
 
 using namespace jamzero;
@@ -33,7 +33,7 @@ bool eventually(const std::function<bool()>& condition, double seconds = 3.0) {
     return condition();
 }
 
-desktop::RemoteConfig remoteTo(const desktop::ControlServer& server, std::string password = {}) {
+desktop::RemoteConfig remoteTo(const control::ControlServer& server, std::string password = {}) {
     desktop::RemoteConfig c;
     c.host = "127.0.0.1";
     c.port = server.port();
@@ -69,7 +69,7 @@ bool closedByPeer(int fd, double seconds = 3.0) {
 
 TEST_CASE("a remote UI sees the node's state and drives it over TCP") {
     ControlRig rig;
-    desktop::ControlServer server(rig.api, rig.config);
+    control::ControlServer server(rig.api, rig.config);
     std::string error;
     REQUIRE_MESSAGE(server.start(0, &error, true), error);
     desktop::RemoteBackend remote(remoteTo(server));
@@ -105,7 +105,7 @@ TEST_CASE("a remote UI sees the node's state and drives it over TCP") {
 TEST_CASE("the password is asked for, and wrong ones are refused") {
     ControlRig rig;
     rig.config.password = "pedal board";
-    desktop::ControlServer server(rig.api, rig.config);
+    control::ControlServer server(rig.api, rig.config);
     std::string error;
     REQUIRE_MESSAGE(server.start(0, &error, true), error);
     {
@@ -126,12 +126,12 @@ TEST_CASE("the password is asked for, and wrong ones are refused") {
 
 TEST_CASE("the server bounds its clients and their lines") {
     ControlRig rig;
-    desktop::ControlServer server(rig.api, rig.config);
+    control::ControlServer server(rig.api, rig.config);
     std::string error;
     REQUIRE_MESSAGE(server.start(0, &error, true), error);
-    int fds[desktop::ControlServer::kMaxClients];
+    int fds[control::ControlServer::kMaxClients];
     for (int& fd : fds) fd = rawConnect(server.port());
-    CHECK(eventually([&] { return server.clients() == desktop::ControlServer::kMaxClients; }));
+    CHECK(eventually([&] { return server.clients() == control::ControlServer::kMaxClients; }));
     const int extra = rawConnect(server.port());
     CHECK(closedByPeer(extra));  // the fifth is turned away
     CHECK(server.refused() == 1);
@@ -151,7 +151,7 @@ TEST_CASE("the server bounds its clients and their lines") {
 
 TEST_CASE("a remote UI survives the node going away and comes back with it") {
     ControlRig rig;
-    auto server = std::make_unique<desktop::ControlServer>(rig.api, rig.config);
+    auto server = std::make_unique<control::ControlServer>(rig.api, rig.config);
     std::string error;
     REQUIRE_MESSAGE(server->start(0, &error, true), error);
     const uint16_t port = server->port();
@@ -165,7 +165,7 @@ TEST_CASE("a remote UI survives the node going away and comes back with it") {
     CHECK_FALSE(remote.state()->presets.empty());  // the last state stays on screen
 
     rig.api.setVolume(-9.0f);
-    server = std::make_unique<desktop::ControlServer>(rig.api, rig.config);
+    server = std::make_unique<control::ControlServer>(rig.api, rig.config);
     REQUIRE_MESSAGE(server->start(port, &error, true), error);
     CHECK(eventually([&] { return remote.connected(); }, 5.0));
     CHECK(remote.reconnects() == 1);

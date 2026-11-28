@@ -463,7 +463,7 @@ One firmware; the mode is configuration (it selects the audio graph, controls an
 - The Effects tab shows only when the device reports effects; the clone name dialog uses `lv_keyboard` (ASCII, 64 characters). Tests drive the
  keyboard through `UiView::keyboardKeyBounds`.
 
-## Control protocol (steps 1 to 3 built)
+## Control protocol (steps 1 to 4 built)
 
 - One control model for every way of driving a node: the touch screen, footswitches, the desktop app driving a pedal, a web page,
   a MIDI bridge or an MCP adapter on a computer. It lives in a portable library (`libs/control`, above `NodeController`, which
@@ -534,10 +534,20 @@ One firmware; the mode is configuration (it selects the audio graph, controls an
   `jamzero --remote host[:port] [--password p]` is the window alone driving that node. `test_remote_control` (loopback):
   the remote state equals the node's field by field, commands both ways, password, client and line limits, the node
   going away and coming back. Checked by hand: a headless `jamzero` queried from a Python client, and the remote window
-  on it. Not built: the server in the P4 firmware (step 4), Windows sockets.
+  on it. Not built: Windows sockets.
+- Built (step 4): the server is `control/tcp_server.hpp` (BSD sockets: POSIX or lwIP; the desktop and the P4 build the same
+  file). The P4 (`esp_control.cpp`, live mode only) serves the protocol on the console UART, i.e. the board's USB cable
+  (a WCH CH343 bridge on UART0; the console runs at 921600 baud from `sdkconfig.defaults`, the ROM's own lines stay at
+  115200), as a local client, with its log lines in between (a client keeps the lines starting with `{` and shows the
+  rest); and on TCP once Ethernet is up (`control.port`). Both on core 0, priority 4, 16 KB stacks. `jamzero --remote
+  /dev/cu.usbmodem...` drives a board on its cable and prints its log (`node| ...`). Opening the port without touching
+  DTR/RTS does not reset the board (pyserial's dtr/rts settings did). Measured on the board (Jam, Marshall 1959 FIR
+  profile, no Ethernet): the window shows the board's state and health; a full state is 5.6 KB; audio 47.8% mean, 49.3%
+  worst, 0 blocks over budget while connected. Not measured: TCP on the board, the cost of a notification burst on the
+  audio, the stack high water of the two control threads.
 - Plan: (1) `libs/control` (model, identifiers, describe) with host tests: done; (2) the JSON-RPC encoding and dispatch,
   with malformed, oversized, unauthorized and unknown-method tests: done; (3) a remote `ui::IUiBackend` for the desktop app, tested against a
-  simulated node over a loopback socket: done; (4) the server in the P4 firmware. Later, on the same protocol: the web page, the MIDI
+  simulated node over a loopback socket: done; (4) the server in the P4 firmware: done (serial and TCP). Later, on the same protocol: the web page, the MIDI
   bridge, the MCP adapter, the pedal's LVGL screen as a local client, discovery (the room announce carrying the control port;
   v1 takes an address).
 

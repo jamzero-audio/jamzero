@@ -463,7 +463,7 @@ One firmware; the mode is configuration (it selects the audio graph, controls an
 - The Effects tab shows only when the device reports effects; the clone name dialog uses `lv_keyboard` (ASCII, 64 characters). Tests drive the
  keyboard through `UiView::keyboardKeyBounds`.
 
-## Control protocol (specification; step 1 built)
+## Control protocol (specification; steps 1 and 2 built)
 
 - One control model for every way of driving a node: the touch screen, footswitches, the desktop app driving a pedal, a web page,
   a MIDI bridge or an MCP adapter on a computer. It lives in a portable library (`libs/control`, above `NodeController`, which
@@ -508,10 +508,20 @@ One firmware; the mode is configuration (it selects the audio graph, controls an
   identifier is refused before the node sees anything (`Error::UnknownId`); the node's statuses pass through. Leaving a room
   is not a command of the node yet, so `selectRoom` needs a room id. `test_control` drives a real controller on the standard
   package (describe, keys on every parameter, a stage added at `pre.1`, found as `stage:pitch_sequencer`, its tempo set,
-  moved and removed, unknown identifiers). Not built yet: subscriptions and the coalescing of continuous controls (with the
-  server, step 2).
+  moved and removed, unknown identifiers).
+- Built (step 2): `control::Session` (`session.hpp`), the JSON-RPC side without a transport: a server hands it the lines
+  of one connection (`LineReader` splits them, 64 KiB at most) and writes back what it returns; `poll` gives the due
+  notifications. `isLocalAddress` and `AuthGuard` (per address, at most 64 tracked) carry the access rules above. Errors:
+  -32700 / -32600 / -32601 / -32602, then 1000 `unknown_id`, 1001 `invalid_argument`, 1002 `unknown_stream`, 1003
+  `unsupported`, 1004 `failed`, 1010 `unauthorized`, the name in `error.data.name`. A request without an id is run and not
+  answered. Coalescing: the `param.set` of one parameter among the lines of one read run once, the last value (the others
+  answer `merged`). The `state` notification leaves out the tuner and the player (their own topics) and adds `library` only
+  when the lists changed; a revision that changed only the tuner or the player sends nothing there. Effects in the state
+  carry their `address`. `test_control_session`: lines, addresses, password and lock-out, malformed requests, every method
+  with every parameter type (answered, never thrown; a request whose `method` was a number used to throw), JSON nested
+  30,000 deep, coalescing, notification rate. Not built: the socket (steps 3 and 4).
 - Plan: (1) `libs/control` (model, identifiers, describe) with host tests: done; (2) the JSON-RPC encoding and dispatch,
-  with malformed, oversized, unpaired and unknown-method tests; (3) a remote `ui::IUiBackend` for the desktop app, tested against a
+  with malformed, oversized, unauthorized and unknown-method tests: done; (3) a remote `ui::IUiBackend` for the desktop app, tested against a
   simulated node over a loopback socket; (4) the server in the P4 firmware. Later, on the same protocol: the web page, the MIDI
   bridge, the MCP adapter, the pedal's LVGL screen as a local client, discovery (the room announce carrying the control port;
   v1 takes an address).

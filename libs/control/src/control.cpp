@@ -47,6 +47,20 @@ domain::DeviceCapabilities NodeTarget::capabilities() {
     return current ? current->node->device().capabilities() : domain::DeviceCapabilities{};
 }
 
+Health NodeTarget::health() {
+    const auto current = host_.current();
+    if (!current) return {};
+    const network::NetworkStats net = current->node->session().stats();
+    Health h;
+    h.available = true;
+    h.deadlineMisses = current->node->deadlineMisses();
+    h.blocksDropped = net.blocksDropped;
+    h.packetLossPercent = net.reportedPacketLoss * 100.0;
+    h.activePeers = net.activePeers;
+    h.activeStreams = net.activeStreams;
+    return h;
+}
+
 namespace {
 
 // "pre.3" -> zone and 1-based place; false if it is not that form

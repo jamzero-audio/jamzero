@@ -30,6 +30,20 @@ struct Result {
     static Result unknownId() noexcept { return {domain::CommandStatus::InvalidArgument, Error::UnknownId}; }
 };
 
+// How the node is doing: audio deadlines and the room
+struct Health {
+    bool available = false;
+    uint64_t deadlineMisses = 0;  // audio blocks that took longer than the block period
+    uint64_t blocksDropped = 0;   // network blocks lost or late
+    double packetLossPercent = 0.0;
+    uint32_t activePeers = 0;
+    uint32_t activeStreams = 0;
+    bool operator==(const Health& o) const noexcept {
+        return available == o.available && deadlineMisses == o.deadlineMisses && blocksDropped == o.blocksDropped &&
+               packetLossPercent == o.packetLossPercent && activePeers == o.activePeers && activeStreams == o.activeStreams;
+    }
+};
+
 // What Api drives: the node controller of this device, or a stand-in in tests
 class Target {
 public:
@@ -37,6 +51,7 @@ public:
     virtual std::shared_ptr<const domain::DeviceState> state() = 0;
     virtual domain::CommandStatus submit(const domain::Command& command) = 0;
     virtual domain::DeviceCapabilities capabilities() = 0;
+    virtual Health health() { return {}; }
 };
 
 // Target of a node running on this device (its host's active instance and its controller)
@@ -46,6 +61,7 @@ public:
     std::shared_ptr<const domain::DeviceState> state() override;
     domain::CommandStatus submit(const domain::Command& command) override;
     domain::DeviceCapabilities capabilities() override;
+    Health health() override;
 
 private:
     node::NodeHost& host_;
@@ -95,6 +111,7 @@ public:
 
     Description describe();
     std::shared_ptr<const domain::DeviceState> state() { return target_.state(); }
+    Health health() { return target_.health(); }
 
     Result setMode(std::string_view mode);
     Result selectPreset(std::string_view id);

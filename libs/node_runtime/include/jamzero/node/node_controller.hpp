@@ -14,6 +14,7 @@ namespace jamzero::node {
 
 struct ControllerSettings {
     uint16_t nodeId = 0;
+    uint32_t instanceId = 0;  // random per boot for local-network discovery (0: derived from the clock)
     std::string costUnit = "cycles";
     uint64_t deadlineTicks = 0;
     config::PackageLimits limits;

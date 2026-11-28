@@ -31,6 +31,9 @@ public:
         close();
         const int fd = ::socket(AF_INET, SOCK_DGRAM, IPPROTO_IP);
         if (fd < 0) return fail(error, "socket() failed");
+        // Local-network discovery broadcasts its announces from this socket
+        const int on = 1;
+        ::setsockopt(fd, SOL_SOCKET, SO_BROADCAST, &on, sizeof(on));
         sockaddr_in addr{};
         addr.sin_family = AF_INET;
         addr.sin_addr.s_addr = htonl(INADDR_ANY);

@@ -10,6 +10,7 @@ jamzero_add_test(test_audiobus SOURCES test_audiobus.cpp LIBS jamzero::audiobus 
 jamzero_add_test(test_routing SOURCES test_routing.cpp LIBS jamzero::audiobus)
 jamzero_add_test(test_wav SOURCES test_wav.cpp LIBS jamzero::testkit)
 jamzero_add_test(test_sim_network SOURCES test_sim_network.cpp LIBS jamzero::sim_platform)
+jamzero_add_test(test_lan_discovery SOURCES test_lan_discovery.cpp LIBS jamzero::network_aoo)
 jamzero_add_test(test_live_audio SOURCES test_live_audio.cpp LIBS jamzero::desktop_io)
 if(TARGET jamzero::desktop)
     jamzero_add_test(test_duplex_bridge SOURCES test_duplex_bridge.cpp LIBS jamzero::desktop)

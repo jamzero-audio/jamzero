@@ -167,7 +167,10 @@ void checkSchemaVersion(const Node& root) {
 void parseAddress(const Node& node, const std::string& text, PeerConfig& peer) {
     unsigned parts[4] = {0, 0, 0, 0};
     size_t pos = 0;
-    for (int i = 0; i < 4; ++i) {
+    // "auto:port": the peer is found on the local network (room announces broadcast to that port)
+    const bool discover = text.compare(0, 5, "auto:") == 0;
+    if (discover) pos = 5;
+    for (int i = 0; i < 4 && !discover; ++i) {
         size_t digits = 0;
         unsigned v = 0;
         while (pos < text.size() && text[pos] >= '0' && text[pos] <= '9' && digits < 4) {
@@ -182,8 +185,10 @@ void parseAddress(const Node& node, const std::string& text, PeerConfig& peer) {
             ++pos;
         }
     }
-    if (pos >= text.size() || text[pos] != ':') fail(node.path() + "/address", "missing port");
-    ++pos;
+    if (!discover) {
+        if (pos >= text.size() || text[pos] != ':') fail(node.path() + "/address", "missing port");
+        ++pos;
+    }
     size_t digits = 0;
     uint32_t port = 0;
     while (pos < text.size() && text[pos] >= '0' && text[pos] <= '9' && digits < 6) {
@@ -195,6 +200,7 @@ void parseAddress(const Node& node, const std::string& text, PeerConfig& peer) {
     peer.ipv4 = (parts[0] << 24) | (parts[1] << 16) | (parts[2] << 8) | parts[3];
     peer.port = static_cast<uint16_t>(port);
     peer.address = text;
+    peer.discover = discover;
 }
 
 // Runs a document parser with size, depth and JSON validity checks; converts failures into a message

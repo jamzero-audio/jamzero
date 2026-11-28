@@ -72,10 +72,12 @@ bool buildModePlan(const config::LoadedPackage& package, const ModeOptions& opti
         send.busInputId = kLocalInputId;
         send.aooStreamId = kLocalSendStreamId;
         if (guitar) send.channels = 1;  // the room hears the mean of the two sides
+        bool discovered = false;
         for (const auto& p : peers) {
-            if (p.hasSend) send.destinations.push_back({network::Endpoint{p.ipv4, p.port}, p.sendSink});
+            if (p.discover) discovered |= p.hasSend;  // added when the peer is found (DiscoveryConfig)
+            else if (p.hasSend) send.destinations.push_back({network::Endpoint{p.ipv4, p.port}, p.sendSink});
         }
-        in.sendToNetwork = !send.destinations.empty();
+        in.sendToNetwork = !send.destinations.empty() || discovered;
         nc.routing.inputs.push_back(in);
         nc.localInputs.push_back({kLocalInputId, 0, guitar ? 1u : 0u});
         nc.inputTrimStream = kLocalInputId;
@@ -114,6 +116,16 @@ bool buildModePlan(const config::LoadedPackage& package, const ModeOptions& opti
             nc.routing.inputs.push_back(in);
             nc.receiveStreams.push_back({p.receiveSink, p.channels, in.id});
         }
+    }
+
+    // Peers found on the local network fill slots in the order of the room
+    for (const auto& p : peers) {
+        if (!p.discover) continue;
+        nc.discovery.room = room->id;
+        nc.discovery.port = p.port;
+        nc.discovery.instance = options.instanceId;
+        nc.discovery.sendStreamId = kLocalSendStreamId;
+        nc.discovery.remoteSinks.push_back(p.hasSend && hasLocal ? p.sendSink : 0);
     }
 
     // Controller-visible state

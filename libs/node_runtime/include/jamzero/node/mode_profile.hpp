@@ -17,6 +17,7 @@ struct ModeOptions {
     domain::DeviceMode mode = domain::DeviceMode::Guitar;
     std::string room;                // effective room id; empty = standalone
     uint16_t nodeId = 0;
+    uint32_t instanceId = 0;         // random per boot, tells this node's announces from the others' (0: derived at prepare)
     uint32_t captureChannels = 2;    // channels delivered by the platform input
     std::string costUnit = "cycles";
     uint64_t deadlineTicks = 0;

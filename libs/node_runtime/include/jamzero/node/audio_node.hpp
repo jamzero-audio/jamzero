@@ -14,6 +14,7 @@
 #include "jamzero/metrics/stats.hpp"
 #include "jamzero/metrics/trace_buffer.hpp"
 #include "jamzero/network/aoo_session.hpp"
+#include "jamzero/network/lan_discovery.hpp"
 #include "jamzero/tuner/tuner_engine.hpp"
 
 namespace jamzero::node {
@@ -44,6 +45,15 @@ struct ReceiveStreamConfig {
     audiobus::StreamId busInputId = 0;
 };
 
+// Peers found on the local network (room peers with an "auto:port" address); see network::LanDiscovery
+struct DiscoveryConfig {
+    std::string room;                   // empty: no discovery
+    uint16_t port = 0;                  // announces go to the broadcast address on this port
+    uint32_t instance = 0;              // random id of this node; 0: derived from the clock at prepare()
+    uint32_t sendStreamId = 0;          // the local stream sent to every member
+    std::vector<uint32_t> remoteSinks;  // per slot: the member's sink for our stream (0: we do not send to it)
+};
+
 struct NodeConfig {
     uint16_t nodeId = 0;
     std::string name = "JamZero";
@@ -65,6 +75,7 @@ struct NodeConfig {
     int32_t roomIndex = -1;
 
     network::AooSessionConfig aoo;  // nodeId, sampleRate and blockFrames are overridden
+    DiscoveryConfig discovery;
 
     uint32_t captureChannels = 2;  // channels delivered by the IAudioInput
     size_t costRecorderCapacity = 1 << 16;
@@ -108,6 +119,8 @@ public:
     domain::Device& device() { return *device_; }
     audiobus::AudioBus& bus() { return bus_; }
     network::AooSession& session() { return *session_; }
+    // Local-network presence (null without "auto" peers); network thread only
+    const network::LanDiscovery* discovery() const { return discovery_.get(); }
     const NodeConfig& config() const { return config_; }
     uint64_t blocksProcessed() const noexcept { return blockIndex_; }
     uint64_t deadlineMisses() const noexcept { return deadlineMisses_.get(); }
@@ -153,6 +166,9 @@ private:
     metrics::Counter deadlineMisses_;
     uint64_t blockIndex_ = 0;
     uint32_t pumpsSinceConnectionCheck_ = 0;
+    std::unique_ptr<network::LanDiscovery> discovery_;
+    uint64_t lastNtp_ = 0;  // time of the last pump, for announces received in between
+    void applyDiscovery(const network::LanDiscovery::Event& event);
     bool prepared_ = false;
 };
 

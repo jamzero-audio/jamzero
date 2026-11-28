@@ -216,6 +216,7 @@ std::shared_ptr<NodeInstance> NodeController::build(const config::LoadedPackage&
     options.mode = mode;
     options.room = room;
     options.nodeId = settings_.nodeId;
+    options.instanceId = settings_.instanceId;
     options.captureChannels = input_.channelCount();
     options.costUnit = settings_.costUnit;
     options.deadlineTicks = settings_.deadlineTicks;

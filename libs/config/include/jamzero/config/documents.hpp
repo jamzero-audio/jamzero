@@ -36,7 +36,8 @@ struct PresetRef {
 // One remote participant of a room: where our audio goes and which local sink receives theirs
 struct PeerConfig {
     std::string name;
-    std::string address;  // "a.b.c.d:port"
+    std::string address;  // "a.b.c.d:port", or "auto:port" for a peer found on the local network
+    bool discover = false;  // "auto:port": ipv4 is 0 and port is the room's announce port
     uint32_t ipv4 = 0;
     uint16_t port = 0;
     bool hasSend = false;

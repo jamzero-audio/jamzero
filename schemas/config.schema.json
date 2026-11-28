@@ -86,7 +86,7 @@
               "anyOf": [{"required": ["send_sink"]}, {"required": ["receive_sink"]}],
               "properties": {
                 "name": {"type": "string", "maxLength": 64},
-                "address": {"type": "string", "pattern": "^[0-9]{1,3}(\\.[0-9]{1,3}){3}:[0-9]{1,5}$"},
+                "address": {"type": "string", "pattern": "^([0-9]{1,3}(\\.[0-9]{1,3}){3}|auto):[0-9]{1,5}$"},
                 "send_sink": {"type": "integer", "minimum": 1, "maximum": 65535},
                 "receive_sink": {"type": "integer", "minimum": 1, "maximum": 65535},
                 "channels": {"enum": [1, 2]},

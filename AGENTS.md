@@ -75,7 +75,14 @@ budget: DSP is sized for it, and latency or capacity claims need a measurement o
   block size, latency and cost.
 - `guitar`: the chain and its presets (see the sections below). Models and IRs are validated and prepared off the audio thread; switching is
   click-free; only explicitly supported model shapes load.
-- `network_aoo`: the AoO library (sources, sinks, several streams, peers, rooms, jitter buffer, drift, retransmission). The network thread never
+- `network_aoo`: the AoO library (sources, sinks, several streams, peers, rooms, jitter buffer, drift, retransmission). Local-network
+  discovery (`lan_discovery.hpp`): a room peer whose address is `auto:port` is found without a server: every node broadcasts a
+  short announce (magic "JZLAN", version, random instance id, room id) to that port every second; a node hearing another
+  instance of its room gives it the first free `auto` slot and adds it as an AoO destination (`send_sink` of that slot),
+  moves it on a new address and removes it after 3 s of silence. Receiving needs nothing (an AoO sink takes any source).
+  Announces are validated and never reach AoO. Limit: the sink numbers are static, so it is correct for two nodes or for
+  rooms where every node uses the same numbers; three or more need each node to tell which sink it gave the other (the
+  dynamic-room milestone). The network thread never
   calls the DSP graph: bounded queues in both directions. LAN without any Internet server; WAN through a configurable AoO server, without
   assuming NAT traversal works everywhere. Metrics: packets sent, received, lost, late, sequence gaps, resend requests, jitter buffer and queue
   depths, drift, active streams and peers. No blind packet duplication.

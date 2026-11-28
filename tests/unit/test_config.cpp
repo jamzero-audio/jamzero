@@ -202,6 +202,9 @@ TEST_CASE("Configuration values are validated") {
         {"\"address\": \"10.0.0.2:9000\"", "\"address\": \"10.0.0.2\"", "missing port"},
         {"\"address\": \"10.0.0.2:9000\"", "\"address\": \"10.0.0.2:0\"", "invalid port"},
         {"\"address\": \"10.0.0.2:9000\"", "\"address\": \"host.example:9000\"", "IPv4"},
+        {"\"address\": \"10.0.0.2:9000\"", "\"address\": \"auto\"", "IPv4"},
+        {"\"address\": \"10.0.0.2:9000\"", "\"address\": \"auto:0\"", "invalid port"},
+        {"\"address\": \"10.0.0.2:9000\"", "\"address\": \"auto:9000x\"", "invalid port"},
         {"\"receive_sink\": 11", "\"receive_sink\": 12", "used by two peers"},
         {"\"receive_sink\": 11", "\"receive_sink\": 70000", "/receive_sink"},
         {"\"channels\": 2", "\"channels\": 3", "/channels"},
@@ -227,6 +230,18 @@ TEST_CASE("Configuration values are validated") {
         CHECK_MESSAGE(errorMentions(report, c.expect), report.message());
         CHECK(errorMentions(report, "config.json"));
     }
+}
+
+TEST_CASE("A room peer can be found on the local network") {
+    PackageBuilder b = packageWithConfig("\"address\": \"10.0.0.2:9000\"", "\"address\": \"auto:9100\"");
+    PackageReport report;
+    LoadedPackage pkg;
+    REQUIRE_MESSAGE(load(b, report, &pkg), report.message());
+    const auto& peer = pkg.config.rooms[0].peers[0];
+    CHECK(peer.discover);
+    CHECK(peer.ipv4 == 0);
+    CHECK(peer.port == 9100);
+    CHECK_FALSE(pkg.config.rooms[0].peers[1].discover);
 }
 
 TEST_CASE("Preset values are validated") {

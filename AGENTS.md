@@ -545,7 +545,10 @@ One firmware; the mode is configuration (it selects the audio graph, controls an
   115200), as a local client, with its log lines in between (a client keeps the lines starting with `{` and shows the
   rest); and on TCP once Ethernet is up (`control.port`). Both on core 0, priority 4, 16 KB stacks. `jamzero --remote
   /dev/cu.usbmodem...` drives a board on its cable and prints its log (`node| ...`). Opening the port without touching
-  DTR/RTS does not reset the board (pyserial's dtr/rts settings did). Measured on the board (Jam, Marshall 1959 FIR
+  DTR/RTS does not reset the board (pyserial's dtr/rts settings did). The port is opened exclusively (`TIOCEXCL`):
+  macOS lets several programs open it, and two readers (a second window, a monitor, a flash) stole each other's bytes, so
+  the board's replies went missing ("no answer from the node") while its log lines still showed. A flash that fails half
+  way leaves the board in download mode: silent and deaf until the next flash. Measured on the board (Jam, Marshall 1959 FIR
   profile, no Ethernet): the window shows the board's state and health; a full state is 5.6 KB; audio 47.8% mean, 49.3%
   worst, 0 blocks over budget while connected. The control threads have 48 KB stacks (commands prepare effects on them).
   Live mode starts the audio before the network, which comes up in a task of its own (`net-up`, core 0, priority 3): measured

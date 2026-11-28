@@ -9,9 +9,9 @@
 #include <fcntl.h>
 #include <termios.h>
 #include <unistd.h>
+#include <sys/ioctl.h>
 #if defined(__APPLE__)
 #include <IOKit/serial/ioss.h>
-#include <sys/ioctl.h>
 #endif
 
 #include <chrono>
@@ -136,7 +136,17 @@ int RemoteBackend::openLink(std::string* error) {
     if (serial()) {
         const int fd = open(config_.host.c_str(), O_RDWR | O_NOCTTY | O_NONBLOCK);
         if (fd < 0) {
-            if (error) *error = "cannot open " + config_.host + ": " + std::strerror(errno);
+            if (error) {
+                *error = "cannot open " + config_.host + ": " + std::strerror(errno);
+                if (errno == EBUSY) *error += " (another program uses the port: a JamZero window, idf.py monitor or a flash)";
+            }
+            return -1;
+        }
+        // Exclusive: two programs on one serial port steal each other's bytes (macOS lets several open it), so a second
+        // opener must fail plainly
+        if (ioctl(fd, TIOCEXCL) != 0) {
+            if (error) *error = "cannot lock " + config_.host + ": " + std::strerror(errno);
+            close(fd);
             return -1;
         }
         termios t{};

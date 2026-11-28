@@ -710,3 +710,18 @@ TEST_CASE("a preset holds a pitch sequencer with its tempo, division and pattern
     REQUIRE(parsePreset(serializePreset(doc), PackageLimits{}, again, &err));
     CHECK(again.settings.pre.items[0].params == stage.params);
 }
+
+TEST_CASE("The control block sets the port and an optional password") {
+    DeviceConfig c;
+    std::string error;
+    REQUIRE_MESSAGE(parseDeviceConfig(R"({"schema_version": 1})", PackageLimits{}, c, &error), error);
+    CHECK(c.control.port == 9001);
+    CHECK(c.control.password.empty());
+    REQUIRE_MESSAGE(parseDeviceConfig(R"({"schema_version": 1, "control": {"port": 0, "password": "pedal"}})", PackageLimits{}, c, &error),
+                    error);
+    CHECK(c.control.port == 0);
+    CHECK(c.control.password == "pedal");
+    CHECK_FALSE(parseDeviceConfig(R"({"schema_version": 1, "control": {"port": 70000}})", PackageLimits{}, c, nullptr));
+    CHECK_FALSE(parseDeviceConfig(R"({"schema_version": 1, "control": {"key": "x"}})", PackageLimits{}, c, nullptr));
+    CHECK_FALSE(parseDeviceConfig(R"({"schema_version": 1, "control": {"password": 5}})", PackageLimits{}, c, nullptr));
+}

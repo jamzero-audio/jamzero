@@ -16,6 +16,15 @@ target_include_directories(jamzero_desktop_io PUBLIC include)
 target_link_libraries(jamzero_desktop_io PUBLIC jamzero::audio_core jamzero::config jamzero::node_runtime ZLIB::ZLIB)
 jamzero_target_defaults(jamzero_desktop_io)
 
+# The control protocol over TCP: the server of a node and the UI backend of a remote one (POSIX sockets)
+if(NOT WIN32 AND TARGET jamzero_ui_core)
+    add_library(jamzero_desktop_control STATIC src/control_server.cpp src/remote_backend.cpp)
+    add_library(jamzero::desktop_control ALIAS jamzero_desktop_control)
+    target_include_directories(jamzero_desktop_control PUBLIC include)
+    target_link_libraries(jamzero_desktop_control PUBLIC jamzero::control jamzero::ui_core)
+    jamzero_target_defaults(jamzero_desktop_control)
+endif()
+
 if(JAMZERO_BUILD_DESKTOP)
     # The standalone node: duplex audio device, real UDP and clock, node runtime
     add_library(jamzero_desktop STATIC

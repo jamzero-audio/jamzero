@@ -2,7 +2,12 @@
 # Without the UI or a window library it runs headless.
 add_executable(jamzero main.cpp)
 target_link_libraries(jamzero PRIVATE jamzero::desktop)
+target_compile_definitions(jamzero PRIVATE JAMZERO_VERSION="${PROJECT_VERSION}")
 jamzero_target_defaults(jamzero)
+if(TARGET jamzero::desktop_control)
+    target_link_libraries(jamzero PRIVATE jamzero::desktop_control)
+    target_compile_definitions(jamzero PRIVATE JAMZERO_DESKTOP_CONTROL)
+endif()
 
 if(JAMZERO_BUILD_UI AND TARGET jamzero::desktop_window)
     target_link_libraries(jamzero PRIVATE jamzero::desktop_window jamzero::ui)

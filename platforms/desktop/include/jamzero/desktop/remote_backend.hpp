@@ -1,0 +1,81 @@
+#pragma once
+
+#include <atomic>
+#include <condition_variable>
+#include <cstdint>
+#include <map>
+#include <memory>
+#include <mutex>
+#include <nlohmann/json.hpp>
+#include <string>
+#include <thread>
+
+#include "jamzero/control/control.hpp"
+#include "jamzero/ui/backend.hpp"
+
+namespace jamzero::desktop {
+
+struct RemoteConfig {
+    std::string host;          // IPv4 address or name of the node
+    uint16_t port = 9001;
+    std::string password;      // when the node asks for one
+    double timeoutSeconds = 15.0;  // a command that gets no answer by then fails (a preset switch prepares first)
+};
+
+// The UI of a node running elsewhere (a pedal on the local network): an IUiBackend speaking the control protocol over TCP.
+// The state comes from subscriptions; commands of the UI (rows and indices) are sent by identifier and wait for their answer.
+// A lost connection is retried every second; meanwhile the last state stays on screen and commands fail.
+class RemoteBackend final : public ui::IUiBackend {
+public:
+    explicit RemoteBackend(RemoteConfig config);
+    ~RemoteBackend() override;
+    RemoteBackend(const RemoteBackend&) = delete;
+    RemoteBackend& operator=(const RemoteBackend&) = delete;
+
+    // Connects and reads the node's description and state; false with a reason (the backend then keeps trying in the background)
+    bool start(std::string* error);
+    void stop();
+    bool connected() const noexcept { return connected_.load(); }
+    uint64_t reconnects() const noexcept { return reconnects_.load(); }
+
+    std::shared_ptr<const domain::DeviceState> state() override;
+    domain::DeviceCapabilities capabilities() override;
+    ui::HealthInfo health() override;
+    ui::DeviceInfo info() override;
+    domain::CommandStatus submit(const domain::Command& command) override;
+
+private:
+    struct Pending {
+        bool done = false;
+        nlohmann::json reply;
+    };
+
+    bool connectOnce(std::string* error);
+    void readerMain();
+    void handleLine(const std::string& line);
+    // Sends a request and waits for its answer; null when the connection fails or the answer is late
+    nlohmann::json call(const std::string& method, const nlohmann::json& params);
+    // Sends a request and reads lines until its answer (before the reader thread runs: the handshake)
+    nlohmann::json callDirect(const std::string& method, const nlohmann::json& params, std::string& buffer, std::string* error);
+    void publish(domain::DeviceState next);
+    void disconnect();
+
+    RemoteConfig config_;
+    std::atomic<int> fd_{-1};
+    std::atomic<bool> running_{false};
+    std::atomic<bool> connected_{false};
+    std::atomic<uint64_t> reconnects_{0};
+    std::thread reader_;
+    std::mutex writeMutex_;
+    std::mutex mutex_;  // state, health, description, pending calls
+    std::condition_variable answered_;
+    std::map<int64_t, Pending> pending_;
+    int64_t nextId_ = 1;
+    std::shared_ptr<const domain::DeviceState> state_;
+    control::Description description_;
+    control::Health health_;
+    std::string device_, firmware_;
+    std::string readBuffer_;  // bytes of the handshake read after its last answer
+};
+
+}  // namespace jamzero::desktop

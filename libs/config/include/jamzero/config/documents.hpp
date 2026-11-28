@@ -74,6 +74,12 @@ struct UiSettings {
     std::string theme = "dark";
 };
 
+// Remote control (JSON-RPC over TCP, see libs/control): open to the local network unless a password is set
+struct ControlSettings {
+    uint16_t port = 9001;   // 0 = no control server
+    std::string password;   // empty = none (local addresses only)
+};
+
 struct DeviceConfig {
     uint32_t schemaVersion = 0;
     std::string name = "JamZero";
@@ -85,6 +91,7 @@ struct DeviceConfig {
     MonitorSettings monitor;
     std::vector<RoomConfig> rooms;
     UiSettings ui;
+    ControlSettings control;
 
     int32_t presetIndex(const std::string& id) const;
     const RoomConfig* findRoom(const std::string& id) const;

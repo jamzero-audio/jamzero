@@ -194,6 +194,11 @@ domain::DeviceMode NodeController::mode() const {
     return mode_;
 }
 
+config::ControlSettings NodeController::controlSettings() const {
+    std::lock_guard<std::mutex> lock(mutex_);
+    return package_ ? package_->config.control : config::ControlSettings{};
+}
+
 std::string NodeController::room() const {
     std::lock_guard<std::mutex> lock(mutex_);
     return room_;

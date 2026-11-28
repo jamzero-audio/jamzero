@@ -73,6 +73,8 @@ public:
     bool hasConfiguration() const;
     domain::DeviceMode mode() const;
     std::string room() const;
+    // The remote control settings of the imported package (defaults before an import)
+    config::ControlSettings controlSettings() const;
     const config::PackageReport& report() const { return report_; }
     const std::string& lastError() const { return lastError_; }
     ControllerStats stats() const;

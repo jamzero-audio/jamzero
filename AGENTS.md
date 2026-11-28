@@ -463,7 +463,7 @@ One firmware; the mode is configuration (it selects the audio graph, controls an
 - The Effects tab shows only when the device reports effects; the clone name dialog uses `lv_keyboard` (ASCII, 64 characters). Tests drive the
  keyboard through `UiView::keyboardKeyBounds`.
 
-## Control protocol (specification; steps 1 and 2 built)
+## Control protocol (steps 1 to 3 built)
 
 - One control model for every way of driving a node: the touch screen, footswitches, the desktop app driving a pedal, a web page,
   a MIDI bridge or an MCP adapter on a computer. It lives in a portable library (`libs/control`, above `NodeController`, which
@@ -519,10 +519,25 @@ One firmware; the mode is configuration (it selects the audio graph, controls an
   when the lists changed; a revision that changed only the tuner or the player sends nothing there. Effects in the state
   carry their `address`. `test_control_session`: lines, addresses, password and lock-out, malformed requests, every method
   with every parameter type (answered, never thrown; a request whose `method` was a number used to throw), JSON nested
-  30,000 deep, coalescing, notification rate. Not built: the socket (steps 3 and 4).
+  30,000 deep, coalescing, notification rate.
+- Built (step 3): `control/codec.hpp` holds the JSON forms both ways: the encoders the session uses, and for a client
+  `decodeState` (applies whichever parts a message holds), `decodeDescription`, `effectTypes` (a client lists them only
+  while the state has effects, as a node does), `encodeCommand` (a UI command by row and index becomes a request by
+  identifier; an index that names nothing is not sent) and `decodeStatus`; decoders never throw. `config.json` takes
+  `"control": {"port", "password"}` (port 0 = no server). `platforms/desktop` (`jamzero::desktop_control`, POSIX only):
+  `ControlServer` (one thread, `poll` every 20 ms, 4 clients, a fifth or a refused address is closed at once, a client
+  more than 4 MiB behind or past its 64 KiB line is dropped, a closing one gets 2 s to flush) and `RemoteBackend`, a
+  `ui::IUiBackend` over TCP: handshake (hello, auth, describe, state.get, subscribe), state from the notifications, a
+  command waits for its answer (15 s), sliders (param, volume, gain, stream gain) are shown at once and everything else
+  reads the state again; a lost node is retried every second, the last state stays, commands fail meanwhile. `jamzero`
+  starts the server on the node (`--control-port`, else the package's port; a failure leaves the node playing) and
+  `jamzero --remote host[:port] [--password p]` is the window alone driving that node. `test_remote_control` (loopback):
+  the remote state equals the node's field by field, commands both ways, password, client and line limits, the node
+  going away and coming back. Checked by hand: a headless `jamzero` queried from a Python client, and the remote window
+  on it. Not built: the server in the P4 firmware (step 4), Windows sockets.
 - Plan: (1) `libs/control` (model, identifiers, describe) with host tests: done; (2) the JSON-RPC encoding and dispatch,
   with malformed, oversized, unauthorized and unknown-method tests: done; (3) a remote `ui::IUiBackend` for the desktop app, tested against a
-  simulated node over a loopback socket; (4) the server in the P4 firmware. Later, on the same protocol: the web page, the MIDI
+  simulated node over a loopback socket: done; (4) the server in the P4 firmware. Later, on the same protocol: the web page, the MIDI
   bridge, the MCP adapter, the pedal's LVGL screen as a local client, discovery (the room announce carrying the control port;
   v1 takes an address).
 
@@ -596,7 +611,7 @@ not run: no Rosetta on the development Mac).
 
 - `build/host/apps/desktop/JamZero.app/Contents/MacOS/JamZero --package tests/fixtures/packages/guitarist` (or without `--package`: the user package, see Plugin) runs a real node: miniaudio duplex device (callback = audio thread), a
   `network::UdpSocket` thread with a real monotonic clock, a service thread (player decoder, retired objects) and the LVGL window (or `--headless`).
-  Options: `--list-devices`, `--input-device`, `--output-device` (substring), `--input-channel`, `--input-channels`, `--no-input`, `--no-audio`, `--buffer`,
+  Options: `--control-port`, `--remote host[:port]` and `--password` (see Control protocol), `--list-devices`, `--input-device`, `--output-device` (substring), `--input-channel`, `--input-channels`, `--no-input`, `--no-audio`, `--buffer`,
   `--device-rate` (default: the device's own rate), `--margin`, `--port`, `--settings`, `--portrait`, `--light`, `--scale`, `--exit-after-ms`. Settings default to `~/.config/jamzero/<package>.settings`.
 - `platforms/desktop`: `DuplexAudio` (miniaudio, vendored in `third_party/miniaudio`), `DuplexBridge` (device callback of any size -> node blocks, unit-tested),
   `DesktopNode` (threads and wiring), `RateAdapter` (device rate <-> node rate, below), `runWindow` (window loop shared with `ui-sim`). `apps/desktop/desktop_backend` is its `ui::IUiBackend`.

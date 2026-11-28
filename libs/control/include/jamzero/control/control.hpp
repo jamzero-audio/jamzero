@@ -91,7 +91,7 @@ struct ParamDescription {
 };
 
 struct EffectDescription {
-    std::string id, name, category, model;  // category and model: effect types only
+    std::string id, name, category, categoryName, model;  // category and model: effect types only
     std::vector<ParamDescription> params;    // the amp's knobs depend on its model: see the state
 };
 

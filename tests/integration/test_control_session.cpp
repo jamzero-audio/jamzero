@@ -6,60 +6,27 @@
 #include <string>
 #include <vector>
 
+#include "jamzero/control/codec.hpp"
 #include "jamzero/control/session.hpp"
 #include "jamzero/network/aoo_runtime.hpp"
 #include "jamzero/node/node_controller.hpp"
 #include "jamzero/node/node_host.hpp"
 #include "jamzero/sim/virtual_audio.hpp"
-#include "package_fixtures.hpp"
+#include "control_fixtures.hpp"
 
 using namespace jamzero;
+using jamzero::testing::ControlRig;
+using jamzero::testing::checkSame;
 using json = nlohmann::json;
 using control::Session;
+using domain::CommandStatus;
 
 namespace {
-
-constexpr uint32_t kRate = 48000;
-constexpr uint32_t kBlock = 64;
 constexpr uint32_t kLan = 0xC0A80105;     // 192.168.1.5
 constexpr uint32_t kPublic = 0x08080808;  // 8.8.8.8
+}  // namespace
 
-class TestClock final : public IClock {
-public:
-    uint64_t nowNs() const noexcept override { return 0; }
-    uint64_t cycles() const noexcept override {
-        return static_cast<uint64_t>(
-            std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch()).count());
-    }
-};
-
-class DropTransport final : public network::IPacketTransport {
-public:
-    void sendPacket(const uint8_t*, uint32_t, const network::Endpoint&) noexcept override {}
-};
-
-// A node of the standard package and its control API; sessions are made per test
-struct Rig {
-    TestClock clock;
-    DropTransport transport;
-    sim::SineInput input{1, 220.0, 0.3, kRate};
-    sim::CaptureOutput output{2, kRate * 4};
-    node::NodeHost host{output, kBlock};
-    node::NodeController controller{host, input, transport, clock, {}};
-    control::NodeTarget target{host, controller};
-    control::Api api{target};
-    control::AuthGuard guard;
-    control::SessionConfig config;
-
-    Rig() {
-        network::initAooRuntime(16u << 20);
-        testing::PackageBuilder b;
-        testing::makeStandardPackage(b);
-        std::string error;
-        REQUIRE_MESSAGE(controller.importPackage(std::make_shared<config::MemoryFileSource>(b.source), &error), error);
-        config.firmware = "test";
-    }
-};
+namespace {
 
 // Sends lines through a session and parses what comes back
 std::vector<json> send(Session& s, const std::vector<std::string>& lines, double now = 0.0, bool* open = nullptr) {
@@ -102,7 +69,7 @@ TEST_CASE("local addresses only without a password") {
     CHECK(control::isLocalAddress(kLan));
     CHECK(control::isLocalAddress(0xA9FE0102));  // 169.254.1.2
     CHECK_FALSE(control::isLocalAddress(kPublic));
-    Rig rig;
+    ControlRig rig;
     CHECK(Session(rig.api, rig.config, rig.guard, kLan).admitted(0.0));
     CHECK_FALSE(Session(rig.api, rig.config, rig.guard, kPublic).admitted(0.0));
     rig.config.password = "secret";
@@ -110,7 +77,7 @@ TEST_CASE("local addresses only without a password") {
 }
 
 TEST_CASE("hello, describe, state.get and commands by identifier") {
-    Rig rig;
+    ControlRig rig;
     Session s(rig.api, rig.config, rig.guard, kLan);
     const json hello = call(s, "hello", {{"protocol", 1}, {"client", "test"}});
     CHECK(hello["result"]["protocol"] == 1);
@@ -147,7 +114,7 @@ TEST_CASE("hello, describe, state.get and commands by identifier") {
 }
 
 TEST_CASE("malformed requests get JSON-RPC errors and never reach the node") {
-    Rig rig;
+    ControlRig rig;
     Session s(rig.api, rig.config, rig.guard, kLan);
     const uint64_t revision = rig.api.state()->revision;
     auto r = send(s, {"not json", "[1,2]", R"({"id":3,"method":"hello"})", R"({"jsonrpc":"2.0","id":4,"method":5})"});
@@ -175,7 +142,7 @@ TEST_CASE("malformed requests get JSON-RPC errors and never reach the node") {
 }
 
 TEST_CASE("a password is required first, and wrong ones lock the address") {
-    Rig rig;
+    ControlRig rig;
     rig.config.password = "correct horse";
     Session s(rig.api, rig.config, rig.guard, kPublic);
     CHECK(call(s, "hello")["result"]["password"] == true);
@@ -198,7 +165,7 @@ TEST_CASE("a password is required first, and wrong ones lock the address") {
 }
 
 TEST_CASE("values for one parameter in one read are merged, the last one applied") {
-    Rig rig;
+    ControlRig rig;
     Session s(rig.api, rig.config, rig.guard, kLan);
     std::vector<std::string> lines;
     for (int i = 0; i < 20; ++i) {
@@ -219,7 +186,7 @@ TEST_CASE("values for one parameter in one read are merged, the last one applied
 }
 
 TEST_CASE("subscribers get the state on a change, at most 10 a second, with its revision") {
-    Rig rig;
+    ControlRig rig;
     Session s(rig.api, rig.config, rig.guard, kLan);
     std::vector<std::string> out;
     s.poll(out, 0.0);
@@ -251,7 +218,7 @@ TEST_CASE("subscribers get the state on a change, at most 10 a second, with its 
 }
 
 TEST_CASE("any method with parameters of any type is answered, never thrown") {
-    Rig rig;
+    ControlRig rig;
     Session s(rig.api, rig.config, rig.guard, kLan);
     const char* methods[] = {"hello", "auth", "describe", "state.get", "subscribe", "mode.set", "preset.select", "room.select",
                              "volume.set", "mute.set", "gain.set", "stream.set", "effect.enable", "param.set", "effect.set_type",
@@ -276,4 +243,69 @@ TEST_CASE("any method with parameters of any type is answered, never thrown") {
     const std::string deep = std::string(30000, '[') + std::string(30000, ']');
     CHECK_NOTHROW(s.handle({deep, R"({"jsonrpc":"2.0","id":{"a":[1]},"method":"hello"})", "\xff\xfe", "{}", "null"}, out, 0.0));
     CHECK(out.size() == 5);
+}
+
+
+TEST_CASE("the state survives the trip through JSON, and UI commands become requests by identifier") {
+    ControlRig rig;
+    CHECK(rig.api.setEffectType("pre.1", "pitch_sequencer").ok());
+    CHECK(rig.api.setEffectType("post.1", "reverb").ok());
+    CHECK(rig.api.setStreamGain(rig.api.state()->streams.at(0).id, -6.0f).ok());
+    const auto original = rig.api.state();
+
+    control::Description described;
+    REQUIRE(control::decodeDescription(json::parse(control::describeJson(rig.api.describe()).dump()), described));
+    domain::DeviceState decoded;
+    decoded.effectTypes = control::effectTypes(described);
+    REQUIRE(control::decodeState(json::parse(control::stateJson(*original).dump()), decoded));
+    checkSame(*original, decoded);
+    CHECK(described.capabilities.supportedModes == rig.target.capabilities().supportedModes);
+    CHECK(described.capabilities.maxVolumeDb == rig.target.capabilities().maxVolumeDb);
+
+    // A UI command on the decoded state, sent as a request, acts on the node like the command itself
+    Session s(rig.api, rig.config, rig.guard, kLan);
+    const auto run = [&](const domain::Command& c) {
+        std::string method;
+        json params;
+        REQUIRE(control::encodeCommand(decoded, c, method, params));
+        const json reply = call(s, method, params);
+        domain::DeviceState next = decoded;
+        REQUIRE(control::decodeState(call(s, "state.get")["result"]["state"], next));
+        decoded = next;
+        return control::decodeStatus(reply);
+    };
+    int seq = -1;
+    for (size_t i = 0; i < decoded.effects.size(); ++i) {
+        if (decoded.effects[i].type == "pitch_sequencer") seq = static_cast<int>(i);
+    }
+    REQUIRE(seq >= 0);
+    const int tempo = 0;
+    REQUIRE(decoded.effects[static_cast<size_t>(seq)].params[tempo].key == "tempo");
+    CHECK(run(domain::Command::setEffectParam(seq, tempo, 150.0f)) == CommandStatus::Ok);
+    CHECK(rig.api.state()->effects[static_cast<size_t>(seq)].params[tempo].value == doctest::Approx(150.0f));
+    CHECK(run(domain::Command::moveEffect(seq, 1)) == CommandStatus::Ok);  // to the other side of the amp
+    CHECK(run(domain::Command::setVolume(99.0f)) == CommandStatus::Clamped);
+    CHECK(run(domain::Command::selectPreset(1)) == CommandStatus::Ok);
+    CHECK(rig.api.state()->presetIndex == 1);
+    CHECK(run(domain::Command::changeMode(domain::DeviceMode::Monitor)) == CommandStatus::Ok);
+    CHECK(decoded.effects.empty());
+    decoded.effectTypes.clear();  // a node without a guitar chain lists no types (a client does the same)
+    checkSame(*rig.api.state(), decoded);
+
+    // Indices that name nothing are not sent
+    std::string method;
+    json params;
+    CHECK_FALSE(control::encodeCommand(decoded, domain::Command::selectPreset(99), method, params));
+    CHECK_FALSE(control::encodeCommand(decoded, domain::Command::setEffectParam(99, 0, 1.0f), method, params));
+    CHECK(control::decodeStatus(json::parse(R"({"error":{"data":{"name":"unknown_stream"}}})")) == CommandStatus::UnknownStream);
+    CHECK(control::decodeStatus(json::parse("42")) == CommandStatus::Failed);
+
+    // Decoding whatever a peer sends never throws
+    for (const char* text : {"null", "[]", R"({"mode":5,"effects":[{"params":[{"min":"x"}],"address":"pre.x"}],"presets":7})",
+                             R"({"library":{"models":[1,{"path":2}]},"player":{"track":[]},"tuner":"x"})"}) {
+        domain::DeviceState d;
+        CHECK_NOTHROW(control::decodeState(json::parse(text), d));
+        control::Description desc;
+        CHECK_NOTHROW(control::decodeDescription(json::parse(text), desc));
+    }
 }

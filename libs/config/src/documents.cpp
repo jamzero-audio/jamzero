@@ -242,7 +242,7 @@ const RoomConfig* DeviceConfig::findRoom(const std::string& id) const {
 
 bool parseDeviceConfig(std::string_view text, const PackageLimits& limits, DeviceConfig& out, std::string* error) {
     return parseDocument(text, limits, error, [&](const Node& root) {
-        root.expectObject({"schema_version", "device", "audio", "preset", "presets", "aoo", "monitor", "rooms", "ui"});
+        root.expectObject({"schema_version", "device", "audio", "preset", "presets", "aoo", "monitor", "rooms", "ui", "control"});
         checkSchemaVersion(root);
         DeviceConfig cfg;
         cfg.schemaVersion = kSchemaVersion;
@@ -375,6 +375,13 @@ bool parseDeviceConfig(std::string_view text, const PackageLimits& limits, Devic
             cfg.ui.screenTimeoutSeconds = ui.u32("screen_timeout_s", 60, 0, 86400);
             cfg.ui.theme = ui.str("theme", "dark", 16);
             if (cfg.ui.theme != "dark" && cfg.ui.theme != "light") fail(ui.path() + "/theme", "expected dark or light");
+        }
+
+        if (root.has("control")) {
+            const Node control = root.child("control");
+            control.expectObject({"port", "password"});
+            cfg.control.port = static_cast<uint16_t>(control.u32("port", 9001, 0, 65535));
+            cfg.control.password = control.str("password", "", 128);
         }
 
         out = std::move(cfg);

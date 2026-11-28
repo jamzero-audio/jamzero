@@ -162,7 +162,7 @@ Description Api::describe() {
     }
     for (int c = 0; c < static_cast<int>(guitar::CoreEffect::Count); ++c) {
         const guitar::EffectInfo& info = guitar::coreInfo(static_cast<guitar::CoreEffect>(c));
-        EffectDescription e{info.id, info.name, "", "", {}};
+        EffectDescription e{info.id, info.name, "", "", "", {}};
         for (int i = 0; i < info.paramCount; ++i) e.params.push_back(describeParam(info.params[i]));
         d.fixed.push_back(std::move(e));
     }
@@ -171,7 +171,7 @@ Description Api::describe() {
             const auto type = static_cast<dsp::StageType>(t);
             if (std::string(guitar::stageCategory(type).id) != category.id) continue;
             const guitar::EffectInfo& info = guitar::stageTypeInfo(type);
-            EffectDescription e{info.id, info.name, category.id, guitar::stageModelName(type), {}};
+            EffectDescription e{info.id, info.name, category.id, category.name, guitar::stageModelName(type), {}};
             for (int i = 0; i < info.paramCount; ++i) e.params.push_back(describeParam(info.params[i]));
             d.types.push_back(std::move(e));
         }

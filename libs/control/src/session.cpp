@@ -1,5 +1,7 @@
 #include "jamzero/control/session.hpp"
 
+#include "jamzero/control/codec.hpp"
+
 #include <map>
 #include <nlohmann/json.hpp>
 
@@ -48,117 +50,6 @@ bool sameSecret(std::string_view given, std::string_view secret) noexcept {
         diff |= g ^ static_cast<unsigned char>(secret[i]);
     }
     return diff == 0;
-}
-
-json paramJson(const ParamDescription& p) {
-    json j{{"key", p.key}, {"name", p.name}, {"unit", p.unit}, {"min", p.min}, {"max", p.max}, {"step", p.step}, {"default", p.def}};
-    if (!p.labels.empty()) j["labels"] = p.labels;
-    return j;
-}
-
-json describeJson(const Description& d) {
-    json fixed = json::array(), types = json::array();
-    for (const auto& e : d.fixed) {
-        json params = json::array();
-        for (const auto& p : e.params) params.push_back(paramJson(p));
-        fixed.push_back({{"id", e.id}, {"name", e.name}, {"params", params}});
-    }
-    for (const auto& e : d.types) {
-        json params = json::array();
-        for (const auto& p : e.params) params.push_back(paramJson(p));
-        types.push_back({{"id", e.id}, {"name", e.name}, {"category", e.category}, {"model", e.model}, {"params", params}});
-    }
-    const auto& c = d.capabilities;
-    return {{"protocol", d.protocol},
-            {"modes", d.modes},
-            {"limits",
-             {{"presets", c.maxPresets}, {"rooms", c.maxRooms}, {"streams", c.maxStreams},
-              {"volume_db", {c.minVolumeDb, c.maxVolumeDb}}, {"gain_db", {c.minGainDb, c.maxGainDb}}}},
-            {"fixed", fixed},
-            {"types", types}};
-}
-
-const char* zoneName(domain::EffectZone z) {
-    return z == domain::EffectZone::BeforeAmp ? "pre" : z == domain::EffectZone::AfterAmp ? "post" : "fixed";
-}
-
-json tunerJson(const domain::TunerState& t) {
-    return {{"available", t.available}, {"active", t.active}, {"voiced", t.voiced}, {"note", t.note}, {"octave", t.octave},
-            {"cents", t.cents}, {"hz", t.frequencyHz}, {"reference_hz", t.referenceHz}};
-}
-
-json playerJson(const domain::DeviceState& s) {
-    const auto& p = s.player;
-    json track = nullptr;
-    if (p.trackIndex >= 0 && p.trackIndex < static_cast<int>(s.tracks.size())) track = s.tracks[static_cast<size_t>(p.trackIndex)].id;
-    return {{"state", domain::playbackStateName(p.state)}, {"track", track}, {"position_ms", p.positionMs},
-            {"duration_ms", p.durationMs}, {"duration_exact", p.durationExact}, {"underruns", p.underruns}, {"error", p.error}};
-}
-
-json libraryJson(const domain::DeviceState& s) {
-    auto items = [](const std::vector<domain::LibraryItem>& list) {
-        json a = json::array();
-        for (const auto& i : list) a.push_back({{"path", i.path}, {"name", i.name}, {"folder", i.folder}});
-        return a;
-    };
-    json tracks = json::array();
-    for (const auto& t : s.tracks) tracks.push_back({{"id", t.id}, {"name", t.name}});
-    return {{"models", items(s.models)}, {"cabinets", items(s.cabinets)}, {"tracks", tracks}};
-}
-
-// The state without the tuner, the player and the library lists, which have their own notifications or change rarely
-json coreJson(const domain::DeviceState& s) {
-    json presets = json::array(), rooms = json::array(), streams = json::array(), effects = json::array();
-    for (const auto& p : s.presets) presets.push_back({{"id", p.id}, {"name", p.name}, {"folder", p.folder}});
-    for (const auto& r : s.rooms) rooms.push_back({{"id", r.id}, {"name", r.name}});
-    for (const auto& st : s.streams) {
-        streams.push_back({{"id", st.id}, {"name", st.name}, {"gain_db", st.gainDb}, {"muted", st.muted}, {"remote", st.remote}});
-    }
-    for (size_t row = 0; row < s.effects.size(); ++row) {
-        const auto& e = s.effects[row];
-        json params = json::array();
-        for (const auto& p : e.params) {
-            json j{{"key", p.key}, {"name", p.name}, {"unit", p.unit}, {"min", p.min}, {"max", p.max}, {"step", p.step}, {"value", p.value}};
-            if (!p.labels.empty()) j["labels"] = p.labels;
-            params.push_back(std::move(j));
-        }
-        json effect{{"address", effectAddress(s, static_cast<int>(row))}, {"id", e.id}, {"name", e.name}, {"type", e.type},
-                    {"zone", zoneName(e.zone)}, {"toggleable", e.toggleable}, {"enabled", e.enabled}, {"main_params", e.mainParams},
-                    {"params", params}};
-        if (e.stepCountParam >= 0 && e.firstStepParam >= 0) {
-            effect["steps"] = {{"count", e.params[static_cast<size_t>(e.stepCountParam)].key},
-                               {"first", e.params[static_cast<size_t>(e.firstStepParam)].key}};
-        }
-        effects.push_back(std::move(effect));
-    }
-    const auto id = [](const auto& list, int32_t index) -> json {
-        if (index < 0 || index >= static_cast<int32_t>(list.size())) return nullptr;
-        return list[static_cast<size_t>(index)].id;
-    };
-    return {{"name", s.name},
-            {"mode", domain::deviceModeName(s.mode)},
-            {"presets", presets},
-            {"preset", id(s.presets, s.presetIndex)},
-            {"modified", s.presetModified},
-            {"writable", s.presetsWritable},
-            {"rooms", rooms},
-            {"room", id(s.rooms, s.roomIndex)},
-            {"connection", domain::connectionStateName(s.connection)},
-            {"volume_db", s.volumeDb},
-            {"muted", s.muted},
-            {"gain_db", s.inputGainDb},
-            {"streams", streams},
-            {"effects", effects},
-            {"model", s.modelPath},
-            {"cabinet", s.cabinetPath}};
-}
-
-json fullState(const domain::DeviceState& s) {
-    json j = coreJson(s);
-    j["library"] = libraryJson(s);
-    j["tuner"] = tunerJson(s.tuner);
-    j["player"] = playerJson(s);
-    return j;
 }
 
 // A string member of an object, or "" (never throws, whatever the client sent)
@@ -303,7 +194,7 @@ std::string Session::dispatch(const json& m, bool skip, double now) {
     if (method == "describe") return answer(response(id, describeJson(api_.describe())));
     if (method == "state.get") {
         const auto s = api_.state();
-        return answer(response(id, {{"revision", s->revision}, {"state", fullState(*s)}}));
+        return answer(response(id, {{"revision", s->revision}, {"state", stateJson(*s)}}));
     }
     if (method == "subscribe") {
         if (!p.contains("topics") || !p["topics"].is_array()) return bad("topics: an array");
@@ -407,9 +298,7 @@ void Session::poll(std::vector<std::string>& out, double now) {
     }
     if (subHealth_ && now - lastHealth_ >= config_.healthInterval) {
         const Health h = api_.health();
-        out.push_back(notification("health", {{"available", h.available}, {"deadline_misses", h.deadlineMisses},
-                                              {"blocks_dropped", h.blocksDropped}, {"packet_loss_percent", h.packetLossPercent},
-                                              {"peers", h.activePeers}, {"streams", h.activeStreams}}));
+        out.push_back(notification("health", healthJson(h)));
         lastHealth_ = now;
     }
 }

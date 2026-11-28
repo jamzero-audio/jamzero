@@ -34,6 +34,9 @@ struct NetworkStats {
 
     // Jitter buffer fill ratio averaged over incoming sources (0 empty .. 1 full), -1 if no source
     double jitterBufferFill = -1.0;
+    // Largest jitter buffer depth over the receive streams (s), -1 without one; moves with adaptiveLatency
+    double sinkLatencySeconds = -1.0;
+    uint32_t latencyChanges = 0;  // depth changes made by adaptiveLatency (measurements and backoffs)
     // Largest measured local clock deviation vs. the NTP reference in ppm (from AoO's DLL), 0 if unknown
     double driftPpm = 0.0;
     // Last packet loss ratio reported by a sink ping (0..1)

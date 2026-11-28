@@ -51,6 +51,8 @@ bool buildModePlan(const config::LoadedPackage& package, const ModeOptions& opti
         // Jam trades robustness for latency: shallow jitter buffer and a short retransmission window
         nc.aoo.sinkLatencySeconds = std::min(nc.aoo.sinkLatencySeconds, 0.005);
         nc.aoo.resendBufferSeconds = 0.1;
+        // ... and lower still when the measured link allows it (5 ms is the start value and the ceiling)
+        nc.aoo.adaptiveLatency = true;
     }
 
     // Local input

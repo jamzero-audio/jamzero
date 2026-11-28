@@ -29,6 +29,11 @@ struct AooSessionConfig {
     uint32_t txRingBlocks = 16;         // audio thread -> AoO source queue depth
     uint32_t rxRingBlocks = 16;         // AoO sink -> audio thread queue depth
     uint32_t rxPrefillBlocks = 1;       // blocks of silence queued at start; adds this much latency
+    // Measured jitter buffer (latency_policy.hpp): sinkLatencySeconds is the start value and the ceiling; each new source is
+    // pinged for probeSeconds, then the depth drops to what the link needs; an underrun raises it again
+    bool adaptiveLatency = false;
+    double probeSeconds = 2.0;
+    double latencyMargin = 2.0;  // ASSUMED, see LatencyPolicy
 };
 
 // One node's AoO transport: independent send streams (AoO sources) and receive streams (AoO sinks).

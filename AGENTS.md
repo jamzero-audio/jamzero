@@ -82,7 +82,13 @@ budget: DSP is sized for it, and latency or capacity claims need a measurement o
   moves it on a new address and removes it after 3 s of silence. Receiving needs nothing (an AoO sink takes any source).
   Announces are validated and never reach AoO. Limit: the sink numbers are static, so it is correct for two nodes or for
   rooms where every node uses the same numbers; three or more need each node to tell which sink it gave the other (the
-  dynamic-room milestone). The network thread never
+  dynamic-room milestone).
+  Measured jitter buffer (`latency_policy.hpp`, `AooSessionConfig::adaptiveLatency`, on in Jam): a stream starts at the
+  configured depth (Jam: at most 5 ms), the sink pings each new source every 50 ms for 2 s, then the depth drops to
+  (p95 - min of the round trips + one block) x 2, at least one block (the factor 2 and the block are ASSUMED margins); an
+  underrun later raises it (x1.5 + one block, up to the configured depth) and nothing lowers it again until a new source
+  appears. A change resets the AoO stream (a short gap); underruns within 0.5 s of a change are not counted against it.
+  AoO stamps its pings with the system clock, so the simulator checks the mechanism, not the depth. The network thread never
   calls the DSP graph: bounded queues in both directions. LAN without any Internet server; WAN through a configurable AoO server, without
   assuming NAT traversal works everywhere. Metrics: packets sent, received, lost, late, sequence gaps, resend requests, jitter buffer and queue
   depths, drift, active streams and peers. No blind packet duplication.

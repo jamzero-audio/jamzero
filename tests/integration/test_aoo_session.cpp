@@ -170,3 +170,22 @@ TEST_CASE("the same inputs always produce the same audio") {
     p2.run(sent);
     CHECK(tk::hashSignal(p1.received) == tk::hashSignal(p2.received));
 }
+
+TEST_CASE("A measured link lowers the jitter buffer after the probe and the stream keeps playing") {
+    // The simulated delays are virtual time while AoO stamps its pings with the system clock, so the measured spread is the
+    // host's; this checks the mechanism (new source -> pings -> one depth change), the boards measure real links
+    AooSessionConfig cfg;
+    cfg.sinkLatencySeconds = 0.005;
+    cfg.adaptiveLatency = true;
+    cfg.probeSeconds = 1.0;
+    Pair p(cfg, idealLink(0.15));
+    CHECK(p.b->stats().sinkLatencySeconds == doctest::Approx(0.005));
+    p.run(tk::makeSine(440.0, 0.5, kRate, 4 * kRate));
+    const auto s = p.b->stats();
+    MESSAGE("jitter buffer after the probe: " << s.sinkLatencySeconds * 1000.0 << " ms, changes " << s.latencyChanges);
+    CHECK(s.sinkLatencySeconds < 0.005);
+    CHECK(s.sinkLatencySeconds >= 64.0 / kRate - 1e-9);
+    CHECK(s.latencyChanges >= 1);
+    // The last second plays: the change cost at most a short gap
+    CHECK(tk::rms(p.received, p.received.size() - kRate) > 0.3);
+}

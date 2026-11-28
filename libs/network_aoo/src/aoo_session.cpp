@@ -17,6 +17,7 @@
 #include "jamzero/block_ring.hpp"
 #include "jamzero/metrics/stats.hpp"
 #include "jamzero/network/aoo_runtime.hpp"
+#include "jamzero/network/latency_policy.hpp"
 
 namespace jamzero::network {
 
@@ -74,6 +75,13 @@ struct ReceiveStream {
     std::vector<RemoteSource> remotes;
     std::atomic<uint64_t> consumed{0};
     uint64_t produced = 0;
+
+    // Measured jitter buffer (network side; latency is also read by stats())
+    std::atomic<double> latency{0.0};
+    std::vector<double> rtts;     // round trips of the current probe
+    bool probing = false;
+    double probeStart = 0.0;      // seconds (session clock)
+    double changedAt = -1e9;      // last depth change: underruns right after it come from the reset it causes
 };
 
 // User data passed to AoO's poll-mode event handlers
@@ -103,6 +111,24 @@ struct AooSession::Impl {
     Counter blocksDropped, blocksResent, blocksXRun, framesResent, bufferOverruns, bufferUnderruns;
     Counter streamStarts, streamStops, txOverruns, rxUnderruns, rxOverruns;
     std::atomic<double> reportedLoss{0.0};
+    std::atomic<uint32_t> latencyChanges{0};
+    double nowSeconds = 0.0;  // time of the last pump
+
+    LatencyPolicy latencyPolicy() const noexcept {
+        LatencyPolicy p;
+        p.blockSeconds = static_cast<double>(config.blockFrames) / config.sampleRate;
+        p.minSeconds = p.blockSeconds;
+        p.maxSeconds = config.sinkLatencySeconds;
+        p.margin = config.latencyMargin;
+        p.probeSeconds = config.probeSeconds;
+        return p;
+    }
+    void setLatency(ReceiveStream& r, double seconds) {
+        r.sink->setLatency(seconds);
+        r.latency.store(seconds, std::memory_order_relaxed);
+        r.changedAt = nowSeconds;
+        latencyChanges.fetch_add(1, std::memory_order_relaxed);
+    }
 
     Impl(const AooSessionConfig& c, IPacketTransport& t, metrics::TraceBuffer* tr, const IClock* cl)
         : config(c), transport(t), trace(tr), clock(cl) {}
@@ -202,6 +228,21 @@ void AooSession::Impl::handleEvent(ReceiveStream* sink, SendStream*, const AooEv
                 if (const PeerAddr* peer = peerFor(e.sourceAdd.endpoint.address, e.sourceAdd.endpoint.addrlen)) {
                     sink->remotes.push_back(RemoteSource{peer, e.sourceAdd.endpoint.id, false});
                 }
+                // A new source: measure the link from the safe depth
+                if (config.adaptiveLatency) {
+                    if (sink->latency.load(std::memory_order_relaxed) != config.sinkLatencySeconds) setLatency(*sink, config.sinkLatencySeconds);
+                    sink->rtts.clear();
+                    sink->probing = true;
+                    sink->probeStart = nowSeconds;
+                }
+            }
+            break;
+        case kAooEventSourcePing:
+            if (sink && sink->probing && sink->rtts.size() < sink->rtts.capacity()) {
+                const auto& p = e.sourcePing;
+                const double rtt = (static_cast<double>(static_cast<int64_t>(p.t4 - p.t1)) - static_cast<double>(static_cast<int64_t>(p.t3 - p.t2))) /
+                                   4294967296.0;
+                if (rtt >= 0.0) sink->rtts.push_back(rtt);
             }
             break;
         case kAooEventSourceRemove:
@@ -220,7 +261,15 @@ void AooSession::Impl::handleEvent(ReceiveStream* sink, SendStream*, const AooEv
         case kAooEventBlockXRun: blocksXRun.add(static_cast<uint64_t>(std::max<int32_t>(e.blockXRun.count, 0))); break;
         case kAooEventFrameResend: framesResent.add(static_cast<uint64_t>(std::max<int32_t>(e.frameResend.count, 0))); break;
         case kAooEventBufferOverrun: bufferOverruns.add(); break;
-        case kAooEventBufferUnderrun: bufferUnderruns.add(); break;
+        case kAooEventBufferUnderrun:
+            bufferUnderruns.add();
+            // The measured depth was too small: raise it (not during a probe, and not for the reset a change itself causes)
+            if (config.adaptiveLatency && sink && !sink->probing && nowSeconds - sink->changedAt > 0.5) {
+                const double now = sink->latency.load(std::memory_order_relaxed);
+                const double next = backoffSinkLatency(now, latencyPolicy());
+                if (next > now) setLatency(*sink, next);
+            }
+            break;
         case kAooEventSinkPing: reportedLoss.store(static_cast<double>(e.sinkPing.packetLoss)); break;
         default: break;
     }
@@ -300,6 +349,11 @@ bool AooSession::addReceiveStream(uint32_t sinkId, uint32_t channels, std::strin
         return fail("AooSink::setup failed");
     }
     r->sink->setLatency(cfg.sinkLatencySeconds);
+    r->latency.store(cfg.sinkLatencySeconds, std::memory_order_relaxed);
+    if (cfg.adaptiveLatency) {
+        r->sink->setPingInterval(0.05);  // enough round trips for the probe
+        r->rtts.reserve(128);            // bounded: the probe stops adding when full
+    }
     r->sink->setDynamicResampling(cfg.dynamicResampling ? kAooTrue : kAooFalse);
     r->sink->setResendData(cfg.resendEnabled ? kAooTrue : kAooFalse);
     if (cfg.packetSizeBytes > 0) r->sink->setPacketSize(static_cast<AooInt32>(cfg.packetSizeBytes));
@@ -385,6 +439,14 @@ bool AooSession::popReceiveBlock(uint32_t sinkId, AudioBlock& out, bool& valid) 
 void AooSession::pump(uint64_t ntpNow) {
     if (!impl_->started) return;
     const uint32_t frames = impl_->config.blockFrames;
+    impl_->nowSeconds = secondsFromNtp(ntpNow);
+    // End of a probe: the depth the measured link needs, if lower than the current one
+    for (auto& r : impl_->receives) {
+        if (!r->probing || impl_->nowSeconds - r->probeStart < impl_->config.probeSeconds) continue;
+        r->probing = false;
+        const double target = chooseSinkLatency(r->rtts, impl_->latencyPolicy());
+        if (target < r->latency.load(std::memory_order_relaxed) - 1e-4) impl_->setLatency(*r, target);
+    }
 
     // Send direction: queued audio blocks enter the AoO sources
     for (auto& s : impl_->sends) {
@@ -519,6 +581,8 @@ NetworkStats AooSession::stats() {
         }
     }
     s.rxQueueDepth = i.receives.empty() ? 0 : minDepth;
+    for (const auto& r : i.receives) s.sinkLatencySeconds = std::max(s.sinkLatencySeconds, r->latency.load(std::memory_order_relaxed));
+    s.latencyChanges = i.latencyChanges.load(std::memory_order_relaxed);
     if (fillCount > 0) s.jitterBufferFill = fillSum / fillCount;
     return s;
 }

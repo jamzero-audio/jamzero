@@ -1,0 +1,85 @@
+#include "esp_control.hpp"
+
+#include <cstdio>
+#include <memory>
+#include <vector>
+
+#include "driver/uart.h"
+#include "driver/uart_vfs.h"
+#include "esp_pthread.h"
+#include "esp_timer.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
+#include "jamzero/control/tcp_server.hpp"
+
+namespace jamzero::esp {
+
+namespace {
+
+constexpr int kCore = 0;              // the control core
+constexpr UBaseType_t kPriority = 4;  // under the control task (5) and the player (8)
+constexpr uart_port_t kUart = UART_NUM_0;
+
+struct Serial {
+    control::Api* api = nullptr;
+    control::SessionConfig config;
+    control::AuthGuard guard;
+};
+
+double secondsNow() { return esp_timer_get_time() / 1e6; }
+
+void serialTaskMain(void* arg) {
+    auto* s = static_cast<Serial*>(arg);
+    control::Session session(*s->api, s->config, s->guard, 0x7F000001u);  // the cable: local, like loopback
+    control::LineReader reader;
+    std::vector<std::string> lines, out;
+    char buf[256];
+    for (;;) {
+        const int n = uart_read_bytes(kUart, buf, sizeof(buf), pdMS_TO_TICKS(20));
+        const double now = secondsNow();
+        lines.clear();
+        out.clear();
+        if (n > 0 && !reader.feed(buf, static_cast<size_t>(n), lines)) reader = control::LineReader();  // an oversized line: start over
+        if (!lines.empty()) session.handle(lines, out, now);
+        session.poll(out, now);
+        for (std::string& line : out) {
+            line += '\n';
+            std::fwrite(line.data(), 1, line.size(), stdout);  // one call: a whole line between the log lines
+            std::fflush(stdout);
+        }
+    }
+}
+
+}  // namespace
+
+void startSerialControl(control::Api& api, const control::SessionConfig& config) {
+    // printf keeps working through the driver; a client reads both and keeps the JSON lines
+    std::fflush(stdout);
+    uart_driver_install(kUart, 2048, 8192, 0, nullptr, 0);
+    uart_vfs_dev_use_driver(kUart);
+    auto* s = new Serial;
+    s->api = &api;
+    s->config = config;
+    xTaskCreatePinnedToCore(serialTaskMain, "ctl-serial", 16384, s, kPriority, nullptr, kCore);
+}
+
+bool startTcpControl(control::Api& api, const control::SessionConfig& config, uint16_t port, std::string* error) {
+    // ESP-IDF's default std::thread stack is 3 KB: the session encodes the state as JSON
+    esp_pthread_cfg_t cfg = esp_pthread_get_default_config();
+    cfg.stack_size = 16384;
+    cfg.prio = kPriority;
+    cfg.pin_to_core = kCore;
+    cfg.thread_name = "ctl-tcp";
+    esp_pthread_set_cfg(&cfg);
+    static control::ControlServer* server = nullptr;
+    if (server) return true;
+    auto* candidate = new control::ControlServer(api, config);
+    if (!candidate->start(port, error)) {
+        delete candidate;
+        return false;
+    }
+    server = candidate;
+    return true;
+}
+
+}  // namespace jamzero::esp

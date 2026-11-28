@@ -23,6 +23,7 @@
 #include "esp_clk_tree.h"
 #include "esp_cpu.h"
 #include "esp_heap_caps.h"
+#include "esp_control.hpp"
 #include "esp_platform.hpp"
 #include "esp_shield.hpp"
 #include "esp_random.h"
@@ -1201,6 +1202,16 @@ void controlTaskMain(void*) {
 
 #if CONFIG_JAMZERO_REAL_I2S
     // Live audio: the benchmark phases drive the audio task with synthetic pacing, so on the board it just runs and reports
+    // Remote control: on the USB cable from now on, and on TCP once the network is up
+    auto* controlTarget = new control::NodeTarget(a.host, *a.controller);
+    auto* controlApi = new control::Api(*controlTarget);
+    control::SessionConfig controlConfig;
+    const config::ControlSettings controlSettings = a.controller->controlSettings();
+    controlConfig.password = controlSettings.password;
+    controlConfig.device = controlApi->state()->name;
+    controlConfig.firmware = "ESP32-P4";
+    esp::startSerialControl(*controlApi, controlConfig);
+    std::printf("  control: on the USB serial console (%u baud)\n", static_cast<unsigned>(CONFIG_ESP_CONSOLE_UART_BAUDRATE));
     // A package with a room plays it: the network comes up before the audio (DHCP, else AutoIP on a direct cable)
     if (!a.host.current()->node->config().discovery.room.empty() || !a.host.current()->node->config().sendStreams.empty()) {
         esp::EthernetInfo eth;
@@ -1211,6 +1222,15 @@ void controlTaskMain(void*) {
         std::string socketError;
         if (up && a.transport.open(9000, &socketError)) std::printf("  udp socket on port 9000: the room is open\n");
         else std::printf("  no network (%s): playing alone\n", socketError.empty() ? "no address" : socketError.c_str());
+        std::string controlError;
+        if (up && controlSettings.port != 0) {
+            if (esp::startTcpControl(*controlApi, controlConfig, controlSettings.port, &controlError)) {
+                std::printf("  control: TCP %s:%u, %s\n", ipText(eth.ipv4).c_str(), static_cast<unsigned>(controlSettings.port),
+                            controlConfig.password.empty() ? "open to the local network" : "password required");
+            } else {
+                std::printf("  control: no TCP server (%s)\n", controlError.c_str());
+            }
+        }
     }
     command("set_volume 0 dB", Command::setVolume(0.0f));
     xTaskNotifyGive(a.audioTask);

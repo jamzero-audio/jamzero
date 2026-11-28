@@ -13,12 +13,12 @@ if(NOT CMAKE_BUILD_EARLY_EXPANSION)
 
     include(${JAMZERO_ROOT}/cmake/JamZeroOptions.cmake)
     include(${JAMZERO_ROOT}/cmake/ThirdParty.cmake)
-    foreach(lib audio_core metrics domain dsp guitar config player tuner audiobus audio_device network_aoo node_runtime)
+    foreach(lib audio_core metrics domain dsp guitar config player tuner audiobus audio_device network_aoo node_runtime control)
         add_subdirectory(${JAMZERO_ROOT}/libs/${lib} ${CMAKE_BINARY_DIR}/jamzero/${lib})
     endforeach()
 endif()
 
-idf_component_register(SRCS "main.cpp" "esp_platform.cpp" "esp_shield.cpp" "wavenet_int16_pie.cpp" "resample_pie.cpp" INCLUDE_DIRS "." "${CMAKE_CURRENT_LIST_DIR}/../../../libs/guitar/src" REQUIRES lwip esp_eth esp_netif esp_event pthread esp_timer esp_hw_support esp_system fatfs heap esp_driver_i2c esp_driver_i2s esp_driver_gpio sdmmc esp_driver_sdmmc)
+idf_component_register(SRCS "main.cpp" "esp_platform.cpp" "esp_shield.cpp" "wavenet_int16_pie.cpp" "resample_pie.cpp" "esp_control.cpp" INCLUDE_DIRS "." "${CMAKE_CURRENT_LIST_DIR}/../../../libs/guitar/src" REQUIRES lwip esp_eth esp_netif esp_event pthread esp_timer esp_hw_support esp_system fatfs heap esp_driver_i2c esp_driver_i2s esp_driver_gpio sdmmc esp_driver_sdmmc esp_driver_uart)
 
 if(NOT CMAKE_BUILD_EARLY_EXPANSION)
     # AoO includes the BSD socket headers (for address types); lwIP provides them on the target
@@ -41,7 +41,9 @@ if(NOT CMAKE_BUILD_EARLY_EXPANSION)
         list(FILTER aoo_sources EXCLUDE REGEX "src/net/(server|tcp_server)\\.cpp$")
         set_target_properties(aoo PROPERTIES SOURCES "${aoo_sources}")
     endif()
-    target_link_libraries(${COMPONENT_LIB} PRIVATE jamzero::node_runtime jamzero::audio_device)
+    target_link_libraries(${COMPONENT_LIB} PRIVATE jamzero::node_runtime jamzero::audio_device jamzero::control)
+    # The control server includes the BSD socket headers, which lwIP provides on the target
+    target_link_libraries(jamzero_control PRIVATE idf::lwip)
 endif()
 
 # The package is a plain directory of files; here it is baked into a read-only FAT partition (-DJAMZERO_P4_PACKAGE=<folder>

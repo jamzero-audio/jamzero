@@ -1110,6 +1110,40 @@ bool sdTestPhase(const char* root) {
 }
 #endif
 
+#if CONFIG_JAMZERO_REAL_I2S
+// Live mode: what the network bring-up needs once it has an address
+struct LiveNetwork {
+    control::Api* api;
+    control::SessionConfig config;
+    config::ControlSettings settings;
+};
+
+// Brings Ethernet up behind the audio (up to 60 s), then opens the room's socket and the TCP control
+void liveNetworkTaskMain(void* arg) {
+    std::unique_ptr<LiveNetwork> n(static_cast<LiveNetwork*>(arg));
+    App& a = *app;
+    esp::EthernetInfo eth;
+    const int64_t t0 = esp_timer_get_time();
+    const bool up = esp::startEthernet(60000, eth);
+    std::printf("  ethernet: link %s, address %s after %.0f ms\n", eth.linkUp ? "up" : "down", eth.hasAddress ? ipText(eth.ipv4).c_str() : "none",
+                (esp_timer_get_time() - t0) / 1000.0);
+    std::string socketError;
+    if (up && a.transport.open(9000, &socketError)) std::printf("  udp socket on port 9000: the room is open\n");
+    else std::printf("  no network (%s): playing alone\n", socketError.empty() ? "no address" : socketError.c_str());
+    std::string controlError;
+    if (up && n->settings.port != 0) {
+        if (esp::startTcpControl(*n->api, n->config, n->settings.port, &controlError)) {
+            std::printf("  control: TCP %s:%u, %s\n", ipText(eth.ipv4).c_str(), static_cast<unsigned>(n->settings.port),
+                        n->config.password.empty() ? "open to the local network" : "password required");
+        } else {
+            std::printf("  control: no TCP server (%s)\n", controlError.c_str());
+        }
+    }
+    n.reset();
+    vTaskDelete(nullptr);
+}
+#endif
+
 void controlTaskMain(void*) {
     App& a = *app;
     bool pass = true;
@@ -1214,26 +1248,11 @@ void controlTaskMain(void*) {
     std::printf("  control: on the USB serial console (%u baud)\n", static_cast<unsigned>(CONFIG_ESP_CONSOLE_UART_BAUDRATE));
     command("set_volume 0 dB", Command::setVolume(0.0f));
     xTaskNotifyGive(a.audioTask);
-    // A package with a room plays it once the network is up (DHCP, else AutoIP on a direct cable); the audio plays meanwhile,
-    // and on its own when there is no cable
+    // A package with a room plays it once the network is up (DHCP, else AutoIP on a direct cable), from a task of its own: the
+    // audio plays at once, alone until then, and for good without a cable
     if (!a.host.current()->node->config().discovery.room.empty() || !a.host.current()->node->config().sendStreams.empty()) {
-        esp::EthernetInfo eth;
-        const int64_t t0 = esp_timer_get_time();
-        const bool up = esp::startEthernet(60000, eth);
-        std::printf("  ethernet: link %s, address %s after %.0f ms\n", eth.linkUp ? "up" : "down", eth.hasAddress ? ipText(eth.ipv4).c_str() : "none",
-                    (esp_timer_get_time() - t0) / 1000.0);
-        std::string socketError;
-        if (up && a.transport.open(9000, &socketError)) std::printf("  udp socket on port 9000: the room is open\n");
-        else std::printf("  no network (%s): playing alone\n", socketError.empty() ? "no address" : socketError.c_str());
-        std::string controlError;
-        if (up && controlSettings.port != 0) {
-            if (esp::startTcpControl(*controlApi, controlConfig, controlSettings.port, &controlError)) {
-                std::printf("  control: TCP %s:%u, %s\n", ipText(eth.ipv4).c_str(), static_cast<unsigned>(controlSettings.port),
-                            controlConfig.password.empty() ? "open to the local network" : "password required");
-            } else {
-                std::printf("  control: no TCP server (%s)\n", controlError.c_str());
-            }
-        }
+        xTaskCreatePinnedToCore(liveNetworkTaskMain, "net-up", 12288, new LiveNetwork{controlApi, controlConfig, controlSettings}, 3, nullptr,
+                                kControlCore);
     }
     std::printf("\n== Live audio through the shield (status every 5 s)\n");
     uint64_t lastOverruns = a.i2sPort.stats().rxOverruns, lastTimeouts = a.i2sPort.stats().txTimeouts;

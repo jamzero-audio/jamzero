@@ -46,8 +46,9 @@ void serialTaskMain(void* arg) {
         session.poll(out, now);
         for (std::string& line : out) {
             line += '\n';
-            std::fwrite(line.data(), 1, line.size(), stdout);  // one call: a whole line between the log lines
-            std::fflush(stdout);
+            // One driver call holds the UART for the whole line, so a log line of another task cannot cut it (stdio would split
+            // a long line into several writes)
+            uart_write_bytes(kUart, line.data(), line.size());
         }
     }
 }

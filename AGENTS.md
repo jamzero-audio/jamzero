@@ -548,8 +548,10 @@ One firmware; the mode is configuration (it selects the audio graph, controls an
   DTR/RTS does not reset the board (pyserial's dtr/rts settings did). Measured on the board (Jam, Marshall 1959 FIR
   profile, no Ethernet): the window shows the board's state and health; a full state is 5.6 KB; audio 47.8% mean, 49.3%
   worst, 0 blocks over budget while connected. The control threads have 48 KB stacks (commands prepare effects on them).
-  Live mode starts the audio before the network: without a cable the node plays alone at once (the network search used
-  to hold the sound for 60 s). Not measured: TCP on the board, the cost of a notification burst on the
+  Live mode starts the audio before the network, which comes up in a task of its own (`net-up`, core 0, priority 3): measured
+  on the board without a cable, the sound and the status lines start 3 s after reset (the network search used to hold them
+  for 60 s). The serial thread writes each JSON line in one `uart_write_bytes` call (the driver holds the UART for the
+  whole line), so a log line of another task cannot cut a long reply (a 15 KB `describe` takes 0.16 s at 921600 baud). Not measured: TCP on the board, the cost of a notification burst on the
   audio, the stack high water of the two control threads.
 - Plan: (1) `libs/control` (model, identifiers, describe) with host tests: done; (2) the JSON-RPC encoding and dispatch,
   with malformed, oversized, unauthorized and unknown-method tests: done; (3) a remote `ui::IUiBackend` for the desktop app, tested against a

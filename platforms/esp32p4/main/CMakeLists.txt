@@ -44,5 +44,7 @@ if(NOT CMAKE_BUILD_EARLY_EXPANSION)
     target_link_libraries(${COMPONENT_LIB} PRIVATE jamzero::node_runtime jamzero::audio_device)
 endif()
 
-# The package is a plain directory of files; here it is baked into a read-only FAT partition
-fatfs_create_rawflash_image(package ${CMAKE_CURRENT_LIST_DIR}/../../../tests/fixtures/packages/p4bench FLASH_IN_PROJECT PRESERVE_TIME)
+# The package is a plain directory of files; here it is baked into a read-only FAT partition (-DJAMZERO_P4_PACKAGE=<folder>
+# puts another one in, such as a test package kept outside the repository)
+set(JAMZERO_P4_PACKAGE "${CMAKE_CURRENT_LIST_DIR}/../../../tests/fixtures/packages/p4bench" CACHE PATH "Package folder baked into flash")
+fatfs_create_rawflash_image(package ${JAMZERO_P4_PACKAGE} FLASH_IN_PROJECT PRESERVE_TIME)

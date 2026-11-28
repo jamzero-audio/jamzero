@@ -609,7 +609,19 @@ cd platforms/esp32p4 && ./run_emu.sh   # builds, runs in the emulator, prints JA
   muted -80 to -83 dBFS RMS (peak -66 to -71), played hard peaks of -16 to -22 dBFS (RMS -34 to -43): at least 16 dB of headroom,
   so +6 to +9 dB of PGA could be used (not done). Processing per block (the I2S read and write waits subtracted, `MeterInput` /
   `MeterOutput`): mean 68%, worst 73%, against 72% p99 in the synthetic bench. The DMA runs during the package import before the
-  audio task reads, so about 9900 rx overruns are counted at start (reported apart). Not done: listening, the codec and I2S delays.
+  audio task reads, so about 9900 rx overruns are counted at start (reported apart).
+  Live mode options: `CONFIG_JAMZERO_LIVE_PRESET` (part of a preset name to start on; empty: the package's preset) and
+  `CONFIG_JAMZERO_LIVE_CYCLE` (every preset 20 s each: the board has no buttons yet); volume 0 dB. With
+  `CONFIG_JAMZERO_SD_TEST` the package comes from the card. A package with a room brings up Ethernet (DHCP, else AutoIP) and the
+  UDP socket before the audio, and the status lines add the room (streams, jitter buffer, packets, losses).
+  `-DJAMZERO_P4_PACKAGE=<folder>` bakes another package into flash (a test package kept outside the repository).
+  Listened on the board (a user's preset: pitch sequencer + a Kemper FIR profile + gate, at 0 dB): sounds right; output peaks
+  about -13.5 dBFS, processing 60% mean and 72% worst, 0 clipped, 0 overruns over 3 min; the gate gives exact silence when not
+  playing.
+  Two boards with shields in Jam (room `lan` with an `auto` peer, a Kemper Marshall 1959 profile, direct cable with AutoIP): the
+  guitar on board A is heard on board B; both report one stream, a measured jitter buffer of 3.1-3.9 ms, about 30,000 packets
+  each way in 45 s, 0 lost, 0 resent, 0 underruns; processing 48-49% mean, 54-62% worst (first block after start excepted).
+  Not measured: the latency with real audio (needs a cable from one output to the other input), the codec and I2S delays.
 - The emulator build is slow (about 100 s); use the native tests for fast iteration.
 - AoO's network client (`AooClient`: rooms on an AoO server, NAT traversal) is built on the P4 (`JAMZERO_AOO_NET`, off on the
   host): `compat/aoo_osc_int_compat.hpp` adds an `int` overload to oscpack's stream operators (int32_t is `long` on this

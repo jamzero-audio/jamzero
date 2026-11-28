@@ -1167,7 +1167,8 @@ void controlTaskMain(void*) {
     a.controller = std::make_unique<node::NodeController>(a.host, *a.audioIn, a.transport, a.clock, settings);
 
     xTaskCreatePinnedToCore(audioTaskMain, "audio", 12288, nullptr, kAudioPriority, &a.audioTask, kAudioCore);
-    xTaskCreatePinnedToCore(networkTaskMain, "net", 8192, nullptr, kNetworkPriority, nullptr, kControlCore);
+    // 16 KB: with AoO's network client built in, AoO keeps larger packet buffers on the stack when it sends (8 KB overflowed in send_ping)
+    xTaskCreatePinnedToCore(networkTaskMain, "net", 16384, nullptr, kNetworkPriority, nullptr, kControlCore);
 
     const int64_t importStart = esp_timer_get_time();
     std::string error;
@@ -1200,11 +1201,48 @@ void controlTaskMain(void*) {
 
 #if CONFIG_JAMZERO_REAL_I2S
     // Live audio: the benchmark phases drive the audio task with synthetic pacing, so on the board it just runs and reports
-    command("set_volume -20 dB (headphones may be plugged in later)", Command::setVolume(-20.0f));
+    // A package with a room plays it: the network comes up before the audio (DHCP, else AutoIP on a direct cable)
+    if (!a.host.current()->node->config().discovery.room.empty() || !a.host.current()->node->config().sendStreams.empty()) {
+        esp::EthernetInfo eth;
+        const int64_t t0 = esp_timer_get_time();
+        const bool up = esp::startEthernet(60000, eth);
+        std::printf("  ethernet: link %s, address %s after %.0f ms\n", eth.linkUp ? "up" : "down", eth.hasAddress ? ipText(eth.ipv4).c_str() : "none",
+                    (esp_timer_get_time() - t0) / 1000.0);
+        std::string socketError;
+        if (up && a.transport.open(9000, &socketError)) std::printf("  udp socket on port 9000: the room is open\n");
+        else std::printf("  no network (%s): playing alone\n", socketError.empty() ? "no address" : socketError.c_str());
+    }
+    command("set_volume 0 dB", Command::setVolume(0.0f));
     xTaskNotifyGive(a.audioTask);
     std::printf("\n== Live audio through the shield (status every 5 s)\n");
     uint64_t lastOverruns = a.i2sPort.stats().rxOverruns, lastTimeouts = a.i2sPort.stats().txTimeouts;
     std::printf("  rx overruns before the audio started (the DMA ran during the import): %llu\n", static_cast<unsigned long long>(lastOverruns));
+    uint32_t liveWindows = 0;
+    size_t livePreset = 0;
+#if CONFIG_JAMZERO_LIVE_CYCLE
+    const bool cycle = true;
+#else
+    const bool cycle = false;
+#endif
+    {
+        // The package's preset, or the first one whose name contains CONFIG_JAMZERO_LIVE_PRESET
+        const auto state = a.host.current()->node->device().snapshot();
+        livePreset = state->presetIndex >= 0 ? static_cast<size_t>(state->presetIndex) : 0;
+#ifdef CONFIG_JAMZERO_LIVE_PRESET
+        const std::string wanted = CONFIG_JAMZERO_LIVE_PRESET;
+#else
+        const std::string wanted;
+#endif
+        for (size_t i = 0; !wanted.empty() && i < state->presets.size(); ++i) {
+            if (state->presets[i].name.find(wanted) == std::string::npos) continue;
+            livePreset = i;
+            command(("select_preset " + state->presets[i].name).c_str(), Command::selectPreset(static_cast<int32_t>(i)));
+            break;
+        }
+        if (livePreset < state->presets.size()) {
+            std::printf("  now playing: %s%s\n", state->presets[livePreset].name.c_str(), cycle ? " (the presets change every 20 s)" : "");
+        }
+    }
     for (;;) {
         vTaskDelay(pdMS_TO_TICKS(5000));
         const auto in = a.inputMeter->takeWindow();
@@ -1223,6 +1261,25 @@ void controlTaskMain(void*) {
                     static_cast<unsigned long long>(conv.writeFailures), 20.0 * std::log10(std::fmax(a.output.peak(), 1e-9f)));
         lastOverruns = io.rxOverruns;
         lastTimeouts = io.txTimeouts;
+        if (a.transport.isOpen()) {
+            const auto ns = a.host.current()->node->session().stats();
+            std::printf("  room: streams %u, jitter buffer %.2f ms fill %.2f, packets in %llu out %llu, dropped %llu, resent %llu, underruns %llu\n",
+                        static_cast<unsigned>(ns.activeStreams), ns.sinkLatencySeconds * 1000.0, ns.jitterBufferFill,
+                        static_cast<unsigned long long>(ns.packetsReceived), static_cast<unsigned long long>(ns.packetsSent),
+                        static_cast<unsigned long long>(ns.blocksDropped), static_cast<unsigned long long>(ns.blocksResent),
+                        static_cast<unsigned long long>(ns.bufferUnderruns));
+        }
+        // No buttons on the board yet: walk through the presets (found ones included), 20 s each
+        a.output.resetPeak();
+        if (cycle && ++liveWindows % 4 == 0) {
+            const auto presets = a.host.current()->node->device().snapshot()->presets;
+            if (presets.size() > 1) {
+                livePreset = (livePreset + 1) % presets.size();
+                const auto& p = presets[livePreset];
+                command(("now playing: " + (p.folder.empty() ? p.name : p.folder + "/" + p.name)).c_str(),
+                        Command::selectPreset(static_cast<int32_t>(livePreset)));
+            }
+        }
     }
 #endif
 

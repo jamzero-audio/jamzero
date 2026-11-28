@@ -69,6 +69,7 @@ std::vector<domain::EffectTypeInfo> makeEffectTypes() {
     for (const guitar::StageCategory& category : guitar::stageCategories()) {
         for (int t = 1; t < static_cast<int>(dsp::StageType::Count); ++t) {
             const auto type = static_cast<dsp::StageType>(t);
+            if (!dsp::stageTypeBuilt(type)) continue;
             if (std::string(guitar::stageCategory(type).id) != category.id) continue;
             const guitar::EffectInfo& info = guitar::stageTypeInfo(type);
             out.push_back({info.id, info.name, category.id, category.name, guitar::stageModelName(type)});

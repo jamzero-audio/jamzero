@@ -3,7 +3,9 @@
 #include <algorithm>
 
 #include "jamzero/dsp/delay_effect.hpp"
+#if JAMZERO_FUZZ_FACTORY
 #include "jamzero/dsp/fuzz_factory_effect.hpp"
+#endif
 #include "jamzero/dsp/pitch_effect.hpp"
 #include "jamzero/dsp/pitch_sequencer_effect.hpp"
 #include "jamzero/dsp/reverb_effect.hpp"
@@ -38,7 +40,9 @@ std::unique_ptr<StageEffect> makeStageEffect(StageType type) {
         case StageType::DelayTwoTap: return std::make_unique<DelayEffect>(DelayEffect::Kind::TwoTap);
         case StageType::DelaySerial: return std::make_unique<DelayEffect>(DelayEffect::Kind::Serial);
         case StageType::DelayRhythm: return std::make_unique<DelayEffect>(DelayEffect::Kind::Rhythm);
+#if JAMZERO_FUZZ_FACTORY
         case StageType::FuzzFactory: return std::make_unique<FuzzFactoryEffect>();
+#endif
         case StageType::PitchSequencer: return std::make_unique<PitchSequencerEffect>();
         case StageType::Reverb: return std::make_unique<ReverbEffect>(ReverbEffect::Kind::Reverb);
         case StageType::Ambience: return std::make_unique<ReverbEffect>(ReverbEffect::Kind::Ambience);

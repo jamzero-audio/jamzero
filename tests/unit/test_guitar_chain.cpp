@@ -2,6 +2,7 @@
 
 #include <cmath>
 
+#include "jamzero/dsp/stage_effect.hpp"
 #include "jamzero/guitar/effect_table.hpp"
 #include "jamzero/guitar/guitar_chain.hpp"
 #include "jamzero/guitar/neural_model.hpp"
@@ -193,6 +194,7 @@ TEST_CASE("the effect table reads and writes the preset") {
     // Every stage type can be placed on the add rows and keeps what is written at both ends of its range
     for (int t = 1; t < static_cast<int>(dsp::StageType::Count); ++t) {
         const auto type = static_cast<dsp::StageType>(t);
+        if (!dsp::stageTypeBuilt(type)) continue;  // left out of this build (the ESP32-P4 configuration)
         GuitarPreset q;
         REQUIRE(setEffectType(q, 2, type));
         CHECK(effectType(q, 2) == type);

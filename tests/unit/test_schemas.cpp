@@ -8,6 +8,7 @@
 
 #include <nlohmann/json.hpp>
 
+#include "jamzero/dsp/stage_effect.hpp"
 #include "jamzero/config/documents.hpp"
 
 using namespace jamzero::config;
@@ -99,6 +100,8 @@ TEST_CASE("Schemas and parsers accept exactly the same keys") {
         REQUIRE(schema.contains("examples"));
         REQUIRE(schema["examples"].size() == 1);
         const json& example = schema["examples"][0];
+        // The preset example uses every stage type, the Fuzz Factory included
+        if (!jamzero::dsp::stageTypeBuilt(jamzero::dsp::StageType::FuzzFactory) && std::string(c.file).find("preset") != std::string::npos) continue;
 
         // The documented example is a real, valid document
         CHECK(c.parse(example.dump()));

@@ -439,8 +439,12 @@ One firmware; the mode is configuration (it selects the audio graph, controls an
   user's "Map of the Problematique" preset (sequencer + a FIR amp profile from a Kemper + gate) 63.5% p99 from flash and 62.9%
   from the SD card, 0 blocks over budget; sequencer + FIR crunch + a convolution cab 73.5%; sequencer + NAM Lite + cab 133%
   (does not fit). Not measured on a real guitar signal (pick attacks make the shifter jump, which costs more) nor over a whole
-  pattern. Preparing a Fuzz Factory preset overflows the 32 KB stack of the P4's control task (`CircuitT::dc_point()`, about
-  4.4 KB short) and the firmware reboots in a loop: not fixed. The other stages were not measured on the board.
+  pattern. The Fuzz Factory is left out of the P4 firmware (`JAMZERO_FUZZ_FACTORY` OFF in its CMake; `dsp::stageTypeBuilt`):
+  it takes 95 to 114% of a core there, and preparing it needs a deep stack (`CircuitT::dc_point()` puts about 20 KB on it:
+  `Static` 2.9 KB, a `LinT<double>` 8.8 KB, the matrices of `build_base`), which overflowed the control task. Without the
+  option the type is in no list, `describe` or command, and a preset naming it is refused at load. Known, not fixed:
+  `recover()` runs the same `dc_point()` on the audio thread (12 KB stack on the P4), so the stage would need that state
+  preallocated before it could run there. The other stages were not measured on the board.
 - Not built: modulation, an expression pedal, other circuit models than the Fuzz Factory.
 
 ## Editing and saving presets
@@ -543,7 +547,9 @@ One firmware; the mode is configuration (it selects the audio graph, controls an
   /dev/cu.usbmodem...` drives a board on its cable and prints its log (`node| ...`). Opening the port without touching
   DTR/RTS does not reset the board (pyserial's dtr/rts settings did). Measured on the board (Jam, Marshall 1959 FIR
   profile, no Ethernet): the window shows the board's state and health; a full state is 5.6 KB; audio 47.8% mean, 49.3%
-  worst, 0 blocks over budget while connected. Not measured: TCP on the board, the cost of a notification burst on the
+  worst, 0 blocks over budget while connected. The control threads have 48 KB stacks (commands prepare effects on them).
+  Live mode starts the audio before the network: without a cable the node plays alone at once (the network search used
+  to hold the sound for 60 s). Not measured: TCP on the board, the cost of a notification burst on the
   audio, the stack high water of the two control threads.
 - Plan: (1) `libs/control` (model, identifiers, describe) with host tests: done; (2) the JSON-RPC encoding and dispatch,
   with malformed, oversized, unauthorized and unknown-method tests: done; (3) a remote `ui::IUiBackend` for the desktop app, tested against a

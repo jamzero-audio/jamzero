@@ -294,7 +294,7 @@ const EffectInfo& stageTypeInfo(dsp::StageType type) noexcept {
 
 dsp::StageType stageTypeFromId(std::string_view id) noexcept {
     for (int i = 1; i < static_cast<int>(dsp::StageType::Count); ++i) {
-        if (id == kStages[i].id) return static_cast<dsp::StageType>(i);
+        if (id == kStages[i].id) return dsp::stageTypeBuilt(static_cast<dsp::StageType>(i)) ? static_cast<dsp::StageType>(i) : dsp::StageType::None;
     }
     return dsp::StageType::None;
 }

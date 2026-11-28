@@ -10,6 +10,7 @@
 #include <thread>
 #include <vector>
 
+#include "jamzero/dsp/stage_effect.hpp"
 #include "jamzero/desktop/file_settings_store.hpp"
 #include "jamzero/sim/virtual_audio.hpp"
 #include "jamzero/network/aoo_runtime.hpp"
@@ -817,7 +818,9 @@ TEST_CASE("Every stage type runs in the chain and sounds") {
     const double bare = playedPeak(rig, 200);
     REQUIRE(bare > 0.01);
     const auto types = stateOf(rig)->effectTypes;
-    REQUIRE(types.size() == 11);
+    size_t built = 0;
+    for (int t = 1; t < static_cast<int>(dsp::StageType::Count); ++t) built += dsp::stageTypeBuilt(static_cast<dsp::StageType>(t));
+    REQUIRE(types.size() == built);
     for (const auto& t : types) {
         CAPTURE(t.id);
         REQUIRE(rig.controller.submit(Command::setEffectType(kEffectAddPre, t.id)) == CommandStatus::Ok);
@@ -1450,7 +1453,7 @@ TEST_CASE("A stage moves within its zone and across the amp, and the sound follo
     CHECK(s->effects[kEffectAddPre].zone == domain::EffectZone::BeforeAmp);
     CHECK(s->effects[kEffectAddPre].position == 0);
     CHECK(s->effects[kEffectAddPre + 1].position == 1);
-    CHECK(s->effectTypes.front().category == "drive");  // grouped by category
+    CHECK(s->effectTypes.front().category == (dsp::stageTypeBuilt(dsp::StageType::FuzzFactory) ? "drive" : "delay"));  // grouped by category
     CHECK(s->effectTypes.back().category == "reverb");
 
     REQUIRE(rig.controller.submit(Command::moveEffect(kEffectAddPre, 1)) == CommandStatus::Ok);

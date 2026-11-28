@@ -5,6 +5,8 @@
 #include <string>
 
 #include "jamzero/control/control.hpp"
+#include "jamzero/dsp/stage_effect.hpp"
+#include "jamzero/guitar/effect_table.hpp"
 #include "jamzero/network/aoo_runtime.hpp"
 #include "jamzero/node/node_controller.hpp"
 #include "jamzero/node/node_host.hpp"
@@ -153,4 +155,16 @@ TEST_CASE("identifiers that name nothing are refused without reaching the node")
     CHECK(rig.api.enableEffect("cabinet", true).error == Error::UnknownId);
     CHECK(rig.api.moveEffect("pre.9", 1).error == Error::UnknownId);
     CHECK(rig.state()->revision == revision);
+}
+
+TEST_CASE("a type this build leaves out is in no list and no command") {
+    Rig rig;
+    const control::Description d = rig.api.describe();
+    bool fuzz = false;
+    for (const auto& t : d.types) fuzz = fuzz || t.id == "fuzz_factory";
+    CHECK(fuzz == dsp::stageTypeBuilt(dsp::StageType::FuzzFactory));
+    if (!dsp::stageTypeBuilt(dsp::StageType::FuzzFactory)) {
+        CHECK(guitar::stageTypeFromId("fuzz_factory") == dsp::StageType::None);
+        CHECK_FALSE(rig.api.setEffectType("pre.1", "fuzz_factory").ok());
+    }
 }

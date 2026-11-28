@@ -575,6 +575,15 @@ cd platforms/esp32p4 && ./run_emu.sh   # builds, runs in the emulator, prints JA
 - The emulator has no I2S: audio stays synthetic there, the ES8388 is a register-file I2C device (`--i2c-dev 0:0x10`).
 - Live I2S audio is behind `CONFIG_JAMZERO_REAL_I2S` (default off); it compiles but has not run on hardware.
 - The emulator build is slow (about 100 s); use the native tests for fast iteration.
+- Two boards: `CONFIG_JAMZERO_PAIR_ROLE` = 1 (A, sends 220 Hz) or 2 (B, 330 Hz) skips the benchmark phases and joins room `lan`
+  (one peer, `auto:9000`) in Jam: DHCP, else AutoIP; the boards find each other (local-network discovery, below), then 30 s with
+  statistics every second; after 15 s each mutes its own input and must hear the other's tone (median of the muted seconds).
+  One build folder per role: `idf.py -B build-pair-a -D SDKCONFIG=build-pair-a/sdkconfig -D "SDKCONFIG_DEFAULTS=sdkconfig.defaults;<file with CONFIG_JAMZERO_PAIR_ROLE=1>" build`.
+  Measured on two Waveshare boards over a direct cable (synthetic audio, no shield, preset lstm12-cab, `bit_depth` 24): 169.254
+  address after 11-13 s (two unanswered DHCP requests, `CONFIG_LWIP_AUTOIP_TRIES=2`; the same address at every boot), the other
+  board's stream within about 1 s, each heard the other's tone, about 22,600 packets each way, 0 lost, 0 resent, at most 1 jitter
+  buffer underrun (at start), p99 76% of a block, 0 blocks over budget once the first blocks after the mode change are past (those
+  reach 120-225%: cold caches with a new graph). Latency between the boards is not measured.
 
 ## Git
 

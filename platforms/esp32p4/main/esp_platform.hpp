@@ -76,6 +76,8 @@ public:
     uint64_t frames() const noexcept { return frames_.load(std::memory_order_relaxed); }
     float peak() const noexcept { return peak_.load(std::memory_order_relaxed); }
     uint64_t hash() const noexcept { return hash_.load(std::memory_order_relaxed); }
+    // Upward zero crossings of the first channel since boot (a tone's frequency is their rate)
+    uint64_t crossings() const noexcept { return crossings_.load(std::memory_order_relaxed); }
     void resetPeak() noexcept { peak_.store(0.0f, std::memory_order_relaxed); }
 
 private:
@@ -84,6 +86,8 @@ private:
     std::atomic<uint64_t> frames_{0};
     std::atomic<float> peak_{0.0f};
     std::atomic<uint64_t> hash_{1469598103934665603ull};
+    std::atomic<uint64_t> crossings_{0};
+    float last_ = 0.0f;
 };
 
 // State of the wired network interface
@@ -95,8 +99,11 @@ struct EthernetInfo {
     uint8_t mac[6] = {};
 };
 
-// Brings up the internal EMAC (RMII PHY as on the ESP32-P4 Function EV Board) and waits for a DHCP lease;
+// Brings up the internal EMAC (RMII PHY as on the ESP32-P4 Function EV Board) and waits for a DHCP lease or, without a DHCP
+// server, a link-local 169.254.x.x address (AutoIP);
 // returns true once the interface has an address. Safe to call once.
-bool startEthernet(uint32_t timeoutMs, EthernetInfo& info);
+// With staticIp (host order, not 0) the DHCP client stays off and the interface takes that address with a /24 mask
+// as soon as the link is up (a direct cable between two boards has no DHCP server).
+bool startEthernet(uint32_t timeoutMs, EthernetInfo& info, uint32_t staticIp = 0);
 
 }  // namespace jamzero::esp

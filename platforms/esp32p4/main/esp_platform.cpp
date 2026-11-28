@@ -180,6 +180,17 @@ void MeterOutput::write(const ConstAudioBlock& in) noexcept {
             h = (h ^ bits) * 1099511628211ull;
         }
     }
+    uint64_t up = 0;
+    if (in.channelCount > 0) {
+        float last = last_;
+        for (uint32_t i = 0; i < in.frames; ++i) {
+            const float v = in.channels[0][i];
+            if (last <= 0.0f && v > 0.0f) ++up;
+            last = v;
+        }
+        last_ = last;
+    }
+    crossings_.fetch_add(up, std::memory_order_relaxed);
     peak_.store(peak, std::memory_order_relaxed);
     hash_.store(h, std::memory_order_relaxed);
     frames_.fetch_add(in.frames, std::memory_order_relaxed);
@@ -194,6 +205,7 @@ constexpr EventBits_t kAddressBit = BIT1;
 struct EthState {
     EventGroupHandle_t events = nullptr;
     EthernetInfo* info = nullptr;
+    esp_netif_t* netif = nullptr;
 };
 EthState gEth;
 
@@ -219,7 +231,7 @@ void ipEvent(void*, esp_event_base_t, int32_t, void* data) {
 
 }  // namespace
 
-bool startEthernet(uint32_t timeoutMs, EthernetInfo& info) {
+bool startEthernet(uint32_t timeoutMs, EthernetInfo& info, uint32_t staticIp) {
     gEth.events = xEventGroupCreate();
     gEth.info = &info;
     if (esp_netif_init() != ESP_OK) return false;
@@ -255,13 +267,39 @@ bool startEthernet(uint32_t timeoutMs, EthernetInfo& info) {
     esp_netif_config_t netifConfig = ESP_NETIF_DEFAULT_ETH();
     esp_netif_t* netif = esp_netif_new(&netifConfig);
     if (netif == nullptr) return false;
+    gEth.netif = netif;
     if (esp_netif_attach(netif, esp_eth_new_netif_glue(handle)) != ESP_OK) return false;
+    if (staticIp != 0) {
+        esp_netif_dhcpc_stop(netif);
+        esp_netif_ip_info_t ip = {};
+        ip.ip.addr = htonl(staticIp);
+        ip.netmask.addr = htonl(0xFFFFFF00u);
+        if (esp_netif_set_ip_info(netif, &ip) != ESP_OK) return false;
+    }
     if (esp_event_handler_register(ETH_EVENT, ESP_EVENT_ANY_ID, &ethEvent, nullptr) != ESP_OK) return false;
     if (esp_event_handler_register(IP_EVENT, IP_EVENT_ETH_GOT_IP, &ipEvent, nullptr) != ESP_OK) return false;
     if (esp_eth_start(handle) != ESP_OK) return false;
 
-    const EventBits_t bits = xEventGroupWaitBits(gEth.events, kAddressBit, pdFALSE, pdTRUE, pdMS_TO_TICKS(timeoutMs));
-    return (bits & kAddressBit) != 0;
+    if (staticIp != 0) {
+        const EventBits_t bits = xEventGroupWaitBits(gEth.events, kLinkBit, pdFALSE, pdTRUE, pdMS_TO_TICKS(timeoutMs));
+        if ((bits & kLinkBit) == 0) return false;
+        info.ipv4 = staticIp;
+        info.hasAddress = true;
+        return true;
+    }
+    // A DHCP lease raises the address event; a link-local (AutoIP) address may not, so the interface is also polled
+    const int64_t end = esp_timer_get_time() + static_cast<int64_t>(timeoutMs) * 1000;
+    while (esp_timer_get_time() < end) {
+        if (xEventGroupWaitBits(gEth.events, kAddressBit, pdFALSE, pdTRUE, pdMS_TO_TICKS(100)) & kAddressBit) return true;
+        esp_netif_ip_info_t ip = {};
+        if (esp_netif_get_ip_info(netif, &ip) == ESP_OK && ip.ip.addr != 0) {
+            info.ipv4 = ntohl(ip.ip.addr);
+            info.gateway = ntohl(ip.gw.addr);
+            info.hasAddress = true;
+            return true;
+        }
+    }
+    return false;
 }
 
 }  // namespace jamzero::esp

@@ -25,6 +25,7 @@
 #include "esp_heap_caps.h"
 #include "esp_platform.hpp"
 #include "esp_shield.hpp"
+#include "esp_random.h"
 #include "esp_system.h"
 #include "esp_timer.h"
 #include "resample_pie.hpp"
@@ -97,7 +98,8 @@ private:
 struct App {
     esp::EspClock clock;
     network::UdpSocket transport;  // opened once the Ethernet interface has an address
-    esp::SineInput input{1, 220.0f, 0.3f, kRate};
+    // A different tone per board in the two-board test, so each one can tell the other's stream from its own
+    esp::SineInput input{1, CONFIG_JAMZERO_PAIR_ROLE == 2 ? 330.0f : 220.0f, 0.3f, kRate};
     IAudioInput* audioIn = &input;  // the I2S device on the board
     esp::MeterOutput output{2};
 
@@ -124,6 +126,11 @@ struct App {
     std::atomic<uint64_t> lateBlocks{0};
     std::atomic<bool> pacing{false};
     BlockStats stats;  // written by the audio task only while a phase is running
+    // Paced blocks over budget: when (esp_timer us) and how long, first kMaxOver kept (audio task writes, control task reads after)
+    static constexpr uint32_t kMaxOver = 16;
+    int64_t overAtUs[kMaxOver] = {};
+    uint32_t overCycles[kMaxOver] = {};
+    std::atomic<uint32_t> overCount{0};
 
     // Written by the player task, reset by the control task between phases
     std::atomic<uint32_t> playerMaxCycles{0};  // slowest servicePlayer() call
@@ -177,7 +184,16 @@ void audioTaskMain(void*) {
         if (pending > 1 && a.pacing.load()) a.lateBlocks.fetch_add(1);  // woke up with a backlog: a deadline was missed
         const uint32_t t0 = esp_cpu_get_cycle_count();
         a.host.processAudioBlock();
-        if (a.pacing.load()) a.stats.add(esp_cpu_get_cycle_count() - t0, a.budgetCycles);
+        if (a.pacing.load()) {
+            const uint32_t cycles = esp_cpu_get_cycle_count() - t0;
+            a.stats.add(cycles, a.budgetCycles);
+            const uint32_t n = a.overCount.load(std::memory_order_relaxed);
+            if (cycles > a.budgetCycles && n < App::kMaxOver) {
+                a.overAtUs[n] = esp_timer_get_time();
+                a.overCycles[n] = cycles;
+                a.overCount.store(n + 1, std::memory_order_release);
+            }
+        }
     }
 }
 
@@ -553,6 +569,96 @@ bool playerPhase(uint32_t cpuHz) {
     return pass;
 }
 
+#if CONFIG_JAMZERO_PAIR_ROLE
+// Two-board test: both join the room "lan", whose peer has an "auto" address; each board gets its address from DHCP or, on a
+// direct cable, AutoIP (169.254.x.x), and they find each other through local-network announces. Jam, statistics every second.
+// Halfway both boards mute their own input, so the tone measured on the output is the other board's (220 Hz from A, 330 Hz from B).
+bool pairPhase() {
+    App& a = *app;
+    constexpr int kRole = CONFIG_JAMZERO_PAIR_ROLE;
+    constexpr uint16_t kPort = 9000;
+    constexpr uint32_t kSeconds = 30;
+    constexpr uint32_t kMuteAt = 15;
+    const float otherHz = kRole == 1 ? 330.0f : 220.0f;
+    std::printf("\n== Two-board test: board %c, the other board sends %.0f Hz\n", kRole == 1 ? 'A' : 'B', otherHz);
+
+    esp::EthernetInfo eth;
+    const int64_t t0 = esp_timer_get_time();
+    const bool up = esp::startEthernet(60000, eth);
+    std::printf("  ethernet: link %s, address %s after %.0f ms, mac %02x:%02x:%02x:%02x:%02x:%02x\n", eth.linkUp ? "up" : "down",
+                eth.hasAddress ? ipText(eth.ipv4).c_str() : "none", static_cast<double>(esp_timer_get_time() - t0) / 1000.0, eth.mac[0],
+                eth.mac[1], eth.mac[2], eth.mac[3], eth.mac[4], eth.mac[5]);
+    if (!up) return false;
+    std::string error;
+    if (!a.transport.open(kPort, &error)) {
+        std::printf("  udp socket: %s\n", error.c_str());
+        return false;
+    }
+
+    const int64_t roomUs = esp_timer_get_time();
+    bool pass = command("select_room lan", Command::selectRoom(1));
+    const int64_t modeUs = esp_timer_get_time();
+    pass &= command("change_mode jam", Command::changeMode(DeviceMode::Jam));
+    // The stream from the other board starts once it has heard our announce (and we its): wait for it, at most 20 s
+    startPacing();
+    const int64_t findUs = esp_timer_get_time();
+    while (a.host.current()->node->session().stats().activeStreams == 0 && esp_timer_get_time() - findUs < 20000000) vTaskDelay(pdMS_TO_TICKS(10));
+    std::printf("  other board's stream active after %.0f ms\n", (esp_timer_get_time() - findUs) / 1000.0);
+    stopPacing();
+    a.overCount.store(0);
+    startPacing();
+    const int64_t startUs = esp_timer_get_time();
+    int64_t muteUs = 0;
+    uint64_t lastCrossings = a.output.crossings();
+    uint64_t lastFrames = a.output.frames();
+    float mutedHz[kSeconds] = {};
+    uint32_t mutedCount = 0;
+    uint32_t bestStreams = 0;
+    for (uint32_t second = 1; second <= kSeconds; ++second) {
+        if (second == kMuteAt + 1) {
+            muteUs = esp_timer_get_time();
+            pass &= command("mute own input", Command::setStreamMute(node::kLocalInputId, true));
+        }
+        a.output.resetPeak();
+        vTaskDelay(pdMS_TO_TICKS(1000));
+        const uint64_t crossings = a.output.crossings(), frames = a.output.frames();
+        const float hz = frames > lastFrames ? static_cast<float>(crossings - lastCrossings) * kRate / static_cast<float>(frames - lastFrames) : 0.0f;
+        lastCrossings = crossings;
+        lastFrames = frames;
+        // The boards do not start together: the last seconds may already miss the other board, which stops first
+        if (second > kMuteAt + 1 && second + 2 <= kSeconds) mutedHz[mutedCount++] = hz;
+        const auto s = a.host.current()->node->session().stats();
+        bestStreams = std::max(bestStreams, s.activeStreams);
+        std::printf("  t=%2us%s udp sent %6u recv %6u | streams %u, jitter fill %.2f, dropped %u, resent %u, underruns %u, rx starved %u | out peak %.3f, %.0f Hz\n",
+                    static_cast<unsigned>(second), second > kMuteAt ? "*" : " ", static_cast<unsigned>(a.transport.sent()),
+                    static_cast<unsigned>(a.transport.received()), static_cast<unsigned>(s.activeStreams), s.jitterBufferFill,
+                    static_cast<unsigned>(s.blocksDropped), static_cast<unsigned>(s.blocksResent), static_cast<unsigned>(s.bufferUnderruns),
+                    static_cast<unsigned>(s.rxQueueUnderruns), a.output.peak(), hz);
+    }
+    stopPacing();
+    const auto s = a.host.current()->node->session().stats();
+    printStats("jam with the other board", a.stats, a.budgetCycles);
+    std::printf("  (* = own input muted: the output is the other board's stream)\n");
+    std::printf("  times from the start of pacing: select_room %.1f ms, change_mode %.1f ms, mute %.1f ms\n", (roomUs - startUs) / 1000.0,
+                (modeUs - startUs) / 1000.0, (muteUs - startUs) / 1000.0);
+    const uint32_t overs = std::min(a.overCount.load(std::memory_order_acquire), App::kMaxOver);
+    for (uint32_t i = 0; i < overs; ++i) {
+        std::printf("  over budget: block at %.1f ms, %u cycles (%.0f%%)\n", (a.overAtUs[i] - startUs) / 1000.0, static_cast<unsigned>(a.overCycles[i]),
+                    100.0 * a.overCycles[i] / a.budgetCycles);
+    }
+    std::printf("  aoo: streams best %u, packets sent %llu received %llu, blocks dropped %llu resent %llu, underruns %llu, malformed %llu, drift %.1f ppm, reported loss %.3f\n",
+                static_cast<unsigned>(bestStreams), static_cast<unsigned long long>(s.packetsSent), static_cast<unsigned long long>(s.packetsReceived),
+                static_cast<unsigned long long>(s.blocksDropped), static_cast<unsigned long long>(s.blocksResent),
+                static_cast<unsigned long long>(s.bufferUnderruns), static_cast<unsigned long long>(s.malformedPackets), s.driftPpm, s.reportedPacketLoss);
+    std::sort(mutedHz, mutedHz + mutedCount);
+    const float heardHz = mutedCount ? mutedHz[mutedCount / 2] : 0.0f;
+    const bool heard = std::fabs(heardHz - otherHz) < 0.05f * otherHz;
+    std::printf("  heard %.0f Hz with own input muted (median of %u s, expected %.0f): %s\n", heardHz, static_cast<unsigned>(mutedCount), otherHz, heard ? "the other board's stream" : "NOT the other board");
+    pass &= bestStreams >= 1 && heard && a.stats.over() == 0 && s.malformedPackets == 0;
+    return pass;
+}
+#endif
+
 void controlTaskMain(void*) {
     App& a = *app;
     bool pass = true;
@@ -582,6 +688,7 @@ void controlTaskMain(void*) {
     network::initAooRuntime(1u << 20);
     node::ControllerSettings settings;
     settings.costUnit = "cycles";
+    settings.instanceId = esp_random();  // tells this board's announces from the other boards' (local-network discovery)
     settings.deadlineTicks = a.budgetCycles;
     a.controller = std::make_unique<node::NodeController>(a.host, *a.audioIn, a.transport, a.clock, settings);
 
@@ -607,6 +714,14 @@ void controlTaskMain(void*) {
     std::printf("  heap after import: internal %u KiB free, psram %u KiB free\n",
                 static_cast<unsigned>(heap_caps_get_free_size(MALLOC_CAP_INTERNAL) / 1024),
                 static_cast<unsigned>(heap_caps_get_free_size(MALLOC_CAP_SPIRAM) / 1024));
+
+#if CONFIG_JAMZERO_PAIR_ROLE
+    {
+        const bool ok = pairPhase();
+        std::printf("\nJAMZERO_PAIR_RESULT %s\n", ok ? "PASS" : "FAIL");
+        vTaskDelete(nullptr);
+    }
+#endif
 
 #if CONFIG_JAMZERO_REAL_I2S
     // Live audio: the benchmark phases drive the audio task with synthetic pacing, so on the board it just runs and reports

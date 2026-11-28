@@ -82,6 +82,18 @@
           "receive_sink": 3
         }
       ]
+    },
+    {
+      "id": "lan",
+      "name": "Local network (found automatically)",
+      "peers": [
+        {
+          "name": "partner",
+          "address": "auto:9000",
+          "send_sink": 1,
+          "receive_sink": 1
+        }
+      ]
     }
   ]
 }

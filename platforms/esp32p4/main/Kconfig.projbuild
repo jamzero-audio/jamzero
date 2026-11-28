@@ -6,4 +6,12 @@ menu "JamZero"
         help
             Run live audio through the ES8388 shield. Leave off in the emulator, which has no I2S peripheral.
 
+    config JAMZERO_PAIR_ROLE
+        int "Two-board test role (0 = benchmark sequence, 1 = board A, 2 = board B)"
+        range 0 2
+        default 0
+        help
+            With 1 or 2 the firmware skips the benchmark phases and runs a Jam session with the other board over a direct
+            Ethernet cable: fixed addresses 10.0.0.1 (A) and 10.0.0.2 (B), rooms pair-a / pair-b of the package.
+
 endmenu

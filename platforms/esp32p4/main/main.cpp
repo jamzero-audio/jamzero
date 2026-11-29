@@ -566,7 +566,7 @@ void playerTaskMain(void*) {
     TickType_t wake = xTaskGetTickCount();
     for (;;) {
         const uint32_t t0 = esp_cpu_get_cycle_count();
-        a.controller->servicePlayer();
+        a.controller->service();  // the track player's decoder and the tuner's analysis
         const uint32_t cycles = esp_cpu_get_cycle_count() - t0;
         if (cycles > a.playerMaxCycles.load(std::memory_order_relaxed)) a.playerMaxCycles.store(cycles, std::memory_order_relaxed);
         a.playerCalls.fetch_add(1, std::memory_order_relaxed);
@@ -1248,6 +1248,8 @@ void controlTaskMain(void*) {
     std::printf("  control: on the USB serial console (%u baud)\n", static_cast<unsigned>(CONFIG_ESP_CONSOLE_UART_BAUDRATE));
     command("set_volume 0 dB", Command::setVolume(0.0f));
     xTaskNotifyGive(a.audioTask);
+    // The service task: backing tracks and the tuner (its analysis runs here, never on the audio core)
+    xTaskCreatePinnedToCore(playerTaskMain, "player", kPlayerStackBytes, nullptr, kPlayerPriority, &a.playerTask, kControlCore);
     // A package with a room plays it once the network is up (DHCP, else AutoIP on a direct cable), from a task of its own: the
     // audio plays at once, alone until then, and for good without a cable
     if (!a.host.current()->node->config().discovery.room.empty() || !a.host.current()->node->config().sendStreams.empty()) {

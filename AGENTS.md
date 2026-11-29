@@ -304,7 +304,8 @@ One firmware; the mode is configuration (it selects the audio graph, controls an
 - Monophonic only: a chord gives the common period (a power chord reads two octaves low). Pluck one string and let it ring; the first 100 ms after the attack
   are less stable (the pitch of a plucked string glides).
 - Cost: about 37 us per analysis on the host (Apple silicon, vectorized; 0.09% of one core at 23 analyses/s); silence skips the search. Not measured on the ESP32-P4: about 330k multiply-adds per analysis, ASSUMED 2-3 cycles each when scalar, so 5-6% of one 400 MHz core.
-  The P4 `main.cpp` has no tuner task yet: only the library is linked there.
+  On the P4 live mode starts the service task (`playerTaskMain`: `NodeController::service()`, core 0, priority 8, 5 ms), which runs the
+  analysis; not measured there yet.
 
 ## Effect stages (pitch, delays, drive, reverbs)
 

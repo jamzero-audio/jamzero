@@ -30,6 +30,7 @@
 #include "esp_system.h"
 #include "esp_timer.h"
 #include "resample_pie.hpp"
+#include "jamzero/control/json.hpp"
 #include "wavenet_int16_pie.hpp"
 #include "esp_vfs_fat.h"
 #include <dirent.h>
@@ -1361,6 +1362,11 @@ void controlTaskMain(void*) {
                     static_cast<unsigned long long>(conv.writeFailures), 20.0 * std::log10(std::fmax(a.output.peak(), 1e-9f)));
         lastOverruns = io.rxOverruns;
         lastTimeouts = io.txTimeouts;
+        std::printf("  heap: internal %u KiB free (minimum %u, largest block %u), psram %u KiB free\n",
+                    static_cast<unsigned>(heap_caps_get_free_size(MALLOC_CAP_INTERNAL) / 1024),
+                    static_cast<unsigned>(heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL) / 1024),
+                    static_cast<unsigned>(heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL) / 1024),
+                    static_cast<unsigned>(heap_caps_get_free_size(MALLOC_CAP_SPIRAM) / 1024));
         {
             const auto rec = a.host.current()->node->device().snapshot()->recorder;
             const uint32_t slowest = a.recorderMaxUs.exchange(0);
@@ -1479,6 +1485,13 @@ void controlTaskMain(void*) {
 extern "C" void app_main(void) {
     jamzero::guitar::registerWaveNetInt16Pie();  // before any model is built
     jamzero::esp::registerResamplePie();         // before any track is opened
+    // The control protocol's JSON documents (thousands of small blocks) go to PSRAM: in internal RAM a remote window's
+    // describe and state took it to 0 bytes free
+    jamzero::control::setJsonHeap({[](std::size_t n) -> void* {
+                                       void* p = heap_caps_malloc(n, MALLOC_CAP_SPIRAM);
+                                       return p ? p : heap_caps_malloc(n, MALLOC_CAP_8BIT);
+                                   },
+                                   [](void* p) { heap_caps_free(p); }});
     app = new App();
     app->burstDone = xSemaphoreCreateBinary();
     const esp_timer_create_args_t args = {.callback = pacerCallback, .arg = nullptr, .dispatch_method = ESP_TIMER_TASK,

@@ -759,8 +759,11 @@ cd platforms/esp32p4 && ./run_emu.sh   # builds, runs in the emulator, prints JA
   toolchain, which made them ambiguous), `client.cpp` is built with `-fpermissive` for one int/long function-pointer
   conversion (same size and ABI here, guarded by a static_assert), and AoO's server sources are left out. The app partition
   is 3 MB minus 64 KB and the package moved to 0x300000 (the client pushed the firmware over 2 MB).
-- microSD card (`esp::mountSdCard`, Waveshare's own SDMMC demo): SDMMC slot 0, 4-bit, CLK 43, CMD 44, D0-D3 39-42, internal
-  pull-ups, card powered through the P4's on-chip LDO channel 4; never formats. `CONFIG_JAMZERO_SD_TEST` mounts it, lists
+- microSD card (`esp::mountSdCard`, Waveshare's own SDMMC demo): SDMMC slot 0, 4-bit, CLK 43, CMD 44, D0-D3 39-42; from the
+  Waveshare schematic (`board` repository, `datasheets/ESP32-P4-ETH-schematic.pdf`): the card's supply is ESP_3V3
+  through a P-MOSFET whose gate is GPIO45 (10 kohm pull-down: on unless driven high), CMD and D0-D3 have 51 kohm
+  pull-ups to the P4's LDO channel 4, which also powers that IO bank (the P4's internal pull-ups are on as well);
+  never formats. `CONFIG_JAMZERO_SD_TEST` mounts it, lists
   `/JamZero`, measures read and write, writes then renames a file (how a preset save replaces one), imports the package in
   `/sdcard/JamZero` instead of the flash one and measures every preset, found ones included. Measured on a 16 GB FAT32 card:
   mounted in 43 ms (4-bit, 20 MHz), read 6.9 MB/s, write 3.2 MB/s, rename and read-back correct, a 5 MB package imported in
@@ -794,11 +797,23 @@ cd platforms/esp32p4 && ./run_emu.sh   # builds, runs in the emulator, prints JA
   copes, the board side does not. On the board the first error is a response timeout reported while the driver is idle
   (the controller's automatic stop after a multi-block write, ASSUMED), then the card sits in its receive state. `mountSdCard` now runs
   the bus at 5 MHz: the same card, 9 recordings of 30 s in a row (the tenth start was lost to boot log lines), 0 card
-  errors, 0 ms lost, slowest write 496 ms, audio mean 50%, worst 80%, 0 blocks over budget. ASSUMED cause: signal
-  integrity with the weak internal pull-ups (external 10 kohm pull-ups on CMD and DAT0-3 would be the hardware fix, not
-  tried). Then, at 5 MHz, a
+  errors, 0 ms lost, slowest write 496 ms, audio mean 50%, worst 80%, 0 blocks over budget. (The lines have the board's
+  51 kohm pull-ups besides the internal ones.) Then, at 5 MHz, a
   recording made by hand (guitar played, remote window open) failed 6 s in the same way, and the remount did not
-  hold: 5 MHz makes it rarer at best, the cause is not found. After a write error the recorder calls `ControllerSettings::recoverMedia` (the
+  hold: 5 MHz makes it rarer at best, the cause is not found. The remount had only switched the LDO (the IO
+  bank) off, never the card: `remountSdCard` now powers the card off through GPIO45 for 300 ms (lines held low so they
+  do not feed it; ASSUMED long enough for the 10 uF to drain) before mounting it again. The next run (9 recordings of
+  30 s) had no failure; in later live runs the card came back after the power cycle and failed again at its first
+  write. A throw-away firmware writing like the recorder (padded header, 96 KiB chunks from PSRAM at real-time
+  pace, sync every 10 s, 5 MHz, 10 files of 30 s) with chosen parts of the firmware running: alone, with the shield
+  (ES8388 over I2C, I2S full duplex on core 1), with Ethernet started, with an 8 KB JSON-like line on the console UART
+  every 100 ms, and with all of these plus the round-robin L1 D-cache setting and a PSRAM copy load on core 1, the same
+  card passed 10 of 10 files every time (slowest write 68-127 ms, one 0.5 s stall). So the card, the board, the shield,
+  Ethernet and the serial traffic are not the trigger on their own: what is left is the firmware's own use of the card
+  (several tasks, the recorder's write path, the work around a recording start). The JSON of the control protocol now
+  lives in PSRAM on the P4 (`control::setJsonHeap`): a remote window had taken internal RAM to 0 bytes free (and a crash
+  in the serial control task followed); with it the minimum stayed at 78-83 KiB. The SD driver's bounce buffer is
+  preallocated (8 KiB internal) instead of allocated per write. After a write error the recorder calls `ControllerSettings::recoverMedia` (the
   P4 remounts the card under `PosixFileSource::remount`, which every card access waits for: a remount during a scan
   crashed the board) and goes on in the same file (`IFileSource::reopen`), the unsynced audio counted as lost; the ring
   is 10.9 s on the P4 (4 MiB of PSRAM) to cover the driver's 5 s wait. Remount measured once: 91 ms.

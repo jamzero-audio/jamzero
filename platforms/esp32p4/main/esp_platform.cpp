@@ -14,6 +14,8 @@
 #include "esp_cpu.h"
 #include "driver/sdmmc_host.h"
 #include "esp_vfs_fat.h"
+#include "driver/gpio.h"
+#include "esp_heap_caps.h"
 #include "sd_pwr_ctrl_by_on_chip_ldo.h"
 #include "sdmmc_cmd.h"
 #include "hal/cache_ll.h"
@@ -444,6 +446,21 @@ bool PosixFileSource::remount(const std::function<bool()>& mount) {
     return mount();
 }
 
+namespace {
+
+// CLK, CMD, D0-D3 of the card slot
+constexpr gpio_num_t kSdLines[] = {GPIO_NUM_43, GPIO_NUM_44, GPIO_NUM_39, GPIO_NUM_40, GPIO_NUM_41, GPIO_NUM_42};
+// The card's supply: ESP_3V3 through a P-MOSFET (Q1) whose gate is GPIO45, pulled down (on) by 10 kohm
+constexpr gpio_num_t kSdPowerPin = GPIO_NUM_45;
+
+// Switches the card's supply on or off
+void setSdCardPower(bool on) {
+    gpio_set_direction(kSdPowerPin, GPIO_MODE_OUTPUT);
+    gpio_set_level(kSdPowerPin, on ? 0 : 1);
+}
+
+}  // namespace
+
 bool remountSdCard(SdCardInfo& info, std::string* error) {
     if (!gSdCard) {
         if (error) *error = "no card mounted";
@@ -453,6 +470,17 @@ bool remountSdCard(SdCardInfo& info, std::string* error) {
     gSdCard = nullptr;
     if (gSdPower) sd_pwr_ctrl_del_on_chip_ldo(gSdPower);
     gSdPower = nullptr;
+    // A card stuck in its receive state only comes back after a power cycle: switch its supply off, hold the lines low so
+    // they do not feed it, then on again
+    for (const gpio_num_t pin : kSdLines) {
+        gpio_reset_pin(pin);
+        gpio_set_direction(pin, GPIO_MODE_OUTPUT);
+        gpio_set_level(pin, 0);
+    }
+    setSdCardPower(false);
+    vTaskDelay(pdMS_TO_TICKS(300));  // ASSUMED long enough for the 10 uF on the card's supply to drain
+    setSdCardPower(true);
+    for (const gpio_num_t pin : kSdLines) gpio_reset_pin(pin);
     vTaskDelay(pdMS_TO_TICKS(50));
     const std::string mountPoint = gSdMountPoint;
     return mountSdCard(mountPoint.c_str(), info, error);
@@ -464,11 +492,15 @@ bool mountSdCard(const char* mountPoint, SdCardInfo& info, std::string* error) {
         return false;
     };
     sdmmc_host_t host = SDMMC_HOST_DEFAULT();  // slot 0
-    // 5 MHz, not the default 20: at 20 and 10 MHz two cards lost a command response within seconds to minutes of recording
-    // and then stayed stuck until a reset (the lines have only the P4's weak internal pull-ups, ASSUMED cause); at 5 MHz
-    // 9 recordings of 30 s had no error. Recording needs 0.3 MB/s, 4-bit at 5 MHz carries about 2.5 MB/s
+    // 5 MHz, not the default 20: at 20 and 10 MHz cards lost a command response sooner (still seen at 5 MHz, cause not
+    // found). Recording needs 0.3 MB/s, 4-bit at 5 MHz carries about 2.5 MB/s
     host.max_freq_khz = 5000;
-    // The card and its IO pins are powered by the P4's LDO channel 4 on this board
+    setSdCardPower(true);
+    // A transfer from a buffer the SDMMC DMA cannot reach (the recorder's chunk is in PSRAM) goes through this buffer, allocated
+    // once: otherwise the driver allocates internal DMA memory for every write, which failed once internal RAM ran low
+    static void* dmaBuffer = heap_caps_aligned_alloc(64, 8192, MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL);
+    host.dma_aligned_buffer = dmaBuffer;
+    // The P4's LDO channel 4 powers the slot's IO bank and the board's 51 kohm pull-ups on CMD and D0-D3
     sd_pwr_ctrl_ldo_config_t ldo = {};
     ldo.ldo_chan_id = 4;
     sd_pwr_ctrl_handle_t power = nullptr;

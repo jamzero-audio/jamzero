@@ -243,11 +243,14 @@ TEST_CASE("modes the device does not support are disabled") {
 TEST_CASE("health problems turn the indicators to warnings") {
     DeviceBackend backend;
     UiPresenter p(backend);
-    backend.health_.deadlineMisses = 3;
+    backend.health_.deadlineMisses = 3;  // before the screen looked: not shown
     backend.health_.blocksDropped = 12;
     backend.health_.packetLossPercent = 2.5;
     p.refresh(0);
-    CHECK(p.view().audioHealthText == "Audio: 3 late blocks");
+    CHECK(p.view().audioHealthText == "Audio OK");
+    backend.health_.deadlineMisses = 6;
+    p.refresh(1000);
+    CHECK(p.view().audioHealthText == "Audio: 3 late blocks (10 s)");
     CHECK(p.view().audioHealthSeverity == Severity::Warning);
     CHECK(p.view().networkHealthText == "Network: 12 dropped, loss 2.5%");
     CHECK(p.view().networkHealthSeverity == Severity::Warning);
@@ -1519,4 +1522,27 @@ TEST_CASE("a sequencer's page shows its used steps, adds and removes one at the 
     for (int i = 0; i < 20; ++i) p.addStep(2);
     CHECK(p.view().effects[2].stepsText == "16 steps");
     CHECK_FALSE(p.view().effects[2].canAddStep);
+}
+
+TEST_CASE("late blocks are those of the last 10 s") {
+    DeviceBackend backend;
+    UiPresenter p(backend);
+    backend.health_.deadlineMisses = 5;  // start-up, before the screen
+    p.refresh(0);
+    CHECK(p.view().audioHealthText == "Audio OK");
+    backend.health_.deadlineMisses = 6;  // a preset change
+    p.refresh(2000);
+    CHECK(p.view().audioHealthText == "Audio: 1 late block (10 s)");
+    CHECK(p.view().audioHealthSeverity == Severity::Warning);
+    for (uint64_t t = 2500; t <= 11500; t += 500) p.refresh(t);
+    CHECK(p.view().audioHealthText == "Audio: 1 late block (10 s)");
+    p.refresh(12500);  // more than 10 s after it
+    CHECK(p.view().audioHealthText == "Audio OK");
+    CHECK(p.view().audioHealthSeverity == Severity::Ok);
+    backend.health_.deadlineMisses = 0;  // the node started again
+    p.refresh(13000);
+    CHECK(p.view().audioHealthText == "Audio OK");
+    backend.health_.deadlineMisses = 2;
+    p.refresh(13500);
+    CHECK(p.view().audioHealthText == "Audio: 2 late blocks (10 s)");
 }

@@ -205,6 +205,19 @@ void UiPresenter::refresh(uint64_t nowMs) {
     rebuild();
 }
 
+uint64_t UiPresenter::recentMisses(const HealthInfo& health) {
+    constexpr uint64_t kWindowMs = 10000, kSampleMs = 500;
+    if (!health.available) {
+        misses_.clear();
+        return 0;
+    }
+    if (!misses_.empty() && health.deadlineMisses < misses_.back().second) misses_.clear();  // the node started again
+    if (misses_.empty() || nowMs_ >= misses_.back().first + kSampleMs) misses_.emplace_back(nowMs_, health.deadlineMisses);
+    // The base is the newest sample at least 10 s old (or the first one, when the screen is younger than that)
+    while (misses_.size() > 1 && nowMs_ >= misses_[1].first + kWindowMs) misses_.pop_front();
+    return health.deadlineMisses - misses_.front().second;
+}
+
 void UiPresenter::rebuild() {
     const auto state = backend_.state();
     const domain::DeviceCapabilities caps = backend_.capabilities();
@@ -291,15 +304,15 @@ void UiPresenter::rebuild() {
     v.volumePercent = static_cast<int>(std::lround(std::clamp(fraction, 0.0f, 1.0f) * 100.0f));
     v.inputGainText = gainText(state->inputGainDb);
 
+    const uint64_t late = recentMisses(health);
     if (!health.available) {
         v.audioHealthText = "Audio: no data";
         v.audioHealthSeverity = Severity::Neutral;
-    } else if (health.deadlineMisses == 0) {
+    } else if (late == 0) {
         v.audioHealthText = "Audio OK";
         v.audioHealthSeverity = Severity::Ok;
     } else {
-        v.audioHealthText = format("Audio: %llu late block%s", static_cast<unsigned long long>(health.deadlineMisses),
-                                   health.deadlineMisses == 1 ? "" : "s");
+        v.audioHealthText = format("Audio: %llu late block%s (10 s)", static_cast<unsigned long long>(late), late == 1 ? "" : "s");
         v.audioHealthSeverity = Severity::Warning;
     }
     switch (state->connection) {

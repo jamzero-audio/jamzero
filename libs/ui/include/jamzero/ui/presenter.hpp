@@ -1,5 +1,6 @@
 #pragma once
 
+#include <deque>
 #include <cstdint>
 #include <functional>
 #include <set>
@@ -128,6 +129,10 @@ private:
     uint64_t version_ = 0;
     uint64_t nowMs_ = 0;
     uint64_t messageUntilMs_ = 0;
+    // (time, late blocks since the node started), one sample per 500 ms at most, kept for the last 10 s: the home screen shows
+    // the late blocks of that window, so one at start-up or at a preset change does not stay on screen for good
+    std::deque<std::pair<uint64_t, uint64_t>> misses_;
+    uint64_t recentMisses(const HealthInfo& health);
 
     Screen screen_ = Screen::Home;
     int pendingPreset_ = -1;

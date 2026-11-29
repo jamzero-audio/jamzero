@@ -691,6 +691,9 @@ not run: no Rosetta on the development Mac).
   `JAMZERO_UPDATE_GOLDEN=1 build/host/tests/integration/test_ui_screens` and look at the images before committing them.
 - The default display is the 480x640 DSI panel in landscape (640x480); portrait is `UiConfig` width/height swapped.
 - Modes without a guitar chain (Audio, Monitor) swap the Presets tab for Mix (per-stream level and mute; `ViewModel::guitarChain`).
+- The home screen's audio indicator shows the late blocks of the last 10 s (`UiPresenter::recentMisses`: samples of the
+  node's total every 500 ms), not the total since the node started: the first blocks after a start or a preset change are
+  late on the P4 (cold caches) and used to stay on screen for good; those from before the screen opened are not shown.
 - The Rooms screen lists the streams received from peers (`StreamState::remote`, set from the bus input origin; the local inputs and the track player are not listed) with a local Mute button in every mode.
 - The last mode, preset and room are saved through `node::ISettingsStore` (`ControllerSettings::store`) and restored on the first import
  after boot; the desktop platform has `FileSettingsStore`, the ESP32-P4 has no store yet (it boots from the package values).

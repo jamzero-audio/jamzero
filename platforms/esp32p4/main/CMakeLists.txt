@@ -47,8 +47,6 @@ if(NOT CMAKE_BUILD_EARLY_EXPANSION)
     endif()
     # LVGL is configured by lv_conf.h alone, not by ESP-IDF's Kconfig (its ESP_PLATFORM path would read sdkconfig.h)
     target_compile_definitions(jamzero_lvgl PUBLIC "LV_CONF_KCONFIG_EXTERNAL_INCLUDE=<stddef.h>")
-    # Optimized for size: at -O3 the firmware no longer fit its 3 MB partition (the flash is configured as 4 MB)
-    target_compile_options(jamzero_lvgl PRIVATE -Os)
     target_link_libraries(${COMPONENT_LIB} PRIVATE jamzero::node_runtime jamzero::audio_device jamzero::control jamzero::ui)
     # The control server includes the BSD socket headers, which lwIP provides on the target
     target_link_libraries(jamzero_control PRIVATE idf::lwip)

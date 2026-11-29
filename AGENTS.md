@@ -130,8 +130,9 @@ budget: DSP is sized for it, and latency or capacity claims need a measurement o
   after the first; a full screen takes 100-140 ms to draw (slow), a tab or button 12-40 ms; internal RAM 80 KiB free at
   worst (the LVGL pool, 500 KiB, is in PSRAM through `jamzero_lvgl_pool_alloc`). Commands from the screen run on a worker
   with a 48 KB internal stack (`ui-cmd`): flash reads and writes switch the cache off, which a task with a PSRAM stack
-  must not be running (a flash write from the UI task reset the board in a loop). LVGL is built with -Os (the app partition
-  was 9 KB short at -O3; 4% left now; the flash is 32 MB but configured as 4 MB).
+  must not be running (a flash write from the UI task reset the board in a loop). LVGL at -O3 draws a full screen in about 103 ms, at -Os
+  in 112 ms: the time is not in LVGL's code generation (the waits for the 2D DMA per band, or the widget rebuild, not
+  measured apart yet).
 - Touch: GT911 at I2C 0x14, read every 10 ms by its own task (`touch`, priority 3) so a tap during a redraw is not lost; a
   press released before LVGL reads the pointer still clicks (`UiView::setPointer` latches it). Its reported size (480 x 640)
   does not match its axes: x runs along the 640-pixel side, both reversed, scales 1.36 and 0.70. The mapping is a fixed
@@ -777,7 +778,10 @@ cd platforms/esp32p4 && ./run_emu.sh   # builds, runs in the emulator, prints JA
   host): `compat/aoo_osc_int_compat.hpp` adds an `int` overload to oscpack's stream operators (int32_t is `long` on this
   toolchain, which made them ambiguous), `client.cpp` is built with `-fpermissive` for one int/long function-pointer
   conversion (same size and ABI here, guarded by a static_assert), and AoO's server sources are left out. The app partition
-  is 3 MB minus 64 KB and the package moved to 0x300000 (the client pushed the firmware over 2 MB).
+  is 8 MB minus 64 KB and the package is at 0x800000 (1 MB). The board's flash is 32 MB (a GigaDevice chip, detected at
+  boot), which `sdkconfig.defaults` now says; it said 4 MB, and the firmware with LVGL (2.97 MB, of which LVGL 435 KB, the
+  package JSON code 282 KB, the guitar engine 253 KB, AoO 212 KB, libstdc++ 200 KB, the control protocol 200 KB) no longer
+  fit the 3 MB partition. A build folder made before keeps its own sdkconfig: set CONFIG_ESPTOOLPY_FLASHSIZE_32MB there too.
 - microSD card (`esp::mountSdCard`, Waveshare's own SDMMC demo): SDMMC slot 0, 4-bit, CLK 43, CMD 44, D0-D3 39-42; from the
   Waveshare schematic (`board` repository, `datasheets/ESP32-P4-ETH-schematic.pdf`): the card's supply is ESP_3V3
   through a P-MOSFET whose gate is GPIO45 (10 kohm pull-down: on unless driven high), CMD and D0-D3 have 51 kohm

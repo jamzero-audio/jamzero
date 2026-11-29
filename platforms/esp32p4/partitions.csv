@@ -1,4 +1,4 @@
 # Name,    Type, SubType, Offset,   Size
 nvs,       data, nvs,     0x9000,   0x6000
-factory,   app,  factory, 0x10000,  0x2F0000
-package,   data, fat,     0x300000, 0x100000
+factory,   app,  factory, 0x10000,  0x7F0000
+package,   data, fat,     0x800000, 0x100000

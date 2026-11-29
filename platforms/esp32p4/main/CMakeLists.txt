@@ -7,6 +7,11 @@ if(NOT CMAKE_BUILD_EARLY_EXPANSION)
     set(JAMZERO_WAVENET_INT16 ON CACHE BOOL "" FORCE)
     # AoO's client: rooms on an AoO server over the Internet (relay.jamzero.audio)
     set(JAMZERO_AOO_NET ON CACHE BOOL "" FORCE)
+    # 64-bit atomics come from ESP-IDF (esp_libc's stdatomic.c: a critical section with interrupts off). AoO's own fallback,
+    # a global spinlock that spins without yielding, deadlocked a board: the network task (priority 10) spun on it forever
+    # while a lower-priority task on the same core held it (task watchdog in aoo::source_desc::try_decode_block).
+    set(AOO_HAVE_ATOMIC_DOUBLE TRUE CACHE INTERNAL "" FORCE)
+    set(AOO_HAVE_ATOMIC_INT64 TRUE CACHE INTERNAL "" FORCE)
     # The Fuzz Factory's circuit solver takes 95 to 114% of a core here: the type is left out of the firmware
     set(JAMZERO_FUZZ_FACTORY OFF CACHE BOOL "" FORCE)
     # The LVGL touchscreen UI on the DSI panel (esp_ui.cpp)
@@ -30,7 +35,9 @@ if(NOT CMAKE_BUILD_EARLY_EXPANSION)
         if(TARGET ${t})
             get_target_property(type ${t} TYPE)
             if(NOT type STREQUAL "INTERFACE_LIBRARY")
-                target_link_libraries(${t} PRIVATE idf::lwip)
+                target_link_libraries(${t} PRIVATE idf::lwip idf::esp_system)
+                # AoO's own ESP-IDF branches (esp_random for ids, std::atomic for 64-bit values: see AOO_HAVE_ATOMIC_* above)
+                target_compile_definitions(${t} PRIVATE ESP_PLATFORM)
                 target_compile_options(${t} PRIVATE -include ${CMAKE_CURRENT_LIST_DIR}/../compat/aoo_lwip_compat.h)
             endif()
         endif()

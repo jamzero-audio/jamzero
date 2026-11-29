@@ -531,15 +531,20 @@ struct EthState {
     esp_netif_t* netif = nullptr;
 };
 EthState gEth;
+// 0: not known yet, 1: up, 2: down (written by the Ethernet events, read from the network thread)
+std::atomic<int> gLinkState{0};
+std::atomic<int64_t> gEthStartUs{0};
 
 void ethEvent(void*, esp_event_base_t, int32_t id, void* data) {
     if (id == ETHERNET_EVENT_CONNECTED) {
         esp_eth_handle_t handle = *static_cast<esp_eth_handle_t*>(data);
         esp_eth_ioctl(handle, ETH_CMD_G_MAC_ADDR, gEth.info->mac);
         gEth.info->linkUp = true;
+        gLinkState.store(1);
         xEventGroupSetBits(gEth.events, kLinkBit);
     } else if (id == ETHERNET_EVENT_DISCONNECTED) {
         gEth.info->linkUp = false;
+        gLinkState.store(2);
         xEventGroupClearBits(gEth.events, kLinkBit);
     }
 }
@@ -662,6 +667,24 @@ bool mountSdCard(const char* mountPoint, SdCardInfo& info, std::string* error) {
     return true;
 }
 
+bool ethernetLinkUp() {
+    const int state = gLinkState.load();
+    if (state != 0) return state == 1;
+    // No event yet: a PHY with a cable negotiates within about 2 s (ASSUMED 3 s of margin)
+    const int64_t start = gEthStartUs.load();
+    return start == 0 || esp_timer_get_time() - start < 3000000;
+}
+
+bool waitEthernetAddress(uint32_t timeoutMs, EthernetInfo& info) {
+    if (gEth.events == nullptr) return false;
+    const int64_t end = esp_timer_get_time() + static_cast<int64_t>(timeoutMs) * 1000;
+    while (esp_timer_get_time() < end) {
+        if (xEventGroupWaitBits(gEth.events, kAddressBit, pdFALSE, pdTRUE, pdMS_TO_TICKS(100)) & kAddressBit) return true;
+        if (refreshEthernetAddress(info)) return true;  // a link-local address raises no event
+    }
+    return false;
+}
+
 bool refreshEthernetAddress(EthernetInfo& info) {
     esp_netif_ip_info_t ip = {};
     if (gEth.netif == nullptr || esp_netif_get_ip_info(gEth.netif, &ip) != ESP_OK || ip.ip.addr == 0) return false;
@@ -719,6 +742,7 @@ bool startEthernet(uint32_t timeoutMs, EthernetInfo& info, uint32_t staticIp) {
     if (esp_event_handler_register(ETH_EVENT, ESP_EVENT_ANY_ID, &ethEvent, nullptr) != ESP_OK) return false;
     if (esp_event_handler_register(IP_EVENT, IP_EVENT_ETH_GOT_IP, &ipEvent, nullptr) != ESP_OK) return false;
     if (esp_eth_start(handle) != ESP_OK) return false;
+    gEthStartUs.store(esp_timer_get_time());
 
     if (staticIp != 0) {
         const EventBits_t bits = xEventGroupWaitBits(gEth.events, kLinkBit, pdFALSE, pdTRUE, pdMS_TO_TICKS(timeoutMs));

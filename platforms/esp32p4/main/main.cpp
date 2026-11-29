@@ -1157,9 +1157,15 @@ struct LiveNetwork {
 void liveNetworkTaskMain(void* arg) {
     std::unique_ptr<LiveNetwork> n(static_cast<LiveNetwork*>(arg));
     App& a = *app;
-    esp::EthernetInfo eth;
+    static esp::EthernetInfo eth;  // the Ethernet events keep writing to it after this task ends
     const int64_t t0 = esp_timer_get_time();
-    const bool up = esp::startEthernet(60000, eth);
+    bool up = esp::startEthernet(60000, eth);
+    if (!up) {
+        // No cable (or no answer) yet: the driver keeps running, so wait for one as long as it takes
+        std::printf("  ethernet: no address after %.0f ms (link %s), still waiting\n", (esp_timer_get_time() - t0) / 1000.0,
+                    eth.linkUp ? "up" : "down");
+        while (!up) up = esp::waitEthernetAddress(5000, eth);
+    }
     std::printf("  ethernet: link %s, address %s after %.0f ms\n", eth.linkUp ? "up" : "down", eth.hasAddress ? ipText(eth.ipv4).c_str() : "none",
                 (esp_timer_get_time() - t0) / 1000.0);
     std::string socketError;
@@ -1225,6 +1231,7 @@ void controlTaskMain(void*) {
     settings.instanceId = esp_random();  // tells this board's announces from the other boards' (local-network discovery)
     settings.deadlineTicks = a.budgetCycles;
     settings.random = [] { return static_cast<uint32_t>(esp_random()); };  // codes of the rooms made on this board
+    settings.linkUp = esp::ethernetLinkUp;  // a room shows "Cable unplugged" instead of connecting
 #if CONFIG_JAMZERO_REAL_I2S && !CONFIG_JAMZERO_PAIR_ROLE
     // Live mode remembers the mode, preset, room, player name and rooms across resets (the benchmarks do not touch it)
     settings.store = std::make_shared<esp::NvsSettingsStore>();

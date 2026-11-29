@@ -162,6 +162,11 @@ struct EthernetInfo {
 bool startEthernet(uint32_t timeoutMs, EthernetInfo& info, uint32_t staticIp = 0);
 // Reads the interface's current address into `info` (DHCP may replace a link-local address later); false without one
 bool refreshEthernetAddress(EthernetInfo& info);
+// After startEthernet gave up: waits up to timeoutMs more for an address (the driver keeps running); false without one
+bool waitEthernetAddress(uint32_t timeoutMs, EthernetInfo& info);
+// Any thread: false once the cable is known to be out (the PHY reports the link down, or no link 3 s after the driver
+// started); true before Ethernet starts, while it is not known yet
+bool ethernetLinkUp();
 
 // The microSD card as mounted
 struct SdCardInfo {

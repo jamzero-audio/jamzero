@@ -204,7 +204,7 @@ struct ViewModel {
     // Rooms: the rooms the node knows (tap = join), what can be done, and the code of the active room to give to the others
     std::vector<Row> rooms;
     std::string roomStatus;
-    std::string roomCode;        // "K7QM-2XPA" of the active room; empty for a package room or none
+    std::string roomCode;        // "7E1F-2A9C" of the active room; empty for a package room or none
     bool roomsEditable = false;  // Create and Join exist
     bool roomActive = false;     // Leave exists
     bool roomManaged = false;    // the active room is one of the device: Rename and Forget exist

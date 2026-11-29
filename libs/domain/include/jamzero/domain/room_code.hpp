@@ -7,10 +7,10 @@
 
 namespace jamzero::domain {
 
-// A room created on a device is known by a code of 8 characters that the other musicians type to join it. The alphabet leaves
-// out the characters that read alike (0/O, 1/I/L): 31 symbols, about 40 bits. Canonical form: 8 upper-case characters.
+// A room created on a device is known by a code of 8 hexadecimal digits that the other musicians type to join it (32 bits:
+// a pad of 16 large keys on the touch screen). Canonical form: 8 upper-case digits.
 constexpr size_t kRoomCodeLength = 8;
-constexpr std::string_view kRoomCodeAlphabet = "23456789ABCDEFGHJKMNPQRSTUVWXYZ";
+constexpr std::string_view kRoomCodeAlphabet = "0123456789ABCDEF";
 constexpr size_t kMaxPlayerNameLength = 24;
 constexpr size_t kMaxRoomNameLength = 32;
 
@@ -24,9 +24,9 @@ std::string generateRoomCode(Random&& random) {
 
 // Reads a typed code: spaces and dashes are ignored, lower case is accepted; false unless 8 characters of the alphabet remain
 bool normalizeRoomCode(std::string_view in, std::string& out);
-// "K7QM2XPA" -> "K7QM-2XPA", as the screen shows it
+// "7E1F2A9C" -> "7E1F-2A9C", as the screen shows it
 std::string formatRoomCode(std::string_view code);
-// The room id a code has on the network and in the device state: the code in lower case ("k7qm2xpa")
+// The room id a code has on the network and in the device state: the code in lower case ("7e1f2a9c")
 std::string roomIdForCode(std::string_view code);
 // Trims a player name and checks it: printable ASCII, 1 to kMaxPlayerNameLength characters
 bool normalizePlayerName(std::string_view in, std::string& out);

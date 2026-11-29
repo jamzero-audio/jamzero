@@ -122,6 +122,7 @@ struct UiView::Impl {
     lv_obj_t* confirmLabel = nullptr;
     List roomList;
     lv_obj_t* roomStatusLabel = nullptr;
+    SaveDialog keyboardDialog = SaveDialog::None;  // the text dialog the keyboard is set up for
     lv_obj_t* roomBar = nullptr;       // the bar of actions, hidden on a node that cannot make rooms
     lv_obj_t* roomActions = nullptr;   // Create, Join
     lv_obj_t* roomLeaveButton = nullptr;
@@ -933,6 +934,14 @@ struct UiView::Impl {
         lv_obj_set_style_text_font(keyboard, &lv_font_montserrat_20, LV_PART_ITEMS);
         lv_obj_add_event_cb(keyboard, keyCallback, LV_EVENT_READY, makeStaticHook(IntentType::SaveConfirm, 0));
         lv_obj_add_event_cb(keyboard, keyCallback, LV_EVENT_CANCEL, makeStaticHook(IntentType::SaveCancel, 0));
+        // Room codes are hexadecimal: 16 large keys, Backspace and OK
+        static const char* const kHexMap[] = {"0", "1", "2", "3", "4", "5", "\n", "6", "7", "8", "9", "A", "B", "\n",
+                                              "C", "D", "E", "F", LV_SYMBOL_BACKSPACE, LV_SYMBOL_OK, ""};
+        constexpr auto kKey = static_cast<lv_buttonmatrix_ctrl_t>(LV_BUTTONMATRIX_CTRL_NO_REPEAT | 1);
+        constexpr auto kAction = static_cast<lv_buttonmatrix_ctrl_t>(LV_BUTTONMATRIX_CTRL_CHECKED | 1);
+        static const lv_buttonmatrix_ctrl_t kHexCtrl[] = {kKey, kKey, kKey, kKey, kKey, kKey, kKey,    kKey,   kKey,
+                                                          kKey, kKey, kKey, kKey, kKey, kKey, kKey, kAction, kAction};
+        lv_keyboard_set_map(keyboard, LV_KEYBOARD_MODE_USER_1, kHexMap, kHexCtrl);
         name("clone_keyboard", keyboard);
         name("clone_dialog", cloneDialog);
     }
@@ -1595,9 +1604,21 @@ struct UiView::Impl {
         }
         const bool cloning = textDialog(v.saveDialog);
         lv_obj_set_hidden(cloneDialog, !cloning);
+        if (!cloning) keyboardDialog = SaveDialog::None;
         if (cloning) {
             setText(cloneCaptionLabel, v.saveDialogCaption);
             setText(cloneSaveLabel, v.saveDialogButton);
+            const bool code = v.saveDialog == SaveDialog::RoomCode;
+            if (v.saveDialog != keyboardDialog) {
+                // A room code takes hexadecimal digits from the pad, in large type; every other field is free text
+                keyboardDialog = v.saveDialog;
+                lv_textarea_set_accepted_chars(cloneTextArea, code ? "0123456789ABCDEFabcdef" : nullptr);
+                lv_textarea_set_max_length(cloneTextArea, code ? 8 : 64);
+                lv_obj_set_style_text_font(cloneTextArea, code ? &lv_font_montserrat_40 : &lv_font_montserrat_20, 0);
+                lv_obj_set_height(keyboard, code ? 270 : 230);
+                lv_keyboard_set_mode(keyboard, code ? LV_KEYBOARD_MODE_USER_1 : LV_KEYBOARD_MODE_TEXT_LOWER);
+                lv_obj_set_style_text_font(keyboard, code ? &lv_font_montserrat_28 : &lv_font_montserrat_20, LV_PART_ITEMS);
+            }
             if (v.cloneName != lv_textarea_get_text(cloneTextArea)) lv_textarea_set_text(cloneTextArea, v.cloneName.c_str());
             if (v.cloneNameValid) lv_obj_remove_state(cloneSaveButton, LV_STATE_DISABLED);
             else lv_obj_add_state(cloneSaveButton, LV_STATE_DISABLED);

@@ -3,6 +3,7 @@
 #include <atomic>
 #include <mutex>
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <string>
 #include <vector>
@@ -123,6 +124,8 @@ public:
     void serviceTuner();
     // Any thread: the player name our local-network announces carry from the next one on
     void setPlayerName(const std::string& name);
+    // Before start: tells whether the network link is up (called from the network thread); empty, the link is not known
+    void setLinkCheck(std::function<bool()> linkUp) { linkUp_ = std::move(linkUp); }
 
     // --- Control ---
     domain::Device& device() { return *device_; }
@@ -176,6 +179,7 @@ private:
     metrics::Counter deadlineMisses_;
     uint64_t blockIndex_ = 0;
     uint32_t pumpsSinceConnectionCheck_ = 0;
+    std::function<bool()> linkUp_;
     std::unique_ptr<network::LanDiscovery> discovery_;
     uint64_t lastNtp_ = 0;  // time of the last pump, for announces received in between
     std::mutex nameMutex_;  // guards pendingName_, handed from the control thread to the network thread

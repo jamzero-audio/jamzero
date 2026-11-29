@@ -437,7 +437,7 @@ TEST_CASE("a node that makes rooms shows the room's code, its members, and the d
     domain::DeviceState state = testing::makeUiDeviceState();
     state.roomsEditable = true;
     state.playerName = "Alice";
-    state.rooms = {{"ab23cd45", "Friday", "AB23CD45", "Friday"}, {"k7qm2xpa", "K7QM-2XPA", "K7QM2XPA", ""}};
+    state.rooms = {{"ab23cd45", "Friday", "AB23CD45", "Friday"}, {"7e1f2a9c", "7E1F-2A9C", "7E1F2A9C", ""}};
     state.roomIndex = 1;
     state.streams = {{1, "Guitar", 0.0f, false, false, true}, {100, "Bob", 0.0f, false, true, true},
                      {101, "Player 3", 0.0f, false, true, false}};
@@ -453,7 +453,14 @@ TEST_CASE("a node that makes rooms shows the room's code, its members, and the d
 
     h.tap("room_join");
     REQUIRE(h.presenter.view().saveDialog == SaveDialog::RoomCode);
-    h.presenter.setCloneName("AB23-CD45");
+    // The pad has the sixteen digits, Backspace and OK, and the field takes no more than a code
+    typeText(h, "AB23CD459");
+    key(h, "<backspace>");
+    typeText(h, "5");
+    CHECK(h.presenter.view().cloneName == "AB23CD45");
+    CHECK(h.presenter.view().cloneNameValid);
+    int gx = 0, gy = 0, gw = 0, gh = 0;
+    CHECK_FALSE(h.view.keyboardKeyBounds("G", gx, gy, gw, gh));
     h.step(50);
     checkScreenshot(h.view, "rooms_join");
     h.tap("clone_save");

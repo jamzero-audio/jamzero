@@ -316,7 +316,7 @@ bool decodeState(const json& j, domain::DeviceState& s) {
         std::string connection;
         read(j, "connection", connection);
         for (auto c : {domain::ConnectionState::Disconnected, domain::ConnectionState::Connecting, domain::ConnectionState::Connected,
-                       domain::ConnectionState::Failed}) {
+                       domain::ConnectionState::Failed, domain::ConnectionState::NoLink}) {
             if (connection == domain::connectionStateName(c)) s.connection = c;
         }
         read(j, "volume_db", s.volumeDb);

@@ -89,9 +89,14 @@ budget: DSP is sized for it, and latency or capacity claims need a measurement o
   the port (`test_lan_room`: three nodes hear each other, one leaves, a fourth takes its slot; a full room leaves the
   newcomer out). A member's name renames its slot stream (`Device::setStreamPeer`; a slot stream is `present` only while a
   member holds it, and the screens hide the others). Not built: rooms through the AoO server.
+- Network link: `ControllerSettings::linkUp` (the P4: `esp::ethernetLinkUp`, from the PHY's link events, or no link 3 s
+  after the driver started) turns Connecting into `ConnectionState::NoLink` ("Cable unplugged" on the screens, which still
+  say "No room" first when the node is in none); the desktop does not report its link. Live mode on the P4 waits for an
+  address as long as it takes, so a cable plugged in after boot brings the room up.
 - Rooms of the device (`domain/room_code.hpp`, `NodeController` room commands): a room is made on the device
-  (`CreateRoom`: a random code of 8 characters from "23456789ABCDEFGHJKMNPQRSTUVWXYZ", shown "K7QM-2XPA", its id the code
-  in lower case) or joined with a code (`JoinRoom`, dashes, spaces and case ignored); its name (at most 32 characters) is
+  (`CreateRoom`: a random code of 8 hexadecimal digits, 32 bits, shown "7E1F-2A9C", its id the code in lower case) or
+  joined with a code (`JoinRoom`, dashes, spaces and case ignored; typed on a pad of 16 large keys, Backspace and OK, since
+  the full keyboard was too small to type on); its name (at most 32 characters) is
   optional and local, never sent (`RenameRoom`); `ForgetRoom` drops one (leaving it when active), `LeaveRoom` plays alone.
   Every device room is three `auto` slots on the room port (`makeDeviceRoom`, sinks 1-3, "Player 2..4"): four musicians.
   At most 12 rooms are kept (the oldest that is not active makes way). The player name (`SetPlayerName`, 1 to 24
@@ -150,6 +155,14 @@ budget: DSP is sized for it, and latency or capacity claims need a measurement o
   does not match its axes: x runs along the 640-pixel side, both reversed, scales 1.36 and 0.70. The mapping is a fixed
   affine fit of five targets tapped on the first panel (9.9 px at worst; ASSUMED the same for every panel of the model).
   There is no calibration on the device: nobody would know to start one, and a screen touched at boot must not open it.
+- AoO's 64-bit atomics: by default AoO emulates `double` and `int64` atomics with a global spinlock that spins without
+  yielding. On a board in a room the network task (priority 10, core 0) spun on it for good while a lower-priority task of
+  the same core held it (task watchdog, `aoo::source_desc::try_decode_block`, after joining a room). The P4 build sets
+  `AOO_HAVE_ATOMIC_DOUBLE` / `INT64` and `ESP_PLATFORM` for AoO, so they go through ESP-IDF's `__atomic_*_8` (a critical
+  section with interrupts off: the holder cannot be preempted); no call to AoO's spinlock is left. Checked: 10 leave and
+  join cycles then 2 min, no watchdog, both boards connected. Audio in a two-board room (Marshall 1959 FIR) 54-59% mean,
+  71-90% worst, 0 blocks over; an A/B with the spinlock build was not read (the boards' logs came back empty after the
+  flashes), so the cost of the change is not measured.
 - Cache arbiter livelock (all P4 revisions, confirmed by Espressif in esp-idf#19369, not fixed in IDF 6.1): with the L1 D-cache
   preload arbitration that `cache_hal_init()` sets ("arbitrary"), one core spinning on a cached address while the other misses can
   livelock, seen as a store/load access fault at a valid address. At boot it hit the ROM memset of `prvInitialiseNewTask` on 28 of 60

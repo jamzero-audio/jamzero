@@ -8,7 +8,7 @@
 
 namespace jamzero::node {
 
-// A room made or joined on the device: its code ("K7QM2XPA") and the local name given to it ("" = none)
+// A room made or joined on the device: its code ("7E1F2A9C") and the local name given to it ("" = none)
 struct SavedRoom {
     std::string code;
     std::string name;

@@ -1,5 +1,6 @@
 #include <doctest.h>
 
+#include <atomic>
 #include <memory>
 #include <string>
 
@@ -41,6 +42,7 @@ struct Device {
     node::NodeHost host{output, kBlock};
     std::unique_ptr<node::NodeController> controller;
     network::Endpoint ep;
+    std::shared_ptr<std::atomic<bool>> link = std::make_shared<std::atomic<bool>>(true);  // the platform's network link
 
     Device(sim::SimNetwork& net, const IClock& clock, uint8_t hostId, double hz, std::shared_ptr<node::ISettingsStore> store, uint32_t codeSeed)
         : input(1, hz, 0.3, kRate), ep(network::Endpoint::make(10, 0, 0, hostId, 9000)) {
@@ -54,6 +56,7 @@ struct Device {
         s.mode = domain::DeviceMode::Guitar;
         s.store = std::move(store);
         s.random = counter(codeSeed);
+        s.linkUp = [l = link] { return l->load(); };
         controller = std::make_unique<node::NodeController>(host, input, net.transport(ep), clock, s);
         net.attach(ep, [this](const uint8_t* d, uint32_t n, const network::Endpoint& from) {
             if (auto c = host.current()) c->node->onPacket(d, n, from);
@@ -108,19 +111,18 @@ struct Lan {
 
 }  // namespace
 
-TEST_CASE("Room codes: generated from the alphabet, typed loosely, shown in two groups") {
+TEST_CASE("Room codes: eight hexadecimal digits, typed loosely, shown in two groups") {
     const std::string code = domain::generateRoomCode(counter(0));
-    CHECK(code == "23456789");
+    CHECK(code == "01234567");
     std::string out;
-    CHECK(domain::normalizeRoomCode("k7qm-2xpa", out));
-    CHECK(out == "K7QM2XPA");
-    CHECK(domain::normalizeRoomCode(" K7QM 2XPA ", out));
-    CHECK_FALSE(domain::normalizeRoomCode("K7QM2XP", out));    // 7 characters
-    CHECK_FALSE(domain::normalizeRoomCode("K7QM2XPAB", out));  // 9
-    CHECK_FALSE(domain::normalizeRoomCode("K7QM2XP0", out));   // 0 reads like O: not in the alphabet
-    CHECK_FALSE(domain::normalizeRoomCode("K7QM2XPI", out));   // I reads like 1
-    CHECK(domain::formatRoomCode("K7QM2XPA") == "K7QM-2XPA");
-    CHECK(domain::roomIdForCode("K7QM2XPA") == "k7qm2xpa");
+    CHECK(domain::normalizeRoomCode("7e1f-2a9c", out));
+    CHECK(out == "7E1F2A9C");
+    CHECK(domain::normalizeRoomCode(" 7E1F 2A9C ", out));
+    CHECK_FALSE(domain::normalizeRoomCode("7E1F2A9", out));    // 7 digits
+    CHECK_FALSE(domain::normalizeRoomCode("7E1F2A9CB", out));  // 9
+    CHECK_FALSE(domain::normalizeRoomCode("7E1F2A9G", out));   // not hexadecimal
+    CHECK(domain::formatRoomCode("7E1F2A9C") == "7E1F-2A9C");
+    CHECK(domain::roomIdForCode("7E1F2A9C") == "7e1f2a9c");
     CHECK(domain::normalizePlayerName("  Baptiste ", out));
     CHECK(out == "Baptiste");
     CHECK_FALSE(domain::normalizePlayerName("   ", out));
@@ -145,9 +147,9 @@ TEST_CASE("A room made on the device is joined, renamed, left and forgotten, and
     s = a->state();
     REQUIRE(s->rooms.size() == 2);
     const domain::RoomInfo made = s->rooms[1];
-    CHECK(made.code == "23456789");
-    CHECK(made.id == "23456789");
-    CHECK(made.name == "2345-6789");  // no local name: the code
+    CHECK(made.code == "01234567");
+    CHECK(made.id == "01234567");
+    CHECK(made.name == "0123-4567");  // no local name: the code
     CHECK(s->roomIndex == 1);
     // Three slots wait for members, none present yet
     for (size_t i = 0; i < node::kRoomSlots; ++i) {
@@ -170,12 +172,12 @@ TEST_CASE("A room made on the device is joined, renamed, left and forgotten, and
     CHECK(a->submit(Command::setPlayerName("  ")) == CommandStatus::InvalidArgument);
 
     // A code from someone else: remembered first among the device's rooms and joined
-    CHECK(a->submit(Command::joinRoom("0OIL1234")) == CommandStatus::InvalidArgument);
+    CHECK(a->submit(Command::joinRoom("0123456G")) == CommandStatus::InvalidArgument);
     REQUIRE(a->submit(Command::joinRoom("ab23-cd45")) == CommandStatus::Ok);
     s = a->state();
     REQUIRE(s->rooms.size() == 3);
     CHECK(s->rooms[1].code == "AB23CD45");
-    CHECK(s->rooms[2].code == "23456789");
+    CHECK(s->rooms[2].code == "01234567");
     CHECK(s->roomIndex == 1);
     REQUIRE(a->submit(Command::joinRoom("AB23CD45")) == CommandStatus::Ok);  // again: nothing added
     CHECK(a->state()->rooms.size() == 3);
@@ -200,7 +202,7 @@ TEST_CASE("A room made on the device is joined, renamed, left and forgotten, and
     s = again.state();
     CHECK(s->playerName == "Alice");
     REQUIRE(s->rooms.size() == 2);
-    CHECK(s->rooms[1].code == "23456789");
+    CHECK(s->rooms[1].code == "01234567");
     CHECK(s->rooms[1].name == "Rehearsal");
     CHECK(s->roomIndex == 1);
 }
@@ -258,4 +260,19 @@ TEST_CASE("Two devices on one code find each other, show each other's player nam
     lan.run({&a, &b}, 4.0);
     CHECK_FALSE(a.slot(0)->present);
     CHECK(a.slot(0)->name == "Player 2");
+}
+
+TEST_CASE("A device whose cable is unplugged says so instead of connecting") {
+    Lan lan;
+    Device a(lan.net, lan.clock, 1, 220.0, std::make_shared<node::MemorySettingsStore>(), 0);
+    REQUIRE(a.submit(Command::leaveRoom()) == CommandStatus::Ok);  // the package's room
+    a.link->store(false);
+    lan.run({&a}, 0.5);
+    CHECK(a.state()->connection == domain::ConnectionState::NoLink);  // the screens say "No room" first
+    REQUIRE(a.submit(Command::createRoom("")) == CommandStatus::Ok);
+    lan.run({&a}, 0.5);
+    CHECK(a.state()->connection == domain::ConnectionState::NoLink);
+    a.link->store(true);
+    lan.run({&a}, 0.5);
+    CHECK(a.state()->connection == domain::ConnectionState::Connecting);  // alone in the room until someone joins
 }

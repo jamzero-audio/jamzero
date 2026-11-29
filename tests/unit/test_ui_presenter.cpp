@@ -272,6 +272,11 @@ TEST_CASE("connection states map to header severity") {
     p.refresh(1);
     CHECK(p.view().connectionSeverity == Severity::Error);
     CHECK(p.view().networkHealthText == "Network: failed");
+    backend.device().setConnectionState(domain::ConnectionState::NoLink);
+    p.refresh(2);
+    CHECK(p.view().connectionText == "Cable unplugged");
+    CHECK(p.view().connectionSeverity == Severity::Error);
+    CHECK(p.view().networkHealthText == "Network: cable unplugged");
 }
 
 TEST_CASE("feedback disappears after its duration") {
@@ -1588,7 +1593,7 @@ domain::DeviceState roomsState() {
     domain::DeviceState s = testing::makeUiDeviceState();
     s.roomsEditable = true;
     s.playerName = "Alice";
-    s.rooms = {{"studio", "Studio", "", ""}, {"ab23cd45", "Friday", "AB23CD45", "Friday"}, {"k7qm2xpa", "K7QM-2XPA", "K7QM2XPA", ""}};
+    s.rooms = {{"studio", "Studio", "", ""}, {"ab23cd45", "Friday", "AB23CD45", "Friday"}, {"7e1f2a9c", "7E1F-2A9C", "7E1F2A9C", ""}};
     s.roomIndex = 2;
     s.streams = {{1, "Guitar", 0.0f, false, false, true}, {100, "Bob", 0.0f, false, true, true}, {101, "Player 3", 0.0f, false, true, false}};
     return s;
@@ -1605,7 +1610,7 @@ TEST_CASE("a node that makes rooms shows the code of the active room, its member
     CHECK(v.roomsEditable);
     CHECK(v.roomActive);
     CHECK(v.roomManaged);
-    CHECK(v.roomCode == "K7QM-2XPA");
+    CHECK(v.roomCode == "7E1F-2A9C");
     REQUIRE(v.rooms.size() == 3);
     CHECK(v.rooms[0].detail.empty());          // a package room
     CHECK(v.rooms[1].text == "Friday");
@@ -1651,7 +1656,7 @@ TEST_CASE("room intents send their commands; the dialogs check what is typed") {
     p.requestJoinRoom();
     CHECK(p.view().saveDialog == SaveDialog::RoomCode);
     CHECK(p.view().saveDialogButton == "Join");
-    p.setCloneName("k7qm-2xp");
+    p.setCloneName("7e1f-2a9");
     CHECK_FALSE(p.view().cloneNameValid);
     const int before = backend.submitted;
     p.confirmSave();
@@ -1675,7 +1680,7 @@ TEST_CASE("room intents send their commands; the dialogs check what is typed") {
 
     p.requestRoomForget();
     CHECK(p.view().saveDialog == SaveDialog::ConfirmForget);
-    CHECK(p.view().saveDialogText == "Forget K7QM-2XPA?");
+    CHECK(p.view().saveDialogText == "Forget 7E1F-2A9C?");
     p.confirmSave();
     CHECK(backend.last.type == domain::CommandType::ForgetRoom);
     CHECK(backend.last.index == 2);

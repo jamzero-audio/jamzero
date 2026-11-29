@@ -283,6 +283,7 @@ std::shared_ptr<NodeInstance> NodeController::build(const config::LoadedPackage&
     instance->mode = mode;
     instance->room = room;
     instance->node = std::make_unique<AudioNode>(plan.config, transport_, input_, host_.output(), clock_, trace_);
+    instance->node->setLinkCheck(settings_.linkUp);
     std::string err;
     if (plan.config.trackInputId != 0 && track) {
         instance->track = track;

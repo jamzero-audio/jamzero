@@ -400,8 +400,8 @@ void AudioNode::networkPump(uint64_t ntpNow) {
         const network::NetworkStats s = session_->stats();
         domain::ConnectionState state = domain::ConnectionState::Disconnected;
         if (session_->isStarted()) {
-            state = (s.activeStreams > 0 || s.activePeers > 0) ? domain::ConnectionState::Connected
-                                                                : domain::ConnectionState::Connecting;
+            if (linkUp_ && !linkUp_()) state = domain::ConnectionState::NoLink;  // nobody can be reached: no point waiting
+            else state = (s.activeStreams > 0 || s.activePeers > 0) ? domain::ConnectionState::Connected : domain::ConnectionState::Connecting;
         }
         device_->setConnectionState(state);
     }

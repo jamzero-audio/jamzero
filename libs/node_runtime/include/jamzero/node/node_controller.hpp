@@ -44,6 +44,9 @@ struct ControllerSettings {
     uint16_t roomPort = kDefaultRoomPort;  // the UDP port of the node, where the announces of its rooms go
     // Random numbers for new room codes; empty: std::random_device
     std::function<uint32_t()> random;
+    // Whether the network link is up (any thread; called from the network thread): down, a node in a room reports NoLink
+    // instead of Connecting. Empty: the link is not known (the desktop).
+    std::function<bool()> linkUp;
 };
 
 struct ControllerStats {

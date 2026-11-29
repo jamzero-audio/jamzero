@@ -39,7 +39,8 @@ Severity connectionSeverity(ConnectionState c) {
     switch (c) {
         case ConnectionState::Connected: return Severity::Ok;
         case ConnectionState::Connecting: return Severity::Warning;
-        case ConnectionState::Failed: return Severity::Error;
+        case ConnectionState::Failed:
+        case ConnectionState::NoLink: return Severity::Error;
         case ConnectionState::Disconnected: break;
     }
     return Severity::Neutral;
@@ -308,7 +309,8 @@ void UiPresenter::rebuild() {
     } else if (!hasRoom) {
         v.connectionText = "No room";
     } else {
-        v.connectionText = capitalized(domain::connectionStateName(state->connection));
+        v.connectionText = state->connection == ConnectionState::NoLink ? std::string("Cable unplugged")
+                                                                         : capitalized(domain::connectionStateName(state->connection));
         v.connectionSeverity = connectionSeverity(state->connection);
     }
 
@@ -359,6 +361,10 @@ void UiPresenter::rebuild() {
             break;
         case ConnectionState::Failed:
             v.networkHealthText = "Network: failed";
+            v.networkHealthSeverity = Severity::Error;
+            break;
+        case ConnectionState::NoLink:
+            v.networkHealthText = "Network: cable unplugged";
             v.networkHealthSeverity = Severity::Error;
             break;
         case ConnectionState::Disconnected:
@@ -630,7 +636,7 @@ void UiPresenter::rebuild() {
         v.cloneNameValid = domain::normalizePlayerName(cloneName_, cleanName);
     } else if (saveDialog_ == SaveDialog::RoomCode) {
         v.saveDialogText = "Join a room";
-        v.saveDialogCaption = "CODE OF THE ROOM (8 CHARACTERS)";
+        v.saveDialogCaption = "CODE OF THE ROOM (8 DIGITS, 0-9 AND A-F)";
         v.saveDialogButton = "Join";
         v.cloneNameValid = domain::normalizeRoomCode(cloneName_, cleanName);
     } else if (saveDialog_ == SaveDialog::RoomName) {

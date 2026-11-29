@@ -11,7 +11,8 @@
 
 namespace jamzero::domain {
 
-enum class ConnectionState : uint8_t { Disconnected, Connecting, Connected, Failed };
+// NoLink: in a room, but the platform reports its network link down (an Ethernet cable unplugged)
+enum class ConnectionState : uint8_t { Disconnected, Connecting, Connected, Failed, NoLink };
 
 const char* connectionStateName(ConnectionState state) noexcept;
 
@@ -33,7 +34,7 @@ struct LibraryItem {
 struct RoomInfo {
     std::string id;
     std::string name;  // what a list shows: the local name, else the formatted code, else the package's name
-    std::string code;  // "K7QM2XPA" for a room made or joined on the device; empty for a package room
+    std::string code;  // "7E1F2A9C" for a room made or joined on the device; empty for a package room
     std::string localName;  // the name given on this device ("" = none)
 };
 

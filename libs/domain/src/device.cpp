@@ -11,6 +11,7 @@ const char* connectionStateName(ConnectionState state) noexcept {
         case ConnectionState::Connecting: return "connecting";
         case ConnectionState::Connected: return "connected";
         case ConnectionState::Failed: return "failed";
+        case ConnectionState::NoLink: return "no_link";
     }
     return "unknown";
 }

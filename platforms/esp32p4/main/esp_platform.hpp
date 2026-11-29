@@ -12,6 +12,7 @@
 #include "jamzero/clock.hpp"
 #include "jamzero/config/file_source.hpp"
 #include "jamzero/network/packet_transport.hpp"
+#include "jamzero/node/settings_store.hpp"
 
 namespace jamzero::esp {
 
@@ -178,5 +179,18 @@ bool mountSdCard(const char* mountPoint, SdCardInfo& info, std::string* error);
 bool remountSdCard(SdCardInfo& info, std::string* error);
 // Prints the last accesses to the card (task, operation, file, offset, size, duration): called when the card fails
 void dumpCardTrace(const char* why);
+
+// The node's saved settings (last mode, preset and room, player name, rooms made or joined) in the NVS partition, as the
+// shared text form; flash writes switch the cache off, so save only from a task whose stack is in internal RAM
+class NvsSettingsStore final : public node::ISettingsStore {
+public:
+    NvsSettingsStore();
+    bool load(node::SavedSettings& out) override;
+    bool save(const node::SavedSettings& settings) override;
+    bool ready() const { return ready_; }
+
+private:
+    bool ready_ = false;
+};
 
 }  // namespace jamzero::esp

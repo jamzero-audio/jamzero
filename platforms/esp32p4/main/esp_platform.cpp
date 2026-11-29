@@ -23,6 +23,8 @@
 #include "esp_event.h"
 #include "esp_netif.h"
 #include "esp_timer.h"
+#include "nvs.h"
+#include "nvs_flash.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/event_groups.h"
 
@@ -738,6 +740,49 @@ bool startEthernet(uint32_t timeoutMs, EthernetInfo& info, uint32_t staticIp) {
         }
     }
     return false;
+}
+
+namespace {
+constexpr const char* kNvsNamespace = "jamzero";
+constexpr const char* kNvsKey = "settings";
+}  // namespace
+
+NvsSettingsStore::NvsSettingsStore() {
+    esp_err_t err = nvs_flash_init();
+    if (err == ESP_ERR_NVS_NO_FREE_PAGES || err == ESP_ERR_NVS_NEW_VERSION_FOUND) {
+        // A partition written by another layout: start again empty (nothing else lives there)
+        nvs_flash_erase();
+        err = nvs_flash_init();
+    }
+    ready_ = err == ESP_OK;
+    if (!ready_) std::printf("  settings: NVS unavailable (%d), nothing will be remembered\n", static_cast<int>(err));
+}
+
+bool NvsSettingsStore::load(node::SavedSettings& out) {
+    if (!ready_) return false;
+    nvs_handle_t h;
+    if (nvs_open(kNvsNamespace, NVS_READONLY, &h) != ESP_OK) return false;
+    size_t size = 0;
+    bool ok = false;
+    if (nvs_get_str(h, kNvsKey, nullptr, &size) == ESP_OK && size > 0 && size <= 16384) {
+        std::string text(size, '\0');
+        if (nvs_get_str(h, kNvsKey, text.data(), &size) == ESP_OK) {
+            text.resize(size > 0 ? size - 1 : 0);  // the stored terminator
+            ok = node::decodeSettings(text, out);
+        }
+    }
+    nvs_close(h);
+    return ok;
+}
+
+bool NvsSettingsStore::save(const node::SavedSettings& settings) {
+    if (!ready_) return false;
+    nvs_handle_t h;
+    if (nvs_open(kNvsNamespace, NVS_READWRITE, &h) != ESP_OK) return false;
+    const std::string text = node::encodeSettings(settings);
+    const bool ok = nvs_set_str(h, kNvsKey, text.c_str()) == ESP_OK && nvs_commit(h) == ESP_OK;
+    nvs_close(h);
+    return ok;
 }
 
 }  // namespace jamzero::esp

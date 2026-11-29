@@ -525,7 +525,7 @@ std::string ipText(uint32_t ip) {
     return text;
 }
 
-// Jam mode in a room of three remote peers, with real UDP datagrams crossing the emulated EMAC to processes on the host
+// Guitar mode in a room of three remote peers, with real UDP datagrams crossing the emulated EMAC to processes on the host
 bool networkPhase() {
     App& a = *app;
     constexpr uint16_t kLocalPort = 9000;
@@ -549,7 +549,7 @@ bool networkPhase() {
     std::printf("  udp socket bound on port %u\n", static_cast<unsigned>(a.transport.port()));
 
     bool pass = command("select_room net", Command::selectRoom(0));
-    pass &= command("change_mode jam", Command::changeMode(DeviceMode::Jam));
+    pass &= command("change_mode guitar", Command::changeMode(DeviceMode::Guitar));
     a.output.resetPeak();
     startPacing();
     uint32_t bestStreams = 0;
@@ -807,7 +807,7 @@ bool latencyPhase() {
 }
 
 // Two-board test: both join the room "lan", whose peer has an "auto" address; each board gets its address from DHCP or, on a
-// direct cable, AutoIP (169.254.x.x), and they find each other through local-network announces. Jam, statistics every second.
+// direct cable, AutoIP (169.254.x.x), and they find each other through local-network announces. Guitar mode, statistics every second.
 // Halfway both boards mute their own input, so the tone measured on the output is the other board's (220 Hz from A, 330 Hz from B).
 bool pairPhase() {
     App& a = *app;
@@ -834,7 +834,7 @@ bool pairPhase() {
     const int64_t roomUs = esp_timer_get_time();
     bool pass = command("select_room lan", Command::selectRoom(1));
     const int64_t modeUs = esp_timer_get_time();
-    pass &= command("change_mode jam", Command::changeMode(DeviceMode::Jam));
+    pass &= command("change_mode guitar", Command::changeMode(DeviceMode::Guitar));
     // The stream from the other board starts once it has heard our announce (and we its): wait for it, at most 20 s
     startPacing();
     const int64_t findUs = esp_timer_get_time();
@@ -1224,7 +1224,12 @@ void controlTaskMain(void*) {
     settings.costUnit = "cycles";
     settings.instanceId = esp_random();  // tells this board's announces from the other boards' (local-network discovery)
     settings.deadlineTicks = a.budgetCycles;
-    // The shield's input follows the active mode: Hi-Z instrument for Guitar and Jam, line for Audio and Monitor (I2C, control thread)
+    settings.random = [] { return static_cast<uint32_t>(esp_random()); };  // codes of the rooms made on this board
+#if CONFIG_JAMZERO_REAL_I2S && !CONFIG_JAMZERO_PAIR_ROLE
+    // Live mode remembers the mode, preset, room, player name and rooms across resets (the benchmarks do not touch it)
+    settings.store = std::make_shared<esp::NvsSettingsStore>();
+#endif
+    // The shield's input follows the active mode: Hi-Z instrument for Guitar, line for Audio and Monitor (I2C, control thread)
     settings.onModeActive = [](DeviceMode mode) {
         App& app_ = *app;
         if (!app_.shield) return;
@@ -1319,7 +1324,7 @@ void controlTaskMain(void*) {
     control::SessionConfig controlConfig;
     const config::ControlSettings controlSettings = a.controller->controlSettings();
     controlConfig.password = controlSettings.password;
-    controlConfig.device = controlApi->state()->name;
+    controlConfig.device = "JamZero";
     controlConfig.firmware = "ESP32-P4";
     esp::startSerialControl(*controlApi, controlConfig);
     if (a.display.frameBuffer) {
@@ -1332,12 +1337,10 @@ void controlTaskMain(void*) {
     // The service task: backing tracks and the tuner (its analysis runs here, never on the audio core)
     xTaskCreatePinnedToCore(playerTaskMain, "player", kPlayerStackBytes, nullptr, kPlayerPriority, &a.playerTask, kControlCore);
     if (settings.recorderThread) xTaskCreatePinnedToCore(recorderTaskMain, "recorder", 12288, nullptr, kRecorderPriority, nullptr, kControlCore);
-    // A package with a room plays it once the network is up (DHCP, else AutoIP on a direct cable), from a task of its own: the
-    // audio plays at once, alone until then, and for good without a cable
-    if (!a.host.current()->node->config().discovery.room.empty() || !a.host.current()->node->config().sendStreams.empty()) {
-        xTaskCreatePinnedToCore(liveNetworkTaskMain, "net-up", 12288, new LiveNetwork{controlApi, controlConfig, controlSettings}, 3, nullptr,
-                                kControlCore);
-    }
+    // The network comes up from a task of its own (DHCP, else AutoIP on a direct cable), since a room can be made or joined at any
+    // time: the audio plays at once, alone until then, and for good without a cable
+    xTaskCreatePinnedToCore(liveNetworkTaskMain, "net-up", 12288, new LiveNetwork{controlApi, controlConfig, controlSettings}, 3, nullptr,
+                            kControlCore);
     std::printf("\n== Live audio through the shield (status every 5 s)\n");
     uint64_t lastOverruns = a.i2sPort.stats().rxOverruns, lastTimeouts = a.i2sPort.stats().txTimeouts;
     std::printf("  rx overruns before the audio started (the DMA ran during the import): %llu\n", static_cast<unsigned long long>(lastOverruns));
@@ -1460,7 +1463,7 @@ void controlTaskMain(void*) {
     std::printf("\nJAMZERO_SD_RESULT DONE\n");
     vTaskDelete(nullptr);
 #endif
-    pass &= command("change_mode jam", Command::changeMode(DeviceMode::Jam));
+    pass &= command("change_mode guitar", Command::changeMode(DeviceMode::Guitar));
     vTaskDelay(pdMS_TO_TICKS(50));
     runBurst(400, "jam (last preset)");
     pass &= command("change_mode audio", Command::changeMode(DeviceMode::Audio));
@@ -1479,7 +1482,7 @@ void controlTaskMain(void*) {
     vTaskDelay(pdMS_TO_TICKS(1000));
     pass &= command("set_volume -12 dB", Command::setVolume(-12.0f));
     vTaskDelay(pdMS_TO_TICKS(1000));
-    pass &= command("change_mode jam", Command::changeMode(DeviceMode::Jam));
+    pass &= command("change_mode guitar", Command::changeMode(DeviceMode::Guitar));
     vTaskDelay(pdMS_TO_TICKS(1000));
     pass &= command("select_preset 999 (invalid)", Command::selectPreset(999), CommandStatus::InvalidArgument);
     pass &= command("change_mode guitar", Command::changeMode(DeviceMode::Guitar));

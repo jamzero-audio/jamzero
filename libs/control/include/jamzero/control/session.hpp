@@ -7,7 +7,7 @@
 #include <string_view>
 #include <vector>
 
-#include <nlohmann/json.hpp>
+#include "jamzero/control/json.hpp"
 
 #include "jamzero/control/control.hpp"
 
@@ -92,7 +92,7 @@ private:
     domain::RecorderState sentRecorder_;  // the player topic carries the recorder too
     bool tunerSent_ = false, playerSent_ = false;
 
-    std::string dispatch(const nlohmann::json& request, bool skip, double now);
+    std::string dispatch(const Json& request, bool skip, double now);
 };
 
 }  // namespace jamzero::control

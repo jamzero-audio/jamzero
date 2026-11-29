@@ -4,7 +4,7 @@
 
 namespace jamzero::control {
 
-using json = nlohmann::json;
+using json = jamzero::control::Json;
 
 static json paramJson(const ParamDescription& p) {
     json j{{"key", p.key}, {"name", p.name}, {"unit", p.unit}, {"min", p.min}, {"max", p.max}, {"step", p.step}, {"default", p.def}};

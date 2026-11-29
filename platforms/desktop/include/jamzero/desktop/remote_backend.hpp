@@ -7,7 +7,7 @@
 #include <map>
 #include <memory>
 #include <mutex>
-#include <nlohmann/json.hpp>
+#include "jamzero/control/json.hpp"
 #include <string>
 #include <thread>
 
@@ -50,7 +50,7 @@ public:
 private:
     struct Pending {
         bool done = false;
-        nlohmann::json reply;
+        control::Json reply;
     };
 
     bool connectOnce(std::string* error);
@@ -61,9 +61,9 @@ private:
     void readerMain();
     void handleLine(const std::string& line);
     // Sends a request and waits for its answer; null when the connection fails or the answer is late
-    nlohmann::json call(const std::string& method, const nlohmann::json& params);
+    control::Json call(const std::string& method, const control::Json& params);
     // Sends a request and reads lines until its answer (before the reader thread runs: the handshake)
-    nlohmann::json callDirect(const std::string& method, const nlohmann::json& params, std::string& buffer, std::string* error);
+    control::Json callDirect(const std::string& method, const control::Json& params, std::string& buffer, std::string* error);
     void publish(domain::DeviceState next);
     void disconnect();
 

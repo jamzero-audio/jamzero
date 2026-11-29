@@ -21,7 +21,7 @@
 
 namespace jamzero::desktop {
 
-using json = nlohmann::json;
+using json = jamzero::control::Json;
 
 namespace {
 

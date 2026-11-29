@@ -7,7 +7,7 @@
 
 namespace jamzero::control {
 
-using json = nlohmann::json;
+using json = jamzero::control::Json;
 
 namespace {
 

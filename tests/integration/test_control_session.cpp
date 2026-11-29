@@ -17,7 +17,7 @@
 using namespace jamzero;
 using jamzero::testing::ControlRig;
 using jamzero::testing::checkSame;
-using json = nlohmann::json;
+using json = jamzero::control::Json;
 using control::Session;
 using domain::CommandStatus;
 

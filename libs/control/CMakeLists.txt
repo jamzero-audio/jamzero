@@ -2,6 +2,7 @@ add_library(jamzero_control STATIC
     src/control.cpp
     src/session.cpp
     src/codec.cpp
+    src/json.cpp
 )
 # The TCP server: BSD sockets (POSIX, or lwIP on the ESP32-P4)
 if(NOT WIN32)

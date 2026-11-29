@@ -796,7 +796,9 @@ cd platforms/esp32p4 && ./run_emu.sh   # builds, runs in the emulator, prints JA
   the bus at 5 MHz: the same card, 9 recordings of 30 s in a row (the tenth start was lost to boot log lines), 0 card
   errors, 0 ms lost, slowest write 496 ms, audio mean 50%, worst 80%, 0 blocks over budget. ASSUMED cause: signal
   integrity with the weak internal pull-ups (external 10 kohm pull-ups on CMD and DAT0-3 would be the hardware fix, not
-  tried). One run of 5 min: not yet proof over hours. After a write error the recorder calls `ControllerSettings::recoverMedia` (the
+  tried). Then, at 5 MHz, a
+  recording made by hand (guitar played, remote window open) failed 6 s in the same way, and the remount did not
+  hold: 5 MHz makes it rarer at best, the cause is not found. After a write error the recorder calls `ControllerSettings::recoverMedia` (the
   P4 remounts the card under `PosixFileSource::remount`, which every card access waits for: a remount during a scan
   crashed the board) and goes on in the same file (`IFileSource::reopen`), the unsynced audio counted as lost; the ring
   is 10.9 s on the P4 (4 MiB of PSRAM) to cover the driver's 5 s wait. Remount measured once: 91 ms.

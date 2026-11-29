@@ -3,6 +3,7 @@
 #include <arpa/inet.h>
 #include <dirent.h>
 #include <sys/stat.h>
+#include <unistd.h>
 
 #include <algorithm>
 #include <cmath>
@@ -66,6 +67,7 @@ bool PosixFileSource::resolve(const std::string& path, std::string& full, std::s
 }
 
 bool PosixFileSource::fileSize(const std::string& path, uint64_t& size) {
+    std::lock_guard<std::recursive_mutex> card(cardMutex_);  // never while the card is remounted
     std::string full;
     if (!resolve(path, full, nullptr)) return false;
     struct stat st;
@@ -75,6 +77,7 @@ bool PosixFileSource::fileSize(const std::string& path, uint64_t& size) {
 }
 
 bool PosixFileSource::read(const std::string& path, uint64_t maxBytes, std::vector<uint8_t>& out, std::string* error) {
+    std::lock_guard<std::recursive_mutex> card(cardMutex_);  // never while the card is remounted
     std::string full;
     if (!resolve(path, full, error)) return false;
     struct stat st;
@@ -109,6 +112,7 @@ void PosixFileSource::closeStream() {
 }
 
 bool PosixFileSource::readRange(const std::string& path, uint64_t offset, uint32_t size, std::vector<uint8_t>& out, std::string* error) {
+    std::lock_guard<std::recursive_mutex> card(cardMutex_);  // never while the card is remounted
     std::lock_guard<std::mutex> lock(streamMutex_);
     if (!stream_ || streamPath_ != path) {
         closeStream();
@@ -137,6 +141,129 @@ bool PosixFileSource::readRange(const std::string& path, uint64_t offset, uint32
     return true;
 }
 
+bool PosixFileSource::resolveForWrite(const std::string& path, std::string& full, std::string* error) const {
+    std::string why = "this card is read-only";
+    if (!writable_ || !config::validatePackagePath(path, 128, &why)) {
+        if (error) *error = path + ": " + why;
+        return false;
+    }
+    // Every folder on the way must be a folder, created when missing
+    full = root_;
+    ::mkdir(full.c_str(), 0775);
+    size_t start = 0;
+    for (size_t slash = path.find('/'); slash != std::string::npos; slash = path.find('/', start)) {
+        full += "/" + path.substr(start, slash - start);
+        struct stat st;
+        if (::stat(full.c_str(), &st) != 0 ? ::mkdir(full.c_str(), 0775) != 0 : !S_ISDIR(st.st_mode)) {
+            if (error) *error = path + ": cannot create folder";
+            return false;
+        }
+        start = slash + 1;
+    }
+    full = root_ + "/" + path;
+    return true;
+}
+
+void PosixFileSource::releaseStream(const std::string& path) {
+    std::lock_guard<std::mutex> lock(streamMutex_);
+    if (stream_ && streamPath_ == path) closeStream();
+}
+
+bool PosixFileSource::write(const std::string& path, const std::vector<uint8_t>& data, std::string* error) {
+    std::lock_guard<std::recursive_mutex> card(cardMutex_);  // never while the card is remounted
+    std::string full;
+    if (!resolveForWrite(path, full, error)) return false;
+    // Temp file then rename: an interrupted save leaves the old file (FAT renames over nothing, so the old one goes first)
+    const std::string temp = full + ".tmp";
+    std::FILE* f = std::fopen(temp.c_str(), "wb");
+    bool ok = f != nullptr;
+    if (ok && !data.empty()) ok = std::fwrite(data.data(), 1, data.size(), f) == data.size();
+    if (f) {
+        ok = std::fflush(f) == 0 && ok;
+        ok = ::fsync(fileno(f)) == 0 && ok;
+        ok = std::fclose(f) == 0 && ok;
+    }
+    if (ok) {
+        releaseStream(path);
+        ::unlink(full.c_str());
+        ok = ::rename(temp.c_str(), full.c_str()) == 0;
+    }
+    if (!ok) {
+        ::unlink(temp.c_str());
+        if (error) *error = path + ": write error";
+    }
+    return ok;
+}
+
+std::unique_ptr<config::IFileWriter> PosixFileSource::create(const std::string& path, std::string* error) {
+    std::lock_guard<std::recursive_mutex> card(cardMutex_);  // never while the card is remounted
+    std::string full;
+    if (!resolveForWrite(path, full, error)) return nullptr;
+    struct stat st;
+    if (::stat(full.c_str(), &st) == 0) {
+        if (error) *error = path + ": file exists";
+        return nullptr;
+    }
+    std::FILE* f = std::fopen(full.c_str(), "wb");
+    if (!f) {
+        if (error) *error = path + ": cannot create";
+        return nullptr;
+    }
+    std::setvbuf(f, nullptr, _IONBF, 0);  // the recorder writes whole 4 KiB blocks: no copy through a small stdio buffer
+    return std::make_unique<config::StdioFileWriter>(f, [](std::FILE* file) { return ::fsync(fileno(file)) == 0; });
+}
+
+std::unique_ptr<config::IFileWriter> PosixFileSource::reopen(const std::string& path, std::string* error) {
+    std::lock_guard<std::recursive_mutex> card(cardMutex_);  // never while the card is remounted
+    std::string full;
+    if (!writable_) {
+        if (error) *error = path + ": this card is read-only";
+        return nullptr;
+    }
+    if (!resolve(path, full, error)) return nullptr;
+    std::FILE* f = std::fopen(full.c_str(), "r+b");
+    if (!f) {
+        if (error) *error = path + ": cannot open";
+        return nullptr;
+    }
+    std::setvbuf(f, nullptr, _IONBF, 0);  // the recorder writes whole 4 KiB blocks: no copy through a small stdio buffer
+    return std::make_unique<config::StdioFileWriter>(f, [](std::FILE* file) { return ::fsync(fileno(file)) == 0; });
+}
+
+bool PosixFileSource::remove(const std::string& path, std::string* error) {
+    std::lock_guard<std::recursive_mutex> card(cardMutex_);  // never while the card is remounted
+    std::string full;
+    if (!writable_) {
+        if (error) *error = path + ": this card is read-only";
+        return false;
+    }
+    if (!resolve(path, full, error)) return false;
+    releaseStream(path);
+    if (::unlink(full.c_str()) != 0) {
+        if (error) *error = path + ": cannot delete";
+        return false;
+    }
+    return true;
+}
+
+bool PosixFileSource::rename(const std::string& from, const std::string& to, std::string* error) {
+    std::lock_guard<std::recursive_mutex> card(cardMutex_);  // never while the card is remounted
+    std::string source;
+    std::string target;
+    if (!resolve(from, source, error) || !resolveForWrite(to, target, error)) return false;
+    struct stat st;
+    if (::stat(target.c_str(), &st) == 0) {
+        if (error) *error = to + ": file exists";
+        return false;
+    }
+    releaseStream(from);
+    if (::rename(source.c_str(), target.c_str()) != 0) {
+        if (error) *error = from + ": cannot rename";
+        return false;
+    }
+    return true;
+}
+
 bool PosixFileSource::list(const std::string& dir, std::vector<std::string>& names, std::string* error) {
     return listEntries(dir, false, names, error);
 }
@@ -146,6 +273,7 @@ bool PosixFileSource::listFolders(const std::string& dir, std::vector<std::strin
 }
 
 bool PosixFileSource::listEntries(const std::string& dir, bool folders, std::vector<std::string>& names, std::string* error) {
+    std::lock_guard<std::recursive_mutex> card(cardMutex_);  // never while the card is remounted
     names.clear();
     std::string why;
     if (!dir.empty() && !config::validatePackagePath(dir, 128, &why)) {
@@ -300,12 +428,46 @@ void ipEvent(void*, esp_event_base_t, int32_t, void* data) {
 
 }  // namespace
 
+namespace {
+// The mounted card, for remountSdCard
+std::string gSdMountPoint;
+sdmmc_card_t* gSdCard = nullptr;
+sd_pwr_ctrl_handle_t gSdPower = nullptr;
+}  // namespace
+
+bool PosixFileSource::remount(const std::function<bool()>& mount) {
+    std::lock_guard<std::recursive_mutex> card(cardMutex_);
+    {
+        std::lock_guard<std::mutex> lock(streamMutex_);
+        closeStream();
+    }
+    return mount();
+}
+
+bool remountSdCard(SdCardInfo& info, std::string* error) {
+    if (!gSdCard) {
+        if (error) *error = "no card mounted";
+        return false;
+    }
+    esp_vfs_fat_sdcard_unmount(gSdMountPoint.c_str(), gSdCard);
+    gSdCard = nullptr;
+    if (gSdPower) sd_pwr_ctrl_del_on_chip_ldo(gSdPower);
+    gSdPower = nullptr;
+    vTaskDelay(pdMS_TO_TICKS(50));
+    const std::string mountPoint = gSdMountPoint;
+    return mountSdCard(mountPoint.c_str(), info, error);
+}
+
 bool mountSdCard(const char* mountPoint, SdCardInfo& info, std::string* error) {
     const auto fail = [&](const char* what, esp_err_t err) {
         if (error) *error = std::string(what) + ": " + esp_err_to_name(err);
         return false;
     };
-    sdmmc_host_t host = SDMMC_HOST_DEFAULT();  // slot 0, 20 MHz
+    sdmmc_host_t host = SDMMC_HOST_DEFAULT();  // slot 0
+    // 5 MHz, not the default 20: at 20 and 10 MHz two cards lost a command response within seconds to minutes of recording
+    // and then stayed stuck until a reset (the lines have only the P4's weak internal pull-ups, ASSUMED cause); at 5 MHz
+    // 9 recordings of 30 s had no error. Recording needs 0.3 MB/s, 4-bit at 5 MHz carries about 2.5 MB/s
+    host.max_freq_khz = 5000;
     // The card and its IO pins are powered by the P4's LDO channel 4 on this board
     sd_pwr_ctrl_ldo_config_t ldo = {};
     ldo.ldo_chan_id = 4;
@@ -332,6 +494,9 @@ bool mountSdCard(const char* mountPoint, SdCardInfo& info, std::string* error) {
         sd_pwr_ctrl_del_on_chip_ldo(power);
         return fail(err == ESP_FAIL ? "SD mount (no FAT file system?)" : "SD card", err);
     }
+    gSdMountPoint = mountPoint;
+    gSdCard = card;
+    gSdPower = power;
     info.name = card->cid.name;
     info.bytes = static_cast<uint64_t>(card->csd.capacity) * card->csd.sector_size;
     info.clockKhz = card->real_freq_khz;

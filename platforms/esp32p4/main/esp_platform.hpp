@@ -3,6 +3,7 @@
 #include <atomic>
 #include <cstdint>
 #include <cstdio>
+#include <functional>
 #include <mutex>
 #include <string>
 #include <vector>
@@ -27,7 +28,8 @@ private:
 // Read-only package stored as plain files below a mounted directory (internal flash now, microSD later)
 class PosixFileSource final : public config::IFileSource {
 public:
-    explicit PosixFileSource(std::string root) : root_(std::move(root)) {}
+    // `writable`: saves, recordings, renames and deletes are allowed (the microSD card; the flash package stays read-only)
+    explicit PosixFileSource(std::string root, bool writable = false) : root_(std::move(root)), writable_(writable) {}
     ~PosixFileSource() override;
 
     bool fileSize(const std::string& path, uint64_t& size) override;
@@ -36,14 +38,28 @@ public:
     bool readRange(const std::string& path, uint64_t offset, uint32_t size, std::vector<uint8_t>& out, std::string* error) override;
     bool list(const std::string& dir, std::vector<std::string>& names, std::string* error) override;
     bool listFolders(const std::string& dir, std::vector<std::string>& names, std::string* error) override;
+    bool writable() const override { return writable_; }
+    bool write(const std::string& path, const std::vector<uint8_t>& data, std::string* error) override;
+    std::unique_ptr<config::IFileWriter> create(const std::string& path, std::string* error) override;
+    std::unique_ptr<config::IFileWriter> reopen(const std::string& path, std::string* error) override;
+    bool remove(const std::string& path, std::string* error) override;
+    bool rename(const std::string& from, const std::string& to, std::string* error) override;
+    // Runs `mount` (unmount and mount the card again) while nothing else uses the card, the streamed file closed first
+    bool remount(const std::function<bool()>& mount);
 
 private:
+    // Full path of a file to write; creates the folders on the way
+    bool resolveForWrite(const std::string& path, std::string& full, std::string* error) const;
+    // Closes the streamed file when it is `full` (FAT cannot delete or rename an open file)
+    void releaseStream(const std::string& path);
     // Lists the regular files (or the folders) of a package folder; hidden entries are left out
     bool listEntries(const std::string& dir, bool folders, std::vector<std::string>& names, std::string* error);
     bool resolve(const std::string& path, std::string& full, std::string* error) const;
     void closeStream();
 
     std::string root_;
+    bool writable_;
+    std::recursive_mutex cardMutex_;  // held by every access to the card, and by a remount
     std::mutex streamMutex_;
     std::FILE* stream_ = nullptr;  // the file of the last readRange
     std::string streamPath_;
@@ -157,5 +173,8 @@ struct SdCardInfo {
 // Mounts the microSD card (FAT) at `mountPoint`, as wired on the Waveshare ESP32-P4-ETH: SDMMC slot 0, 4-bit, CLK 43, CMD 44,
 // D0-D3 39-42, internal pull-ups, powered through the on-chip LDO channel 4 (Waveshare's own SDMMC demo). Never formats.
 bool mountSdCard(const char* mountPoint, SdCardInfo& info, std::string* error);
+// Unmounts the card mounted by mountSdCard and mounts it again: a card that lost step with the host (a write the driver gave up on)
+// only answers again after a new initialization. Files open on it are lost.
+bool remountSdCard(SdCardInfo& info, std::string* error);
 
 }  // namespace jamzero::esp

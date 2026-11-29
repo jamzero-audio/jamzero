@@ -63,6 +63,9 @@ constexpr UBaseType_t kControlPriority = 5;
 // Above the control task (imports and model loads must not starve the decoder), below the network task
 constexpr UBaseType_t kPlayerPriority = 8;
 constexpr uint32_t kPlayerPeriodMs = 5;
+// Recording writer: below the decoder, so a slow or failing card delays the recording (its ring holds 2.7 s), not the track
+constexpr UBaseType_t kRecorderPriority = 6;
+constexpr uint32_t kRecorderPeriodMs = 20;
 // minimp3 keeps about 14 KiB of scratch on the stack; the measured use is printed after the player phase
 constexpr uint32_t kPlayerStackBytes = 24576;
 
@@ -195,6 +198,8 @@ struct App {
 
     // Written by the player task, reset by the control task between phases
     std::atomic<uint32_t> playerMaxCycles{0};  // slowest servicePlayer() call
+    std::atomic<uint32_t> recorderMaxUs{0};
+    std::shared_ptr<esp::PosixFileSource> media;  // the microSD card's JamZero folder, when mounted    // slowest card write of the recorder task since the last status line
     std::atomic<uint32_t> playerCalls{0};
     std::atomic<uint32_t> playerLate{0};  // wake-ups more than one period behind their time
 
@@ -572,6 +577,18 @@ void playerTaskMain(void*) {
         a.playerCalls.fetch_add(1, std::memory_order_relaxed);
         vTaskDelayUntil(&wake, period);
         if (xTaskGetTickCount() - wake > period) a.playerLate.fetch_add(1, std::memory_order_relaxed);
+    }
+}
+
+// Recording writer: drains the recorder's ring to the card every 20 ms (the card's own waits happen here)
+void recorderTaskMain(void*) {
+    App& a = *app;
+    for (;;) {
+        const int64_t t0 = esp_timer_get_time();
+        a.controller->serviceRecorder();
+        const uint32_t us = static_cast<uint32_t>(esp_timer_get_time() - t0);
+        if (us > a.recorderMaxUs.load(std::memory_order_relaxed)) a.recorderMaxUs.store(us, std::memory_order_relaxed);
+        vTaskDelay(pdMS_TO_TICKS(kRecorderPeriodMs));
     }
 }
 
@@ -1199,6 +1216,45 @@ void controlTaskMain(void*) {
         std::printf("  shield input: %s%s\n", wanted == device::InputMode::Instrument ? "instrument (Hi-Z, 1 Mohm)" : "line (12 kohm, -16 dB)",
                     ok ? "" : " (shield not running: not applied)");
     };
+#if CONFIG_JAMZERO_REAL_I2S
+    // Audio files and recordings live in the JamZero folder of the microSD card when one is fitted; without it, none
+    {
+#if CONFIG_JAMZERO_SD_TEST
+        const bool mounted = sdOk;  // mounted by the SD test
+#else
+        esp::SdCardInfo card;
+        std::string sdError;
+        const bool mounted = esp::mountSdCard("/sdcard", card, &sdError);
+        if (mounted) {
+            std::printf("  microSD: %s, %.1f GB, %u-bit at %u kHz: audio files and recordings in /JamZero\n", card.name.c_str(),
+                        static_cast<double>(card.bytes) / 1e9, static_cast<unsigned>(card.busWidth), static_cast<unsigned>(card.clockKhz));
+        } else {
+            std::printf("  microSD: %s (no audio files, no recording)\n", sdError.c_str());
+        }
+#endif
+        if (mounted) {
+            // The folders a user fills from a computer, ready on a new card: audio files go in tracks (or any folder), recordings come here
+            for (const char* dir : {"/sdcard/JamZero", "/sdcard/JamZero/tracks", "/sdcard/JamZero/recordings"}) ::mkdir(dir, 0775);
+            a.media = std::make_shared<esp::PosixFileSource>("/sdcard/JamZero", true);
+            settings.media = a.media;
+            settings.recorderThread = true;
+            // 10.9 s of ring (4 MiB of PSRAM): covers ESP-IDF's 5 s wait for a card that stopped answering, plus the remount
+            settings.recorderRingFrames = 524288;
+            // A write error leaves the card out of step with the host until it is initialized again: remount it, and the
+            // recording goes on in its file (runs on the recorder task, inside the write that failed)
+            settings.recoverMedia = [] {
+                App& a_ = *app;
+                esp::SdCardInfo info;
+                std::string why;
+                const int64_t r0 = esp_timer_get_time();
+                const bool ok = a_.media->remount([&] { return esp::remountSdCard(info, &why); });
+                std::printf("  microSD: remounted after a write error in %.0f ms%s%s\n", (esp_timer_get_time() - r0) / 1000.0,
+                            ok ? ", the recording goes on" : ", failed: ", ok ? "" : why.c_str());
+                return ok;
+            };
+        }
+    }
+#endif
     a.controller = std::make_unique<node::NodeController>(a.host, *a.audioIn, a.transport, a.clock, settings);
 
     xTaskCreatePinnedToCore(audioTaskMain, "audio", 12288, nullptr, kAudioPriority, &a.audioTask, kAudioCore);
@@ -1250,6 +1306,7 @@ void controlTaskMain(void*) {
     xTaskNotifyGive(a.audioTask);
     // The service task: backing tracks and the tuner (its analysis runs here, never on the audio core)
     xTaskCreatePinnedToCore(playerTaskMain, "player", kPlayerStackBytes, nullptr, kPlayerPriority, &a.playerTask, kControlCore);
+    if (settings.recorderThread) xTaskCreatePinnedToCore(recorderTaskMain, "recorder", 12288, nullptr, kRecorderPriority, nullptr, kControlCore);
     // A package with a room plays it once the network is up (DHCP, else AutoIP on a direct cable), from a task of its own: the
     // audio plays at once, alone until then, and for good without a cable
     if (!a.host.current()->node->config().discovery.room.empty() || !a.host.current()->node->config().sendStreams.empty()) {
@@ -1260,6 +1317,7 @@ void controlTaskMain(void*) {
     uint64_t lastOverruns = a.i2sPort.stats().rxOverruns, lastTimeouts = a.i2sPort.stats().txTimeouts;
     std::printf("  rx overruns before the audio started (the DMA ran during the import): %llu\n", static_cast<unsigned long long>(lastOverruns));
     uint32_t liveWindows = 0;
+    std::string lastRecorderError;
     size_t livePreset = 0;
 #if CONFIG_JAMZERO_LIVE_CYCLE
     const bool cycle = true;
@@ -1303,6 +1361,17 @@ void controlTaskMain(void*) {
                     static_cast<unsigned long long>(conv.writeFailures), 20.0 * std::log10(std::fmax(a.output.peak(), 1e-9f)));
         lastOverruns = io.rxOverruns;
         lastTimeouts = io.txTimeouts;
+        {
+            const auto rec = a.host.current()->node->device().snapshot()->recorder;
+            const uint32_t slowest = a.recorderMaxUs.exchange(0);
+            if (rec.recording) {
+                std::printf("  recording %s: %u s, %u ms lost, slowest card write %.1f ms\n", rec.path.c_str(), static_cast<unsigned>(rec.elapsedMs / 1000),
+                            static_cast<unsigned>(rec.droppedMs), slowest / 1000.0);
+            } else if (!rec.error.empty() && rec.error != lastRecorderError) {
+                std::printf("  recorder: %s\n", rec.error.c_str());  // once per new error
+            }
+            lastRecorderError = rec.error;
+        }
         if (a.transport.isOpen()) {
             const auto ns = a.host.current()->node->session().stats();
             std::printf("  room: streams %u, jitter buffer %.2f ms fill %.2f, packets in %llu out %llu, dropped %llu, resent %llu, underruns %llu\n",

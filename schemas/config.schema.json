@@ -109,6 +109,15 @@
         "screen_timeout_s": {"type": "integer", "minimum": 0, "maximum": 86400},
         "theme": {"enum": ["dark", "light"]}
       }
+    },
+    "control": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Remote control (JSON-RPC over TCP): open to the local network unless a password is set",
+      "properties": {
+        "port": {"type": "integer", "minimum": 0, "maximum": 65535, "description": "0 = no control server"},
+        "password": {"type": "string", "maxLength": 128}
+      }
     }
   },
   "examples": [
@@ -125,7 +134,8 @@
         {"name": "bass", "address": "10.0.0.2:9000", "send_sink": 1, "receive_sink": 11, "channels": 1,
          "gain_db": -3, "muted": false, "pan": 0.0}
       ]}],
-      "ui": {"brightness_percent": 70, "screen_timeout_s": 60, "theme": "dark"}
+      "ui": {"brightness_percent": 70, "screen_timeout_s": 60, "theme": "dark"},
+      "control": {"port": 9001, "password": "change me"}
     }
   ]
 }

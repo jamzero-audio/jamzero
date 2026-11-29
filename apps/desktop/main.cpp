@@ -10,9 +10,15 @@
 #include <string>
 #include <thread>
 
+#include "jamzero/desktop/audio_session.hpp"
 #include "jamzero/desktop/desktop_node.hpp"
 #include "jamzero/desktop/duplex_audio.hpp"
 #include "jamzero/desktop/user_package.hpp"
+
+#ifdef JAMZERO_DESKTOP_CONTROL
+#include "jamzero/control/tcp_server.hpp"
+#include "jamzero/desktop/remote_backend.hpp"
+#endif
 
 #ifdef JAMZERO_DESKTOP_WINDOW
 #include "jamzero/desktop/window.hpp"
@@ -45,6 +51,10 @@ void printUsage() {
                  "  --buffer <frames>      device buffer (default: the package's block size)\n"
                  "  --device-rate <hz>     ask the device for this rate (default: its own rate; the node converts to and from the package rate)\n"
                  "  --margin <frames>      extra capture frames kept against device jitter (default 0)\n"
+                 "  --control-port <n>     TCP port of the remote control (default: the package's control.port, 9001; 0 = none)\n"
+                 "  --remote <host[:port]> no node here: the window drives the node at that address (a pedal on the network),\n"
+                 "                         or on a serial device (/dev/cu.usbmodem...: a board on its USB cable, 921600 baud)\n"
+                 "  --password <text>      with --remote, when that node asks for one\n"
                  "  --headless             no window: run until Ctrl-C (or --exit-after-ms)\n"
                  "  --portrait --light --scale <f>   window layout\n"
                  "  --exit-after-ms <n>    stop by itself (smoke tests)\n"
@@ -86,6 +96,41 @@ void printLevels(desktop::DesktopNode& node, bool hasInput) {
     std::fflush(stdout);
 }
 
+#if defined(JAMZERO_DESKTOP_CONTROL) && defined(JAMZERO_DESKTOP_WINDOW)
+// The window alone, driving a node elsewhere through the control protocol
+int runRemote(const std::string& target, const std::string& password, bool portrait, bool light, float scale, uint32_t exitAfterMs) {
+    desktop::RemoteConfig remote;
+    remote.host = target;
+    const size_t colon = target.rfind(':');
+    if (colon != std::string::npos && target.rfind("/dev/", 0) != 0) {
+        remote.host = target.substr(0, colon);
+        remote.port = static_cast<uint16_t>(std::strtoul(target.c_str() + colon + 1, nullptr, 10));
+    }
+    remote.password = password;
+    remote.onLog = [](const std::string& line) {
+        if (!line.empty()) std::printf("node| %s\n", line.c_str());
+        std::fflush(stdout);
+    };
+    desktop::RemoteBackend backend(remote);
+    std::string error;
+    if (!backend.start(&error)) {
+        std::fprintf(stderr, "%s\n", error.c_str());
+        return 1;
+    }
+    std::printf("remote: driving %s\n", backend.info().address.c_str());
+    ui::UiPresenter presenter(backend);
+    ui::UiConfig uiConfig;
+    if (portrait) uiConfig.width = 480, uiConfig.height = 640;
+    if (light) uiConfig.theme = ui::Theme::Light;
+    ui::UiView view(presenter, uiConfig);
+    desktop::WindowOptions options;
+    options.title = "JamZero (remote)";
+    options.scale = scale;
+    options.exitAfterMs = exitAfterMs;
+    return desktop::runWindow(view, options, [&](uint32_t dt) { view.update(dt); });
+}
+#endif
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -95,6 +140,8 @@ int main(int argc, char** argv) {
     float scale = 1.0f;
     uint32_t exitAfterMs = 0;
     uint32_t buffer = 0;
+    long controlPort = -1;  // -1: the package's
+    std::string remoteTarget, password;
     // Devices: the choice saved by the screen, then whatever the command line names on top of it
     std::string audioChoiceFile;
     bool cliOutput = false, cliInput = false, cliChannel = false, cliNoInput = false;
@@ -123,6 +170,9 @@ int main(int argc, char** argv) {
         else if (arg == "--buffer") buffer = number();
         else if (arg == "--device-rate") audio.sampleRate = number();
         else if (arg == "--margin") config.marginFrames = number();
+        else if (arg == "--control-port") controlPort = static_cast<long>(number());
+        else if (arg == "--remote") remoteTarget = next();
+        else if (arg == "--password") password = next();
         else if (arg == "--headless") headless = true;
         else if (arg == "--portrait") portrait = true;
         else if (arg == "--light") light = true;
@@ -145,6 +195,18 @@ int main(int argc, char** argv) {
         for (const auto& d : outputs) std::printf("  %s%s\n", d.name.c_str(), d.isDefault ? "  (default)" : "");
         return 0;
     }
+    if (!remoteTarget.empty()) {
+#if defined(JAMZERO_DESKTOP_CONTROL) && defined(JAMZERO_DESKTOP_WINDOW)
+        if (headless) {
+            std::fprintf(stderr, "--remote needs the window\n");
+            return 2;
+        }
+        return runRemote(remoteTarget, password, portrait, light, scale, exitAfterMs);
+#else
+        std::fprintf(stderr, "--remote is not built in this version\n");
+        return 2;
+#endif
+    }
     if (config.packageDir.empty()) {
         // No package named: the user's own, created on the first run (shared with the plugin)
         config.packageDir = desktop::defaultUserPackageDir();
@@ -166,6 +228,33 @@ int main(int argc, char** argv) {
     }
     std::printf("node: package %s, UDP port %u, %u Hz, block %u frames\n", config.packageDir.c_str(), static_cast<unsigned>(node.port()),
                 node.sampleRate(), node.blockFrames());
+
+#ifdef JAMZERO_DESKTOP_CONTROL
+    // Remote control: a failure to listen leaves the node playing
+    control::NodeTarget controlTarget(node.host(), node.controller());
+    control::Api controlApi(controlTarget);
+    std::unique_ptr<control::ControlServer> controlServer;
+    {
+        const config::ControlSettings settings = node.controller().controlSettings();
+        const uint16_t port = controlPort >= 0 ? static_cast<uint16_t>(controlPort) : settings.port;
+        if (port != 0) {
+            control::SessionConfig sc;
+            sc.password = settings.password;
+            sc.device = controlApi.state()->name;
+            sc.firmware = JAMZERO_VERSION " (desktop)";
+            controlServer = std::make_unique<control::ControlServer>(controlApi, sc);
+            if (controlServer->start(port, &error)) {
+                std::printf("control: TCP port %u, %s\n", static_cast<unsigned>(controlServer->port()),
+                            sc.password.empty() ? "open to the local network" : "password required");
+            } else {
+                std::fprintf(stderr, "control: no server (%s)\n", error.c_str());
+                controlServer.reset();
+            }
+        }
+    }
+#else
+    (void)controlPort;
+#endif
 
     // The device runs the node from its callback; stop it before the node
     if (audioChoiceFile.empty()) audioChoiceFile = desktop::defaultAudioDeviceChoicePath();
@@ -249,6 +338,9 @@ int main(int argc, char** argv) {
         }
     }
 
+#ifdef JAMZERO_DESKTOP_CONTROL
+    controlServer.reset();
+#endif
     session.stop();
     node.stop();
     const desktop::DesktopAudioStats stats = node.audioStats();

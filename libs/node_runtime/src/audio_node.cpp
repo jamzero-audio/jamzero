@@ -231,6 +231,9 @@ void AudioNode::processAudioBlock() noexcept {
     // 1. Capture
     AudioBlock capture{capturePtrs_.data(), config_.captureChannels, frames, position};
     input_.read(capture);
+    // The cost is the processing only: on a device the read and the write wait for the DMA, which paces the loop and is
+    // not late (a block whose read waited a little longer would otherwise count as a missed deadline)
+    const uint64_t processBegin = clock_.cycles();
 
     // 1b. Tuner: a ring write while it is on, nothing otherwise
     if (tuner_) tuner_->push(capturePtrs_[tunerChannel_], frames);
@@ -290,10 +293,11 @@ void AudioNode::processAudioBlock() noexcept {
     }
 
     // 5. Playback
+    const uint64_t processEnd = clock_.cycles();
     output_.write(ConstAudioBlock(out));
 
     const uint64_t c1 = clock_.cycles();
-    const uint64_t cost = c1 - c0;
+    const uint64_t cost = processEnd - processBegin;
     cost_.add(static_cast<double>(cost));
     if (config_.deadlineTicks != 0 && cost > config_.deadlineTicks) deadlineMisses_.add();
     if (trace_) {

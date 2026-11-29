@@ -14,6 +14,7 @@ function(jamzero_target_defaults target)
     endif()
 endfunction()
 
+option(JAMZERO_FUZZ_FACTORY "Build the Fuzz Factory stage (a circuit solver; too heavy for the ESP32-P4, which leaves it out)" ON)
 option(JAMZERO_FAST_MATH "Compile DSP-heavy targets with reassociation and FMA contraction (no finite-math-only)" ON)
 
 # Lets the compiler vectorize reductions and fuse multiply-adds; NaN/Inf handling stays intact on purpose

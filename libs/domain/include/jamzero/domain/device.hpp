@@ -91,6 +91,7 @@ struct EffectParamState {
     float step = 1.0f;
     float value = 0.0f;
     std::vector<std::string> labels;  // names of the values min, min + step, ... (a choice); empty = a number
+    std::string key;                  // stable name within its effect ("gain", "tempo", "threshold"): `<effect>.<key>` addresses it
 };
 
 // An effect a stage can hold

@@ -15,12 +15,18 @@ add_library(jamzero_dsp STATIC
     src/delay_effect.cpp
     src/reverb_effect.cpp
     src/spring_reverb_effect.cpp
-    src/fuzz_factory_effect.cpp
     src/stage_slot.cpp
     src/stage_registry.cpp
     src/rate_converter.cpp
 )
 add_library(jamzero::dsp ALIAS jamzero_dsp)
+# Without it the type is unknown to every list, preset and command (dsp::stageTypeBuilt)
+if(JAMZERO_FUZZ_FACTORY)
+    target_sources(jamzero_dsp PRIVATE src/fuzz_factory_effect.cpp)
+    target_compile_definitions(jamzero_dsp PUBLIC JAMZERO_FUZZ_FACTORY=1)
+else()
+    target_compile_definitions(jamzero_dsp PUBLIC JAMZERO_FUZZ_FACTORY=0)
+endif()
 target_include_directories(jamzero_dsp PUBLIC include)
 # vendored fuzz-factory circuit solver (not our code: no warnings from it)
 target_include_directories(jamzero_dsp SYSTEM PRIVATE src)

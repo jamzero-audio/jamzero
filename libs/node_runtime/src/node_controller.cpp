@@ -46,7 +46,7 @@ std::vector<domain::EffectState> makeEffectStates(const config::PresetDoc& doc) 
                                                                     : 0;
         for (int i = 0; i < info.paramCount; ++i) {
             const guitar::EffectParamInfo& p = info.params[i];
-            domain::EffectParamState param{p.name, p.unit, p.min, p.max, p.step, guitar::effectParam(doc.settings, e, i), {}};
+            domain::EffectParamState param{p.name, p.unit, p.min, p.max, p.step, guitar::effectParam(doc.settings, e, i), {}, p.key ? p.key : ""};
             if (p.labels) {
                 const int count = static_cast<int>(std::lround((p.max - p.min) / p.step)) + 1;
                 for (int k = 0; k < count; ++k) param.labels.push_back(p.labels[k]);
@@ -69,6 +69,7 @@ std::vector<domain::EffectTypeInfo> makeEffectTypes() {
     for (const guitar::StageCategory& category : guitar::stageCategories()) {
         for (int t = 1; t < static_cast<int>(dsp::StageType::Count); ++t) {
             const auto type = static_cast<dsp::StageType>(t);
+            if (!dsp::stageTypeBuilt(type)) continue;
             if (std::string(guitar::stageCategory(type).id) != category.id) continue;
             const guitar::EffectInfo& info = guitar::stageTypeInfo(type);
             out.push_back({info.id, info.name, category.id, category.name, guitar::stageModelName(type)});
@@ -192,6 +193,11 @@ bool NodeController::hasConfiguration() const {
 domain::DeviceMode NodeController::mode() const {
     std::lock_guard<std::mutex> lock(mutex_);
     return mode_;
+}
+
+config::ControlSettings NodeController::controlSettings() const {
+    std::lock_guard<std::mutex> lock(mutex_);
+    return package_ ? package_->config.control : config::ControlSettings{};
 }
 
 std::string NodeController::room() const {

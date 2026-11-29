@@ -157,7 +157,8 @@ One firmware; the mode is configuration (it selects the audio graph, controls an
 - Validate all external data: JSON, packages, models, WAV IRs, network messages. Reject path traversal, oversized files, unsupported model
   formats, invalid JSON, incompatible schema versions and executable content.
 - Bound stream counts, buffers, model sizes, IR lengths, total memory and configuration size (`limits` in the package).
-- Remote control (when it exists) needs authentication or pairing: no unauthenticated gain or preset changes. Room credentials are provisioned,
+- Remote control is open to the local network by default (private, link-local and loopback addresses only) and behind a password when
+  the package sets one (see Control protocol). Room credentials are provisioned,
   not stored in shared presets.
 
 ## Simulation and performance
@@ -181,7 +182,8 @@ One firmware; the mode is configuration (it selects the audio graph, controls an
 ## Layout
 
 - `libs/`: portable libraries (no platform includes). `audio_core` (audio interfaces), `audio_device` (ES8388 driver, shield, I2S adapter),
-  `audiobus`, `dsp`, `guitar`, `player` (MP3 backing track), `tuner` (pitch detector and note logic), `domain`, `config`, `metrics`, `network_aoo`, `node_runtime`, `testkit`,
+  `audiobus`, `dsp`, `guitar`, `player` (MP3 backing track), `tuner` (pitch detector and note logic), `domain`, `config`, `metrics`, `network_aoo`, `node_runtime`,
+  `control` (the control model every controller drives a node through: stable identifiers, describe; see Control protocol), `testkit`,
   `ui` (`ui_core`: presenter and view model without LVGL; `ui`: LVGL 9 screens rendered into a framebuffer).
 - `platforms/sim/`: simulation only, no real I/O (virtual audio devices, virtual time, simulated network, ES8388 + analog board model in `board/`); namespace `jamzero::sim`, target `jamzero::sim_platform`.
 - `platforms/desktop/`: a real computer. `jamzero::desktop_io` = files, settings file, PNG and live audio rings (shared by the simulators and the node);
@@ -302,7 +304,8 @@ One firmware; the mode is configuration (it selects the audio graph, controls an
 - Monophonic only: a chord gives the common period (a power chord reads two octaves low). Pluck one string and let it ring; the first 100 ms after the attack
   are less stable (the pitch of a plucked string glides).
 - Cost: about 37 us per analysis on the host (Apple silicon, vectorized; 0.09% of one core at 23 analyses/s); silence skips the search. Not measured on the ESP32-P4: about 330k multiply-adds per analysis, ASSUMED 2-3 cycles each when scalar, so 5-6% of one 400 MHz core.
-  The P4 `main.cpp` has no tuner task yet: only the library is linked there.
+  On the P4 live mode starts the service task (`playerTaskMain`: `NodeController::service()`, core 0, priority 8, 5 ms), which runs the
+  analysis; not measured there yet.
 
 ## Effect stages (pitch, delays, drive, reverbs)
 
@@ -437,8 +440,12 @@ One firmware; the mode is configuration (it selects the audio graph, controls an
   user's "Map of the Problematique" preset (sequencer + a FIR amp profile from a Kemper + gate) 63.5% p99 from flash and 62.9%
   from the SD card, 0 blocks over budget; sequencer + FIR crunch + a convolution cab 73.5%; sequencer + NAM Lite + cab 133%
   (does not fit). Not measured on a real guitar signal (pick attacks make the shifter jump, which costs more) nor over a whole
-  pattern. Preparing a Fuzz Factory preset overflows the 32 KB stack of the P4's control task (`CircuitT::dc_point()`, about
-  4.4 KB short) and the firmware reboots in a loop: not fixed. The other stages were not measured on the board.
+  pattern. The Fuzz Factory is left out of the P4 firmware (`JAMZERO_FUZZ_FACTORY` OFF in its CMake; `dsp::stageTypeBuilt`):
+  it takes 95 to 114% of a core there, and preparing it needs a deep stack (`CircuitT::dc_point()` puts about 20 KB on it:
+  `Static` 2.9 KB, a `LinT<double>` 8.8 KB, the matrices of `build_base`), which overflowed the control task. Without the
+  option the type is in no list, `describe` or command, and a preset naming it is refused at load. Known, not fixed:
+  `recover()` runs the same `dc_point()` on the audio thread (12 KB stack on the P4), so the stage would need that state
+  preallocated before it could run there. The other stages were not measured on the board.
 - Not built: modulation, an expression pedal, other circuit models than the Fuzz Factory.
 
 ## Editing and saving presets
@@ -460,6 +467,101 @@ One firmware; the mode is configuration (it selects the audio graph, controls an
   chain; no drag and drop (small touch screen). Tests: `block_<row>`, `page_*`, `picker_*`, `move_*`.
 - The Effects tab shows only when the device reports effects; the clone name dialog uses `lv_keyboard` (ASCII, 64 characters). Tests drive the
  keyboard through `UiView::keyboardKeyBounds`.
+
+## Control protocol (steps 1 to 4 built)
+
+- One control model for every way of driving a node: the touch screen, footswitches, the desktop app driving a pedal, a web page,
+  a MIDI bridge or an MCP adapter on a computer. It lives in a portable library (`libs/control`, above `NodeController`, which
+  stays the only place commands are executed). Local clients (the pedal's own screen and controls) call it directly, without
+  encoding; remote clients speak JSON-RPC 2.0 to it. MIDI stays out of scope on the device: a MIDI bridge is a client on a
+  computer. Not in this protocol: the audio between nodes (AoO), the local-network room announces (binary UDP) and large files
+  (models, impulse responses, firmware: their own chunked transfer, which this protocol only starts and follows).
+- Transport (v1): TCP port 9001 (AoO keeps 9000), one JSON object per line (UTF-8, at most 64 KiB; a longer line closes the
+  connection), at most 4 connections. The same messages later over a WebSocket (web page) or the USB serial link.
+- Session: `hello` {`protocol`: 1, `client`} answers {`protocol`, `device`, `firmware`, `password`: whether one is needed}.
+  Open by default: without a password any client on the local network controls the node, and the server then accepts only
+  private, link-local and loopback source addresses (a node exposed to the Internet by mistake is not open to it). An optional
+  password, `control.password` in the package's config.json (kept on the device's card, never in a preset): the client sends
+  `auth` {`password`} first, and until then nothing but `hello` and `auth` is answered; with a password any source address is
+  accepted. Passwords are compared in constant time; 5 wrong ones close the connection and refuse that address for 10 s.
+  Plain text: no encryption (not needed on the local network).
+- Stable identifiers, translated to the node's indices at the boundary: presets, rooms and tracks by id; streams by their
+  number; effects by `trim`, `gate`, `amp`, `cab`, `eq`, `output` for the fixed stages and `pre.N` / `post.N` (1-based place in
+  its zone) for the free ones; a parameter by `<effect>.<key>` (`amp.gain`, `pre.1.tempo`, `gate.threshold`). Stage parameters
+  and amp knobs already have their key (the preset file's); the fixed stages get keys in the effect table (`trim.level`,
+  `gate.threshold`, `gate.release`, `eq.low`, `eq.mid`, `eq.high`, `output.level`). A free stage's place moves when stages are
+  moved: a client that must not follow moves (a MIDI mapping) also accepts `stage:<type>` (the first stage of that type).
+- Methods (v1), one per existing command, plus reading: `describe` (modes, limits, effect types and every parameter with its key,
+  name, unit, min, max, step, labels and default), `state.get` (the device state with the identifiers above, and its revision),
+  `subscribe` {`topics`: `state`, `health`, `tuner`, `player`}, `mode.set`, `preset.select`, `room.select`, `volume.set`,
+  `mute.set`, `gain.set`, `stream.set`, `effect.enable`, `param.set`, `effect.set_type`, `effect.move`, `preset.save`,
+  `preset.clone`, `model.set`, `cabinet.set`, `library.rescan`, `track.play`, `track.stop`, `track.seek`, `tuner.set`. A
+  result is `ok` or `clamped`; errors use the JSON-RPC codes for malformed requests and, for the command statuses,
+  `invalid_argument`, `unknown_stream`, `unsupported`, `failed`, plus `unauthorized` and `unknown_id`.
+- Notifications to subscribers: `state` (the whole state on a change, at most 10 per second, coalesced, with its revision: a
+  client that sees a gap calls `state.get`), `health` (once a second), `tuner` (while it listens, up to 25 per second),
+  `player` (while a track plays, 10 per second). The library lists go out only when they change.
+- Continuous controls (a knob, a MIDI controller): `param.set` values for one parameter are coalesced on the device (the last
+  one wins at each pass of the control thread), so a fast stream of values cannot queue up behind a preset load; the audio
+  side already smooths every change.
+- Threads: the server runs on the control core of the P4 (the network thread of the desktop node), never on the audio thread;
+  a command waits like a touch on the screen (a preset or mode switch prepares first).
+- Versions: `protocol` is an integer; additions keep it, a breaking change raises it, and `hello` tells both sides' numbers.
+- Built (step 1): `libs/control` (`control::Api` with one method per command taking the identifiers above, `describe`,
+  `findEffect` / `findParam` / `effectAddress` / `findPreset` / `findRoom` / `findTrack`, `NodeTarget` over a node's host and
+  controller); every `EffectParamState` carries its `key` (the fixed stages got theirs in the effect table). An unknown
+  identifier is refused before the node sees anything (`Error::UnknownId`); the node's statuses pass through. Leaving a room
+  is not a command of the node yet, so `selectRoom` needs a room id. `test_control` drives a real controller on the standard
+  package (describe, keys on every parameter, a stage added at `pre.1`, found as `stage:pitch_sequencer`, its tempo set,
+  moved and removed, unknown identifiers).
+- Built (step 2): `control::Session` (`session.hpp`), the JSON-RPC side without a transport: a server hands it the lines
+  of one connection (`LineReader` splits them, 64 KiB at most) and writes back what it returns; `poll` gives the due
+  notifications. `isLocalAddress` and `AuthGuard` (per address, at most 64 tracked) carry the access rules above. Errors:
+  -32700 / -32600 / -32601 / -32602, then 1000 `unknown_id`, 1001 `invalid_argument`, 1002 `unknown_stream`, 1003
+  `unsupported`, 1004 `failed`, 1010 `unauthorized`, the name in `error.data.name`. A request without an id is run and not
+  answered. Coalescing: the `param.set` of one parameter among the lines of one read run once, the last value (the others
+  answer `merged`). The `state` notification leaves out the tuner and the player (their own topics) and adds `library` only
+  when the lists changed; a revision that changed only the tuner or the player sends nothing there. Effects in the state
+  carry their `address`. `test_control_session`: lines, addresses, password and lock-out, malformed requests, every method
+  with every parameter type (answered, never thrown; a request whose `method` was a number used to throw), JSON nested
+  30,000 deep, coalescing, notification rate.
+- Built (step 3): `control/codec.hpp` holds the JSON forms both ways: the encoders the session uses, and for a client
+  `decodeState` (applies whichever parts a message holds), `decodeDescription`, `effectTypes` (a client lists them only
+  while the state has effects, as a node does), `encodeCommand` (a UI command by row and index becomes a request by
+  identifier; an index that names nothing is not sent) and `decodeStatus`; decoders never throw. `config.json` takes
+  `"control": {"port", "password"}` (port 0 = no server). `platforms/desktop` (`jamzero::desktop_control`, POSIX only):
+  `ControlServer` (one thread, `poll` every 20 ms, 4 clients, a fifth or a refused address is closed at once, a client
+  more than 4 MiB behind or past its 64 KiB line is dropped, a closing one gets 2 s to flush) and `RemoteBackend`, a
+  `ui::IUiBackend` over TCP: handshake (hello, auth, describe, state.get, subscribe), state from the notifications, a
+  command waits for its answer (15 s), sliders (param, volume, gain, stream gain) are shown at once and everything else
+  reads the state again; a lost node is retried every second, the last state stays, commands fail meanwhile. `jamzero`
+  starts the server on the node (`--control-port`, else the package's port; a failure leaves the node playing) and
+  `jamzero --remote host[:port] [--password p]` is the window alone driving that node. `test_remote_control` (loopback):
+  the remote state equals the node's field by field, commands both ways, password, client and line limits, the node
+  going away and coming back. Checked by hand: a headless `jamzero` queried from a Python client, and the remote window
+  on it. Not built: Windows sockets.
+- Built (step 4): the server is `control/tcp_server.hpp` (BSD sockets: POSIX or lwIP; the desktop and the P4 build the same
+  file). The P4 (`esp_control.cpp`, live mode only) serves the protocol on the console UART, i.e. the board's USB cable
+  (a WCH CH343 bridge on UART0; the console runs at 921600 baud from `sdkconfig.defaults`, the ROM's own lines stay at
+  115200), as a local client, with its log lines in between (a client keeps the lines starting with `{` and shows the
+  rest); and on TCP once Ethernet is up (`control.port`). Both on core 0, priority 4, 16 KB stacks. `jamzero --remote
+  /dev/cu.usbmodem...` drives a board on its cable and prints its log (`node| ...`). Opening the port without touching
+  DTR/RTS does not reset the board (pyserial's dtr/rts settings did). The port is opened exclusively (`TIOCEXCL`):
+  macOS lets several programs open it, and two readers (a second window, a monitor, a flash) stole each other's bytes, so
+  the board's replies went missing ("no answer from the node") while its log lines still showed. A flash that fails half
+  way leaves the board in download mode: silent and deaf until the next flash. Measured on the board (Jam, Marshall 1959 FIR
+  profile, no Ethernet): the window shows the board's state and health; a full state is 5.6 KB; audio 47.8% mean, 49.3%
+  worst, 0 blocks over budget while connected. The control threads have 48 KB stacks (commands prepare effects on them).
+  Live mode starts the audio before the network, which comes up in a task of its own (`net-up`, core 0, priority 3): measured
+  on the board without a cable, the sound and the status lines start 3 s after reset (the network search used to hold them
+  for 60 s). The serial thread writes each JSON line in one `uart_write_bytes` call (the driver holds the UART for the
+  whole line), so a log line of another task cannot cut a long reply (a 15 KB `describe` takes 0.16 s at 921600 baud). Not measured: TCP on the board, the cost of a notification burst on the
+  audio, the stack high water of the two control threads.
+- Plan: (1) `libs/control` (model, identifiers, describe) with host tests: done; (2) the JSON-RPC encoding and dispatch,
+  with malformed, oversized, unauthorized and unknown-method tests: done; (3) a remote `ui::IUiBackend` for the desktop app, tested against a
+  simulated node over a loopback socket: done; (4) the server in the P4 firmware: done (serial and TCP). Later, on the same protocol: the web page, the MIDI
+  bridge, the MCP adapter, the pedal's LVGL screen as a local client, discovery (the room announce carrying the control port;
+  v1 takes an address).
 
 ## Library and preset folders
 
@@ -531,7 +633,7 @@ not run: no Rosetta on the development Mac).
 
 - `build/host/apps/desktop/JamZero.app/Contents/MacOS/JamZero --package tests/fixtures/packages/guitarist` (or without `--package`: the user package, see Plugin) runs a real node: miniaudio duplex device (callback = audio thread), a
   `network::UdpSocket` thread with a real monotonic clock, a service thread (player decoder, retired objects) and the LVGL window (or `--headless`).
-  Options: `--list-devices`, `--input-device`, `--output-device` (substring), `--input-channel`, `--input-channels`, `--no-input`, `--no-audio`, `--buffer`,
+  Options: `--control-port`, `--remote host[:port]` and `--password` (see Control protocol), `--list-devices`, `--input-device`, `--output-device` (substring), `--input-channel`, `--input-channels`, `--no-input`, `--no-audio`, `--buffer`,
   `--device-rate` (default: the device's own rate), `--margin`, `--port`, `--settings`, `--portrait`, `--light`, `--scale`, `--exit-after-ms`. Settings default to `~/.config/jamzero/<package>.settings`.
 - `platforms/desktop`: `DuplexAudio` (miniaudio, vendored in `third_party/miniaudio`), `DuplexBridge` (device callback of any size -> node blocks, unit-tested),
   `DesktopNode` (threads and wiring), `RateAdapter` (device rate <-> node rate, below), `runWindow` (window loop shared with `ui-sim`). `apps/desktop/desktop_backend` is its `ui::IUiBackend`.
@@ -590,6 +692,13 @@ not run: no Rosetta on the development Mac).
   `JAMZERO_UPDATE_GOLDEN=1 build/host/tests/integration/test_ui_screens` and look at the images before committing them.
 - The default display is the 480x640 DSI panel in landscape (640x480); portrait is `UiConfig` width/height swapped.
 - Modes without a guitar chain (Audio, Monitor) swap the Presets tab for Mix (per-stream level and mute; `ViewModel::guitarChain`).
+- A node's deadline misses (`AudioNode::deadlineMisses`, the cost distribution) time the processing only, from the end of
+  the capture read to the start of the output write: on the board those wait for the I2S DMA, and a read that waited a
+  little longer counted as a late block (1 to 2 every 10 s while playing, none in the live log, which already left the
+  waits out).
+- The home screen's audio indicator shows the late blocks of the last 10 s (`UiPresenter::recentMisses`: samples of the
+  node's total every 500 ms), not the total since the node started: the first blocks after a start or a preset change are
+  late on the P4 (cold caches) and used to stay on screen for good; those from before the screen opened are not shown.
 - The Rooms screen lists the streams received from peers (`StreamState::remote`, set from the bus input origin; the local inputs and the track player are not listed) with a local Mute button in every mode.
 - The last mode, preset and room are saved through `node::ISettingsStore` (`ControllerSettings::store`) and restored on the first import
  after boot; the desktop platform has `FileSettingsStore`, the ESP32-P4 has no store yet (it boots from the package values).

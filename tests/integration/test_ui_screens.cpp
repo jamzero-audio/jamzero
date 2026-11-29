@@ -1,5 +1,6 @@
 #include <doctest.h>
 
+#include <algorithm>
 #include <cstdlib>
 #include <filesystem>
 #include <memory>
@@ -150,6 +151,35 @@ TEST_CASE("the navigation bar switches screens") {
         h.tap(name);
         CHECK(h.presenter.view().screen == screen);
     }
+}
+
+TEST_CASE("a tap released before the next update still clicks") {
+    Harness h;
+    int x = 0, y = 0;
+    REQUIRE(h.center("nav_settings", x, y));
+    // Down and up between two updates (a device whose redraw outlasts the tap)
+    h.view.setPointer(x, y, true);
+    h.view.setPointer(0, 0, false);
+    h.step(100);
+    CHECK(h.presenter.view().screen == Screen::Settings);
+}
+
+TEST_CASE("band rendering hands every pixel of the screen to the platform") {
+    std::vector<uint16_t> band(640 * 16);
+    std::vector<uint8_t> covered(640 * 480, 0);
+    UiConfig config;
+    config.bandBuffer = band.data();
+    config.bandPixels = static_cast<uint32_t>(band.size());
+    config.flushBand = [&](int x1, int y1, int x2, int y2, const uint16_t*) {
+        REQUIRE((x2 - x1 + 1) * (y2 - y1 + 1) <= static_cast<int>(band.size()));
+        for (int y = y1; y <= y2; ++y)
+            for (int x = x1; x <= x2; ++x) covered[static_cast<size_t>(y) * 640 + static_cast<size_t>(x)] = 1;
+    };
+    Harness h(config);
+    CHECK(h.view.pixels() == nullptr);
+    CHECK(std::count(covered.begin(), covered.end(), 1) == 640 * 480);
+    h.tap("nav_settings");
+    CHECK(h.presenter.view().screen == Screen::Settings);
 }
 
 TEST_CASE("touching a preset selects it and the Activate button applies it") {

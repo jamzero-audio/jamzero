@@ -15,6 +15,15 @@
 #define LV_MEM_SIZE (512 * 1024)
 #endif
 
+// On the ESP32-P4 the pool lives in PSRAM (internal RAM is scarce there): the platform provides the allocation
+#ifdef ESP_PLATFORM
+#ifdef __cplusplus
+extern "C" void* jamzero_lvgl_pool_alloc(unsigned long bytes);
+#else
+void* jamzero_lvgl_pool_alloc(unsigned long bytes);
+#endif
+#define LV_MEM_POOL_ALLOC(size) jamzero_lvgl_pool_alloc(size)
+#endif
 // The UI task is the only LVGL caller
 #define LV_USE_OS LV_OS_NONE
 

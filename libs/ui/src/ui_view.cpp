@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cmath>
 #include <cstring>
 #include <map>
 #include <memory>
@@ -74,6 +75,8 @@ struct UiView::Impl {
     int pointerX = 0;
     int pointerY = 0;
     bool pointerDown = false;
+    bool pressLatched = false;  // a press LVGL has not read yet
+    int pressX = 0, pressY = 0;
 
     std::vector<Intent> intents;
     std::vector<std::unique_ptr<Hook>> staticHooks;
@@ -264,16 +267,28 @@ struct UiView::Impl {
     // --- LVGL callbacks ---
     static uint32_t tickCallback() { return tickMs; }
 
-    static void flushCallback(lv_display_t* disp, const lv_area_t*, uint8_t*) {
-        if (auto* self = static_cast<Impl*>(lv_display_get_user_data(disp))) self->flushed = true;
+    static void flushCallback(lv_display_t* disp, const lv_area_t* area, uint8_t* pixels) {
+        if (auto* self = static_cast<Impl*>(lv_display_get_user_data(disp))) {
+            if (self->config.flushBand) {
+                self->config.flushBand(area->x1, area->y1, area->x2, area->y2, reinterpret_cast<const uint16_t*>(pixels));
+            }
+            self->flushed = true;
+        }
         lv_display_flush_ready(disp);
     }
 
     static void readCallback(lv_indev_t* indev, lv_indev_data_t* data) {
-        const auto* self = static_cast<const Impl*>(lv_indev_get_user_data(indev));
-        data->point.x = self ? self->pointerX : 0;
-        data->point.y = self ? self->pointerY : 0;
-        data->state = self && self->pointerDown ? LV_INDEV_STATE_PRESSED : LV_INDEV_STATE_RELEASED;
+        auto* self = static_cast<Impl*>(lv_indev_get_user_data(indev));
+        if (!self) {
+            data->state = LV_INDEV_STATE_RELEASED;
+            return;
+        }
+        // A press released before LVGL read the pointer is still reported once, where it happened (a short tap)
+        const bool latched = self->pressLatched && !self->pointerDown;
+        self->pressLatched = false;
+        data->point.x = latched ? self->pressX : self->pointerX;
+        data->point.y = latched ? self->pressY : self->pointerY;
+        data->state = self->pointerDown || latched ? LV_INDEV_STATE_PRESSED : LV_INDEV_STATE_RELEASED;
     }
 
     static void clickCallback(lv_event_t* e) {
@@ -1801,7 +1816,8 @@ uint32_t UiView::Impl::tickMs = 0;
 
 UiView::UiView(UiPresenter& presenter, UiConfig config) : impl_(std::make_unique<Impl>(presenter, config)) {
     Impl& s = *impl_;
-    s.frame.assign(static_cast<size_t>(config.width) * config.height, 0);
+    const bool bands = config.flushBand && config.bandBuffer && config.bandPixels >= config.width;
+    if (!bands) s.frame.assign(static_cast<size_t>(config.width) * config.height, 0);
 
     if (Impl::instances++ == 0) {
         Impl::tickMs = 0;  // a lone view starts its clock at zero, as before views could share LVGL
@@ -1811,9 +1827,14 @@ UiView::UiView(UiPresenter& presenter, UiConfig config) : impl_(std::make_unique
     s.display = lv_display_create(static_cast<int32_t>(config.width), static_cast<int32_t>(config.height));
     lv_display_set_user_data(s.display, &s);
     lv_display_set_default(s.display);
-    lv_display_set_color_format(s.display, LV_COLOR_FORMAT_XRGB8888);
-    lv_display_set_buffers(s.display, s.frame.data(), nullptr, static_cast<uint32_t>(s.frame.size() * sizeof(uint32_t)),
-                           LV_DISPLAY_RENDER_MODE_DIRECT);
+    if (bands) {
+        lv_display_set_color_format(s.display, LV_COLOR_FORMAT_RGB565);
+        lv_display_set_buffers(s.display, config.bandBuffer, nullptr, config.bandPixels * sizeof(uint16_t), LV_DISPLAY_RENDER_MODE_PARTIAL);
+    } else {
+        lv_display_set_color_format(s.display, LV_COLOR_FORMAT_XRGB8888);
+        lv_display_set_buffers(s.display, s.frame.data(), nullptr, static_cast<uint32_t>(s.frame.size() * sizeof(uint32_t)),
+                               LV_DISPLAY_RENDER_MODE_DIRECT);
+    }
     lv_display_set_flush_cb(s.display, Impl::flushCallback);
     lv_timer_set_period(lv_display_get_refr_timer(s.display), 16);
 
@@ -1837,6 +1858,11 @@ UiView::~UiView() {
 }
 
 void UiView::setPointer(int x, int y, bool pressed) {
+    if (pressed && !impl_->pointerDown) {
+        impl_->pressLatched = true;
+        impl_->pressX = x;
+        impl_->pressY = y;
+    }
     impl_->pointerX = x;
     impl_->pointerY = y;
     impl_->pointerDown = pressed;
@@ -1878,7 +1904,7 @@ bool UiView::update(uint32_t elapsedMs) { return impl_->update(elapsedMs); }
 
 uint32_t UiView::width() const { return impl_->config.width; }
 uint32_t UiView::height() const { return impl_->config.height; }
-const uint32_t* UiView::pixels() const { return impl_->frame.data(); }
+const uint32_t* UiView::pixels() const { return impl_->frame.empty() ? nullptr : impl_->frame.data(); }
 
 bool UiView::widgetBounds(const std::string& name, int& x, int& y, int& w, int& h) const {
     const auto it = impl_->named.find(name);

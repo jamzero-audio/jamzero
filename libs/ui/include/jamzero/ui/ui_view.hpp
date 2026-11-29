@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <string>
 
@@ -17,6 +18,12 @@ struct UiConfig {
     // LVGL's clock follows the wall clock instead of the time given to update(): needed when several views run at once
     // (plugin editors), whose updates would otherwise add up
     bool realTimeClock = false;
+    // Band rendering (a device with little RAM): LVGL draws RGB565 into `bandBuffer` (bandPixels pixels, a few full-width
+    // lines) and hands each band to `flushBand` (landscape area x1..x2, y1..y2 inclusive, row-major), which must be done with
+    // the pixels when it returns. No full frame is kept: pixels() is null.
+    std::function<void(int x1, int y1, int x2, int y2, const uint16_t* pixels)> flushBand;
+    uint16_t* bandBuffer = nullptr;
+    uint32_t bandPixels = 0;
 };
 
 // LVGL 9 view of a UiPresenter, rendered by software into an in-memory framebuffer. The platform shows the pixels
@@ -31,7 +38,7 @@ public:
     UiView(const UiView&) = delete;
     UiView& operator=(const UiView&) = delete;
 
-    // Latest touch position in pixels and whether the finger is down
+    // Latest touch position in pixels and whether the finger is down; a press released before the next update still clicks
     void setPointer(int x, int y, bool pressed);
 
     // Advances UI time, handles input, refreshes the presenter and renders; true when the framebuffer changed
@@ -39,7 +46,7 @@ public:
 
     uint32_t width() const;
     uint32_t height() const;
-    // width * height pixels, 0xAARRGGBB with the alpha byte unused
+    // width * height pixels, 0xAARRGGBB with the alpha byte unused (null in band rendering)
     const uint32_t* pixels() const;
 
     // Screen position of a named widget (test and automation hook, e.g. "nav_presets", "preset_row_1", "volume_slider")

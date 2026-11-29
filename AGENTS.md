@@ -97,7 +97,9 @@ budget: DSP is sized for it, and latency or capacity claims need a measurement o
   AoO stamps its pings with the system clock, so the simulator checks the mechanism, not the depth. The network thread never
   calls the DSP graph: bounded queues in both directions. LAN without any Internet server; WAN through a configurable AoO server, without
   assuming NAT traversal works everywhere. Metrics: packets sent, received, lost, late, sequence gaps, resend requests, jitter buffer and queue
-  depths, drift, active streams and peers. No blind packet duplication.
+  depths, drift, active streams and peers (a peer counts while it was heard in the last 3 s,
+  `AooSession::kPeerTimeoutSeconds`: it used to count forever, so a node showed Connected after its cable was pulled). No blind
+  packet duplication.
 - `config`: versioned JSON (schemas in `schemas/`), packages as plain folders (see Library and preset folders).
 - `ui`: see UI. `metrics`: preallocated trace buffers, the same logical events on every platform (`AUDIO_PROCESS_BEGIN/END`, `AOO_PACKET_*`,
   `AUDIO_UNDERRUN`, `PRESET_CHANGE`, ...), JSON and CSV export; reports give min, mean, p50, p95, p99, p99.9, max, deadline misses, underruns,

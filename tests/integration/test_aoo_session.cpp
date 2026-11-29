@@ -137,6 +137,25 @@ TEST_CASE("sink reports an active stream and a filled jitter buffer") {
     CHECK(tx.txQueueOverruns == 0);
 }
 
+TEST_CASE("a peer that goes silent is no longer counted") {
+    AooSessionConfig cfg;
+    Pair p(cfg, idealLink());
+    p.run(tk::makeSine(440.0, 0.5, kRate, kBlock * 400));
+    CHECK(p.b->stats().activePeers == 1);
+    // The sender stops (a cable pulled): the receiver keeps pumping, nothing arrives
+    const double blockSeconds = static_cast<double>(kBlock) / kRate;
+    testing::Buf rxBuf(1, kBlock);
+    for (int k = 0; k < 4000; ++k) {
+        AudioBlock out = rxBuf.block();
+        bool valid = false;
+        p.b->popReceiveBlock(1, out, valid);
+        p.b->pump(AooSession::ntpFromSeconds(1001.0 + k * blockSeconds));
+    }
+    const NetworkStats rx = p.b->stats();
+    CHECK(rx.activePeers == 0);
+    CHECK(rx.activeStreams == 0);
+}
+
 TEST_CASE("resend requests recover packets lost on the network") {
     AooSessionConfig cfg;
     cfg.dynamicResampling = false;

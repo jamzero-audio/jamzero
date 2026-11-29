@@ -30,7 +30,7 @@ struct NetworkStats {
     uint32_t rxQueueDepth = 0;      // current queued blocks (min over receive streams)
 
     uint32_t activeStreams = 0;     // incoming streams currently in the active state
-    uint32_t activePeers = 0;       // distinct remote endpoints that have sent us packets
+    uint32_t activePeers = 0;       // distinct remote endpoints heard within the last 3 s
 
     // Jitter buffer fill ratio averaged over incoming sources (0 empty .. 1 full), -1 if no source
     double jitterBufferFill = -1.0;

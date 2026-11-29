@@ -44,6 +44,9 @@ struct AooSessionConfig {
 //  - everything else: one network-side thread (or externally serialized); never the audio thread.
 class AooSession {
 public:
+    // A remote endpoint silent this long no longer counts as a peer (the same delay as a LAN room member leaving)
+    static constexpr double kPeerTimeoutSeconds = 3.0;
+
     AooSession(const AooSessionConfig& config, IPacketTransport& transport,
                metrics::TraceBuffer* trace = nullptr, const IClock* clock = nullptr);
     ~AooSession();

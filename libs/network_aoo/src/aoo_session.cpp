@@ -5,7 +5,8 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
-#include <set>
+#include <atomic>
+#include <map>
 #include <vector>
 
 #include "aoo.h"
@@ -102,7 +103,8 @@ struct AooSession::Impl {
     std::vector<std::unique_ptr<SendStream>> sends;
     std::vector<std::unique_ptr<ReceiveStream>> receives;
     std::vector<std::unique_ptr<PeerAddr>> peers;
-    std::set<Endpoint> observedPeers;
+    std::map<Endpoint, double> peerHeard;   // network thread only: endpoint -> time of its last packet
+    std::atomic<uint32_t> recentPeers{0};   // endpoints heard within kPeerTimeoutSeconds, counted at each pump
     std::vector<std::unique_ptr<EventCtx>> eventContexts;
     bool started = false;
     uint64_t ntpBlockDelta = 0;
@@ -440,6 +442,11 @@ void AooSession::pump(uint64_t ntpNow) {
     if (!impl_->started) return;
     const uint32_t frames = impl_->config.blockFrames;
     impl_->nowSeconds = secondsFromNtp(ntpNow);
+    // A peer that has sent nothing for kPeerTimeoutSeconds is no longer counted (a cable pulled, a node gone)
+    for (auto it = impl_->peerHeard.begin(); it != impl_->peerHeard.end();) {
+        it = impl_->nowSeconds - it->second >= kPeerTimeoutSeconds ? impl_->peerHeard.erase(it) : std::next(it);
+    }
+    impl_->recentPeers.store(static_cast<uint32_t>(impl_->peerHeard.size()), std::memory_order_relaxed);
     // End of a probe: the depth the measured link needs, if lower than the current one
     for (auto& r : impl_->receives) {
         if (!r->probing || impl_->nowSeconds - r->probeStart < impl_->config.probeSeconds) continue;
@@ -509,7 +516,7 @@ void AooSession::onPacket(const uint8_t* data, uint32_t size, const Endpoint& fr
         impl_->malformed.add();
         return;
     }
-    impl_->observedPeers.insert(from);
+    impl_->peerHeard[from] = impl_->nowSeconds;
 
     bool handled = false;
     if (type == kAooMsgTypeSource) {
@@ -555,7 +562,7 @@ NetworkStats AooSession::stats() {
     s.rxQueueOverruns = i.rxOverruns.get();
     s.reportedPacketLoss = i.reportedLoss.load();
 
-    s.activePeers = static_cast<uint32_t>(i.observedPeers.size());
+    s.activePeers = i.recentPeers.load(std::memory_order_relaxed);
 
     for (const auto& snd : i.sends) {
         s.txQueueDepth = std::max(s.txQueueDepth, snd->ring.size());

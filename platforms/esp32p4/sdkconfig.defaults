@@ -12,7 +12,10 @@ CONFIG_SPIRAM=y
 CONFIG_SPIRAM_MODE_HEX=y
 CONFIG_SPIRAM_SPEED_200M=y
 CONFIG_SPIRAM_USE_MALLOC=y
-CONFIG_SPIRAM_MALLOC_ALWAYSINTERNAL=4096
+# Blocks under 1 KiB go to internal RAM first, larger ones to PSRAM: at 4096 a node instance took about 100 KB of internal
+# RAM and a mode change (two instances at once) took it to 0 bytes free; at 1024 about 20 KB, audio mean +0.6 point (measured
+# on the board, Jam with a FIR amp preset: 50.1% -> 50.7%, 0 blocks over budget in steady state)
+CONFIG_SPIRAM_MALLOC_ALWAYSINTERNAL=1024
 # The L2 cache holds both flash code and PSRAM data: at 128 KiB the NAM history evicted the code (measured on the board:
 # nam-lite-amp p99 107% -> 71%, nam-lite-cab 182% -> 96%); it costs 128 KiB of internal RAM
 CONFIG_CACHE_L2_CACHE_256KB=y

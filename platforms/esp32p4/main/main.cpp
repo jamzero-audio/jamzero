@@ -23,6 +23,7 @@
 #include "esp_clk_tree.h"
 #include "esp_cpu.h"
 #include "esp_heap_caps.h"
+#include "esp_commands.hpp"
 #include "esp_control.hpp"
 #include "esp_display.hpp"
 #include "esp_ui.hpp"
@@ -1267,6 +1268,7 @@ void controlTaskMain(void*) {
                 const bool ok = a_.media->remount([&] { return esp::remountSdCard(info, &why); });
                 std::printf("  microSD: remounted after a write error in %.0f ms%s%s\n", (esp_timer_get_time() - r0) / 1000.0,
                             ok ? ", the recording goes on" : ", failed: ", ok ? "" : why.c_str());
+                if (!ok) esp::dumpCardTrace("the remount failed");
                 return ok;
             };
         }
@@ -1310,7 +1312,9 @@ void controlTaskMain(void*) {
 #if CONFIG_JAMZERO_REAL_I2S
     // Live audio: the benchmark phases drive the audio task with synthetic pacing, so on the board it just runs and reports
     // Remote control: on the USB cable from now on, and on TCP once the network is up
-    auto* controlTarget = new control::NodeTarget(a.host, *a.controller);
+    // Every command from now on (screen, cable, TCP) runs on this task, between its status lines
+    esp::startCommandTask(*a.controller);
+    auto* controlTarget = new esp::QueuedTarget(*new control::NodeTarget(a.host, *a.controller));
     auto* controlApi = new control::Api(*controlTarget);
     control::SessionConfig controlConfig;
     const config::ControlSettings controlSettings = a.controller->controlSettings();
@@ -1365,7 +1369,8 @@ void controlTaskMain(void*) {
         }
     }
     for (;;) {
-        vTaskDelay(pdMS_TO_TICKS(5000));
+        esp::serviceCommands(pdMS_TO_TICKS(5000));
+        a.host.collectRetired();  // the instance a mode or preset change left behind, once the audio task moved on
         const auto in = a.inputMeter->takeWindow();
         const auto dbfs = [](float v) { return 20.0 * std::log10(std::fmax(v, 1e-9f)); };
         const uint32_t maxCycles = a.liveMaxCycles.exchange(0), over = a.liveOver.exchange(0), blocks = a.liveBlocks.exchange(0);
@@ -1387,6 +1392,16 @@ void controlTaskMain(void*) {
                     static_cast<unsigned>(heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL) / 1024),
                     static_cast<unsigned>(heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL) / 1024),
                     static_cast<unsigned>(heap_caps_get_free_size(MALLOC_CAP_SPIRAM) / 1024));
+        {
+            // Bytes never used by each control-side stack since boot
+            const auto spare = [](const char* name) {
+                const TaskHandle_t t = xTaskGetHandle(name);
+                return t ? static_cast<int>(uxTaskGetStackHighWaterMark(t)) : -1;
+            };
+            std::printf("  stacks unused (bytes): control %u, ctl-serial %d, ctl-tcp %d, ui %d, player %d, recorder %d\n",
+                        static_cast<unsigned>(uxTaskGetStackHighWaterMark(nullptr)), spare("ctl-serial"), spare("ctl-tcp"), spare("ui"),
+                        spare("player"), spare("recorder"));
+        }
         {
             const auto rec = a.host.current()->node->device().snapshot()->recorder;
             const uint32_t slowest = a.recorderMaxUs.exchange(0);
@@ -1502,6 +1517,9 @@ void controlTaskMain(void*) {
 
 }  // namespace
 
+// The control task runs every command of the live node (esp_commands.hpp): preparing presets and effects, as the benchmark does
+constexpr uint32_t kControlStackBytes = 49152;
+
 extern "C" void app_main(void) {
     jamzero::guitar::registerWaveNetInt16Pie();  // before any model is built
     jamzero::esp::registerResamplePie();         // before any track is opened
@@ -1517,5 +1535,5 @@ extern "C" void app_main(void) {
     const esp_timer_create_args_t args = {.callback = pacerCallback, .arg = nullptr, .dispatch_method = ESP_TIMER_TASK,
                                           .name = "pacer", .skip_unhandled_events = false};
     esp_timer_create(&args, &app->pacer);
-    xTaskCreatePinnedToCore(controlTaskMain, "control", 32768, nullptr, kControlPriority, nullptr, kControlCore);
+    xTaskCreatePinnedToCore(controlTaskMain, "control", kControlStackBytes, nullptr, kControlPriority, nullptr, kControlCore);
 }

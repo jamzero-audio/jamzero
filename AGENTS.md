@@ -128,9 +128,9 @@ budget: DSP is sized for it, and latency or capacity claims need a measurement o
   budget per 5 s (the shared L2 cache, ASSUMED); the panel refreshing alone costs nothing measurable (49.3%). Measured with
   the bands (Marshall 1959 FIR preset, no guitar): audio 49-50% mean, worst 56-90% while the screen redraws, 0 blocks over
   after the first; a full screen takes 100-140 ms to draw (slow), a tab or button 12-40 ms; internal RAM 80 KiB free at
-  worst (the LVGL pool, 500 KiB, is in PSRAM through `jamzero_lvgl_pool_alloc`). Commands from the screen run on a worker
-  with a 48 KB internal stack (`ui-cmd`): flash reads and writes switch the cache off, which a task with a PSRAM stack
-  must not be running (a flash write from the UI task reset the board in a loop). LVGL at -O3 draws a full screen in about 103 ms, at -Os
+  worst (the LVGL pool, 500 KiB, is in PSRAM through `jamzero_lvgl_pool_alloc`). Commands from the screen run on the control
+  task (see P4 threads): flash reads and writes switch the cache off, which a task with a PSRAM stack must not be running
+  (a flash write from the UI task reset the board in a loop). LVGL at -O3 draws a full screen in about 103 ms, at -Os
   in 112 ms: the time is not in LVGL's code generation (the waits for the 2D DMA per band, or the widget rebuild, not
   measured apart yet).
 - Touch: GT911 at I2C 0x14, read every 10 ms by its own task (`touch`, priority 3) so a tap during a redraw is not lost; a
@@ -157,6 +157,20 @@ budget: DSP is sized for it, and latency or capacity claims need a measurement o
   to be set by measurement). Two cores do not speed up one sequential DSP chain.
 - P4 threads (`platforms/esp32p4/main/main.cpp`): audio on core 1 at the highest priority; network (priority 10), player (8) and control (5) on
   core 0. Placement stays configurable for benchmarks. ISRs only notify tasks and count: no DSP, JSON or networking there.
+  In live mode every command (screen, USB cable, TCP) runs on the control task (`esp_commands.hpp`: the others hand it
+  over and wait), the only task with a large internal stack (48 KB; 22 KB never used after mode and preset changes). The
+  serial and TCP control threads keep 16 KB (12-15 KB never used), the screen has no worker of its own. It used to be three
+  48 KB internal stacks: the screen's worker, created on the first tap, failed once internal RAM was fragmented (largest
+  block 45 KiB), and every command from the screen then answered "Cannot ..." without a reason. The live status prints
+  every control-side stack's unused bytes.
+- Internal RAM and mode changes: blocks under `CONFIG_SPIRAM_MALLOC_ALWAYSINTERNAL` go to internal RAM first. At 4096 one
+  node instance (Jam, a FIR amp preset) took about 100 KB of it (graph 30, preset parse 25, chain 46), and the controller
+  freed an old instance only after the next build, so a second mode change held three: internal RAM reached 23 bytes and
+  FreeRTOS could not create the new device's mutex (a crash in `Device::addListener`, every second change, already in the
+  firmware before the screen). `NodeController::build` now frees retired instances first and the live loop does it every
+  5 s. Measured on the board (6 changes, then 30 s): at 4096 internal RAM was still 5-26 KiB free with a minimum of 0; at
+  1024 (the setting now) 150-184 KiB, audio mean 50.1% -> 50.7%, worst block 58-79% -> 63-89%; at 512, 175 KiB and 51.5%.
+  The first blocks after a change are late in all three (7-16 per change, cold caches).
 - In the audio hot path: no heap allocation, no blocking mutex, no filesystem, no sockets, no logging, no JSON parsing, no model loading, no UI
   updates, no unbounded loops, no waiting on another task. Prepare every resource before processing starts; parameters and graph changes go
   through bounded, lock-free handoffs.
@@ -246,7 +260,7 @@ One firmware; the mode is configuration (it selects the audio graph, controls an
  target: they fit, without margin for stages.
 - The ESP32-P4 emulator charges about one cycle per instruction and its timing moves by several percent with code layout, so
   compare variants on the same build and quote p99 from `run_emu.sh`; it is not silicon timing.
-- With `CONFIG_SPIRAM_MALLOC_ALWAYSINTERNAL=4096` the WaveNet history (about 110 KiB) lands in PSRAM on the board; place it in
+- With `CONFIG_SPIRAM_MALLOC_ALWAYSINTERNAL=1024` the WaveNet history (about 110 KiB) lands in PSRAM on the board; place it in
   internal RAM before judging real timing.
 - FIR amp (`fir_amp.hpp`, `fir_amp_design.hpp`): input FIR -> tube stage (gain computer, saturation curve at 16x, or 8x in two bands
   when Clarity is on) -> output FIR (amp x cab), with EQ, compressor, pick and noise gate stages. A profile is three tables of 256
@@ -593,7 +607,7 @@ One firmware; the mode is configuration (it selects the audio graph, controls an
   the board's replies went missing ("no answer from the node") while its log lines still showed. A flash that fails half
   way leaves the board in download mode: silent and deaf until the next flash. Measured on the board (Jam, Marshall 1959 FIR
   profile, no Ethernet): the window shows the board's state and health; a full state is 5.6 KB; audio 47.8% mean, 49.3%
-  worst, 0 blocks over budget while connected. The control threads have 48 KB stacks (commands prepare effects on them).
+  worst, 0 blocks over budget while connected. Commands run on the control task (see P4 threads).
   Live mode starts the audio before the network, which comes up in a task of its own (`net-up`, core 0, priority 3): measured
   on the board without a cable, the sound and the status lines start 3 s after reset (the network search used to hold them
   for 60 s). The serial thread writes each JSON line in one `uart_write_bytes` call (the driver holds the UART for the
@@ -840,6 +854,17 @@ cd platforms/esp32p4 && ./run_emu.sh   # builds, runs in the emulator, prints JA
   P4 remounts the card under `PosixFileSource::remount`, which every card access waits for: a remount during a scan
   crashed the board) and goes on in the same file (`IFileSource::reopen`), the unsynced audio counted as lost; the ring
   is 10.9 s on the P4 (4 MiB of PSRAM) to cover the driver's 5 s wait. Remount measured once: 91 ms.
+  Card trace (`esp::dumpCardTrace`, `esp_platform.cpp`): the P4 file source times every access to the card (task,
+  operation, file, offset, size) in a ring of 64 and prints it when a write of the recording fails or a remount fails. It
+  showed the cause: nothing else touched the card; the recorder's own multi-block writes failed, at the second to the
+  fourteenth 96 KiB chunk (the response to the controller's automatic stop timed out, then the card stayed silent), also
+  with 4 KiB writes, with the screen not started and with the chunk copied to internal RAM first (so not the screen nor the
+  SDMMC DMA reading PSRAM). The recording is now written one 512-byte sector at a time (single-block writes, no stop
+  command): 3 x 25 s, 2 x 30 s and 90 s without an error or a lost millisecond. The cost: a 96 KiB chunk takes 0.3 to 2 s
+  (the 10.9 s ring covers it; 90 s kept up), and the audio mean rose from 50.7% to 54.8% while recording (not explained).
+  This is a workaround for cheap cards: why their multi-block writes fail on this board and not on a MacBook's reader is
+  not known, possibly a power limitation of the card supply (ASSUMED, not measured). The remount still does not bring the
+  card back after such a failure (only a reset does).
 - Internet rooms test: `CONFIG_JAMZERO_SERVER_TEST` (host `CONFIG_JAMZERO_SERVER_HOST`, default `relay.jamzero.audio`, port
   7078, room `jamzero-test`) skips the benchmark, waits for a DHCP lease, connects with `AooClient`, joins the room and prints
   AoO's events for a minute; AoO's threads get 16 KB stacks on core 0 (`esp_pthread_set_cfg`; the default 3 KB is too small).

@@ -19,8 +19,9 @@ namespace {
 constexpr int kCore = 0;              // the control core
 constexpr UBaseType_t kPriority = 4;  // under the control task (5) and the player (8)
 constexpr uart_port_t kUart = UART_NUM_0;
-// Commands run on these threads: preparing an effect can be deep (the Fuzz Factory's DC solve alone takes about 20 KB)
-constexpr uint32_t kStackBytes = 49152;
+// Commands run on the control task (esp_commands.hpp): these threads only read lines and write JSON (ASSUMED enough: the high
+// water is printed in the live status)
+constexpr uint32_t kStackBytes = 16384;
 
 struct Serial {
     control::Api* api = nullptr;
@@ -67,7 +68,7 @@ void startSerialControl(control::Api& api, const control::SessionConfig& config)
 }
 
 bool startTcpControl(control::Api& api, const control::SessionConfig& config, uint16_t port, std::string* error) {
-    // ESP-IDF's default std::thread stack is 3 KB; commands prepare effects on this thread
+    // ESP-IDF's default std::thread stack is 3 KB
     esp_pthread_cfg_t cfg = esp_pthread_get_default_config();
     cfg.stack_size = kStackBytes;
     cfg.prio = kPriority;

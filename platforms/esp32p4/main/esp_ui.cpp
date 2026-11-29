@@ -7,6 +7,7 @@
 #include <memory>
 
 #include "esp_attr.h"
+#include "esp_commands.hpp"
 #include "esp_lcd_mipi_dsi.h"
 #include "esp_lcd_panel_ops.h"
 #include "esp_heap_caps.h"
@@ -40,10 +41,12 @@ class EspBackend final : public ui::IUiBackend {
 public:
     EspBackend(node::NodeHost& host, node::NodeController& controller) : host_(host), controller_(controller) {}
 
-    std::shared_ptr<const domain::DeviceState> state() override { return node().device().snapshot(); }
-    domain::DeviceCapabilities capabilities() override { return node().device().capabilities(); }
+    // Each call holds the instance it reads: a mode change frees the previous one once nothing holds it
+    std::shared_ptr<const domain::DeviceState> state() override { return host_.current()->node->device().snapshot(); }
+    domain::DeviceCapabilities capabilities() override { return host_.current()->node->device().capabilities(); }
     ui::HealthInfo health() override {
-        node::AudioNode& n = node();
+        const auto current = host_.current();
+        node::AudioNode& n = *current->node;
         const network::NetworkStats net = n.session().stats();
         ui::HealthInfo h;
         h.available = true;
@@ -62,39 +65,11 @@ public:
         i.blockFrames = 64;
         return i;
     }
-    // Commands run on a worker with an internal stack: preparing a preset reads the package from flash, which switches the
-    // cache off, and the UI task's stack is in PSRAM. The UI task waits for the result, as it would for a direct call.
-    domain::CommandStatus submit(const domain::Command& command) override {
-        if (!worker_ && !startWorker()) return domain::CommandStatus::Failed;
-        job_ = &command;
-        xTaskNotifyGive(worker_);
-        ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
-        return status_;
-    }
+    // Commands run on the control task (internal stack: preparing a preset reads flash, which switches the cache off, and this
+    // task's stack is in PSRAM); the UI task waits for the result, as it would for a direct call
+    domain::CommandStatus submit(const domain::Command& command) override { return runCommand(command); }
 
 private:
-    static constexpr uint32_t kWorkerStackBytes = 49152;  // as the control threads: commands prepare presets and effects
-
-    node::AudioNode& node() const { return *host_.current()->node; }
-
-    bool startWorker() {
-        caller_ = xTaskGetCurrentTaskHandle();
-        auto run = [](void* arg) {
-            auto* self = static_cast<EspBackend*>(arg);
-            for (;;) {
-                ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
-                self->status_ = self->controller_.submit(*self->job_);
-                xTaskNotifyGive(self->caller_);
-            }
-        };
-        return xTaskCreatePinnedToCore(run, "ui-cmd", kWorkerStackBytes, this, kPriority, &worker_, kCore) == pdPASS;
-    }
-
-    TaskHandle_t worker_ = nullptr;
-    TaskHandle_t caller_ = nullptr;
-    const domain::Command* job_ = nullptr;
-    domain::CommandStatus status_ = domain::CommandStatus::Ok;
-
     node::NodeHost& host_;
     node::NodeController& controller_;
 };

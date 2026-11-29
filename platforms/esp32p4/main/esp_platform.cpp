@@ -53,6 +53,119 @@ uint64_t EspClock::cycles() const noexcept {
     }
 }
 
+namespace {
+
+// The last accesses to the card, printed when it fails: which task did what just before
+struct CardOp {
+    int64_t startUs = 0;
+    uint32_t durationUs = 0;
+    uint64_t offset = 0;
+    uint32_t bytes = 0;
+    bool ok = true;
+    char task[12] = {};
+    char op[10] = {};
+    char path[40] = {};
+};
+constexpr uint32_t kCardTraceSize = 64;
+CardOp gCardTrace[kCardTraceSize];
+uint32_t gCardTraceNext = 0;
+portMUX_TYPE gCardTraceLock = portMUX_INITIALIZER_UNLOCKED;
+
+// Times one access from its construction to its destruction; `ok` is set by the caller when it fails
+struct CardScope {
+    CardScope(const char* op, const std::string& path, uint64_t offset = 0, uint32_t bytes = 0)
+        : op_(op), path_(path), offset_(offset), bytes_(bytes), start_(esp_timer_get_time()) {}
+    ~CardScope() {
+        CardOp e;
+        e.startUs = start_;
+        e.durationUs = static_cast<uint32_t>(esp_timer_get_time() - start_);
+        e.offset = offset_;
+        e.bytes = bytes_;
+        e.ok = ok;
+        std::snprintf(e.task, sizeof(e.task), "%s", pcTaskGetName(nullptr));
+        std::snprintf(e.op, sizeof(e.op), "%s", op_);
+        const size_t skip = path_.size() > sizeof(e.path) - 1 ? path_.size() - (sizeof(e.path) - 1) : 0;  // keep the file name
+        std::snprintf(e.path, sizeof(e.path), "%s", path_.c_str() + skip);
+        portENTER_CRITICAL(&gCardTraceLock);
+        gCardTrace[gCardTraceNext++ % kCardTraceSize] = e;
+        portEXIT_CRITICAL(&gCardTraceLock);
+    }
+    bool ok = true;
+
+private:
+    const char* op_;
+    const std::string& path_;
+    uint64_t offset_;
+    uint32_t bytes_;
+    int64_t start_;
+};
+
+// A recording's file, written one sector at a time; every write, flush and close goes into the trace, and the first failure
+// prints it
+class TracedWriter final : public config::IFileWriter {
+public:
+    TracedWriter(std::FILE* file, std::string path)
+        : inner_(file, [](std::FILE* f) { return ::fsync(fileno(f)) == 0; }), path_(std::move(path)) {}
+    bool append(const uint8_t* data, size_t size) override {
+        return traced("append", 0, size, [&] { return inner_.append(data, size); });
+    }
+    bool overwrite(uint64_t offset, const uint8_t* data, size_t size) override {
+        return traced("write", offset, size, [&] {
+            for (size_t done = 0; done < size; done += kPieceBytes) {
+                if (!inner_.overwrite(offset + done, data + done, std::min(kPieceBytes, size - done))) return false;
+            }
+            return true;
+        });
+    }
+    bool flush() override {
+        return traced("fsync", 0, 0, [&] { return inner_.flush(); });
+    }
+    bool close() override {
+        return traced("close", 0, 0, [&] { return inner_.close(); });
+    }
+
+private:
+    template <class F>
+    bool traced(const char* op, uint64_t offset, size_t size, F&& run) {
+        bool ok = false;
+        {
+            CardScope t(op, path_, offset, static_cast<uint32_t>(size));
+            ok = run();
+            t.ok = ok;
+        }
+        if (!ok && !dumped_) {
+            dumped_ = true;
+            dumpCardTrace("a write to the recording failed");
+        }
+        return ok;
+    }
+
+    // One sector per write (single-block writes, no stop command): cheap cards stopped answering after multi-block writes on
+    // this board, possibly a power limitation of the card supply (ASSUMED, not measured); slower, up to 2 s per 96 KiB chunk
+    static constexpr size_t kPieceBytes = 512;
+    config::StdioFileWriter inner_;
+    std::string path_;
+    bool dumped_ = false;
+};
+
+}  // namespace
+
+void dumpCardTrace(const char* why) {
+    static CardOp copy[kCardTraceSize];  // off the caller's stack (5 KB); one dump at a time
+    uint32_t next = 0;
+    portENTER_CRITICAL(&gCardTraceLock);
+    std::memcpy(copy, gCardTrace, sizeof(copy));
+    next = gCardTraceNext;
+    portEXIT_CRITICAL(&gCardTraceLock);
+    const uint32_t count = std::min(next, kCardTraceSize);
+    std::printf("  card trace (%s): the last %u accesses, oldest first; time since boot, duration\n", why, static_cast<unsigned>(count));
+    for (uint32_t i = next - count; i < next; ++i) {
+        const CardOp& e = copy[i % kCardTraceSize];
+        std::printf("    %9.3f s %8.1f ms  %-11s %-9s %-39s off %-9llu %6u B %s\n", e.startUs / 1e6, e.durationUs / 1000.0, e.task, e.op,
+                    e.path, static_cast<unsigned long long>(e.offset), static_cast<unsigned>(e.bytes), e.ok ? "" : "FAILED");
+    }
+}
+
 bool PosixFileSource::resolve(const std::string& path, std::string& full, std::string* error) const {
     std::string why;
     if (!config::validatePackagePath(path, 128, &why)) {
@@ -70,6 +183,7 @@ bool PosixFileSource::resolve(const std::string& path, std::string& full, std::s
 
 bool PosixFileSource::fileSize(const std::string& path, uint64_t& size) {
     std::lock_guard<std::recursive_mutex> card(cardMutex_);  // never while the card is remounted
+    CardScope t("size", path);
     std::string full;
     if (!resolve(path, full, nullptr)) return false;
     struct stat st;
@@ -80,6 +194,7 @@ bool PosixFileSource::fileSize(const std::string& path, uint64_t& size) {
 
 bool PosixFileSource::read(const std::string& path, uint64_t maxBytes, std::vector<uint8_t>& out, std::string* error) {
     std::lock_guard<std::recursive_mutex> card(cardMutex_);  // never while the card is remounted
+    CardScope t("read", path, 0, static_cast<uint32_t>(maxBytes));
     std::string full;
     if (!resolve(path, full, error)) return false;
     struct stat st;
@@ -115,6 +230,7 @@ void PosixFileSource::closeStream() {
 
 bool PosixFileSource::readRange(const std::string& path, uint64_t offset, uint32_t size, std::vector<uint8_t>& out, std::string* error) {
     std::lock_guard<std::recursive_mutex> card(cardMutex_);  // never while the card is remounted
+    CardScope t("readRange", path, offset, size);
     std::lock_guard<std::mutex> lock(streamMutex_);
     if (!stream_ || streamPath_ != path) {
         closeStream();
@@ -173,6 +289,7 @@ void PosixFileSource::releaseStream(const std::string& path) {
 
 bool PosixFileSource::write(const std::string& path, const std::vector<uint8_t>& data, std::string* error) {
     std::lock_guard<std::recursive_mutex> card(cardMutex_);  // never while the card is remounted
+    CardScope t("save", path, 0, static_cast<uint32_t>(data.size()));
     std::string full;
     if (!resolveForWrite(path, full, error)) return false;
     // Temp file then rename: an interrupted save leaves the old file (FAT renames over nothing, so the old one goes first)
@@ -199,6 +316,7 @@ bool PosixFileSource::write(const std::string& path, const std::vector<uint8_t>&
 
 std::unique_ptr<config::IFileWriter> PosixFileSource::create(const std::string& path, std::string* error) {
     std::lock_guard<std::recursive_mutex> card(cardMutex_);  // never while the card is remounted
+    CardScope t("create", path);
     std::string full;
     if (!resolveForWrite(path, full, error)) return nullptr;
     struct stat st;
@@ -212,11 +330,12 @@ std::unique_ptr<config::IFileWriter> PosixFileSource::create(const std::string& 
         return nullptr;
     }
     std::setvbuf(f, nullptr, _IONBF, 0);  // the recorder writes whole 4 KiB blocks: no copy through a small stdio buffer
-    return std::make_unique<config::StdioFileWriter>(f, [](std::FILE* file) { return ::fsync(fileno(file)) == 0; });
+    return std::make_unique<TracedWriter>(f, path);
 }
 
 std::unique_ptr<config::IFileWriter> PosixFileSource::reopen(const std::string& path, std::string* error) {
     std::lock_guard<std::recursive_mutex> card(cardMutex_);  // never while the card is remounted
+    CardScope t("reopen", path);
     std::string full;
     if (!writable_) {
         if (error) *error = path + ": this card is read-only";
@@ -229,11 +348,12 @@ std::unique_ptr<config::IFileWriter> PosixFileSource::reopen(const std::string& 
         return nullptr;
     }
     std::setvbuf(f, nullptr, _IONBF, 0);  // the recorder writes whole 4 KiB blocks: no copy through a small stdio buffer
-    return std::make_unique<config::StdioFileWriter>(f, [](std::FILE* file) { return ::fsync(fileno(file)) == 0; });
+    return std::make_unique<TracedWriter>(f, path);
 }
 
 bool PosixFileSource::remove(const std::string& path, std::string* error) {
     std::lock_guard<std::recursive_mutex> card(cardMutex_);  // never while the card is remounted
+    CardScope t("delete", path);
     std::string full;
     if (!writable_) {
         if (error) *error = path + ": this card is read-only";
@@ -250,6 +370,7 @@ bool PosixFileSource::remove(const std::string& path, std::string* error) {
 
 bool PosixFileSource::rename(const std::string& from, const std::string& to, std::string* error) {
     std::lock_guard<std::recursive_mutex> card(cardMutex_);  // never while the card is remounted
+    CardScope t("rename", from);
     std::string source;
     std::string target;
     if (!resolve(from, source, error) || !resolveForWrite(to, target, error)) return false;
@@ -276,6 +397,7 @@ bool PosixFileSource::listFolders(const std::string& dir, std::vector<std::strin
 
 bool PosixFileSource::listEntries(const std::string& dir, bool folders, std::vector<std::string>& names, std::string* error) {
     std::lock_guard<std::recursive_mutex> card(cardMutex_);  // never while the card is remounted
+    CardScope t(folders ? "folders" : "list", dir);
     names.clear();
     std::string why;
     if (!dir.empty() && !config::validatePackagePath(dir, 128, &why)) {
@@ -439,6 +561,8 @@ sd_pwr_ctrl_handle_t gSdPower = nullptr;
 
 bool PosixFileSource::remount(const std::function<bool()>& mount) {
     std::lock_guard<std::recursive_mutex> card(cardMutex_);
+    static const std::string kWholeCard = "(whole card)";
+    CardScope t("remount", kWholeCard);
     {
         std::lock_guard<std::mutex> lock(streamMutex_);
         closeStream();

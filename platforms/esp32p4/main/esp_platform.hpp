@@ -176,5 +176,7 @@ bool mountSdCard(const char* mountPoint, SdCardInfo& info, std::string* error);
 // Unmounts the card mounted by mountSdCard and mounts it again: a card that lost step with the host (a write the driver gave up on)
 // only answers again after a new initialization. Files open on it are lost.
 bool remountSdCard(SdCardInfo& info, std::string* error);
+// Prints the last accesses to the card (task, operation, file, offset, size, duration): called when the card fails
+void dumpCardTrace(const char* why);
 
 }  // namespace jamzero::esp

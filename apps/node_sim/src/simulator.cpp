@@ -258,6 +258,7 @@ bool Simulator::build(std::string* error) {
             settings.deadlineTicks = deadlineTicks;
             settings.overrideMode = ns.hasMode;
             settings.mode = ns.mode;
+            settings.roomPort = ns.endpoint.port;
             sn->controller = std::make_unique<node::NodeController>(*sn->host, *deviceIn, network_->transport(ns.endpoint),
                                                                     *sn->clock, settings, &trace_);
             if (!sn->controller->importPackage(std::make_shared<desktop::DirectoryFileSource>(ns.packageDir), &nerr)) {

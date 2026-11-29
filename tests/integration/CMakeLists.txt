@@ -44,6 +44,8 @@ if(TARGET jamzero::plugin_impl)
     target_compile_definitions(test_plugin PRIVATE JAMZERO_FIXTURE_DIR="${CMAKE_SOURCE_DIR}/tests/fixtures/guitar")
 endif()
 jamzero_add_test(test_lan_room SOURCES test_lan_room.cpp LIBS jamzero::node_runtime jamzero::sim_platform jamzero::testkit)
+jamzero_add_test(test_device_rooms SOURCES test_device_rooms.cpp LIBS jamzero::node_runtime jamzero::sim_platform jamzero::testkit jamzero::config)
+target_compile_definitions(test_device_rooms PRIVATE JAMZERO_FIXTURE_DIR="${CMAKE_SOURCE_DIR}/tests/fixtures/guitar")
 jamzero_add_test(test_control SOURCES test_control.cpp LIBS jamzero::control jamzero::node_runtime jamzero::sim_platform jamzero::testkit)
 target_compile_definitions(test_control PRIVATE JAMZERO_FIXTURE_DIR="${CMAKE_SOURCE_DIR}/tests/fixtures/guitar")
 jamzero_add_test(test_control_session SOURCES test_control_session.cpp

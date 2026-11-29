@@ -52,8 +52,9 @@ No subscription, no account, no cloud: rooms run on your local network without a
 **Playing and jamming**
 - Chromatic tuner.
 - MP3 and WAV player (loop, heard by the room too) and recording of what you hear to WAV.
-- Four modes: Guitar, Audio, Monitor and Jam.
-- Rooms over [AoO](https://aoo.iem.sh/) (Audio over OSC), with per-stream levels and local monitoring that never goes through the network.
+- Three modes: Guitar, Audio and Monitor.
+- Rooms over [AoO](https://aoo.iem.sh/) (Audio over OSC) on the local network: make one and share its 8-character code, up to four
+  musicians seen by their player name, per-stream levels and local monitoring that never goes through the network.
 
 **Presets and library**
 - Presets are plain JSON files in a folder: edit, save and clone them on the device or on the computer.

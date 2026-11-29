@@ -20,7 +20,6 @@ TEST_CASE("the home view reflects the device state") {
     p.refresh(0);
     const ViewModel& v = p.view();
     CHECK(v.screen == Screen::Home);
-    CHECK(v.deviceName == "Guitar Node");
     CHECK(v.modeText == "Guitar");
     CHECK(v.presetNumber == "01");
     CHECK(v.presetName == "Clean");
@@ -223,20 +222,20 @@ TEST_CASE("mute changes the home volume text") {
 
 TEST_CASE("modes the device does not support are disabled") {
     domain::DeviceCapabilities caps;
-    caps.supportedModes = (1u << static_cast<unsigned>(DeviceMode::Guitar)) | (1u << static_cast<unsigned>(DeviceMode::Jam));
+    caps.supportedModes = (1u << static_cast<unsigned>(DeviceMode::Guitar)) | (1u << static_cast<unsigned>(DeviceMode::Monitor));
     DeviceBackend backend(testing::makeUiDeviceState(), caps);
     UiPresenter p(backend);
     p.refresh(0);
-    REQUIRE(p.view().modes.size() == 4);
+    REQUIRE(p.view().modes.size() == 3);
     CHECK(p.view().modes[0].text == "Guitar");
     CHECK(p.view().modes[0].active);
     CHECK(p.view().modes[1].enabled == false);  // Audio
-    CHECK(p.view().modes[3].enabled == true);   // Jam
+    CHECK(p.view().modes[2].enabled == true);   // Monitor
 
-    p.changeMode(DeviceMode::Jam);
+    p.changeMode(DeviceMode::Monitor);
     CHECK(backend.last.type == CommandType::ChangeMode);
-    CHECK(p.view().modeText == "Jam");
-    p.changeMode(DeviceMode::Jam);
+    CHECK(p.view().modeText == "Monitor");
+    p.changeMode(DeviceMode::Monitor);
     CHECK(backend.submitted == 1);
 }
 
@@ -244,15 +243,16 @@ TEST_CASE("health problems turn the indicators to warnings") {
     DeviceBackend backend;
     UiPresenter p(backend);
     backend.health_.deadlineMisses = 3;  // before the screen looked: not shown
-    backend.health_.blocksDropped = 12;
+    backend.health_.blocksDropped = 12;  // before the screen looked: not shown
     backend.health_.packetLossPercent = 2.5;
     p.refresh(0);
     CHECK(p.view().audioHealthText == "Audio OK");
     backend.health_.deadlineMisses = 6;
+    backend.health_.blocksDropped = 24;
     p.refresh(1000);
     CHECK(p.view().audioHealthText == "Audio: 3 late blocks (10 s)");
     CHECK(p.view().audioHealthSeverity == Severity::Warning);
-    CHECK(p.view().networkHealthText == "Network: 12 dropped, loss 2.5%");
+    CHECK(p.view().networkHealthText == "Network: 12 dropped (10 s), loss 2.5%");
     CHECK(p.view().networkHealthSeverity == Severity::Warning);
 
     backend.health_.available = false;
@@ -356,7 +356,7 @@ TEST_CASE("switching the mode moves the screen between presets and mix") {
     p.changeMode(DeviceMode::Audio);
     CHECK(p.view().screen == Screen::Mix);
     CHECK(p.view().secondTabText == "Mix");
-    p.changeMode(DeviceMode::Jam);
+    p.changeMode(DeviceMode::Guitar);
     CHECK(p.view().screen == Screen::Presets);
     CHECK(p.view().guitarChain);
 }
@@ -1547,6 +1547,27 @@ TEST_CASE("late blocks are those of the last 10 s") {
     CHECK(p.view().audioHealthText == "Audio: 2 late blocks (10 s)");
 }
 
+TEST_CASE("dropped network blocks are those of the last 10 s") {
+    DeviceBackend backend;
+    UiPresenter p(backend);
+    REQUIRE(backend.state()->connection == domain::ConnectionState::Connected);
+    backend.health_.blocksDropped = 0;
+    backend.health_.packetLossPercent = 0.0;
+    p.refresh(0);
+    CHECK(p.view().networkHealthSeverity == Severity::Ok);
+    backend.health_.blocksDropped = 2;  // a short glitch on the link
+    p.refresh(1000);
+    CHECK(p.view().networkHealthText == "Network: 2 dropped (10 s), loss 0.0%");
+    CHECK(p.view().networkHealthSeverity == Severity::Warning);
+    for (uint64_t t = 1500; t <= 10500; t += 500) p.refresh(t);
+    CHECK(p.view().networkHealthSeverity == Severity::Warning);
+    p.refresh(11500);  // more than 10 s after it
+    CHECK(p.view().networkHealthSeverity == Severity::Ok);
+    backend.health_.blocksDropped = 0;  // a new network session (mode or room change)
+    p.refresh(12000);
+    CHECK(p.view().networkHealthSeverity == Severity::Ok);
+}
+
 TEST_CASE("an empty card that can be recorded to says where audio files go") {
     domain::DeviceState s = testing::makeUiDeviceState();
     s.recorder.available = true;
@@ -1557,4 +1578,152 @@ TEST_CASE("an empty card that can be recorded to says where audio files go") {
     CHECK(p.view().tracks.empty());
     CHECK(p.view().recordAvailable);
     CHECK(p.view().playerStatus.find("tracks folder") != std::string::npos);
+}
+
+namespace {
+
+// A node that makes rooms: the package's Studio, a room made here with a local name, one joined by code (active), one member in
+// it and a slot still waiting
+domain::DeviceState roomsState() {
+    domain::DeviceState s = testing::makeUiDeviceState();
+    s.roomsEditable = true;
+    s.playerName = "Alice";
+    s.rooms = {{"studio", "Studio", "", ""}, {"ab23cd45", "Friday", "AB23CD45", "Friday"}, {"k7qm2xpa", "K7QM-2XPA", "K7QM2XPA", ""}};
+    s.roomIndex = 2;
+    s.streams = {{1, "Guitar", 0.0f, false, false, true}, {100, "Bob", 0.0f, false, true, true}, {101, "Player 3", 0.0f, false, true, false}};
+    return s;
+}
+
+}  // namespace
+
+TEST_CASE("a node that makes rooms shows the code of the active room, its members and what can be done") {
+    DeviceBackend backend(roomsState());
+    UiPresenter p(backend);
+    p.refresh(0);
+    p.showScreen(Screen::Rooms);
+    const ViewModel& v = p.view();
+    CHECK(v.roomsEditable);
+    CHECK(v.roomActive);
+    CHECK(v.roomManaged);
+    CHECK(v.roomCode == "K7QM-2XPA");
+    REQUIRE(v.rooms.size() == 3);
+    CHECK(v.rooms[0].detail.empty());          // a package room
+    CHECK(v.rooms[1].text == "Friday");
+    CHECK(v.rooms[1].detail == "AB23-CD45");   // a named room shows its code
+    CHECK(v.rooms[2].active);
+    CHECK(v.rooms[2].detail == "Connected");
+    // Only the member who is there is listed
+    REQUIRE(v.streams.size() == 2);
+    CHECK(v.streams[1].name == "Bob");
+
+    // Settings shows the player name
+    p.showScreen(Screen::Settings);
+    CHECK(p.view().playerName == "Alice");
+    bool found = false;
+    for (const auto& kv : p.view().info) found = found || (kv.first == "Player" && kv.second == "Alice");
+    CHECK(found);
+}
+
+TEST_CASE("a node without rooms that can make them still has the Rooms tab") {
+    domain::DeviceState s = testing::makeUiDeviceState();
+    s.rooms.clear();
+    s.roomIndex = -1;
+    s.roomsEditable = true;
+    DeviceBackend backend(s);
+    UiPresenter p(backend);
+    p.refresh(0);
+    CHECK(p.view().networked);
+    p.showScreen(Screen::Rooms);
+    CHECK(p.view().screen == Screen::Rooms);
+    CHECK(p.view().roomStatus == "No room yet: create one, or join with a code");
+    CHECK_FALSE(p.view().roomActive);
+}
+
+TEST_CASE("room intents send their commands; the dialogs check what is typed") {
+    DeviceBackend backend(roomsState());
+    UiPresenter p(backend);
+    p.refresh(0);
+    p.showScreen(Screen::Rooms);
+
+    p.createRoom();
+    CHECK(backend.last.type == domain::CommandType::CreateRoom);
+
+    p.requestJoinRoom();
+    CHECK(p.view().saveDialog == SaveDialog::RoomCode);
+    CHECK(p.view().saveDialogButton == "Join");
+    p.setCloneName("k7qm-2xp");
+    CHECK_FALSE(p.view().cloneNameValid);
+    const int before = backend.submitted;
+    p.confirmSave();
+    CHECK(backend.submitted == before);  // nothing sent for 7 characters
+    p.setCloneName("ab23 cd45");
+    CHECK(p.view().cloneNameValid);
+    p.confirmSave();
+    CHECK(backend.last.type == domain::CommandType::JoinRoom);
+    CHECK(backend.last.text == "AB23CD45");
+    CHECK(p.view().saveDialog == SaveDialog::None);
+
+    p.requestRoomRename();
+    CHECK(p.view().saveDialog == SaveDialog::RoomName);
+    CHECK(p.view().cloneName.empty());  // the room has no local name yet
+    CHECK(p.view().cloneNameValid);     // empty is allowed: the code is shown
+    p.setCloneName("Rehearsal");
+    p.confirmSave();
+    CHECK(backend.last.type == domain::CommandType::RenameRoom);
+    CHECK(backend.last.index == 2);
+    CHECK(backend.last.text == "Rehearsal");
+
+    p.requestRoomForget();
+    CHECK(p.view().saveDialog == SaveDialog::ConfirmForget);
+    CHECK(p.view().saveDialogText == "Forget K7QM-2XPA?");
+    p.confirmSave();
+    CHECK(backend.last.type == domain::CommandType::ForgetRoom);
+    CHECK(backend.last.index == 2);
+
+    p.leaveRoom();
+    CHECK(backend.last.type == domain::CommandType::LeaveRoom);
+
+    // A room dialog dies when the screen changes
+    p.requestRoomRename();
+    p.showScreen(Screen::Home);
+    CHECK(p.view().saveDialog == SaveDialog::None);
+
+    p.showScreen(Screen::Settings);
+    p.requestPlayerName();
+    CHECK(p.view().saveDialog == SaveDialog::PlayerName);
+    CHECK(p.view().cloneName == "Alice");
+    p.setCloneName("   ");
+    CHECK_FALSE(p.view().cloneNameValid);
+    p.setCloneName(" Baptiste ");
+    p.confirmSave();
+    CHECK(backend.last.type == domain::CommandType::SetPlayerName);
+    CHECK(backend.last.text == "Baptiste");
+}
+
+TEST_CASE("a package room cannot be renamed or forgotten, and a node without rooms of its own has no room actions") {
+    domain::DeviceState s = roomsState();
+    s.roomIndex = 0;  // the package's Studio
+    DeviceBackend backend(s);
+    UiPresenter p(backend);
+    p.refresh(0);
+    p.showScreen(Screen::Rooms);
+    CHECK_FALSE(p.view().roomManaged);
+    CHECK(p.view().roomCode.empty());
+    p.requestRoomRename();
+    p.requestRoomForget();
+    CHECK(p.view().saveDialog == SaveDialog::None);
+
+    domain::DeviceState fixed = testing::makeUiDeviceState();  // a package with rooms on a node that makes none
+    DeviceBackend backend2(fixed);
+    UiPresenter q(backend2);
+    q.refresh(0);
+    q.showScreen(Screen::Rooms);
+    CHECK_FALSE(q.view().roomsEditable);
+    const int before = backend2.submitted;
+    q.createRoom();
+    q.requestJoinRoom();
+    q.showScreen(Screen::Settings);
+    q.requestPlayerName();
+    CHECK(backend2.submitted == before);
+    CHECK(q.view().saveDialog == SaveDialog::None);
 }

@@ -9,6 +9,7 @@
 #include <set>
 
 #include "jamzero/domain/preset_name.hpp"
+#include "jamzero/domain/room_code.hpp"
 
 namespace jamzero::ui {
 
@@ -18,7 +19,7 @@ using domain::CommandStatus;
 using domain::ConnectionState;
 using domain::DeviceMode;
 
-constexpr DeviceMode kModes[] = {DeviceMode::Guitar, DeviceMode::Audio, DeviceMode::Monitor, DeviceMode::Jam};
+constexpr DeviceMode kModes[] = {DeviceMode::Guitar, DeviceMode::Audio, DeviceMode::Monitor};
 
 // printf into a std::string
 template <typename... Args>
@@ -67,7 +68,7 @@ constexpr float kBubblePermillePerCent = 12.0f;
 
 constexpr const char* kNoteNames[12] = {"C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"};
 
-bool hasGuitarChain(DeviceMode m) { return m == DeviceMode::Guitar || m == DeviceMode::Jam; }
+bool hasGuitarChain(DeviceMode m) { return m == DeviceMode::Guitar; }
 
 std::string volumeText(float db, bool muted) { return muted ? "MUTED" : format("%.0f dB", static_cast<double>(db)); }
 
@@ -216,17 +217,17 @@ void UiPresenter::refresh(uint64_t nowMs) {
     rebuild();
 }
 
-uint64_t UiPresenter::recentMisses(const HealthInfo& health) {
+uint64_t UiPresenter::RecentCount::update(uint64_t nowMs, uint64_t total, bool available) {
     constexpr uint64_t kWindowMs = 10000, kSampleMs = 500;
-    if (!health.available) {
-        misses_.clear();
+    if (!available) {
+        samples.clear();
         return 0;
     }
-    if (!misses_.empty() && health.deadlineMisses < misses_.back().second) misses_.clear();  // the node started again
-    if (misses_.empty() || nowMs_ >= misses_.back().first + kSampleMs) misses_.emplace_back(nowMs_, health.deadlineMisses);
+    if (!samples.empty() && total < samples.back().second) samples.clear();  // the node (or its network session) started again
+    if (samples.empty() || nowMs >= samples.back().first + kSampleMs) samples.emplace_back(nowMs, total);
     // The base is the newest sample at least 10 s old (or the first one, when the screen is younger than that)
-    while (misses_.size() > 1 && nowMs_ >= misses_[1].first + kWindowMs) misses_.pop_front();
-    return health.deadlineMisses - misses_.front().second;
+    while (samples.size() > 1 && nowMs >= samples[1].first + kWindowMs) samples.pop_front();
+    return total - samples.front().second;
 }
 
 void UiPresenter::rebuild() {
@@ -269,13 +270,22 @@ void UiPresenter::rebuild() {
         screen_ = guitarChain ? Screen::Presets : Screen::Mix;
     }
     if (state->tracks.empty() && !state->recorder.available && screen_ == Screen::Player) screen_ = Screen::Home;
-    if (state->rooms.empty() && screen_ == Screen::Rooms) screen_ = Screen::Home;
+    if (state->rooms.empty() && !state->roomsEditable && screen_ == Screen::Rooms) screen_ = Screen::Home;
     // The tuner screen needs a listening tuner: a mode without a guitar input, or a stopped tuner, sends it home
     if (screen_ == Screen::Tuner && !(state->tuner.available && state->tuner.active)) screen_ = Screen::Home;
 
     // A save dialog belongs to the preset it was opened for and to edits that still exist; a file dialog to a file that still exists
     const bool fileDialog = saveDialog_ == SaveDialog::RenameTrack || saveDialog_ == SaveDialog::ConfirmDelete;
-    if (fileDialog) {
+    const bool roomDialog = saveDialog_ == SaveDialog::RoomCode || saveDialog_ == SaveDialog::RoomName || saveDialog_ == SaveDialog::ConfirmForget;
+    if (saveDialog_ == SaveDialog::PlayerName) {
+        if (screen_ != Screen::Settings || !state->roomsEditable) saveDialog_ = SaveDialog::None;
+    } else if (roomDialog) {
+        // A dialog about a room lives while that room is still the active one (joining asks for no room)
+        const bool same = saveDialog_ == SaveDialog::RoomCode ||
+                          (state->roomIndex >= 0 && state->roomIndex < static_cast<int>(state->rooms.size()) &&
+                           state->rooms[static_cast<size_t>(state->roomIndex)].id == dialogRoom_);
+        if (!same || screen_ != Screen::Rooms || !state->roomsEditable) saveDialog_ = SaveDialog::None;
+    } else if (fileDialog) {
         const bool exists = std::any_of(state->tracks.begin(), state->tracks.end(), [&](const domain::TrackInfo& t) { return t.id == dialogTrack_; });
         if (!exists || screen_ != Screen::Player) saveDialog_ = SaveDialog::None;
     } else if (saveDialog_ != SaveDialog::None &&
@@ -288,12 +298,11 @@ void UiPresenter::rebuild() {
     v.guitarChain = guitarChain;
     v.secondTabText = guitarChain ? "Presets" : "Mix";
 
-    v.deviceName = state->name;
     v.modeText = capitalized(domain::deviceModeName(state->mode));
     // A node without rooms (a plugin, a package for playing alone) has no network to report; one that has rooms but sits in none
     // is not in trouble either
     const bool hasRoom = state->roomIndex >= 0 && state->roomIndex < static_cast<int>(state->rooms.size());
-    v.networked = !state->rooms.empty();
+    v.networked = !state->rooms.empty() || state->roomsEditable;
     if (!v.networked) {
         v.connectionText.clear();
     } else if (!hasRoom) {
@@ -319,7 +328,8 @@ void UiPresenter::rebuild() {
     v.volumePercent = static_cast<int>(std::lround(std::clamp(fraction, 0.0f, 1.0f) * 100.0f));
     v.inputGainText = gainText(state->inputGainDb);
 
-    const uint64_t late = recentMisses(health);
+    const uint64_t late = misses_.update(nowMs_, health.deadlineMisses, health.available);
+    const uint64_t dropped = drops_.update(nowMs_, health.blocksDropped, health.available);
     if (!health.available) {
         v.audioHealthText = "Audio: no data";
         v.audioHealthSeverity = Severity::Neutral;
@@ -332,8 +342,8 @@ void UiPresenter::rebuild() {
     }
     switch (state->connection) {
         case ConnectionState::Connected:
-            if (health.available && (health.blocksDropped > 0 || health.packetLossPercent > 1.0)) {
-                v.networkHealthText = format("Network: %llu dropped, loss %.1f%%", static_cast<unsigned long long>(health.blocksDropped),
+            if (health.available && (dropped > 0 || health.packetLossPercent > 1.0)) {
+                v.networkHealthText = format("Network: %llu dropped (10 s), loss %.1f%%", static_cast<unsigned long long>(dropped),
                                              health.packetLossPercent);
                 v.networkHealthSeverity = Severity::Warning;
             } else {
@@ -613,6 +623,29 @@ void UiPresenter::rebuild() {
         v.saveDialogText = "Delete " + name + "?";
         v.saveDialogDetail = "The file is removed from the card.";
         v.saveDialogButton = "Delete";
+    } else if (saveDialog_ == SaveDialog::PlayerName) {
+        v.saveDialogText = "Player name";
+        v.saveDialogCaption = "YOUR NAME, AS THE OTHER MUSICIANS SEE IT";
+        v.saveDialogButton = "Save";
+        v.cloneNameValid = domain::normalizePlayerName(cloneName_, cleanName);
+    } else if (saveDialog_ == SaveDialog::RoomCode) {
+        v.saveDialogText = "Join a room";
+        v.saveDialogCaption = "CODE OF THE ROOM (8 CHARACTERS)";
+        v.saveDialogButton = "Join";
+        v.cloneNameValid = domain::normalizeRoomCode(cloneName_, cleanName);
+    } else if (saveDialog_ == SaveDialog::RoomName) {
+        v.saveDialogText = "Room name";
+        v.saveDialogCaption = "NAME OF THE ROOM ON THIS DEVICE (EMPTY: THE CODE)";
+        v.saveDialogButton = "Rename";
+        v.cloneNameValid = domain::normalizeRoomName(cloneName_, cleanName);
+    } else if (saveDialog_ == SaveDialog::ConfirmForget) {
+        std::string name = dialogRoom_;
+        for (const auto& r : state->rooms) {
+            if (r.id == dialogRoom_) name = r.name;
+        }
+        v.saveDialogText = "Forget " + name + "?";
+        v.saveDialogDetail = "This device leaves the room and removes it from its list. Its code still works for the others.";
+        v.saveDialogButton = "Forget";
     }
 
     {
@@ -712,17 +745,31 @@ void UiPresenter::rebuild() {
     }
 
     for (size_t i = 0; i < state->rooms.size(); ++i) {
+        const domain::RoomInfo& room = state->rooms[i];
         Row r;
-        r.text = state->rooms[i].name;
+        r.text = room.name;
         r.active = static_cast<int>(i) == state->roomIndex;
-        if (r.active) r.detail = capitalized(domain::connectionStateName(state->connection));
+        // A named room shows its code too; the active one its connection
+        std::string detail = room.localName.empty() ? std::string() : domain::formatRoomCode(room.code);
+        if (r.active) detail += (detail.empty() ? "" : "  ") + capitalized(domain::connectionStateName(state->connection));
+        r.detail = detail;
         v.rooms.push_back(std::move(r));
     }
-    v.roomStatus = hasRoom ? state->rooms[static_cast<size_t>(state->roomIndex)].name + ": " + v.connectionText
-                           : (state->rooms.empty() ? "No rooms configured" : "Not in a room");
+    v.roomsEditable = state->roomsEditable;
+    v.roomActive = hasRoom;
+    v.playerName = state->playerName;
+    if (hasRoom) {
+        const domain::RoomInfo& room = state->rooms[static_cast<size_t>(state->roomIndex)];
+        v.roomCode = room.code.empty() ? std::string() : domain::formatRoomCode(room.code);
+        v.roomManaged = !room.code.empty() && state->roomsEditable;
+        v.roomStatus = v.roomCode.empty() ? room.name + ": " + v.connectionText : "Give this code to the others. " + v.connectionText;
+    } else {
+        v.roomStatus = state->roomsEditable ? (state->rooms.empty() ? "No room yet: create one, or join with a code" : "Not in a room")
+                                            : (state->rooms.empty() ? "No rooms configured" : "Not in a room");
+    }
 
     for (const domain::StreamState& st : state->streams) {
-        if (st.id == domain::kTrackStreamId) continue;
+        if (st.id == domain::kTrackStreamId || !st.present) continue;
         StreamRow r;
         r.name = st.name;
         r.gainDb = st.gainDb;
@@ -836,7 +883,7 @@ void UiPresenter::rebuild() {
     }
     v.info = {{"Firmware", info.firmwareVersion},
               {"Hardware", info.hardware},
-              {"Device", state->name},
+              {"Player", state->playerName},
               {"Network", v.networked ? v.connectionText : std::string("No rooms configured")},
               {"Address", info.address.empty() ? std::string("-") : info.address},
               {"Audio", format("%u Hz, %u frames", info.sampleRate, info.blockFrames)}};
@@ -905,7 +952,7 @@ void UiPresenter::showScreen(Screen screen) {
     if (screen == Screen::Mix && guitarChain) screen = Screen::Presets;
     if (screen == Screen::Effects && backend_.state()->effects.empty()) return;
     if (screen == Screen::Player && backend_.state()->tracks.empty() && !backend_.state()->recorder.available) return;
-    if (screen == Screen::Rooms && backend_.state()->rooms.empty()) return;
+    if (screen == Screen::Rooms && backend_.state()->rooms.empty() && !backend_.state()->roomsEditable) return;
     if (screen == Screen::Library || screen == Screen::EffectPage || screen == Screen::EffectPicker) return;  // open from the chain
     if (screen == Screen::Audio) {
         openAudioSettings();
@@ -1053,6 +1100,58 @@ void UiPresenter::joinRoom(int row) {
     const auto state = backend_.state();
     if (row < 0 || row >= static_cast<int>(state->rooms.size()) || row == state->roomIndex) return;
     send(domain::Command::selectRoom(row), [&] { return "Room: " + state->rooms[static_cast<size_t>(row)].name; });
+}
+
+void UiPresenter::createRoom() {
+    const auto state = backend_.state();
+    if (!state->roomsEditable) return;
+    send(domain::Command::createRoom(), [&] {
+        const auto now = backend_.state();
+        const bool in = now->roomIndex >= 0 && now->roomIndex < static_cast<int>(now->rooms.size());
+        return in ? "Room " + domain::formatRoomCode(now->rooms[static_cast<size_t>(now->roomIndex)].code) + " created" : std::string("Room created");
+    });
+}
+
+void UiPresenter::requestJoinRoom() {
+    if (!backend_.state()->roomsEditable) return;
+    saveDialog_ = SaveDialog::RoomCode;
+    cloneName_.clear();
+    rebuild();
+}
+
+void UiPresenter::leaveRoom() {
+    const auto state = backend_.state();
+    if (!state->roomsEditable || state->roomIndex < 0) return;
+    send(domain::Command::leaveRoom(), [] { return std::string("Left the room"); });
+}
+
+void UiPresenter::requestRoomRename() {
+    const auto state = backend_.state();
+    if (!state->roomsEditable || state->roomIndex < 0 || state->roomIndex >= static_cast<int>(state->rooms.size())) return;
+    const domain::RoomInfo& room = state->rooms[static_cast<size_t>(state->roomIndex)];
+    if (room.code.empty()) return;
+    saveDialog_ = SaveDialog::RoomName;
+    dialogRoom_ = room.id;
+    cloneName_ = room.localName;
+    rebuild();
+}
+
+void UiPresenter::requestRoomForget() {
+    const auto state = backend_.state();
+    if (!state->roomsEditable || state->roomIndex < 0 || state->roomIndex >= static_cast<int>(state->rooms.size())) return;
+    const domain::RoomInfo& room = state->rooms[static_cast<size_t>(state->roomIndex)];
+    if (room.code.empty()) return;
+    saveDialog_ = SaveDialog::ConfirmForget;
+    dialogRoom_ = room.id;
+    rebuild();
+}
+
+void UiPresenter::requestPlayerName() {
+    const auto state = backend_.state();
+    if (!state->roomsEditable) return;
+    saveDialog_ = SaveDialog::PlayerName;
+    cloneName_ = state->playerName;
+    rebuild();
 }
 
 void UiPresenter::setVolumeDb(float db) {
@@ -1538,7 +1637,7 @@ void UiPresenter::requestClone() {
 }
 
 void UiPresenter::setCloneName(const std::string& text) {
-    if ((saveDialog_ != SaveDialog::CloneName && saveDialog_ != SaveDialog::RenameTrack) || text == cloneName_) return;
+    if (!textDialog(saveDialog_) || text == cloneName_) return;
     cloneName_ = text;
     rebuild();
 }
@@ -1549,8 +1648,37 @@ void UiPresenter::confirmSave() {
     std::string name;
     if (dialog == SaveDialog::CloneName && !domain::normalizePresetName(cloneName_, name)) return;  // the button is disabled too
     if (dialog == SaveDialog::RenameTrack && !validTrackName(cloneName_)) return;
+    std::string text;
+    if (dialog == SaveDialog::PlayerName && !domain::normalizePlayerName(cloneName_, text)) return;
+    if (dialog == SaveDialog::RoomCode && !domain::normalizeRoomCode(cloneName_, text)) return;
+    if (dialog == SaveDialog::RoomName && !domain::normalizeRoomName(cloneName_, text)) return;
     saveDialog_ = SaveDialog::None;
     const auto state = backend_.state();
+    if (dialog == SaveDialog::PlayerName) {
+        send(domain::Command::setPlayerName(text), [&] { return "Player name: " + text; });
+        return;
+    }
+    if (dialog == SaveDialog::RoomCode) {
+        send(domain::Command::joinRoom(text), [&] { return "Joined room " + domain::formatRoomCode(text); });
+        return;
+    }
+    if (dialog == SaveDialog::RoomName || dialog == SaveDialog::ConfirmForget) {
+        int index = -1;
+        for (size_t i = 0; i < state->rooms.size(); ++i) {
+            if (state->rooms[i].id == dialogRoom_) index = static_cast<int>(i);
+        }
+        if (index < 0) {
+            rebuild();
+            return;
+        }
+        const std::string code = domain::formatRoomCode(state->rooms[static_cast<size_t>(index)].code);
+        if (dialog == SaveDialog::RoomName) {
+            send(domain::Command::renameRoom(index, text), [&] { return text.empty() ? "Room " + code : "Room " + code + ": " + text; });
+        } else {
+            send(domain::Command::forgetRoom(index), [&] { return "Forgot room " + code; });
+        }
+        return;
+    }
     if (dialog == SaveDialog::RenameTrack || dialog == SaveDialog::ConfirmDelete) {
         int index = -1;
         for (size_t i = 0; i < state->tracks.size(); ++i) {

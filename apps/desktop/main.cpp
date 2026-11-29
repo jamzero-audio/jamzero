@@ -240,7 +240,7 @@ int main(int argc, char** argv) {
         if (port != 0) {
             control::SessionConfig sc;
             sc.password = settings.password;
-            sc.device = controlApi.state()->name;
+            sc.device = "JamZero";
             sc.firmware = JAMZERO_VERSION " (desktop)";
             controlServer = std::make_unique<control::ControlServer>(controlApi, sc);
             if (controlServer->start(port, &error)) {

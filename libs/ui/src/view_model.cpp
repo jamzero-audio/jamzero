@@ -44,7 +44,7 @@ void addRows(std::string& out, const char* title, const std::vector<Row>& rows) 
 std::string ViewModel::describe() const {
     std::string s;
     s += std::string("screen: ") + screenName(screen) + "\n";
-    s += "header: " + deviceName + " | " + modeText + " | " + connectionText + " (" + std::to_string(static_cast<int>(connectionSeverity)) + ")\n";
+    s += "status: " + modeText + " | " + connectionText + " (" + std::to_string(static_cast<int>(connectionSeverity)) + ")\n";
     s += "home: " + presetNumber + " | " + presetName + " | " + roomName + " | " + volumeText + " | " + std::to_string(volumePercent) + "% | gain " + inputGainText + "\n";
     s += "health: " + audioHealthText + " (" + std::to_string(static_cast<int>(audioHealthSeverity)) + ") | " + networkHealthText + " (" +
          std::to_string(static_cast<int>(networkHealthSeverity)) + ")\n";
@@ -87,6 +87,8 @@ std::string ViewModel::describe() const {
          (recording ? "recording " : "") + recordText + " | " + (trackEditable ? "editable" : "fixed") + "\n";
     addRows(s, "rooms", rooms);
     s += "room status: " + roomStatus + "\n";
+    s += "room code: " + roomCode + (roomsEditable ? " editable" : "") + (roomActive ? " active" : "") + (roomManaged ? " managed" : "") + "\n";
+    s += "player: " + playerName + "\n";
     s += "input gain: " + std::to_string(inputGainDb) + " [" + std::to_string(minGainDb) + ", " + std::to_string(maxGainDb) + "]\n";
     s += "volume: " + std::to_string(volumeDb) + " [" + std::to_string(minVolumeDb) + ", " + std::to_string(maxVolumeDb) + "] " +
          (muted ? "muted" : "on") + "\n";

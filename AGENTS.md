@@ -66,7 +66,7 @@ budget: DSP is sized for it, and latency or capacity claims need a measurement o
 - Dependencies point one way: platforms depend on libs, libs never depend on platforms; no circular library dependencies; one CMake target per
   library. The ESP-IDF project consumes the portable libraries through its CMake; never duplicate sources for a second build system.
 - Hardware access goes through `libs/audio_core` and `libs/audio_device/include/jamzero/device/platform.hpp`.
-- `domain`: modes (Guitar, Audio, Monitor, Jam), state snapshots, presets, rooms, streams, commands. Commands do not depend on their origin
+- `domain`: modes (Guitar, Audio, Monitor), state snapshots, presets, rooms, streams, commands. Commands do not depend on their origin
   (touch, desktop, plugin, future controls). No RTNeural, AoO, LVGL or ESP-IDF here.
 - `audiobus`: mono and stereo sources, per-stream gain, mute and pan, local monitoring, master gain, stereo mix, optional processor per input.
   Rules: no network feedback loops; local monitoring never goes through the network; guitar DSP only on the guitar input; gains smoothed;
@@ -80,17 +80,27 @@ budget: DSP is sized for it, and latency or capacity claims need a measurement o
 - `network_aoo`: the AoO library (sources, sinks, several streams, peers, rooms, jitter buffer, drift, retransmission). Local-network
   rooms (`lan_discovery.hpp`), without a server: a room peer whose address is `auto:port` is a receive slot (its
   `receive_sink`, gain, pan and mute; `send_sink` is not allowed there). Every node broadcasts an announce to that port each
-  second (magic "JZLAN", version 1, random instance id, room id, and per member it holds a slot for: that member's instance
-  and the sink reserved for it). A node hearing another instance of its room gives it a free slot; once that member's
+  second (magic "JZLAN", version 2, random instance id, room id, the player name (at most 24 printable ASCII characters,
+  others become '?'), and per member it holds a slot for: that member's instance and the sink reserved for it). A node hearing another instance of its room gives it a free slot; once that member's
   announce lists a sink for us, our stream goes there (`AudioNode::applyDiscovery`), so each node only ever sends to a sink
   the receiver reserved for it. A member silent for 3 s leaves and frees its slot; a new address moves the stream. A node
   with no free slot ignores the newcomer (nothing flows either way; the newcomer keeps its own slots ready). At most 8
   routes per announce; announces are validated and never reach AoO. `SimNetwork` delivers 255.255.255.255 to every node on
   the port (`test_lan_room`: three nodes hear each other, one leaves, a fourth takes its slot; a full room leaves the
-  newcomer out). Not built: the musician's name in the announce (the Rooms screen shows the slot's name), rooms through the
-  AoO server.
-  Measured jitter buffer (`latency_policy.hpp`, `AooSessionConfig::adaptiveLatency`, on in Jam): a stream starts at the
-  configured depth (Jam: at most 5 ms), the sink pings each new source every 50 ms for 2 s, then the depth drops to
+  newcomer out). A member's name renames its slot stream (`Device::setStreamPeer`; a slot stream is `present` only while a
+  member holds it, and the screens hide the others). Not built: rooms through the AoO server.
+- Rooms of the device (`domain/room_code.hpp`, `NodeController` room commands): a room is made on the device
+  (`CreateRoom`: a random code of 8 characters from "23456789ABCDEFGHJKMNPQRSTUVWXYZ", shown "K7QM-2XPA", its id the code
+  in lower case) or joined with a code (`JoinRoom`, dashes, spaces and case ignored); its name (at most 32 characters) is
+  optional and local, never sent (`RenameRoom`); `ForgetRoom` drops one (leaving it when active), `LeaveRoom` plays alone.
+  Every device room is three `auto` slots on the room port (`makeDeviceRoom`, sinks 1-3, "Player 2..4"): four musicians.
+  At most 12 rooms are kept (the oldest that is not active makes way). The player name (`SetPlayerName`, 1 to 24
+  characters, default "JamZero") goes into the announce at once, without a rebuild. Rooms, the active room and the player
+  name are saved with the other settings (`known_room=CODE name` and `player=` lines) and the last room is joined again
+  at boot. The package's `rooms` (fixed addresses) are still read, for the simulators, benches and tests; `device.name` is
+  only a label in reports, never shown. `test_device_rooms`: codes, lifecycle and restart, two devices meeting by code.
+  Measured jitter buffer (`latency_policy.hpp`, `AooSessionConfig::adaptiveLatency`, on in Guitar): a stream starts at the
+  configured depth (Guitar: at most 5 ms), the sink pings each new source every 50 ms for 2 s, then the depth drops to
   (p95 - min of the round trips + one block) x 2, at least one block (the factor 2 and the block are ASSUMED margins); an
   underrun later raises it (x1.5 + one block, up to the configured depth) and nothing lowers it again until a new source
   appears. A change resets the AoO stream (a short gap); underruns within 0.5 s of a change are not counted against it.
@@ -111,7 +121,7 @@ budget: DSP is sized for it, and latency or capacity claims need a measurement o
   pin mappings against the board revision; not every peripheral is on the expansion connectors.
 - Audio shield: hardware definition in the separate `board` repository (tscircuit): ES8388 at I2C 0x10, I2C on GPIO7/8, I2S on
   GPIO14 to 18, LINE_MODE on GPIO20 (high = line: 12 kohm behind a -16.3 dB attenuator; low = instrument: Hi-Z, about 1 Mohm, 0 dB;
-  pulled up, so the shield boots in line). The input follows the active mode (`node::instrumentInput`: Guitar and Jam are
+  pulled up, so the shield boots in line). The input follows the active mode (`node::instrumentInput`: Guitar is
   instrument, Audio and Monitor line): `ControllerSettings::onModeActive` is called on the control thread after every
   activation and the P4 switches the pin through `AudioShield::setInputMode` (ADC muted, pin, settle, unmuted). The shield
   starts in line until a mode is active. A line source played in Guitar mode (a guitar through a preamp) would need a manual
@@ -183,10 +193,12 @@ budget: DSP is sized for it, and latency or capacity claims need a measurement o
 
 One firmware; the mode is configuration (it selects the audio graph, controls and UI), never a different build.
 
-- Guitar: guitar input -> chain -> output and the room stream; remote streams optional.
+- Guitar: guitar input -> chain -> output and the room stream, local monitoring with no network round trip, the room always
+  heard, a short jitter buffer (at most 5 ms, then measured) and a 0.1 s resend window. The settings only matter in a room:
+  alone, nothing goes through the network. It replaces the former Jam mode: `"jam"` in a package or saved settings reads as
+  guitar, and `monitor.remote` is ignored.
 - Audio: transparent line in/out over AoO, stereo, no neural processing required.
 - Monitor: receives several streams, per-stream levels, stereo mix, master and mute, connection health.
-- Jam: local monitoring with no network round trip, remote mix, short jitter buffer, guitar chain, room selection. A profile, not a protocol.
 
 ## Security and stability
 
@@ -326,7 +338,7 @@ One firmware; the mode is configuration (it selects the audio graph, controls an
 - Rename and delete apply to files of `recordings/` only (names: at most 64 characters, no `/`, no leading `.` or space; `.wav` is kept);
  the file being recorded is refused; a file that plays is stopped first; a name taken is refused. Both rescan the list.
 - In a room: the playing file is mixed into every stream the node sends (`SendStreamConfig::mixInputId`, the track input at its fader
- gain, ramped per block), mono in Guitar and Jam (the stream is mono). A track is never a stream of its own on the network. The local mix
+ gain, ramped per block), mono in Guitar (the stream is mono). A track is never a stream of its own on the network. The local mix
  hears it at the same fader.
 - UI: the Player tab shows when there are files or the card can be recorded to. One folder at a time (Back, subfolders with their file
  count, files), opening where the loaded track is and listing again every 2 s; Loop and Record (elapsed time, red while recording) next
@@ -352,7 +364,7 @@ One firmware; the mode is configuration (it selects the audio graph, controls an
 - `libs/tuner`: `PitchDetector` (std only, ported from the motp project: YIN on a 12 kHz decimated copy finds the period, a difference search at the full
   rate refines it; analysis every 42.7 ms over an 85 ms window; 40 Hz to 1 kHz; silence below -54 dBFS, ASSUMED) and `TunerEngine` (sample ring written by the audio
   thread, analysis on the service thread, median of 3, note hysteresis, 0.4 s hold, A4 = 440 Hz).
-- The node taps the capture channel of `NodeConfig::tunerInputId` (the guitar input of Guitar and Jam) before any gain or effect. `SetTuner` (`Command::setTuner`)
+- The node taps the capture channel of `NodeConfig::tunerInputId` (the guitar input of Guitar) before any gain or effect. `SetTuner` (`Command::setTuner`)
   turns it on: the master output and the stream sent to the room go silent (`AudioNode::tuning_`), `DeviceState::tuner` carries the reading
   (`available`, `active`, `voiced`, note 0-11, octave, cents, Hz). `Device::setTunerReading` ignores a reading when the tuner is off.
   `carryState` keeps the tuner on across a preset or room change; a mode without a guitar input refuses it (`Unsupported`).
@@ -553,7 +565,9 @@ One firmware; the mode is configuration (it selects the audio graph, controls an
   `subscribe` {`topics`: `state`, `health`, `tuner`, `player`}, `mode.set`, `preset.select`, `room.select`, `volume.set`,
   `mute.set`, `gain.set`, `stream.set`, `effect.enable`, `param.set`, `effect.set_type`, `effect.move`, `preset.save`,
   `preset.clone`, `model.set`, `cabinet.set`, `library.rescan`, `track.play`, `track.stop`, `track.seek`, `track.loop` {`loop`}, `record.start`, `record.stop`, `track.rename` {`id`,
-  `name`}, `track.delete` {`id`}, `tuner.set`. A
+  `name`}, `track.delete` {`id`}, `tuner.set`, `room.create` {`name`?}, `room.join` {`code`},
+  `room.rename` {`id`, `name`}, `room.forget` {`id`}, `room.leave`, `player.set_name` {`name`}. The state carries
+  `player_name`, `rooms_editable`, each room's `code` and `local_name`, and each stream's `present`. A
   result is `ok` or `clamped`; errors use the JSON-RPC codes for malformed requests and, for the command statuses,
   `invalid_argument`, `unknown_stream`, `unsupported`, `failed`, plus `unauthorized` and `unknown_id`.
 - Notifications to subscribers: `state` (the whole state on a change, at most 10 per second, coalesced, with its revision: a
@@ -757,9 +771,19 @@ not run: no Rosetta on the development Mac).
 - The home screen's audio indicator shows the late blocks of the last 10 s (`UiPresenter::recentMisses`: samples of the
   node's total every 500 ms), not the total since the node started: the first blocks after a start or a preset change are
   late on the P4 (cold caches) and used to stay on screen for good; those from before the screen opened are not shown.
-- The Rooms screen lists the streams received from peers (`StreamState::remote`, set from the bus input origin; the local inputs and the track player are not listed) with a local Mute button in every mode.
-- The last mode, preset and room are saved through `node::ISettingsStore` (`ControllerSettings::store`) and restored on the first import
- after boot; the desktop platform has `FileSettingsStore`, the ESP32-P4 has no store yet (it boots from the package values).
+  The network indicator counts dropped blocks over the same 10 s window (`UiPresenter::RecentCount`).
+- No header bar: the screens use the whole height above the tabs; the connection shows on Home (network card) and Rooms, the
+  mode in Settings.
+- The Rooms screen: Create room and Join with code (a keyboard dialog) and Leave, the active room's code in large type with
+  Rename and Forget (device rooms only), the members heard (present slots, `StreamState::remote`) with a local Mute, then the
+  known rooms (a tap joins one; a named room shows its code). A node that cannot make rooms (`DeviceState::roomsEditable`
+  false: the plugin, no network) hides the actions. Settings has the player name (a keyboard dialog).
+- The last mode, preset and room, the player name and the device rooms are saved through `node::ISettingsStore`
+ (`ControllerSettings::store`) and restored on the first import after boot; the desktop platform has `FileSettingsStore`,
+ the ESP32-P4 `esp::NvsSettingsStore` (the text form as one string in the `nvs` partition, live mode only, so the benches
+ never write it). Live mode now always brings the network up (a room can be made at any time). Checked on two boards: a
+ room made on one, joined by code on the other, each lists the other under its player name; a reset keeps the rooms, the
+ name and the active room.
 - LVGL is vendored in `third_party/lvgl` and configured by `libs/ui/lvgl_conf/lv_conf.h` (on the ESP32-P4 its pool is in PSRAM and Kconfig is bypassed; see Hardware).
 
 ESP32-P4 (needs ESP-IDF 6.1 and `esp-emu`):
@@ -873,9 +897,9 @@ cd platforms/esp32p4 && ./run_emu.sh   # builds, runs in the emulator, prints JA
   Measured on a board behind a home router (the server on Fly.io, from the separate `jamzero-relay` repository): DNS 12 ms,
   connected in 123 ms, room joined. The lease took 22 s: AutoIP gives 169.254 after two DHCP requests and DHCP then retries
   more slowly behind it (`CONFIG_LWIP_AUTOIP_TRIES=2`, chosen for the direct cable). Not tested: a second member meeting the
-  board through NAT, and the node itself (Jam) using the client.
+  board through NAT, and the node itself (in a room) using the client.
 - Two boards: `CONFIG_JAMZERO_PAIR_ROLE` = 1 (A, sends 220 Hz) or 2 (B, 330 Hz) skips the benchmark phases and joins room `lan`
-  (one peer, `auto:9000`) in Jam: DHCP, else AutoIP; the boards find each other (local-network discovery, below), then 30 s with
+  (one peer, `auto:9000`) in Guitar: DHCP, else AutoIP; the boards find each other (local-network discovery, below), then 30 s with
   statistics every second; after 15 s each mutes its own input and must hear the other's tone (median of the muted seconds).
   One build folder per role: `idf.py -B build-pair-a -D SDKCONFIG=build-pair-a/sdkconfig -D "SDKCONFIG_DEFAULTS=sdkconfig.defaults;<file with CONFIG_JAMZERO_PAIR_ROLE=1>" build`.
   Measured on two Waveshare boards over a direct cable (synthetic audio, no shield, preset lstm12-cab, `bit_depth` 24): 169.254

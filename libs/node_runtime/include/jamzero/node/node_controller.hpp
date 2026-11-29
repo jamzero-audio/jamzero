@@ -39,6 +39,11 @@ struct ControllerSettings {
     // Where audio files are played from and recordings written to (the P4's microSD card while its package is in flash).
     // Null: the package's own source.
     std::shared_ptr<config::IFileSource> media;
+    // The node has a network: rooms can be made and joined on it (a plugin has none)
+    bool rooms = true;
+    uint16_t roomPort = kDefaultRoomPort;  // the UDP port of the node, where the announces of its rooms go
+    // Random numbers for new room codes; empty: std::random_device
+    std::function<uint32_t()> random;
 };
 
 struct ControllerStats {
@@ -135,8 +140,12 @@ private:
     void publishRecorder(domain::Device& device);
     // Where audio files live: the media source when there is one, else the package
     config::IFileSource& media() const { return settings_.media ? *settings_.media : *source_; }
-    // Writes the current mode, preset and room to the store (control thread, never the audio thread)
+    // Writes the current mode, preset and room, the rooms the device remembers and the player name to the store (control thread)
     void saveSettings();
+    // Room commands: make, join, rename, forget and leave rooms of the device, and the player name
+    domain::CommandStatus roomCommand(const domain::Command& command, const std::shared_ptr<NodeInstance>& current);
+    // Publishes the room list, the active room and the player name in a device
+    void publishRooms(domain::Device& device);
 
     NodeHost& host_;
     IAudioInput& input_;
@@ -161,6 +170,9 @@ private:
     std::unique_ptr<config::LoadedPackage> package_;
     domain::DeviceMode mode_ = domain::DeviceMode::Guitar;
     std::string room_;
+    std::vector<SavedRoom> deviceRooms_;  // rooms made or joined on the device, most recent first
+    std::string playerName_ = "JamZero";
+    bool settingsLoaded_ = false;  // the store was read (first import)
     // The preset being edited: the saved document with the model, cabinet and amp knobs chosen since (the other edits live
     // in the device's effect rows)
     config::PresetDoc working_;

@@ -264,9 +264,9 @@ TEST_CASE("dragging the slider to its ends reaches the limits") {
 TEST_CASE("a mode button changes the mode") {
     Harness h;
     h.tap("nav_settings");
-    h.tap("mode_3");  // Jam
-    CHECK(h.backend.device().snapshot()->mode == domain::DeviceMode::Jam);
-    CHECK(h.presenter.view().modeText == "Jam");
+    h.tap("mode_2");  // Monitor
+    CHECK(h.backend.device().snapshot()->mode == domain::DeviceMode::Monitor);
+    CHECK(h.presenter.view().modeText == "Monitor");
 }
 
 TEST_CASE("feedback is shown after a command and goes away by itself") {
@@ -431,6 +431,51 @@ TEST_CASE("the rooms screen has no peer section without remote streams") {
     h.tap("nav_rooms");
     int x = 0, y = 0, w = 0, hh = 0;
     CHECK_FALSE(h.view.widgetBounds("peer_mute_0", x, y, w, hh));
+}
+
+TEST_CASE("a node that makes rooms shows the room's code, its members, and the dialogs to join and to name the player") {
+    domain::DeviceState state = testing::makeUiDeviceState();
+    state.roomsEditable = true;
+    state.playerName = "Alice";
+    state.rooms = {{"ab23cd45", "Friday", "AB23CD45", "Friday"}, {"k7qm2xpa", "K7QM-2XPA", "K7QM2XPA", ""}};
+    state.roomIndex = 1;
+    state.streams = {{1, "Guitar", 0.0f, false, false, true}, {100, "Bob", 0.0f, false, true, true},
+                     {101, "Player 3", 0.0f, false, true, false}};
+    Harness h({}, state);
+    h.tap("nav_rooms");
+    int x = 0, y = 0, w = 0, hh = 0;
+    for (const char* n : {"room_create", "room_join", "room_leave", "room_rename", "room_forget", "room_code", "peer_mute_0"}) {
+        CAPTURE(n);
+        CHECK(h.view.widgetShown(n));
+    }
+    CHECK_FALSE(h.view.widgetBounds("peer_mute_1", x, y, w, hh));  // the slot still waiting for a member
+    checkScreenshot(h.view, "rooms_code");
+
+    h.tap("room_join");
+    REQUIRE(h.presenter.view().saveDialog == SaveDialog::RoomCode);
+    h.presenter.setCloneName("AB23-CD45");
+    h.step(50);
+    checkScreenshot(h.view, "rooms_join");
+    h.tap("clone_save");
+    CHECK(h.backend.last.type == domain::CommandType::JoinRoom);
+    CHECK(h.backend.last.text == "AB23CD45");
+    h.step(3500);  // the bare device refuses the join: let its message go
+
+    h.tap("nav_settings");
+    REQUIRE(h.view.widgetShown("player_name"));
+    checkScreenshot(h.view, "settings_player");
+    h.tap("player_name");
+    CHECK(h.presenter.view().saveDialog == SaveDialog::PlayerName);
+}
+
+TEST_CASE("a node that makes no rooms has no room actions and no player name") {
+    Harness h;
+    h.tap("nav_rooms");
+    CHECK_FALSE(h.view.widgetShown("room_create"));
+    CHECK_FALSE(h.view.widgetShown("room_rename"));
+    CHECK(h.view.widgetShown("room_list"));
+    h.tap("nav_settings");
+    CHECK_FALSE(h.view.widgetShown("player_name"));
 }
 
 TEST_CASE("the effects screen shows the chain in two lines and a block opens its page") {

@@ -216,6 +216,18 @@ std::string Session::dispatch(const json& m, bool skip, double now) {
     if (method == "mode.set") return str("mode", s) ? done(api_.setMode(s)) : bad("mode: a string");
     if (method == "preset.select") return str("id", s) ? done(api_.selectPreset(s)) : bad("id: a string");
     if (method == "room.select") return str("id", s) ? done(api_.selectRoom(s)) : bad("id: a string");
+    if (method == "room.create") {
+        if (!p.contains("name")) return done(api_.createRoom(""));
+        return str("name", s) ? done(api_.createRoom(s)) : bad("name: a string");
+    }
+    if (method == "room.join") return str("code", s) ? done(api_.joinRoom(s)) : bad("code: a string");
+    if (method == "room.rename") {
+        std::string name;
+        return str("id", s) && str("name", name) ? done(api_.renameRoom(s, name)) : bad("id: a string, name: a string");
+    }
+    if (method == "room.forget") return str("id", s) ? done(api_.forgetRoom(s)) : bad("id: a string");
+    if (method == "room.leave") return done(api_.leaveRoom());
+    if (method == "player.set_name") return str("name", s) ? done(api_.setPlayerName(s)) : bad("name: a string");
     if (method == "volume.set") return num("db", v) ? done(api_.setVolume(static_cast<float>(v))) : bad("db: a number");
     if (method == "mute.set") return flag("muted", b) ? done(api_.setMute(b)) : bad("muted: true or false");
     if (method == "gain.set") return num("db", v) ? done(api_.setGain(static_cast<float>(v))) : bad("db: a number");

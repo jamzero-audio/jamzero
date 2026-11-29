@@ -11,14 +11,17 @@ const char* deviceModeName(DeviceMode mode) noexcept {
         case DeviceMode::Guitar: return "guitar";
         case DeviceMode::Audio: return "audio";
         case DeviceMode::Monitor: return "monitor";
-        case DeviceMode::Jam: return "jam";
     }
     return "unknown";
 }
 
 bool parseDeviceMode(const char* text, DeviceMode& out) noexcept {
     if (text == nullptr) return false;
-    for (const DeviceMode m : {DeviceMode::Guitar, DeviceMode::Audio, DeviceMode::Monitor, DeviceMode::Jam}) {
+    if (std::strcmp(text, "jam") == 0) {
+        out = DeviceMode::Guitar;
+        return true;
+    }
+    for (const DeviceMode m : {DeviceMode::Guitar, DeviceMode::Audio, DeviceMode::Monitor}) {
         if (std::strcmp(text, deviceModeName(m)) == 0) {
             out = m;
             return true;
@@ -54,6 +57,12 @@ const char* commandTypeName(CommandType type) noexcept {
         case CommandType::SetCabinet: return "SetCabinet";
         case CommandType::RescanLibrary: return "RescanLibrary";
         case CommandType::MoveEffect: return "MoveEffect";
+        case CommandType::CreateRoom: return "CreateRoom";
+        case CommandType::JoinRoom: return "JoinRoom";
+        case CommandType::RenameRoom: return "RenameRoom";
+        case CommandType::ForgetRoom: return "ForgetRoom";
+        case CommandType::LeaveRoom: return "LeaveRoom";
+        case CommandType::SetPlayerName: return "SetPlayerName";
     }
     return "Unknown";
 }
@@ -194,6 +203,48 @@ Command Command::deleteTrack(int32_t trackIndex) {
     Command c;
     c.type = CommandType::DeleteTrack;
     c.index = trackIndex;
+    return c;
+}
+
+Command Command::createRoom(std::string name) {
+    Command c;
+    c.type = CommandType::CreateRoom;
+    c.text = std::move(name);
+    return c;
+}
+
+Command Command::joinRoom(std::string code) {
+    Command c;
+    c.type = CommandType::JoinRoom;
+    c.text = std::move(code);
+    return c;
+}
+
+Command Command::renameRoom(int32_t roomIndex, std::string name) {
+    Command c;
+    c.type = CommandType::RenameRoom;
+    c.index = roomIndex;
+    c.text = std::move(name);
+    return c;
+}
+
+Command Command::forgetRoom(int32_t roomIndex) {
+    Command c;
+    c.type = CommandType::ForgetRoom;
+    c.index = roomIndex;
+    return c;
+}
+
+Command Command::leaveRoom() {
+    Command c;
+    c.type = CommandType::LeaveRoom;
+    return c;
+}
+
+Command Command::setPlayerName(std::string name) {
+    Command c;
+    c.type = CommandType::SetPlayerName;
+    c.text = std::move(name);
     return c;
 }
 

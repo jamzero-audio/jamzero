@@ -115,7 +115,13 @@ public:
 
     Result setMode(std::string_view mode);
     Result selectPreset(std::string_view id);
-    Result selectRoom(std::string_view id);  // leaving a room is not a command of the node yet
+    Result selectRoom(std::string_view id);
+    Result createRoom(std::string_view name);                    // a new code; the name is local and optional
+    Result joinRoom(std::string_view code);                      // "K7QM-2XPA", dashes and case ignored
+    Result renameRoom(std::string_view id, std::string_view name);  // rooms of the device only; empty name = the code
+    Result forgetRoom(std::string_view id);                      // rooms of the device only
+    Result leaveRoom();
+    Result setPlayerName(std::string_view name);
     Result setVolume(float db);
     Result setMute(bool muted);
     Result setGain(float db);

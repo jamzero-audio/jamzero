@@ -47,13 +47,13 @@ TEST_CASE("Three nodes configured only by package directories run through mode c
     CHECK(sim.node("bassist").config().mode == domain::DeviceMode::Audio);
     CHECK(sim.node("listener").config().mode == domain::DeviceMode::Monitor);
 
-    sim.runFor(3.5);  // past the guitarist's switch to Jam at 3.0 s
+    CHECK(sim.node("guitarist").config().aoo.sinkLatencySeconds <= 0.005);  // Guitar plays in a room with a shallow jitter buffer
+    sim.runFor(3.5);  // past the guitarist's switch to Monitor at 3.0 s
     {
         auto& guitarist = sim.node("guitarist");
-        CHECK(guitarist.config().mode == domain::DeviceMode::Jam);
-        CHECK(guitarist.config().aoo.sinkLatencySeconds <= 0.005);
+        CHECK(guitarist.config().mode == domain::DeviceMode::Monitor);
         const auto state = guitarist.device().snapshot();
-        CHECK(state->mode == domain::DeviceMode::Jam);
+        CHECK(state->mode == domain::DeviceMode::Monitor);
         CHECK(state->presetIndex == 1);              // chosen at 1.5 s, kept across the mode change
         CHECK(state->volumeDb == doctest::Approx(-12.0f));  // set at 2.0 s, kept as well
     }

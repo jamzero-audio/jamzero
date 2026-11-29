@@ -85,7 +85,7 @@ TEST_CASE("hello, describe, state.get and commands by identifier") {
     CHECK(hello["result"]["authorized"] == true);
 
     const json d = call(s, "describe");
-    CHECK(d["result"]["modes"].size() == 4);
+    CHECK(d["result"]["modes"].size() == 3);
     CHECK(d["result"]["fixed"][1]["params"][0]["key"] == "threshold");
 
     CHECK(call(s, "preset.select", {{"id", "crunch"}})["result"]["status"] == "ok");

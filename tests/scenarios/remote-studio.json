@@ -32,7 +32,7 @@
     {
       "name": "paris",
       "address": "10.1.0.1:9000",
-      "mode": "jam",
+      "mode": "guitar",
       "clock_ppm": 40,
       "capture": {
         "type": "sine",
@@ -75,7 +75,7 @@
     {
       "name": "berlin",
       "address": "10.1.0.2:9000",
-      "mode": "jam",
+      "mode": "guitar",
       "clock_ppm": -35,
       "capture": {
         "type": "sine",

@@ -78,11 +78,11 @@ inline std::vector<domain::EffectTypeInfo> makeUiEffectTypes() {
 // Device state used by the UI tests: a connected guitar node with four presets and two rooms
 inline domain::DeviceState makeUiDeviceState() {
     domain::DeviceState s;
-    s.name = "Guitar Node";
+    s.playerName = "Guitar Node";
     s.mode = domain::DeviceMode::Guitar;
     s.presets = {{"clean", "Clean", ""}, {"crunch", "Crunch", ""}, {"lead", "Lead", ""}, {"ambient", "Ambient", ""}};
     s.presetIndex = 0;
-    s.rooms = {{"studio", "Studio"}, {"garage", "Garage"}};
+    s.rooms = {{"studio", "Studio", "", ""}, {"garage", "Garage", "", ""}};
     s.roomIndex = 0;
     s.connection = domain::ConnectionState::Connected;
     s.volumeDb = -12.0f;
@@ -138,7 +138,7 @@ inline domain::DeviceState makeUiKnobAmpState() {
 // An audio-interface node listening to two remote players, no guitar chain
 inline domain::DeviceState makeUiAudioState() {
     domain::DeviceState s = makeUiDeviceState();
-    s.name = "JamZero";
+    s.playerName = "JamZero";
     s.mode = domain::DeviceMode::Audio;
     s.presets.clear();
     s.presetIndex = -1;
@@ -291,9 +291,9 @@ public:
         if (command.type == domain::CommandType::SelectPreset && domain::isAccepted(status) && !device_.snapshot()->effects.empty()) {
             device_.setEffects(makeUiEffects(), false);
         }
-        // A mode change rebuilds the graph: only the guitar modes have a chain, and the edits are gone
+        // A mode change rebuilds the graph: only Guitar has a chain, and the edits are gone
         if (command.type == domain::CommandType::ChangeMode && domain::isAccepted(status)) {
-            const bool chain = command.mode == domain::DeviceMode::Guitar || command.mode == domain::DeviceMode::Jam;
+            const bool chain = command.mode == domain::DeviceMode::Guitar;
             device_.setEffects(chain ? makeUiEffects() : std::vector<domain::EffectState>{}, false);
         }
         return status;

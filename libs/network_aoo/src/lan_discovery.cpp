@@ -28,6 +28,14 @@ void put32(uint8_t* p, uint32_t v) noexcept {
     p[3] = static_cast<uint8_t>(v);
 }
 
+bool validName(const uint8_t* text, size_t size) noexcept {
+    if (size > kLanMaxName) return false;
+    for (size_t i = 0; i < size; ++i) {
+        if (text[i] < 0x20 || text[i] > 0x7e) return false;
+    }
+    return true;
+}
+
 uint32_t get32(const uint8_t* p) noexcept { return (uint32_t(p[0]) << 24) | (uint32_t(p[1]) << 16) | (uint32_t(p[2]) << 8) | p[3]; }
 
 }  // namespace
@@ -39,11 +47,13 @@ bool isLanAnnounce(const uint8_t* data, uint32_t size) noexcept {
 size_t encodeLanAnnounce(const LanAnnounce& announce, uint8_t* out, size_t capacity) {
     const size_t room = announce.room.size();
     if (!validRoom(reinterpret_cast<const uint8_t*>(announce.room.data()), room)) return 0;
+    const size_t name = announce.name.size();
+    if (!validName(reinterpret_cast<const uint8_t*>(announce.name.data()), name)) return 0;
     if (announce.routes.size() > kLanMaxRoutes) return 0;
     for (const auto& r : announce.routes) {
         if (r.sink == 0 || r.sink > 65535) return 0;
     }
-    const size_t size = kHeader + room + 1 + announce.routes.size() * 6;
+    const size_t size = kHeader + room + 1 + name + 1 + announce.routes.size() * 6;
     if (capacity < size) return 0;
     std::memcpy(out, kMagic, sizeof(kMagic));
     out[5] = kLanAnnounceVersion;
@@ -51,6 +61,9 @@ size_t encodeLanAnnounce(const LanAnnounce& announce, uint8_t* out, size_t capac
     out[10] = static_cast<uint8_t>(room);
     std::memcpy(out + kHeader, announce.room.data(), room);
     uint8_t* p = out + kHeader + room;
+    *p++ = static_cast<uint8_t>(name);
+    std::memcpy(p, announce.name.data(), name);
+    p += name;
     *p++ = static_cast<uint8_t>(announce.routes.size());
     for (const auto& r : announce.routes) {
         put32(p, r.instance);
@@ -62,16 +75,20 @@ size_t encodeLanAnnounce(const LanAnnounce& announce, uint8_t* out, size_t capac
 }
 
 bool decodeLanAnnounce(const uint8_t* data, uint32_t size, LanAnnounce& out) {
-    if (size < kHeader + 2 || size > kLanAnnounceMaxBytes || !isLanAnnounce(data, size)) return false;
+    if (size < kHeader + 3 || size > kLanAnnounceMaxBytes || !isLanAnnounce(data, size)) return false;
     if (data[5] != kLanAnnounceVersion) return false;
     const size_t room = data[10];
     if (kHeader + room + 1 > size || !validRoom(data + kHeader, room)) return false;
-    const size_t count = data[kHeader + room];
-    if (count > kLanMaxRoutes || kHeader + room + 1 + count * 6 != size) return false;
+    const size_t nameAt = kHeader + room + 1;
+    const size_t name = data[kHeader + room];
+    if (nameAt + name + 1 > size || !validName(data + nameAt, name)) return false;
+    const size_t count = data[nameAt + name];
+    if (count > kLanMaxRoutes || nameAt + name + 1 + count * 6 != size) return false;
     out.instance = get32(data + 6);
     out.room.assign(reinterpret_cast<const char*>(data + kHeader), room);
+    out.name.assign(reinterpret_cast<const char*>(data + nameAt), name);
     out.routes.clear();
-    const uint8_t* p = data + kHeader + room + 1;
+    const uint8_t* p = data + nameAt + name + 1;
     for (size_t i = 0; i < count; ++i, p += 6) {
         const uint32_t sink = (uint32_t(p[4]) << 8) | p[5];
         if (sink == 0) return false;
@@ -80,14 +97,25 @@ bool decodeLanAnnounce(const uint8_t* data, uint32_t size, LanAnnounce& out) {
     return true;
 }
 
-LanDiscovery::LanDiscovery(uint32_t instance, std::string room, std::vector<uint32_t> localSinks, uint32_t periodMs, uint32_t timeoutMs)
+LanDiscovery::LanDiscovery(uint32_t instance, std::string room, std::vector<uint32_t> localSinks, uint32_t periodMs, uint32_t timeoutMs,
+                           std::string name)
     : instance_(instance), room_(std::move(room)), localSinks_(std::move(localSinks)), slots_(localSinks_.size()), periodMs_(periodMs),
-      timeoutMs_(timeoutMs) {}
+      timeoutMs_(timeoutMs) {
+    setName(std::move(name));
+}
+
+void LanDiscovery::setName(std::string name) {
+    if (name.size() > kLanMaxName) name.resize(kLanMaxName);
+    for (char& c : name) {
+        if (c < 0x20 || c > 0x7e) c = '?';
+    }
+    name_ = std::move(name);
+}
 
 size_t LanDiscovery::announceDue(uint64_t nowMs, uint8_t* out, size_t capacity) {
     if (nowMs < nextAnnounceMs_) return 0;
     nextAnnounceMs_ = nowMs + periodMs_;
-    LanAnnounce a{instance_, room_, {}};
+    LanAnnounce a{instance_, room_, name_, {}};
     for (size_t i = 0; i < slots_.size() && a.routes.size() < kLanMaxRoutes; ++i) {
         if (slots_[i].used && localSinks_[i] != 0) a.routes.push_back({slots_[i].instance, localSinks_[i]});
     }
@@ -115,11 +143,17 @@ size_t LanDiscovery::onAnnounce(const LanAnnounce& announce, const Endpoint& fro
             ++ignored_;
             return 0;
         }
-        *slot = Slot{true, announce.instance, from, nowMs, 0};
-        events[n++] = {Event::Kind::Joined, static_cast<size_t>(slot - slots_.data()), from, {}, 0, 0};
-    } else if (slot->peer != from) {
-        events[n++] = {Event::Kind::Moved, static_cast<size_t>(slot - slots_.data()), from, slot->peer, slot->remoteSink, 0};
-        slot->peer = from;
+        *slot = Slot{true, announce.instance, from, nowMs, 0, announce.name};
+        events[n++] = {Event::Kind::Joined, static_cast<size_t>(slot - slots_.data()), from, {}, 0, 0, announce.name};
+    } else {
+        if (slot->peer != from) {
+            events[n++] = {Event::Kind::Moved, static_cast<size_t>(slot - slots_.data()), from, slot->peer, slot->remoteSink, 0, {}};
+            slot->peer = from;
+        }
+        if (slot->name != announce.name) {
+            slot->name = announce.name;
+            events[n++] = {Event::Kind::Named, static_cast<size_t>(slot - slots_.data()), from, {}, slot->remoteSink, 0, announce.name};
+        }
     }
     slot->lastSeenMs = nowMs;
 
@@ -129,7 +163,7 @@ size_t LanDiscovery::onAnnounce(const LanAnnounce& announce, const Endpoint& fro
         if (r.instance == instance_) sink = r.sink;
     }
     if (sink != slot->remoteSink) {
-        events[n++] = {Event::Kind::Route, static_cast<size_t>(slot - slots_.data()), slot->peer, {}, sink, slot->remoteSink};
+        events[n++] = {Event::Kind::Route, static_cast<size_t>(slot - slots_.data()), slot->peer, {}, sink, slot->remoteSink, {}};
         slot->remoteSink = sink;
     }
     return n;
@@ -138,7 +172,7 @@ size_t LanDiscovery::onAnnounce(const LanAnnounce& announce, const Endpoint& fro
 bool LanDiscovery::expire(uint64_t nowMs, Event& event) {
     for (Slot& s : slots_) {
         if (s.used && nowMs > s.lastSeenMs + timeoutMs_) {
-            event = {Event::Kind::Left, static_cast<size_t>(&s - slots_.data()), s.peer, {}, s.remoteSink, 0};
+            event = {Event::Kind::Left, static_cast<size_t>(&s - slots_.data()), s.peer, {}, s.remoteSink, 0, {}};
             s = Slot{};
             return true;
         }

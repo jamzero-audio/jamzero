@@ -11,39 +11,55 @@ using Kind = LanDiscovery::Event::Kind;
 
 TEST_CASE("Announces round-trip and malformed ones are rejected") {
     uint8_t buf[kLanAnnounceMaxBytes];
-    const size_t n = encodeLanAnnounce({0xA1B2C3D4u, "jam-room_2", {{7, 1}, {9, 300}}}, buf, sizeof(buf));
-    REQUIRE(n == 11 + 10 + 1 + 12);
+    const size_t n = encodeLanAnnounce({0xA1B2C3D4u, "jam-room_2", "Baptiste", {{7, 1}, {9, 300}}}, buf, sizeof(buf));
+    REQUIRE(n == 11 + 10 + 1 + 8 + 1 + 12);
     CHECK(isLanAnnounce(buf, static_cast<uint32_t>(n)));
     LanAnnounce a;
     REQUIRE(decodeLanAnnounce(buf, static_cast<uint32_t>(n), a));
     CHECK(a.instance == 0xA1B2C3D4u);
     CHECK(a.room == "jam-room_2");
+    CHECK(a.name == "Baptiste");
     REQUIRE(a.routes.size() == 2);
     CHECK(a.routes[1].instance == 9);
     CHECK(a.routes[1].sink == 300);
 
-    CHECK(encodeLanAnnounce({1, "", {}}, buf, sizeof(buf)) == 0);
-    CHECK(encodeLanAnnounce({1, "Bad Room", {}}, buf, sizeof(buf)) == 0);
-    CHECK(encodeLanAnnounce({1, std::string(33, 'a'), {}}, buf, sizeof(buf)) == 0);
-    CHECK(encodeLanAnnounce({1, "room", {{2, 0}}}, buf, sizeof(buf)) == 0);   // sink 0
-    CHECK(encodeLanAnnounce({1, "room", std::vector<LanAnnounce::Route>(kLanMaxRoutes + 1, {2, 1})}, buf, sizeof(buf)) == 0);
-    CHECK(encodeLanAnnounce({1, "room", {}}, buf, 10) == 0);
+    CHECK(encodeLanAnnounce({1, "", "", {}}, buf, sizeof(buf)) == 0);
+    CHECK(encodeLanAnnounce({1, "Bad Room", "", {}}, buf, sizeof(buf)) == 0);
+    CHECK(encodeLanAnnounce({1, std::string(33, 'a'), "", {}}, buf, sizeof(buf)) == 0);
+    CHECK(encodeLanAnnounce({1, "room", std::string(kLanMaxName + 1, 'a'), {}}, buf, sizeof(buf)) == 0);  // name too long
+    CHECK(encodeLanAnnounce({1, "room", "tab\there", {}}, buf, sizeof(buf)) == 0);                          // not printable
+    CHECK(encodeLanAnnounce({1, "room", "", {{2, 0}}}, buf, sizeof(buf)) == 0);   // sink 0
+    CHECK(encodeLanAnnounce({1, "room", "", std::vector<LanAnnounce::Route>(kLanMaxRoutes + 1, {2, 1})}, buf, sizeof(buf)) == 0);
+    CHECK(encodeLanAnnounce({1, "room", "", {}}, buf, 10) == 0);
+    // The longest announce fits the buffer size the node uses
+    CHECK(encodeLanAnnounce({1, std::string(32, 'a'), std::string(kLanMaxName, 'n'), std::vector<LanAnnounce::Route>(kLanMaxRoutes, {2, 1})},
+                            buf, sizeof(buf)) == kLanAnnounceMaxBytes);
 
+    // Layout of {7, "room", "Al", {{3, 5}}}: magic 0-4, version 5, instance 6-9, room length 10, room 11-14, name length 15,
+    // name 16-17, route count 18, route 19-24 (instance 19-22, sink 23-24)
     uint8_t bad[kLanAnnounceMaxBytes];
-    const size_t m = encodeLanAnnounce({7, "room", {{3, 5}}}, bad, sizeof(bad));
-    REQUIRE(m > 0);
+    const size_t m = encodeLanAnnounce({7, "room", "Al", {{3, 5}}}, bad, sizeof(bad));
+    REQUIRE(m == 25);
+    REQUIRE(decodeLanAnnounce(bad, static_cast<uint32_t>(m), a));
+    CHECK(a.name == "Al");
     CHECK_FALSE(decodeLanAnnounce(bad, static_cast<uint32_t>(m - 1), a));  // truncated
-    bad[5] = 2;                                                           // an unknown version
+    bad[5] = 1;                                                           // the version before the name
     CHECK_FALSE(decodeLanAnnounce(bad, static_cast<uint32_t>(m), a));
     bad[5] = kLanAnnounceVersion;
     bad[11] = 'R';  // upper case is not a room id
     CHECK_FALSE(decodeLanAnnounce(bad, static_cast<uint32_t>(m), a));
     bad[11] = 'r';
-    bad[15] = 9;  // more routes than the datagram holds
+    bad[16] = 0x07;  // a control character in the name
     CHECK_FALSE(decodeLanAnnounce(bad, static_cast<uint32_t>(m), a));
-    bad[15] = 1;
-    bad[20] = 0;
-    bad[21] = 0;  // sink 0
+    bad[16] = 'A';
+    bad[15] = 30;  // a name longer than the datagram
+    CHECK_FALSE(decodeLanAnnounce(bad, static_cast<uint32_t>(m), a));
+    bad[15] = 2;
+    bad[18] = 9;  // more routes than the datagram holds
+    CHECK_FALSE(decodeLanAnnounce(bad, static_cast<uint32_t>(m), a));
+    bad[18] = 1;
+    bad[23] = 0;
+    bad[24] = 0;  // sink 0
     CHECK_FALSE(decodeLanAnnounce(bad, static_cast<uint32_t>(m), a));
 
     const uint8_t aoo[] = {'/', 'a', 'o', 'o', '/'};
@@ -78,6 +94,7 @@ struct Room {
                 else n.sendTo.erase(e.peer);
                 break;
             case Kind::Moved: break;
+            case Kind::Named: break;
             case Kind::Left:
                 n.sendTo.erase(e.peer);
                 n.slotOwner.erase(e.slot);
@@ -167,22 +184,47 @@ TEST_CASE("A member that stops receiving is no longer sent to") {
     LanDiscovery d(100, "band", {1});
     const Endpoint b = Endpoint::make(169, 254, 1, 2, 9000);
     LanDiscovery::Event ev[LanDiscovery::kMaxEventsPerAnnounce];
-    REQUIRE(d.onAnnounce({200, "band", {{100, 4}}}, b, 0, ev) == 2);
+    REQUIRE(d.onAnnounce({200, "band", "", {{100, 4}}}, b, 0, ev) == 2);
     CHECK(ev[0].kind == Kind::Joined);
     CHECK(ev[1].kind == Kind::Route);
     CHECK(ev[1].remoteSink == 4);
-    CHECK(d.onAnnounce({200, "band", {{100, 4}}}, b, 500, ev) == 0);
-    REQUIRE(d.onAnnounce({200, "band", {}}, b, 1000, ev) == 1);  // its slot for us is gone
+    CHECK(d.onAnnounce({200, "band", "", {{100, 4}}}, b, 500, ev) == 0);
+    REQUIRE(d.onAnnounce({200, "band", "", {}}, b, 1000, ev) == 1);  // its slot for us is gone
     CHECK(ev[0].kind == Kind::Route);
     CHECK(ev[0].remoteSink == 0);
     CHECK(ev[0].previousSink == 4);
     const Endpoint moved = Endpoint::make(169, 254, 9, 9, 9000);
-    REQUIRE(d.onAnnounce({200, "band", {{100, 6}}}, moved, 1500, ev) == 2);
+    REQUIRE(d.onAnnounce({200, "band", "", {{100, 6}}}, moved, 1500, ev) == 2);
     CHECK(ev[0].kind == Kind::Moved);
     CHECK(ev[0].previous == b);
     CHECK(ev[1].kind == Kind::Route);
     CHECK(ev[1].peer == moved);
     CHECK(ev[1].remoteSink == 6);
-    CHECK_FALSE(d.onAnnounce({100, "band", {}}, b, 1600, ev));    // our own echo
-    CHECK_FALSE(d.onAnnounce({300, "other", {}}, b, 1600, ev));   // another room
+    CHECK_FALSE(d.onAnnounce({100, "band", "", {}}, b, 1600, ev));    // our own echo
+    CHECK_FALSE(d.onAnnounce({300, "other", "", {}}, b, 1600, ev));   // another room
+}
+
+TEST_CASE("A member's player name comes with it and follows its changes") {
+    LanDiscovery d(100, "band", {1, 2}, 1000, 3000, "Alice");
+    const Endpoint b = Endpoint::make(169, 254, 1, 2, 9000);
+    LanDiscovery::Event ev[LanDiscovery::kMaxEventsPerAnnounce];
+    REQUIRE(d.onAnnounce({200, "band", "Bob", {}}, b, 0, ev) == 1);
+    CHECK(ev[0].kind == Kind::Joined);
+    CHECK(ev[0].name == "Bob");
+    CHECK(d.onAnnounce({200, "band", "Bob", {}}, b, 500, ev) == 0);
+    REQUIRE(d.onAnnounce({200, "band", "Bobby", {}}, b, 1000, ev) == 1);
+    CHECK(ev[0].kind == Kind::Named);
+    CHECK(ev[0].slot == 0);
+    CHECK(ev[0].name == "Bobby");
+
+    // Our announces carry our name, and a new one from the next announce on
+    uint8_t buf[kLanAnnounceMaxBytes];
+    LanAnnounce a;
+    REQUIRE(decodeLanAnnounce(buf, static_cast<uint32_t>(d.announceDue(0, buf, sizeof(buf))), a));
+    CHECK(a.name == "Alice");
+    d.setName("Al\x01" "ce with a name far too long for the announce");
+    CHECK(d.name().size() == kLanMaxName);
+    CHECK(d.name().substr(0, 4) == "Al?c");
+    REQUIRE(decodeLanAnnounce(buf, static_cast<uint32_t>(d.announceDue(1000, buf, sizeof(buf))), a));
+    CHECK(a.name == d.name());
 }

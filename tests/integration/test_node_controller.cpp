@@ -152,7 +152,8 @@ TEST_CASE("Each operating mode is a different audio graph built from the same pa
         CHECK(cfg.receiveStreams[1].channels == 2);
         CHECK(cfg.name == "Guitar Node A");
         CHECK(cfg.routing.masterGainDb == doctest::Approx(-6.0f));
-        CHECK(cfg.aoo.sinkLatencySeconds == doctest::Approx(0.010));
+        CHECK(cfg.aoo.sinkLatencySeconds == doctest::Approx(0.005));  // the package's 10 ms, capped for playing in a room
+        CHECK(cfg.aoo.adaptiveLatency);
         CHECK(cfg.aoo.bitDepth == network::PcmBitDepth::Int24);
         const auto state = inst->node->device().snapshot();
         CHECK(state->presets.size() == 2);
@@ -189,20 +190,25 @@ TEST_CASE("Each operating mode is a different audio graph built from the same pa
         CHECK(testkit::peak(rig.output.channel(0)) == 0.0);  // nothing to hear
     }
     {
-        // Jam monitors locally even if the package says otherwise, and uses a shallow jitter buffer
+        // Guitar monitors locally and hears the room even if the package says otherwise ("jam" reads as guitar); Audio
+        // follows the package
         PackageBuilder quiet;
         makeStandardPackage(quiet);
-        quiet.source.add("config.json", replaceOnce(text(quiet, "config.json"), "\"local\": true", "\"local\": false"));
-        Rig jam(quiet, forcedMode(DeviceMode::Jam));
-        REQUIRE_MESSAGE(jam.import(), jam.error);
-        const auto& cfg = jam.host.current()->node->config();
-        CHECK(jam.host.current()->chain != nullptr);
-        CHECK(cfg.routing.inputs[0].monitor);
-        CHECK(cfg.aoo.sinkLatencySeconds <= 0.005);
-
+        std::string cfgText = replaceOnce(text(quiet, "config.json"), "\"local\": true", "\"local\": false");
+        cfgText = replaceOnce(cfgText, "\"remote\": true", "\"remote\": false");
+        quiet.source.add("config.json", replaceOnce(cfgText, "\"mode\": \"guitar\"", "\"mode\": \"jam\""));
         Rig guitar(quiet);
         REQUIRE_MESSAGE(guitar.import(), guitar.error);
-        CHECK_FALSE(guitar.host.current()->node->config().routing.inputs[0].monitor);
+        CHECK(guitar.host.current()->mode == DeviceMode::Guitar);
+        const auto& cfg = guitar.host.current()->node->config();
+        CHECK(guitar.host.current()->chain != nullptr);
+        CHECK(cfg.routing.inputs[0].monitor);
+        CHECK(cfg.receiveStreams.size() == 2);
+
+        Rig audio(quiet, forcedMode(DeviceMode::Audio));
+        REQUIRE_MESSAGE(audio.import(), audio.error);
+        CHECK_FALSE(audio.host.current()->node->config().routing.inputs[0].monitor);
+        CHECK(audio.host.current()->node->config().aoo.sinkLatencySeconds == doctest::Approx(0.010));
     }
 }
 
@@ -277,7 +283,7 @@ TEST_CASE("Mode changes carry the user's levels over and never click") {
     CHECK(rig.controller.submit(Command::selectPreset(1)) == CommandStatus::Ok);
     rig.run(300);
 
-    for (const DeviceMode mode : {DeviceMode::Jam, DeviceMode::Audio, DeviceMode::Monitor, DeviceMode::Guitar}) {
+    for (const DeviceMode mode : {DeviceMode::Audio, DeviceMode::Monitor, DeviceMode::Guitar}) {
         CAPTURE(domain::deviceModeName(mode));
         const size_t at = rig.output.frames();
         const float stepBefore = steadyStep(rig);
@@ -291,15 +297,15 @@ TEST_CASE("Mode changes carry the user's levels over and never click") {
         CHECK(state->volumeDb == doctest::Approx(-9.0f));
         CHECK(state->presetIndex == 1);
         if (const auto* s = state->findStream(node::kFirstPeerInputId)) CHECK(s->gainDb == doctest::Approx(-4.0f));
-        if (mode == DeviceMode::Jam || mode == DeviceMode::Audio) CHECK(state->inputGainDb == doctest::Approx(3.0f));
+        if (mode != DeviceMode::Monitor) CHECK(state->inputGainDb == doctest::Approx(3.0f));
 
         // Levels differ between modes, but the switch itself must never add a spike
         CHECK(rig.maxStep(at, rig.output.frames()) <= 1.5f * std::max(stepBefore, steadyStep(rig)) + 1e-4f);
         if (mode == DeviceMode::Guitar) rig.controller.submit(Command::setGain(3.0f));  // monitor mode could not keep it
     }
-    CHECK(rig.controller.stats().modeChanges == 4);
+    CHECK(rig.controller.stats().modeChanges == 3);
     CHECK(rig.controller.submit(Command::changeMode(DeviceMode::Guitar)) == CommandStatus::Ok);  // already active
-    CHECK(rig.controller.stats().modeChanges == 4);
+    CHECK(rig.controller.stats().modeChanges == 3);
     // Old graphs are released once the audio thread has moved on
     CHECK(rig.host.collectRetired() == 0);
 }
@@ -316,12 +322,11 @@ TEST_CASE("A mode the package cannot support is refused and the current mode kee
     REQUIRE_MESSAGE(rig.import(), rig.error);
     rig.run(100);
     CHECK(rig.controller.submit(Command::changeMode(DeviceMode::Guitar)) == CommandStatus::Failed);
-    CHECK(rig.controller.submit(Command::changeMode(DeviceMode::Jam)) == CommandStatus::Failed);
     CHECK(rig.controller.lastError().find("needs a preset") != std::string::npos);
     rig.run(200);
     CHECK(rig.controller.mode() == DeviceMode::Audio);
     CHECK(rig.host.current()->mode == DeviceMode::Audio);
-    CHECK(rig.controller.stats().failedCommands == 2);
+    CHECK(rig.controller.stats().failedCommands == 1);
     CHECK(rig.hash() == control.hash());
 
     // Monitor mode needs nothing, so it works
@@ -431,12 +436,14 @@ TEST_CASE("The audio thread never allocates, including while it adopts a new gra
     };
     measured(100);
     // Preparation runs on the control thread and is allowed to allocate
-    REQUIRE(rig.controller.submit(Command::changeMode(DeviceMode::Jam)) == CommandStatus::Ok);
+    REQUIRE(rig.controller.submit(Command::changeMode(DeviceMode::Audio)) == CommandStatus::Ok);
     measured(200);  // fade out, adoption and fade in all happen inside these blocks
+    REQUIRE(rig.controller.submit(Command::changeMode(DeviceMode::Guitar)) == CommandStatus::Ok);
+    measured(200);
     REQUIRE(rig.controller.submit(Command::selectPreset(1)) == CommandStatus::Ok);
     measured(200);
     CHECK(audioAllocations == 0);
-    CHECK(rig.host.activeSeq() == 2);
+    CHECK(rig.host.activeSeq() == 3);
 }
 
 TEST_CASE("Switching modes from a control thread while audio runs is safe") {
@@ -454,9 +461,9 @@ TEST_CASE("Switching modes from a control thread while audio runs is safe") {
         }
     });
 
-    const DeviceMode modes[] = {DeviceMode::Jam, DeviceMode::Audio, DeviceMode::Monitor, DeviceMode::Guitar};
+    const DeviceMode modes[] = {DeviceMode::Audio, DeviceMode::Monitor, DeviceMode::Guitar};
     for (int i = 0; i < 24; ++i) {
-        const CommandStatus status = rig.controller.submit(Command::changeMode(modes[i % 4]));
+        const CommandStatus status = rig.controller.submit(Command::changeMode(modes[i % 3]));
         CHECK(status == CommandStatus::Ok);
         if (i % 3 == 0) rig.controller.submit(Command::selectPreset(i % 2));
         // Let the audio thread run a few blocks so adoption and retirement interleave with control calls
@@ -534,24 +541,24 @@ TEST_CASE("Saved choices that no longer exist are ignored and a forced mode wins
         CHECK(state->roomIndex == 0);
     }
     {
-        node::ControllerSettings forced = forcedMode(DeviceMode::Jam);
+        node::ControllerSettings forced = forcedMode(DeviceMode::Audio);
         forced.store = store;
         Rig rig(b, forced);
         REQUIRE_MESSAGE(rig.import(), rig.error);
-        CHECK(rig.host.current()->mode == DeviceMode::Jam);
+        CHECK(rig.host.current()->mode == DeviceMode::Audio);
     }
 }
 
 TEST_CASE("The settings text form and the file store survive garbage and round trips") {
     node::SavedSettings s;
     s.hasMode = true;
-    s.mode = DeviceMode::Jam;
+    s.mode = DeviceMode::Monitor;
     s.presetId = "lead";
     s.hasRoom = true;
     s.room = "";
     node::SavedSettings back;
     REQUIRE(node::decodeSettings(node::encodeSettings(s), back));
-    CHECK(back.mode == DeviceMode::Jam);
+    CHECK(back.mode == DeviceMode::Monitor);
     CHECK(back.presetId == "lead");
     CHECK(back.hasRoom);
     CHECK(back.room.empty());
@@ -989,7 +996,8 @@ TEST_CASE("Changing the mode drops unsaved edits") {
     Rig rig(b);
     REQUIRE_MESSAGE(rig.import(), rig.error);
     REQUIRE(rig.controller.submit(Command::setEffectParam(kEffectOutput, 0, -9.0f)) == CommandStatus::Ok);
-    REQUIRE(rig.controller.submit(Command::changeMode(DeviceMode::Jam)) == CommandStatus::Ok);
+    REQUIRE(rig.controller.submit(Command::changeMode(DeviceMode::Audio)) == CommandStatus::Ok);
+    REQUIRE(rig.controller.submit(Command::changeMode(DeviceMode::Guitar)) == CommandStatus::Ok);
     const auto state = stateOf(rig);
     CHECK_FALSE(state->presetModified);
     CHECK(state->effects[kEffectOutput].params[0].value == doctest::Approx(-3.0f));
@@ -1083,7 +1091,7 @@ TEST_CASE("The track keeps playing across a mode change and stops on request") {
     rig.run(300);
     const uint32_t before = playerState(rig)->player.positionMs;
     CHECK(before > 0);
-    REQUIRE(rig.controller.submit(Command::changeMode(DeviceMode::Jam)) == CommandStatus::Ok);
+    REQUIRE(rig.controller.submit(Command::changeMode(DeviceMode::Audio)) == CommandStatus::Ok);
     rig.run(200);
     const auto after = playerState(rig);
     CHECK(after->tracks.size() == 3);
@@ -1504,7 +1512,6 @@ TEST_CASE("A stage moves within its zone and across the amp, and the sound follo
 
 TEST_CASE("The platform hears of every active mode, to set the shield's input impedance") {
     CHECK(node::instrumentInput(DeviceMode::Guitar));
-    CHECK(node::instrumentInput(DeviceMode::Jam));
     CHECK_FALSE(node::instrumentInput(DeviceMode::Audio));
     CHECK_FALSE(node::instrumentInput(DeviceMode::Monitor));
 
@@ -1519,8 +1526,8 @@ TEST_CASE("The platform hears of every active mode, to set the shield's input im
     CHECK(rig.controller.submit(Command::changeMode(DeviceMode::Audio)) == CommandStatus::Ok);
     REQUIRE(active.size() == 2);
     CHECK(active.back() == DeviceMode::Audio);
-    CHECK(rig.controller.submit(Command::changeMode(DeviceMode::Jam)) == CommandStatus::Ok);
-    CHECK(active.back() == DeviceMode::Jam);
+    CHECK(rig.controller.submit(Command::changeMode(DeviceMode::Guitar)) == CommandStatus::Ok);
+    CHECK(active.back() == DeviceMode::Guitar);
 
     // A refused change leaves the hardware as it is
     const size_t before = active.size();
@@ -1545,7 +1552,7 @@ TEST_CASE("Recording takes what is heard into numbered WAV files of the recordin
     CHECK(state->recorder.recording);
     CHECK(state->recorder.path == "recordings/rec-008.wav");
     // A mode change keeps the recording going: every graph writes to the same recorder
-    REQUIRE(rig.controller.submit(Command::changeMode(DeviceMode::Jam)) == CommandStatus::Ok);
+    REQUIRE(rig.controller.submit(Command::changeMode(DeviceMode::Audio)) == CommandStatus::Ok);
     rig.run(749);
     const size_t end = rig.output.frames();
     REQUIRE(rig.controller.submit(Command::record(false)) == CommandStatus::Ok);

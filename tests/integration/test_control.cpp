@@ -63,7 +63,7 @@ TEST_CASE("describe lists the modes, the fixed stages and every effect type with
     Rig rig;
     const control::Description d = rig.api.describe();
     CHECK(d.protocol == 1);
-    CHECK(d.modes.size() == 4);
+    CHECK(d.modes.size() == 3);
     REQUIRE(d.fixed.size() == 6);
     CHECK(d.fixed[1].id == "gate");
     REQUIRE(d.fixed[1].params.size() == 2);
@@ -136,8 +136,9 @@ TEST_CASE("presets by id, fixed parameters by key, and the node's statuses pass 
     const control::Result loud = rig.api.setVolume(100.0f);
     CHECK(loud.ok());
     CHECK(loud.status == CommandStatus::Clamped);
-    CHECK(rig.api.setMode("jam").ok());
-    CHECK(rig.state()->mode == domain::DeviceMode::Jam);
+    CHECK(rig.api.setMode("audio").ok());
+    CHECK(rig.api.setMode("jam").ok());  // the former Jam mode is Guitar
+    CHECK(rig.state()->mode == domain::DeviceMode::Guitar);
 }
 
 TEST_CASE("identifiers that name nothing are refused without reaching the node") {

@@ -65,7 +65,7 @@ struct AooSettings {
 
 struct MonitorSettings {
     bool local = true;   // hear the local input in the headphones
-    bool remote = true;  // hear remote streams
+    bool remote = true;  // ignored (read for older packages): the room is always heard
 };
 
 struct UiSettings {

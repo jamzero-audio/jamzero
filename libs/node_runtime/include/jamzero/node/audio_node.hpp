@@ -1,6 +1,7 @@
 #pragma once
 
 #include <atomic>
+#include <mutex>
 #include <cstdint>
 #include <memory>
 #include <string>
@@ -54,11 +55,15 @@ struct DiscoveryConfig {
     uint32_t instance = 0;             // random id of this node; 0: derived from the clock at prepare()
     uint32_t sendStreamId = 0;         // the local stream sent to every member (0: we only listen)
     std::vector<uint32_t> localSinks;  // per slot: our sink for that member's stream (0: we do not hear it)
+    std::vector<audiobus::StreamId> slotInputs;  // per slot: the bus input of that member's stream (0: none); named after the member
+    std::string playerName;            // what our announces call us
 };
 
 struct NodeConfig {
     uint16_t nodeId = 0;
-    std::string name = "JamZero";
+    std::string name = "JamZero";  // label of the node in reports and simulator logs (not shown on the device)
+    std::string playerName = "JamZero";  // what the other musicians see (device state, local-network announces)
+    bool roomsEditable = false;          // rooms can be made and joined on this node (device state)
     domain::DeviceMode mode = domain::DeviceMode::Audio;
     uint32_t sampleRate = 48000;
     uint32_t blockFrames = 64;
@@ -116,6 +121,8 @@ public:
 
     // --- Control/service thread: analyses what the tuner heard and publishes it in the device state; call every few ms ---
     void serviceTuner();
+    // Any thread: the player name our local-network announces carry from the next one on
+    void setPlayerName(const std::string& name);
 
     // --- Control ---
     domain::Device& device() { return *device_; }
@@ -171,6 +178,10 @@ private:
     uint32_t pumpsSinceConnectionCheck_ = 0;
     std::unique_ptr<network::LanDiscovery> discovery_;
     uint64_t lastNtp_ = 0;  // time of the last pump, for announces received in between
+    std::mutex nameMutex_;  // guards pendingName_, handed from the control thread to the network thread
+    std::string pendingName_;
+    std::atomic<bool> nameChanged_{false};
+    std::vector<std::string> slotNames_;  // per discovery slot: the name its stream has while nobody is in it
     void applyDiscovery(const network::LanDiscovery::Event& event);
     bool prepared_ = false;
 };

@@ -25,7 +25,7 @@
       "additionalProperties": false,
       "properties": {
         "name": {"type": "string", "maxLength": 64},
-        "mode": {"enum": ["guitar", "audio", "monitor", "jam"]}
+        "mode": {"enum": ["guitar", "audio", "monitor", "jam"], "description": "jam reads as guitar (the former Jam mode)"}
       }
     },
     "audio": {
@@ -63,7 +63,7 @@
       "additionalProperties": false,
       "properties": {
         "local": {"type": "boolean"},
-        "remote": {"type": "boolean"}
+        "remote": {"type": "boolean", "description": "ignored: the room is always heard"}
       }
     },
     "rooms": {

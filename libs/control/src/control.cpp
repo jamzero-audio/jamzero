@@ -157,7 +157,7 @@ int findTrack(const domain::DeviceState& state, std::string_view id) { return fi
 Description Api::describe() {
     Description d;
     d.capabilities = target_.capabilities();
-    for (auto m : {domain::DeviceMode::Guitar, domain::DeviceMode::Audio, domain::DeviceMode::Monitor, domain::DeviceMode::Jam}) {
+    for (auto m : {domain::DeviceMode::Guitar, domain::DeviceMode::Audio, domain::DeviceMode::Monitor}) {
         if (d.capabilities.supportsMode(m)) d.modes.push_back(domain::deviceModeName(m));
     }
     for (int c = 0; c < static_cast<int>(guitar::CoreEffect::Count); ++c) {
@@ -195,6 +195,22 @@ Result Api::selectRoom(std::string_view id) {
     const int i = findRoom(*state(), id);
     return i < 0 ? Result::unknownId() : submit(domain::Command::selectRoom(i));
 }
+
+Result Api::createRoom(std::string_view name) { return submit(domain::Command::createRoom(std::string(name))); }
+Result Api::joinRoom(std::string_view code) { return submit(domain::Command::joinRoom(std::string(code))); }
+
+Result Api::renameRoom(std::string_view id, std::string_view name) {
+    const int i = findRoom(*state(), id);
+    return i < 0 ? Result::unknownId() : submit(domain::Command::renameRoom(i, std::string(name)));
+}
+
+Result Api::forgetRoom(std::string_view id) {
+    const int i = findRoom(*state(), id);
+    return i < 0 ? Result::unknownId() : submit(domain::Command::forgetRoom(i));
+}
+
+Result Api::leaveRoom() { return submit(domain::Command::leaveRoom()); }
+Result Api::setPlayerName(std::string_view name) { return submit(domain::Command::setPlayerName(std::string(name))); }
 
 Result Api::setVolume(float db) { return submit(domain::Command::setVolume(db)); }
 Result Api::setMute(bool muted) { return submit(domain::Command::setMute(muted)); }

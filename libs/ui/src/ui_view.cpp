@@ -27,7 +27,8 @@ enum class IntentType : uint8_t {
     EffectToggle, EffectParam, EffectType, EffectDetails, PresetRevert, SaveOverwriteAsk, SaveCloneAsk, SaveConfirm, SaveCancel, CloneText,
     TrackRow, TrackToggle, TrackGain, TrackSeek, TrackLoop, TrackRecord, TrackRename, TrackDelete, PresetFolderOpen, LibraryOpen, LibraryRow, LibraryClose, LibraryFolderOpen,
     AudioOpen, AudioTab, AudioRow, AudioChannel, AudioClose,
-    BlockOpen, BlockHold, MoveStep, MoveDone, PageBack, PageType, PageRemove, PickerCategory, PickerModel, PickerBack, StepAdd, StepRemove
+    BlockOpen, BlockHold, MoveStep, MoveDone, PageBack, PageType, PageRemove, PickerCategory, PickerModel, PickerBack, StepAdd, StepRemove,
+    RoomCreate, RoomJoinAsk, RoomLeave, RoomRenameAsk, RoomForgetAsk, PlayerNameAsk
 };
 
 // `value` is the row or screen it applies to (effect * 32 + parameter for EffectParam, effect * 32 + type + 1 for EffectType, 0 = remove), `arg` the level or state for the
@@ -89,10 +90,6 @@ struct UiView::Impl {
     lv_obj_t* navLabels[kNavCount] = {};
 
     // Header
-    lv_obj_t* deviceLabel = nullptr;
-    lv_obj_t* modeLabel = nullptr;
-    lv_obj_t* connectionDot = nullptr;
-    lv_obj_t* connectionLabel = nullptr;
     // Home
     lv_obj_t* presetNumberLabel = nullptr;
     lv_obj_t* presetNameLabel = nullptr;
@@ -125,6 +122,13 @@ struct UiView::Impl {
     lv_obj_t* confirmLabel = nullptr;
     List roomList;
     lv_obj_t* roomStatusLabel = nullptr;
+    lv_obj_t* roomBar = nullptr;       // the bar of actions, hidden on a node that cannot make rooms
+    lv_obj_t* roomActions = nullptr;   // Create, Join
+    lv_obj_t* roomLeaveButton = nullptr;
+    lv_obj_t* roomCodeLabel = nullptr;
+    lv_obj_t* roomManage = nullptr;    // Rename, Forget
+    lv_obj_t* playerSection = nullptr;
+    lv_obj_t* playerNameLabel = nullptr;
     // Volume
     lv_obj_t* gainValueLabel = nullptr;
     lv_obj_t* gainSlider = nullptr;
@@ -467,19 +471,17 @@ struct UiView::Impl {
     void build() {
         const int32_t w = static_cast<int32_t>(config.width);
         const int32_t h = static_cast<int32_t>(config.height);
-        const int32_t headerH = 56;
         const int32_t navH = kNavHeight;
-        const int32_t contentH = h - headerH - navH;
+        const int32_t contentH = h - navH;
 
         lv_obj_t* root = lv_screen_active();
         lv_obj_set_scrollable(root, false);
         lv_obj_set_style_bg_color(root, color(colors.background), 0);
         lv_obj_set_style_bg_opa(root, LV_OPA_COVER, 0);
 
-        buildHeader(root, w, headerH);
         for (int i = 0; i < kScreenCount; ++i) {
             lv_obj_t* s = box(root, LV_FLEX_FLOW_COLUMN, 12);
-            lv_obj_set_pos(s, 0, headerH);
+            lv_obj_set_pos(s, 0, 0);
             lv_obj_set_size(s, w, contentH);
             lv_obj_set_style_pad_all(s, 16, 0);
             screens[i] = s;
@@ -500,33 +502,6 @@ struct UiView::Impl {
         buildNav(root, w, h - navH, navH);
         buildDialogs(root, w, h);
         buildToast(root);
-    }
-
-    void buildHeader(lv_obj_t* root, int32_t w, int32_t h) {
-        lv_obj_t* bar = box(root, LV_FLEX_FLOW_ROW, 12);
-        lv_obj_set_size(bar, w, h);
-        lv_obj_set_style_bg_opa(bar, LV_OPA_COVER, 0);
-        lv_obj_set_style_bg_color(bar, color(colors.surface), 0);
-        lv_obj_set_style_pad_hor(bar, 16, 0);
-        lv_obj_set_flex_align(bar, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
-
-        deviceLabel = label(bar, &lv_font_montserrat_20, colors.text);
-        lv_obj_set_flex_grow(deviceLabel, 1);
-        lv_label_set_long_mode(deviceLabel, LV_LABEL_LONG_MODE_DOTS);
-
-        lv_obj_t* chip = box(bar, LV_FLEX_FLOW_ROW);
-        lv_obj_set_size(chip, LV_SIZE_CONTENT, LV_SIZE_CONTENT);
-        lv_obj_set_style_bg_opa(chip, LV_OPA_COVER, 0);
-        lv_obj_set_style_bg_color(chip, color(colors.surfaceRaised), 0);
-        lv_obj_set_style_radius(chip, LV_RADIUS_CIRCLE, 0);
-        lv_obj_set_style_pad_hor(chip, 14, 0);
-        lv_obj_set_style_pad_ver(chip, 5, 0);
-        modeLabel = label(chip, &lv_font_montserrat_14, colors.accent);
-
-        connectionDot = dot(bar, 12);
-        connectionLabel = label(bar, &lv_font_montserrat_14, colors.text);
-        name("header_mode", modeLabel);
-        name("header_connection", connectionLabel);
     }
 
     void buildHome(lv_obj_t* s) {
@@ -963,7 +938,39 @@ struct UiView::Impl {
     }
 
     void buildRooms(lv_obj_t* s) {
-        buildListScreen(s, roomList, "room_list");
+        lv_obj_set_style_pad_all(s, 12, 0);
+        // Make a room, join one with its code, leave the active one
+        lv_obj_t* actions = box(s, LV_FLEX_FLOW_ROW, 8);
+        roomBar = actions;
+        lv_obj_set_size(actions, lv_pct(100), LV_SIZE_CONTENT);
+        lv_obj_set_flex_align(actions, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+        roomActions = box(actions, LV_FLEX_FLOW_ROW, 8);
+        lv_obj_set_size(roomActions, LV_SIZE_CONTENT, LV_SIZE_CONTENT);
+        lv_obj_set_flex_grow(roomActions, 1);
+        name("room_create", button(roomActions, LV_SYMBOL_PLUS "  Create room", true, makeStaticHook(IntentType::RoomCreate, 0)));
+        name("room_join", button(roomActions, LV_SYMBOL_KEYBOARD "  Join with code", false, makeStaticHook(IntentType::RoomJoinAsk, 0)));
+        roomLeaveButton = button(actions, "Leave", false, makeStaticHook(IntentType::RoomLeave, 0));
+        name("room_leave", roomLeaveButton);
+
+        // The active room: its code to give to the others, how it is connected, Rename and Forget
+        lv_obj_t* status = card(s);
+        lv_obj_set_size(status, lv_pct(100), LV_SIZE_CONTENT);
+        lv_obj_set_flex_flow(status, LV_FLEX_FLOW_ROW);
+        lv_obj_set_flex_align(status, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+        lv_obj_t* texts = box(status, LV_FLEX_FLOW_COLUMN, 2);
+        lv_obj_set_size(texts, 10, LV_SIZE_CONTENT);
+        lv_obj_set_flex_grow(texts, 1);
+        roomCodeLabel = label(texts, &lv_font_montserrat_28, colors.accent);
+        name("room_code", roomCodeLabel);
+        roomStatusLabel = label(texts, &lv_font_montserrat_14, colors.text);
+        lv_obj_set_width(roomStatusLabel, lv_pct(100));
+        lv_label_set_long_mode(roomStatusLabel, LV_LABEL_LONG_MODE_WRAP);
+        name("room_status", roomStatusLabel);
+        roomManage = box(status, LV_FLEX_FLOW_ROW, 8);
+        lv_obj_set_size(roomManage, LV_SIZE_CONTENT, LV_SIZE_CONTENT);
+        name("room_rename", button(roomManage, "Rename", false, makeStaticHook(IntentType::RoomRenameAsk, 0)));
+        name("room_forget", button(roomManage, "Forget", false, makeStaticHook(IntentType::RoomForgetAsk, 0)));
+
         // Who is heard from the room, with a local mute; hidden while no remote stream is received
         peerSection = box(s, LV_FLEX_FLOW_COLUMN, 6);
         lv_obj_set_size(peerSection, lv_pct(100), LV_SIZE_CONTENT);
@@ -976,10 +983,15 @@ struct UiView::Impl {
         lv_obj_set_scrollbar_mode(peerBox, LV_SCROLLBAR_MODE_OFF);
         name("peer_list", peerBox);
         lv_obj_set_hidden(peerSection, true);
-        lv_obj_t* status = card(s);
-        lv_obj_set_size(status, lv_pct(100), LV_SIZE_CONTENT);
-        roomStatusLabel = label(status, &lv_font_montserrat_16, colors.text);
-        name("room_status", roomStatusLabel);
+
+        // The rooms this node knows: a tap joins one
+        roomList.container = box(s, LV_FLEX_FLOW_COLUMN, 8);
+        lv_obj_set_size(roomList.container, lv_pct(100), 10);
+        lv_obj_set_flex_grow(roomList.container, 1);
+        lv_obj_set_scrollable(roomList.container, true);
+        lv_obj_set_scroll_dir(roomList.container, LV_DIR_VER);
+        lv_obj_set_scrollbar_mode(roomList.container, LV_SCROLLBAR_MODE_OFF);
+        name("room_list", roomList.container);
     }
 
     // Caption and value on one line, the slider under it, the range under the slider
@@ -1142,6 +1154,22 @@ struct UiView::Impl {
         lv_obj_add_event_cb(audioButton, clickCallback, LV_EVENT_CLICKED, makeStaticHook(IntentType::AudioOpen, 0));
         name("audio_settings", audioButton);
         name("audio_summary", audioSummaryLabel);
+
+        // The name the other musicians of the room see
+        playerSection = box(s, LV_FLEX_FLOW_COLUMN, 12);
+        lv_obj_set_size(playerSection, lv_pct(100), LV_SIZE_CONTENT);
+        label(playerSection, &lv_font_montserrat_12, colors.textDim, "PLAYER NAME");
+        lv_obj_t* playerCard = card(playerSection);
+        lv_obj_set_width(playerCard, lv_pct(100));
+        lv_obj_set_style_bg_color(playerCard, color(colors.surfaceRaised), 0);
+        lv_obj_set_style_bg_opa(playerCard, LV_OPA_70, LV_STATE_PRESSED);
+        lv_obj_set_clickable(playerCard, true);
+        playerNameLabel = label(playerCard, &lv_font_montserrat_16, colors.text);
+        lv_obj_set_flex_grow(playerNameLabel, 1);
+        lv_label_set_long_mode(playerNameLabel, LV_LABEL_LONG_MODE_DOTS);
+        label(playerCard, &lv_font_montserrat_16, colors.textDim, LV_SYMBOL_EDIT);
+        lv_obj_add_event_cb(playerCard, clickCallback, LV_EVENT_CLICKED, makeStaticHook(IntentType::PlayerNameAsk, 0));
+        name("player_name", playerCard);
 
         label(s, &lv_font_montserrat_12, colors.textDim, "DEVICE");
         infoBox = card(s);
@@ -1556,15 +1584,16 @@ struct UiView::Impl {
     }
 
     void applyDialogs(const ViewModel& v) {
-        const bool asking = v.saveDialog == SaveDialog::ConfirmOverwrite || v.saveDialog == SaveDialog::ConfirmDelete;
+        const bool asking = v.saveDialog == SaveDialog::ConfirmOverwrite || v.saveDialog == SaveDialog::ConfirmDelete ||
+                            v.saveDialog == SaveDialog::ConfirmForget;
         lv_obj_set_hidden(overwriteDialog, !asking);
         setText(overwriteLabel, v.saveDialogText);
         if (asking) {
             setText(overwriteDetailLabel, v.saveDialogDetail);
             setText(overwriteConfirmLabel, v.saveDialogButton);
-            lv_obj_set_style_bg_color(lv_obj_get_parent(overwriteConfirmLabel), color(v.saveDialog == SaveDialog::ConfirmDelete ? colors.error : colors.accent), 0);
+            lv_obj_set_style_bg_color(lv_obj_get_parent(overwriteConfirmLabel), color(v.saveDialog == SaveDialog::ConfirmOverwrite ? colors.accent : colors.error), 0);
         }
-        const bool cloning = v.saveDialog == SaveDialog::CloneName || v.saveDialog == SaveDialog::RenameTrack;
+        const bool cloning = textDialog(v.saveDialog);
         lv_obj_set_hidden(cloneDialog, !cloning);
         if (cloning) {
             setText(cloneCaptionLabel, v.saveDialogCaption);
@@ -1609,12 +1638,6 @@ struct UiView::Impl {
         }
         setText(navLabels[static_cast<int>(Screen::Presets)], v.secondTabText);
 
-        setText(deviceLabel, v.deviceName);
-        setText(modeLabel, v.modeText);
-        setText(connectionLabel, v.connectionText);
-        setDot(connectionDot, v.connectionSeverity);
-        lv_obj_set_hidden(connectionDot, v.connectionText.empty());
-        lv_obj_set_hidden(connectionLabel, v.connectionText.empty());
         lv_obj_set_hidden(roomField, !v.networked);
         lv_obj_set_hidden(networkCard, !v.networked);
 
@@ -1674,6 +1697,13 @@ struct UiView::Impl {
         applyDialogs(v);
         applyList(roomList, v.rooms, IntentType::Room, "room_row_", false);
         setText(roomStatusLabel, v.roomStatus);
+        setText(roomCodeLabel, v.roomCode);
+        lv_obj_set_hidden(roomCodeLabel, v.roomCode.empty());
+        lv_obj_set_hidden(roomBar, !v.roomsEditable);
+        lv_obj_set_hidden(roomLeaveButton, !(v.roomsEditable && v.roomActive));
+        lv_obj_set_hidden(roomManage, !v.roomManaged);
+        lv_obj_set_hidden(playerSection, !v.roomsEditable);
+        setText(playerNameLabel, v.playerName);
 
         setText(gainValueLabel, v.inputGainText);
         lv_slider_set_range(gainSlider, static_cast<int32_t>(v.minGainDb), static_cast<int32_t>(v.maxGainDb));
@@ -1723,6 +1753,12 @@ struct UiView::Impl {
             case IntentType::PresetConfirm: presenter.confirmPreset(); break;
             case IntentType::PresetCancel: presenter.cancelPreset(); break;
             case IntentType::Room: presenter.joinRoom(i.value); break;
+            case IntentType::RoomCreate: presenter.createRoom(); break;
+            case IntentType::RoomJoinAsk: presenter.requestJoinRoom(); break;
+            case IntentType::RoomLeave: presenter.leaveRoom(); break;
+            case IntentType::RoomRenameAsk: presenter.requestRoomRename(); break;
+            case IntentType::RoomForgetAsk: presenter.requestRoomForget(); break;
+            case IntentType::PlayerNameAsk: presenter.requestPlayerName(); break;
             case IntentType::Volume: presenter.setVolumeDb(static_cast<float>(i.value)); break;
             case IntentType::Gain: presenter.setInputGainDb(static_cast<float>(i.value)); break;
             case IntentType::Mute: presenter.setMuted(i.value != 0); break;
@@ -1778,9 +1814,8 @@ struct UiView::Impl {
             case IntentType::StepAdd: presenter.addStep(i.value); break;
             case IntentType::StepRemove: presenter.removeStep(i.value); break;
             case IntentType::Mode: {
-                constexpr domain::DeviceMode modes[] = {domain::DeviceMode::Guitar, domain::DeviceMode::Audio,
-                                                        domain::DeviceMode::Monitor, domain::DeviceMode::Jam};
-                if (i.value >= 0 && i.value < 4) presenter.changeMode(modes[i.value]);
+                constexpr domain::DeviceMode modes[] = {domain::DeviceMode::Guitar, domain::DeviceMode::Audio, domain::DeviceMode::Monitor};
+                if (i.value >= 0 && i.value < 3) presenter.changeMode(modes[i.value]);
                 break;
             }
         }
@@ -1905,6 +1940,15 @@ bool UiView::update(uint32_t elapsedMs) { return impl_->update(elapsedMs); }
 uint32_t UiView::width() const { return impl_->config.width; }
 uint32_t UiView::height() const { return impl_->config.height; }
 const uint32_t* UiView::pixels() const { return impl_->frame.empty() ? nullptr : impl_->frame.data(); }
+
+bool UiView::widgetShown(const std::string& name) const {
+    const auto it = impl_->named.find(name);
+    if (it == impl_->named.end()) return false;
+    for (lv_obj_t* o = it->second; o != nullptr; o = lv_obj_get_parent(o)) {
+        if (lv_obj_is_hidden(o)) return false;
+    }
+    return true;
+}
 
 bool UiView::widgetBounds(const std::string& name, int& x, int& y, int& w, int& h) const {
     const auto it = impl_->named.find(name);

@@ -2,18 +2,29 @@
 
 #include <string>
 #include <string_view>
+#include <vector>
 
 #include "jamzero/domain/command.hpp"
 
 namespace jamzero::node {
 
-// What the node restores at boot on top of the package: the last mode, preset and room chosen on the device
+// A room made or joined on the device: its code ("K7QM2XPA") and the local name given to it ("" = none)
+struct SavedRoom {
+    std::string code;
+    std::string name;
+    bool operator==(const SavedRoom& o) const { return code == o.code && name == o.name; }
+};
+
+// What the node restores at boot on top of the package: the last mode, preset and room chosen on the device, the rooms it
+// remembers and the player name
 struct SavedSettings {
     bool hasMode = false;
     domain::DeviceMode mode = domain::DeviceMode::Guitar;
     std::string presetId;  // empty = none saved
     bool hasRoom = false;  // an empty room id means "left the room"
     std::string room;
+    std::string playerName;        // empty = none saved
+    std::vector<SavedRoom> rooms;  // most recent first
 };
 
 // Writable storage for SavedSettings (the package itself is read-only); called from the control thread only

@@ -35,6 +35,15 @@ public:
     void cancelPreset();
     // Joins the room of a row immediately
     void joinRoom(int row);
+    // Rooms screen: makes a room with a new code and joins it; asks for a code to join; leaves the active room
+    void createRoom();
+    void requestJoinRoom();
+    void leaveRoom();
+    // The active room, when it is one of the device: the name dialog, or the question before forgetting it
+    void requestRoomRename();
+    void requestRoomForget();
+    // Settings: the dialog for the name the other musicians see
+    void requestPlayerName();
     // Whole dB steps; the same value as the device already has sends nothing
     void setVolumeDb(float db);
     void setInputGainDb(float db);
@@ -105,7 +114,7 @@ public:
     // Save bar: opens the overwrite confirmation (needs edits) or the name dialog for a copy; both need a writable card
     void requestOverwrite();
     void requestClone();
-    // Keyboard text of the clone name field
+    // Keyboard text of the open text dialog (a copy's name, a recording's name, the player name, a room's code or name)
     void setCloneName(const std::string& text);
     // Writes with what the open dialog asks for (overwrite, or a copy under the typed name)
     void confirmSave();
@@ -136,10 +145,13 @@ private:
     uint64_t version_ = 0;
     uint64_t nowMs_ = 0;
     uint64_t messageUntilMs_ = 0;
-    // (time, late blocks since the node started), one sample per 500 ms at most, kept for the last 10 s: the home screen shows
-    // the late blocks of that window, so one at start-up or at a preset change does not stay on screen for good
-    std::deque<std::pair<uint64_t, uint64_t>> misses_;
-    uint64_t recentMisses(const HealthInfo& health);
+    // How much a counter of the node (since it started) grew in the last 10 s: the home screen shows late audio blocks and
+    // dropped network blocks over that window, so one at start-up or at a preset change does not stay on screen for good
+    struct RecentCount {
+        std::deque<std::pair<uint64_t, uint64_t>> samples;  // (time, counter), one per 500 ms at most
+        uint64_t update(uint64_t nowMs, uint64_t total, bool available);
+    };
+    RecentCount misses_, drops_;
 
     Screen screen_ = Screen::Home;
     int pendingPreset_ = -1;
@@ -152,6 +164,7 @@ private:
     std::string trackFolder_;  // folder the Player screen shows
     std::vector<RowTarget> trackTargets_;
     std::string dialogTrack_;  // id of the file the rename or delete dialog is about
+    std::string dialogRoom_;   // id of the room the rename or forget dialog is about
     uint64_t nextRescanMs_ = 0;
     int pageEffect_ = -1;      // row the effect page shows
     int pickerEffect_ = -1;    // row the picker fills (an "add" row or the page's stage)

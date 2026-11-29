@@ -28,9 +28,13 @@ struct LibraryItem {
     std::string folder;  // subfolder of the library folder; "" at its root
 };
 
+// A room the node can join. A room made or joined on the device has a code (the id is the code in lower case) and an optional
+// local name; a room of the package (fixed addresses, used by the simulators and benches) has neither.
 struct RoomInfo {
     std::string id;
-    std::string name;
+    std::string name;  // what a list shows: the local name, else the formatted code, else the package's name
+    std::string code;  // "K7QM2XPA" for a room made or joined on the device; empty for a package room
+    std::string localName;  // the name given on this device ("" = none)
 };
 
 // One audio file found on the card (id is its package path)
@@ -84,11 +88,12 @@ struct StreamState {
     float gainDb = 0.0f;
     bool muted = false;
     bool remote = false;  // received from a peer in the room (false for local inputs and the track player)
+    bool present = true;  // a slot of a room found on the local network has a member in it (false while it waits for one)
 };
 
 // Static limits of the device; commands are validated against them
 struct DeviceCapabilities {
-    uint32_t supportedModes = 0xF;  // bitmask of 1 << DeviceMode
+    uint32_t supportedModes = 0x7;  // bitmask of 1 << DeviceMode
     uint32_t maxPresets = 128;
     uint32_t maxRooms = 16;
     uint32_t maxStreams = 32;
@@ -160,7 +165,8 @@ struct TunerState {
 
 // Value type describing everything the UI and the audio side need to know
 struct DeviceState {
-    std::string name;
+    std::string playerName = "JamZero";  // what the other musicians of the room see for this device
+    bool roomsEditable = false;          // rooms can be made, joined, renamed and forgotten here (a node with a network)
     DeviceMode mode = DeviceMode::Guitar;
     std::vector<PresetInfo> presets;
     int32_t presetIndex = -1;
@@ -208,6 +214,10 @@ public:
 
     // Thread-safe; updates state owned by the network layer
     void setConnectionState(ConnectionState state);
+    // Thread-safe; a room member took a slot (present, with the name it announces) or left it (back to `name`, absent)
+    void setStreamPeer(StreamId id, std::string name, bool present);
+    // Thread-safe; replaces the rooms the node knows, the active one, the player name and whether rooms can be edited
+    void setRooms(std::vector<RoomInfo> rooms, int32_t roomIndex, std::string playerName, bool editable);
 
     // Thread-safe; replaces the effects of the active preset (a preset was loaded or saved: nothing is modified)
     void setEffects(std::vector<EffectState> effects, bool modified = false);

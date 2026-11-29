@@ -10,10 +10,12 @@ using StreamId = uint32_t;
 // Stream of the backing track player in the device state; the Mix screen leaves it to the Player screen
 constexpr StreamId kTrackStreamId = 50;
 
-// Declarative operating modes; changed by configuration, never by reflashing
-enum class DeviceMode : uint8_t { Guitar, Audio, Monitor, Jam };
+// Declarative operating modes; changed by configuration, never by reflashing. Guitar plays in a room with the low-latency
+// settings that used to be a mode of their own (Jam).
+enum class DeviceMode : uint8_t { Guitar, Audio, Monitor };
 
 const char* deviceModeName(DeviceMode mode) noexcept;
+// Reads a mode name; "jam" (the former mode, in older packages and saved settings) reads as Guitar
 bool parseDeviceMode(const char* text, DeviceMode& out) noexcept;
 
 enum class CommandType : uint8_t {
@@ -41,7 +43,13 @@ enum class CommandType : uint8_t {
     SetTrackLoop,
     Record,
     RenameTrack,
-    DeleteTrack
+    DeleteTrack,
+    CreateRoom,
+    JoinRoom,
+    RenameRoom,
+    ForgetRoom,
+    LeaveRoom,
+    SetPlayerName
 };
 
 const char* commandTypeName(CommandType type) noexcept;
@@ -53,7 +61,8 @@ struct Command {
     int32_t index = 0;                     // SelectPreset / SelectRoom / PlayTrack / effect index / SeekTrack position in ms
     int32_t param = 0;                     // SetEffectParam: parameter of the effect; MoveEffect: -1 towards the input, +1 towards the output
     std::string text;                      // ClonePreset: name of the new preset (empty = automatic); SetEffectType: effect type id (empty = none);
-                                           // SetModel / SetCabinet: package path of the file (empty = none); RenameTrack: new name
+                                           // SetModel / SetCabinet: package path of the file (empty = none); RenameTrack: new name;
+                                           // CreateRoom / RenameRoom: local name of the room; JoinRoom: its code; SetPlayerName: the name
     StreamId streamId = 0;                 // SetStreamGain / SetStreamMute
     float value = 0.0f;                    // dB for SetVolume / SetGain / SetStreamGain, parameter value for SetEffectParam
     bool flag = false;                     // SetMute / SetStreamMute / SetEffectEnabled / SetTuner / SetTrackLoop / Record
@@ -97,6 +106,18 @@ struct Command {
     static Command renameTrack(int32_t trackIndex, std::string name);
     // Deletes a recording
     static Command deleteTrack(int32_t trackIndex);
+    // Makes a room with a new code (and an optional local name), remembers it and joins it
+    static Command createRoom(std::string name = {});
+    // Joins the room of a code another musician gave (remembered on this device; dashes and case do not matter)
+    static Command joinRoom(std::string code);
+    // Sets the local name of a room this device remembers (only this device sees it; empty = show the code)
+    static Command renameRoom(int32_t roomIndex, std::string name);
+    // Forgets a room this device remembers (leaving it first when it is the active one)
+    static Command forgetRoom(int32_t roomIndex);
+    // Leaves the active room: the node plays alone
+    static Command leaveRoom();
+    // The name the other musicians of the room see for this device
+    static Command setPlayerName(std::string name);
 };
 
 }  // namespace jamzero::domain

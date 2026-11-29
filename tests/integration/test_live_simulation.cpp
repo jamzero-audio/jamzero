@@ -117,7 +117,7 @@ TEST_CASE("Commands from a control thread run while the device thread renders") 
             switch (i++ % 3) {
                 case 0: c = domain::Command::selectPreset(i % 2); break;
                 case 1: c = domain::Command::setVolume(-6.0f - static_cast<float>(i % 4)); break;
-                default: c = domain::Command::changeMode(i % 2 ? domain::DeviceMode::Jam : domain::DeviceMode::Guitar); break;
+                default: c = domain::Command::changeMode(i % 2 ? domain::DeviceMode::Audio : domain::DeviceMode::Guitar); break;
             }
             if (sim.submit("guitarist", c) == domain::CommandStatus::Ok) accepted.fetch_add(1);
             pump.service();

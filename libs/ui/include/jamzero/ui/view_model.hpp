@@ -96,9 +96,15 @@ struct ChainBlock {
     bool moving = false;   // the block the move bar moves
 };
 
-// The dialog of the Effects screen's save bar
-// The dialogs over a screen: overwrite a preset, name a copy, rename or delete a recording
-enum class SaveDialog : uint8_t { None, ConfirmOverwrite, CloneName, RenameTrack, ConfirmDelete };
+// The dialogs over a screen: overwrite a preset, name a copy, rename or delete a recording; the player name; the code of a room
+// to join, the local name of a room, forgetting a room
+enum class SaveDialog : uint8_t { None, ConfirmOverwrite, CloneName, RenameTrack, ConfirmDelete, PlayerName, RoomCode, RoomName, ConfirmForget };
+
+// A dialog with a text field and the keyboard (the others ask a question)
+inline bool textDialog(SaveDialog d) {
+    return d == SaveDialog::CloneName || d == SaveDialog::RenameTrack || d == SaveDialog::PlayerName || d == SaveDialog::RoomCode ||
+           d == SaveDialog::RoomName;
+}
 
 // Everything a screen displays, as plain strings and numbers; LVGL and the tests only read this
 struct ViewModel {
@@ -108,11 +114,10 @@ struct ViewModel {
     bool guitarChain = true;
     std::string secondTabText = "Presets";
 
-    // Rooms are configured: the header shows the connection, Home the room and the network, and the Rooms tab exists
+    // The node has rooms (or can make them): the header shows the connection, Home the room and the network, and the Rooms tab exists
     bool networked = true;
 
     // Header, visible on every screen (the connection is empty without rooms)
-    std::string deviceName;
     std::string modeText;
     std::string connectionText;
     Severity connectionSeverity = Severity::Neutral;
@@ -196,9 +201,14 @@ struct ViewModel {
     float trackGainDb = 0.0f;
     std::string trackGainText;
 
-    // Rooms
+    // Rooms: the rooms the node knows (tap = join), what can be done, and the code of the active room to give to the others
     std::vector<Row> rooms;
     std::string roomStatus;
+    std::string roomCode;        // "K7QM-2XPA" of the active room; empty for a package room or none
+    bool roomsEditable = false;  // Create and Join exist
+    bool roomActive = false;     // Leave exists
+    bool roomManaged = false;    // the active room is one of the device: Rename and Forget exist
+    std::string playerName;      // Settings
 
     // Volume screen: input gain and output volume
     float inputGainDb = 0.0f;

@@ -159,7 +159,7 @@ bool loadPackage(IFileSource& source, const PackageLimits& limits, LoadedPackage
     }
 
     // Mode requirements
-    const bool needsPreset = pkg.config.mode == domain::DeviceMode::Guitar || pkg.config.mode == domain::DeviceMode::Jam;
+    const bool needsPreset = pkg.config.mode == domain::DeviceMode::Guitar;
     if (needsPreset && pkg.config.presets.empty()) {
         report.errors.push_back(std::string("config.json: ") + domain::deviceModeName(pkg.config.mode) + " mode needs at least one preset");
         return false;

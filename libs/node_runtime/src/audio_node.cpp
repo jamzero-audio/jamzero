@@ -98,7 +98,8 @@ bool AudioNode::prepare(std::string* error) {
     if (!config_.discovery.room.empty()) {
         uint32_t instance = config_.discovery.instance;
         if (instance == 0) instance = static_cast<uint32_t>(clock_.cycles() * 2654435761u) | 1u;
-        discovery_ = std::make_unique<network::LanDiscovery>(instance, config_.discovery.room, config_.discovery.localSinks);
+        discovery_ = std::make_unique<network::LanDiscovery>(instance, config_.discovery.room, config_.discovery.localSinks, 1000, 3000,
+                                                             config_.discovery.playerName);
     }
 
     // Planar scratch buffers; the audio path never allocates
@@ -130,7 +131,8 @@ bool AudioNode::prepare(std::string* error) {
 
     // Device state mirrors the routing graph
     domain::DeviceState state;
-    state.name = config_.name;
+    state.playerName = config_.playerName;
+    state.roomsEditable = config_.roomsEditable;
     state.mode = config_.mode;
     state.presets = config_.presets;
     state.presetIndex = config_.presetIndex;
@@ -138,7 +140,16 @@ bool AudioNode::prepare(std::string* error) {
     state.roomIndex = config_.roomIndex;
     state.volumeDb = config_.routing.masterGainDb;
     for (const auto& in : config_.routing.inputs) {
-        state.streams.push_back(domain::StreamState{in.id, in.name, in.gainDb, in.muted, in.origin == audiobus::InputOrigin::Network});
+        state.streams.push_back(domain::StreamState{in.id, in.name, in.gainDb, in.muted, in.origin == audiobus::InputOrigin::Network, true});
+    }
+    // A slot of a local-network room is empty until a member takes it
+    slotNames_.assign(config_.discovery.slotInputs.size(), std::string());
+    for (size_t i = 0; i < config_.discovery.slotInputs.size(); ++i) {
+        for (auto& s : state.streams) {
+            if (s.id != config_.discovery.slotInputs[i] || s.id == 0) continue;
+            s.present = false;
+            slotNames_[i] = s.name;
+        }
     }
     if (tuner_) {
         state.tuner.available = true;
@@ -218,6 +229,13 @@ void AudioNode::applyCommand(const domain::Command& command, const domain::Devic
             break;  // the node controller drives the track player and the recorder
         case CommandType::ChangeMode:
             break;  // mode specific graphs are introduced with the configuration milestone
+        case CommandType::CreateRoom:
+        case CommandType::JoinRoom:
+        case CommandType::RenameRoom:
+        case CommandType::ForgetRoom:
+        case CommandType::LeaveRoom:
+        case CommandType::SetPlayerName:
+            break;  // the node controller keeps the rooms and the player name
     }
 }
 
@@ -353,11 +371,21 @@ void AudioNode::serviceTuner() {
     device_->setTunerReading(state);
 }
 
+void AudioNode::setPlayerName(const std::string& name) {
+    std::lock_guard<std::mutex> lock(nameMutex_);
+    pendingName_ = name;
+    nameChanged_.store(true, std::memory_order_release);
+}
+
 void AudioNode::networkPump(uint64_t ntpNow) {
     if (!session_) return;
     lastNtp_ = ntpNow;
     session_->pump(ntpNow);
     if (discovery_) {
+        if (nameChanged_.exchange(false, std::memory_order_acquire)) {
+            std::lock_guard<std::mutex> lock(nameMutex_);
+            discovery_->setName(pendingName_);
+        }
         const uint64_t nowMs = static_cast<uint64_t>(network::AooSession::secondsFromNtp(ntpNow) * 1000.0);
         uint8_t announce[network::kLanAnnounceMaxBytes];
         const size_t n = discovery_->announceDue(nowMs, announce, sizeof(announce));
@@ -399,11 +427,20 @@ void AudioNode::onPacket(const uint8_t* data, uint32_t size, const network::Endp
 
 // Our stream follows the sink each member reserved for us (receiving needs nothing: an AoO sink takes any source)
 void AudioNode::applyDiscovery(const network::LanDiscovery::Event& event) {
+    // The member's stream is named after it while it is in the slot
+    using Kind = network::LanDiscovery::Event::Kind;
+    const audiobus::StreamId input = event.slot < config_.discovery.slotInputs.size() ? config_.discovery.slotInputs[event.slot] : 0;
+    if (input != 0 && (event.kind == Kind::Joined || event.kind == Kind::Named)) {
+        device_->setStreamPeer(input, event.name.empty() ? slotNames_[event.slot] : event.name, true);
+    } else if (input != 0 && event.kind == Kind::Left) {
+        device_->setStreamPeer(input, slotNames_[event.slot], false);
+    }
+
     const uint32_t stream = config_.discovery.sendStreamId;
     if (stream == 0 || !session_) return;
-    using Kind = network::LanDiscovery::Event::Kind;
     switch (event.kind) {
         case Kind::Joined: break;  // nothing to send until it tells us its sink
+        case Kind::Named: break;
         case Kind::Route:
             if (event.previousSink != 0) session_->removeDestination(stream, event.peer, event.previousSink);
             if (event.remoteSink != 0) session_->addDestination(stream, event.peer, event.remoteSink);

@@ -3,12 +3,14 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <random>
 
 #include "jamzero/config/authoring.hpp"
 #include "jamzero/config/library.hpp"
 #include "jamzero/config/paths.hpp"
 #include "jamzero/config/prepared_preset.hpp"
 #include "jamzero/domain/preset_name.hpp"
+#include "jamzero/domain/room_code.hpp"
 #include "jamzero/guitar/effect_table.hpp"
 
 namespace jamzero::node {
@@ -269,6 +271,10 @@ std::shared_ptr<NodeInstance> NodeController::build(const config::LoadedPackage&
     options.costUnit = settings_.costUnit;
     options.deadlineTicks = settings_.deadlineTicks;
     options.player = track != nullptr;
+    options.deviceRooms = deviceRooms_;
+    options.roomPort = settings_.roomPort;
+    options.roomsEditable = settings_.rooms;
+    options.playerName = playerName_;
     ModePlan plan;
     if (!buildModePlan(package, options, plan, error)) return nullptr;
     if (presetIndex >= 0) plan.config.presetIndex = presetIndex;
@@ -354,12 +360,27 @@ bool NodeController::importPackage(std::shared_ptr<config::IFileSource> source, 
     // At boot the last choices made on the device win over the package defaults, as long as they still exist
     bool restored = false;
     SavedSettings saved;
+    const bool firstImport = !settingsLoaded_;
     if (settings_.store && !host_.current() && settings_.store->load(saved)) {
+        // The rooms of the device and the player name are read once; later imports keep what the device holds
+        if (firstImport) {
+            std::string name;
+            if (domain::normalizePlayerName(saved.playerName, name)) playerName_ = name;
+            deviceRooms_.clear();
+            for (const SavedRoom& r : saved.rooms) {
+                SavedRoom known;
+                if (!domain::normalizeRoomCode(r.code, known.code) || !domain::normalizeRoomName(r.name, known.name)) continue;
+                const bool duplicate = std::any_of(deviceRooms_.begin(), deviceRooms_.end(), [&](const SavedRoom& o) { return o.code == known.code; });
+                if (!duplicate && deviceRooms_.size() < kMaxDeviceRooms) deviceRooms_.push_back(std::move(known));
+            }
+            if (!settings_.rooms) deviceRooms_.clear();
+        }
         if (saved.hasMode && !settings_.overrideMode) {
             mode = saved.mode;
             restored = true;
         }
-        if (saved.hasRoom && (saved.room.empty() || next->config.findRoom(saved.room))) {
+        const bool deviceRoom = std::any_of(deviceRooms_.begin(), deviceRooms_.end(), [&](const SavedRoom& r) { return domain::roomIdForCode(r.code) == saved.room; });
+        if (saved.hasRoom && (saved.room.empty() || next->config.findRoom(saved.room) || deviceRoom)) {
             room = saved.room;
             restored = true;
         }
@@ -425,6 +446,7 @@ bool NodeController::importPackage(std::shared_ptr<config::IFileSource> source, 
     if (const auto previous = host_.current()) carryState(*previous->node->device().snapshot(), instance->node->device());
 
     package_ = std::move(next);
+    settingsLoaded_ = true;
     mode_ = mode;
     room_ = room;
     lastError_.clear();
@@ -864,6 +886,125 @@ CommandStatus NodeController::stopTrack() {
     return CommandStatus::Ok;
 }
 
+void NodeController::publishRooms(domain::Device& device) {
+    const std::vector<domain::RoomInfo> rooms = roomList(package_->config, deviceRooms_);
+    int32_t index = -1;
+    for (size_t i = 0; i < rooms.size(); ++i) {
+        if (!room_.empty() && rooms[i].id == room_ && index < 0) index = static_cast<int32_t>(i);
+    }
+    device.setRooms(rooms, index, playerName_, settings_.rooms);
+}
+
+CommandStatus NodeController::roomCommand(const Command& command, const std::shared_ptr<NodeInstance>& current) {
+    if (!settings_.rooms) return CommandStatus::Unsupported;
+    const auto state = current->node->device().snapshot();
+    // A room of the device by its row in the state (package rooms cannot be renamed or forgotten)
+    auto deviceRoom = [&](int32_t index) -> std::vector<SavedRoom>::iterator {
+        if (index < 0 || static_cast<size_t>(index) >= state->rooms.size()) return deviceRooms_.end();
+        const std::string& code = state->rooms[static_cast<size_t>(index)].code;
+        return std::find_if(deviceRooms_.begin(), deviceRooms_.end(), [&](const SavedRoom& r) { return !code.empty() && r.code == code; });
+    };
+    // Joins a room of the device (already in deviceRooms_); a room that cannot be built is forgotten again when it was new
+    auto join = [&](const SavedRoom& room, bool added) {
+        const std::string id = domain::roomIdForCode(room.code);
+        CommandStatus status = CommandStatus::Ok;
+        if (id != room_) {
+            status = rebuild(mode_, id);
+            if (status == CommandStatus::Ok) ++stats_.roomChanges;
+        } else {
+            publishRooms(current->node->device());
+        }
+        if (status != CommandStatus::Ok && added) {
+            deviceRooms_.erase(std::remove(deviceRooms_.begin(), deviceRooms_.end(), room), deviceRooms_.end());
+            return status;
+        }
+        saveSettings();
+        return status;
+    };
+    // A new room goes first; the oldest room that is not the active one makes way when the list is full
+    auto add = [&](SavedRoom room) {
+        if (deviceRooms_.size() >= kMaxDeviceRooms) {
+            for (auto it = deviceRooms_.end(); it != deviceRooms_.begin();) {
+                --it;
+                if (domain::roomIdForCode(it->code) != room_) {
+                    deviceRooms_.erase(it);
+                    break;
+                }
+            }
+        }
+        deviceRooms_.insert(deviceRooms_.begin(), std::move(room));
+    };
+
+    switch (command.type) {
+        case CommandType::CreateRoom: {
+            SavedRoom room;
+            if (!domain::normalizeRoomName(command.text, room.name)) return CommandStatus::InvalidArgument;
+            std::function<uint32_t()> random = settings_.random;
+            std::mt19937 fallback{std::random_device{}()};
+            if (!random) random = [&] { return static_cast<uint32_t>(fallback()); };
+            do {
+                room.code = domain::generateRoomCode(random);
+            } while (std::any_of(deviceRooms_.begin(), deviceRooms_.end(), [&](const SavedRoom& r) { return r.code == room.code; }));
+            add(room);
+            return join(room, true);
+        }
+        case CommandType::JoinRoom: {
+            SavedRoom room;
+            if (!domain::normalizeRoomCode(command.text, room.code)) return CommandStatus::InvalidArgument;
+            auto it = std::find_if(deviceRooms_.begin(), deviceRooms_.end(), [&](const SavedRoom& r) { return r.code == room.code; });
+            if (it != deviceRooms_.end()) return join(*it, false);
+            add(room);
+            return join(room, true);
+        }
+        case CommandType::RenameRoom: {
+            auto it = deviceRoom(command.index);
+            std::string name;
+            if (it == deviceRooms_.end() || !domain::normalizeRoomName(command.text, name)) return CommandStatus::InvalidArgument;
+            it->name = name;
+            publishRooms(current->node->device());
+            saveSettings();
+            return CommandStatus::Ok;
+        }
+        case CommandType::ForgetRoom: {
+            auto it = deviceRoom(command.index);
+            if (it == deviceRooms_.end()) return CommandStatus::InvalidArgument;
+            const SavedRoom forgotten = *it;
+            deviceRooms_.erase(it);
+            if (domain::roomIdForCode(forgotten.code) == room_) {
+                const CommandStatus status = rebuild(mode_, std::string());
+                if (status != CommandStatus::Ok) {
+                    deviceRooms_.insert(deviceRooms_.begin(), forgotten);
+                    return status;
+                }
+                ++stats_.roomChanges;
+            } else {
+                publishRooms(current->node->device());
+            }
+            saveSettings();
+            return CommandStatus::Ok;
+        }
+        case CommandType::LeaveRoom: {
+            if (room_.empty()) return CommandStatus::Ok;
+            const CommandStatus status = rebuild(mode_, std::string());
+            if (status != CommandStatus::Ok) return status;
+            ++stats_.roomChanges;
+            saveSettings();
+            return CommandStatus::Ok;
+        }
+        case CommandType::SetPlayerName: {
+            std::string name;
+            if (!domain::normalizePlayerName(command.text, name)) return CommandStatus::InvalidArgument;
+            playerName_ = name;
+            current->node->setPlayerName(name);
+            publishRooms(current->node->device());
+            saveSettings();
+            return CommandStatus::Ok;
+        }
+        default:
+            return CommandStatus::Unsupported;
+    }
+}
+
 void NodeController::saveSettings() {
     if (!settings_.store) return;
     const auto current = host_.current();
@@ -874,6 +1015,8 @@ void NodeController::saveSettings() {
     s.mode = mode_;
     s.hasRoom = true;
     s.room = room_;
+    s.playerName = playerName_;
+    s.rooms = deviceRooms_;
     if (state->presetIndex >= 0 && static_cast<size_t>(state->presetIndex) < state->presets.size()) {
         s.presetId = state->presets[static_cast<size_t>(state->presetIndex)].id;
     }
@@ -897,10 +1040,9 @@ CommandStatus NodeController::submit(const Command& command) {
             return status;
         }
         case CommandType::SelectRoom: {
-            if (command.index < 0 || static_cast<size_t>(command.index) >= package_->config.rooms.size()) {
-                return CommandStatus::InvalidArgument;
-            }
-            const std::string& id = package_->config.rooms[static_cast<size_t>(command.index)].id;
+            const auto state = current->node->device().snapshot();
+            if (command.index < 0 || static_cast<size_t>(command.index) >= state->rooms.size()) return CommandStatus::InvalidArgument;
+            const std::string id = state->rooms[static_cast<size_t>(command.index)].id;
             if (id == room_) return CommandStatus::Ok;
             const CommandStatus status = rebuild(mode_, id);
             if (status == CommandStatus::Ok) {
@@ -942,6 +1084,13 @@ CommandStatus NodeController::submit(const Command& command) {
         case CommandType::RenameTrack:
         case CommandType::DeleteTrack:
             return editRecording(command, current);
+        case CommandType::CreateRoom:
+        case CommandType::JoinRoom:
+        case CommandType::RenameRoom:
+        case CommandType::ForgetRoom:
+        case CommandType::LeaveRoom:
+        case CommandType::SetPlayerName:
+            return roomCommand(command, current);
         default:
             return current->node->device().apply(command);
     }

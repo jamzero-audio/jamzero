@@ -58,7 +58,8 @@ struct ControlRig {
 
 // Every field the UI reads must survive the trip through JSON
 inline void checkSame(const domain::DeviceState& a, const domain::DeviceState& b) {
-    CHECK(a.name == b.name);
+    CHECK(a.playerName == b.playerName);
+    CHECK(a.roomsEditable == b.roomsEditable);
     CHECK(a.mode == b.mode);
     REQUIRE(a.presets.size() == b.presets.size());
     for (size_t i = 0; i < a.presets.size(); ++i) {
@@ -68,7 +69,12 @@ inline void checkSame(const domain::DeviceState& a, const domain::DeviceState& b
     }
     CHECK(a.presetIndex == b.presetIndex);
     REQUIRE(a.rooms.size() == b.rooms.size());
-    for (size_t i = 0; i < a.rooms.size(); ++i) CHECK(a.rooms[i].id == b.rooms[i].id);
+    for (size_t i = 0; i < a.rooms.size(); ++i) {
+        CHECK(a.rooms[i].id == b.rooms[i].id);
+        CHECK(a.rooms[i].name == b.rooms[i].name);
+        CHECK(a.rooms[i].code == b.rooms[i].code);
+        CHECK(a.rooms[i].localName == b.rooms[i].localName);
+    }
     CHECK(a.roomIndex == b.roomIndex);
     CHECK(a.connection == b.connection);
     CHECK(a.volumeDb == b.volumeDb);
@@ -81,6 +87,7 @@ inline void checkSame(const domain::DeviceState& a, const domain::DeviceState& b
         CHECK(a.streams[i].gainDb == b.streams[i].gainDb);
         CHECK(a.streams[i].muted == b.streams[i].muted);
         CHECK(a.streams[i].remote == b.streams[i].remote);
+        CHECK(a.streams[i].present == b.streams[i].present);
     }
     REQUIRE(a.effects.size() == b.effects.size());
     for (size_t i = 0; i < a.effects.size(); ++i) {

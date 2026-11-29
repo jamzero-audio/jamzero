@@ -14,6 +14,11 @@ std::string encodeSettings(const SavedSettings& s) {
     if (s.hasMode) out += std::string("mode=") + domain::deviceModeName(s.mode) + "\n";
     if (!s.presetId.empty() && plainText(s.presetId)) out += "preset=" + s.presetId + "\n";
     if (s.hasRoom && plainText(s.room)) out += "room=" + s.room + "\n";
+    if (!s.playerName.empty() && plainText(s.playerName)) out += "player=" + s.playerName + "\n";
+    // One line per room of the device, most recent first: its code, a space, its local name
+    for (const SavedRoom& r : s.rooms) {
+        if (plainText(r.code) && plainText(r.name) && r.code.find(' ') == std::string::npos) out += "known_room=" + r.code + " " + r.name + "\n";
+    }
     return out;
 }
 
@@ -40,6 +45,14 @@ bool decodeSettings(std::string_view text, SavedSettings& out) {
         } else if (key == "room") {
             s.room = value;
             s.hasRoom = any = true;
+        } else if (key == "player") {
+            s.playerName = value;
+            any = true;
+        } else if (key == "known_room") {
+            const size_t space = value.find(' ');
+            if (space == 0 || space == std::string::npos) continue;
+            s.rooms.push_back({value.substr(0, space), value.substr(space + 1)});
+            any = true;
         }
     }
     if (any) out = std::move(s);

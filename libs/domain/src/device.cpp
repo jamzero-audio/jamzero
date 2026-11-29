@@ -81,6 +81,27 @@ void Device::setConnectionState(ConnectionState connection) {
     publish(std::move(next));
 }
 
+void Device::setStreamPeer(StreamId id, std::string name, bool present) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    auto it = std::find_if(state_->streams.begin(), state_->streams.end(), [&](const StreamState& s) { return s.id == id; });
+    if (it == state_->streams.end() || (it->name == name && it->present == present)) return;
+    DeviceState next = *state_;
+    StreamState& s = next.streams[static_cast<size_t>(it - state_->streams.begin())];
+    s.name = std::move(name);
+    s.present = present;
+    publish(std::move(next));
+}
+
+void Device::setRooms(std::vector<RoomInfo> rooms, int32_t roomIndex, std::string playerName, bool editable) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    DeviceState next = *state_;
+    next.rooms = std::move(rooms);
+    next.roomIndex = roomIndex;
+    next.playerName = std::move(playerName);
+    next.roomsEditable = editable;
+    publish(std::move(next));
+}
+
 void Device::setEffects(std::vector<EffectState> effects, bool modified) {
     std::lock_guard<std::mutex> lock(mutex_);
     DeviceState next = *state_;
@@ -278,6 +299,13 @@ CommandStatus Device::apply(const Command& command) {
         case CommandType::RenameTrack:
         case CommandType::DeleteTrack:
             return CommandStatus::Unsupported;  // reading files belongs to the node controller too
+        case CommandType::CreateRoom:
+        case CommandType::JoinRoom:
+        case CommandType::RenameRoom:
+        case CommandType::ForgetRoom:
+        case CommandType::LeaveRoom:
+        case CommandType::SetPlayerName:
+            return CommandStatus::Unsupported;  // the rooms a device remembers and its player name belong to the node controller
     }
 
     publish(std::move(next));

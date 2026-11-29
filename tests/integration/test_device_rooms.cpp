@@ -1,0 +1,261 @@
+#include <doctest.h>
+
+#include <memory>
+#include <string>
+
+#include "jamzero/domain/room_code.hpp"
+#include "jamzero/network/aoo_runtime.hpp"
+#include "jamzero/node/node_controller.hpp"
+#include "jamzero/node/node_host.hpp"
+#include "jamzero/sim/sim_network.hpp"
+#include "jamzero/sim/virtual_audio.hpp"
+#include "jamzero/sim/virtual_scheduler.hpp"
+#include "package_fixtures.hpp"
+
+using namespace jamzero;
+using domain::Command;
+using domain::CommandStatus;
+
+namespace {
+
+constexpr uint32_t kRate = 48000;
+constexpr uint32_t kBlock = 64;
+
+class ZeroClock final : public IClock {
+public:
+    uint64_t nowNs() const noexcept override { return 0; }
+    uint64_t cycles() const noexcept override { return 0; }
+};
+
+// Room codes from a fixed sequence, so a test knows what it gets
+std::function<uint32_t()> counter(uint32_t start) {
+    auto n = std::make_shared<uint32_t>(start);
+    return [n] { return (*n)++; };
+}
+
+// One device: a controller over the standard package, on the simulated network, with its own settings store
+struct Device {
+    std::shared_ptr<config::MemoryFileSource> source;
+    sim::SineInput input;
+    sim::CaptureOutput output{2, kRate * 30};
+    node::NodeHost host{output, kBlock};
+    std::unique_ptr<node::NodeController> controller;
+    network::Endpoint ep;
+
+    Device(sim::SimNetwork& net, const IClock& clock, uint8_t hostId, double hz, std::shared_ptr<node::ISettingsStore> store, uint32_t codeSeed)
+        : input(1, hz, 0.3, kRate), ep(network::Endpoint::make(10, 0, 0, hostId, 9000)) {
+        testing::PackageBuilder pkg;
+        testing::makeStandardPackage(pkg);
+        source = std::make_shared<config::MemoryFileSource>(pkg.source);
+        node::ControllerSettings s;
+        s.nodeId = hostId;
+        s.instanceId = 0x1000u + hostId;
+        s.overrideMode = true;
+        s.mode = domain::DeviceMode::Guitar;
+        s.store = std::move(store);
+        s.random = counter(codeSeed);
+        controller = std::make_unique<node::NodeController>(host, input, net.transport(ep), clock, s);
+        net.attach(ep, [this](const uint8_t* d, uint32_t n, const network::Endpoint& from) {
+            if (auto c = host.current()) c->node->onPacket(d, n, from);
+        });
+        std::string err;
+        REQUIRE_MESSAGE(controller->importPackage(source, &err), err);
+    }
+
+    std::shared_ptr<const domain::DeviceState> state() const { return host.current()->node->device().snapshot(); }
+    CommandStatus submit(const Command& c) { return controller->submit(c); }
+
+    // The stream of a room slot, by bus input id
+    const domain::StreamState* slot(size_t index) const {
+        const auto s = state();
+        static domain::StreamState copy;
+        const domain::StreamState* found = s->findStream(node::kFirstPeerInputId + static_cast<audiobus::StreamId>(index));
+        if (!found) return nullptr;
+        copy = *found;
+        return &copy;
+    }
+};
+
+struct Lan {
+    sim::VirtualScheduler sched;
+    sim::SimNetwork net{sched, 3};
+    ZeroClock clock;
+    uint64_t block = 0;
+
+    Lan() {
+        network::initAooRuntime(32u << 20);
+        sim::LinkConfig link;
+        link.baseDelayMs = 0.2;
+        net.setDefaultLink(link);
+    }
+
+    void run(std::initializer_list<Device*> devices, double seconds) {
+        const double blockNs = kBlock * 1e9 / kRate;
+        for (const uint64_t end = block + static_cast<uint64_t>(seconds * kRate / kBlock); block < end; ++block) {
+            sched.runUntil(static_cast<uint64_t>(block * blockNs));
+            const uint64_t ntp = network::AooSession::ntpFromSeconds(1000.0 + block * blockNs * 1e-9);
+            for (Device* d : devices) {
+                d->host.processAudioBlock();
+                if (auto c = d->host.current()) {
+                    c->node->networkPump(ntp);
+                    c->node->networkSend();
+                }
+                d->host.collectRetired();
+            }
+        }
+    }
+};
+
+}  // namespace
+
+TEST_CASE("Room codes: generated from the alphabet, typed loosely, shown in two groups") {
+    const std::string code = domain::generateRoomCode(counter(0));
+    CHECK(code == "23456789");
+    std::string out;
+    CHECK(domain::normalizeRoomCode("k7qm-2xpa", out));
+    CHECK(out == "K7QM2XPA");
+    CHECK(domain::normalizeRoomCode(" K7QM 2XPA ", out));
+    CHECK_FALSE(domain::normalizeRoomCode("K7QM2XP", out));    // 7 characters
+    CHECK_FALSE(domain::normalizeRoomCode("K7QM2XPAB", out));  // 9
+    CHECK_FALSE(domain::normalizeRoomCode("K7QM2XP0", out));   // 0 reads like O: not in the alphabet
+    CHECK_FALSE(domain::normalizeRoomCode("K7QM2XPI", out));   // I reads like 1
+    CHECK(domain::formatRoomCode("K7QM2XPA") == "K7QM-2XPA");
+    CHECK(domain::roomIdForCode("K7QM2XPA") == "k7qm2xpa");
+    CHECK(domain::normalizePlayerName("  Baptiste ", out));
+    CHECK(out == "Baptiste");
+    CHECK_FALSE(domain::normalizePlayerName("   ", out));
+    CHECK_FALSE(domain::normalizePlayerName(std::string(domain::kMaxPlayerNameLength + 1, 'a'), out));
+    CHECK_FALSE(domain::normalizePlayerName("tab\there", out));
+    CHECK(domain::normalizeRoomName("", out));
+    CHECK(out.empty());
+}
+
+TEST_CASE("A room made on the device is joined, renamed, left and forgotten, and everything survives a restart") {
+    Lan lan;
+    auto store = std::make_shared<node::MemorySettingsStore>();
+    auto a = std::make_unique<Device>(lan.net, lan.clock, 1, 220.0, store, 0);
+    auto s = a->state();
+    CHECK(s->roomsEditable);
+    CHECK(s->playerName == "JamZero");
+    REQUIRE(s->rooms.size() == 1);  // the package's studio, joined by the package
+    CHECK(s->rooms[0].code.empty());
+    CHECK(s->roomIndex == 0);
+
+    REQUIRE(a->submit(Command::createRoom()) == CommandStatus::Ok);
+    s = a->state();
+    REQUIRE(s->rooms.size() == 2);
+    const domain::RoomInfo made = s->rooms[1];
+    CHECK(made.code == "23456789");
+    CHECK(made.id == "23456789");
+    CHECK(made.name == "2345-6789");  // no local name: the code
+    CHECK(s->roomIndex == 1);
+    // Three slots wait for members, none present yet
+    for (size_t i = 0; i < node::kRoomSlots; ++i) {
+        const domain::StreamState* st = a->slot(i);
+        REQUIRE(st != nullptr);
+        CHECK(st->remote);
+        CHECK_FALSE(st->present);
+    }
+
+    REQUIRE(a->submit(Command::renameRoom(1, " Rehearsal ")) == CommandStatus::Ok);
+    s = a->state();
+    CHECK(s->rooms[1].name == "Rehearsal");
+    CHECK(s->rooms[1].localName == "Rehearsal");
+    CHECK(s->roomIndex == 1);  // renaming does not leave
+    CHECK(a->submit(Command::renameRoom(0, "Mine")) == CommandStatus::InvalidArgument);  // a package room is not the device's
+    CHECK(a->submit(Command::renameRoom(1, std::string(40, 'x'))) == CommandStatus::InvalidArgument);
+
+    REQUIRE(a->submit(Command::setPlayerName("Alice")) == CommandStatus::Ok);
+    CHECK(a->state()->playerName == "Alice");
+    CHECK(a->submit(Command::setPlayerName("  ")) == CommandStatus::InvalidArgument);
+
+    // A code from someone else: remembered first among the device's rooms and joined
+    CHECK(a->submit(Command::joinRoom("0OIL1234")) == CommandStatus::InvalidArgument);
+    REQUIRE(a->submit(Command::joinRoom("ab23-cd45")) == CommandStatus::Ok);
+    s = a->state();
+    REQUIRE(s->rooms.size() == 3);
+    CHECK(s->rooms[1].code == "AB23CD45");
+    CHECK(s->rooms[2].code == "23456789");
+    CHECK(s->roomIndex == 1);
+    REQUIRE(a->submit(Command::joinRoom("AB23CD45")) == CommandStatus::Ok);  // again: nothing added
+    CHECK(a->state()->rooms.size() == 3);
+
+    // Forgetting the active room leaves it
+    REQUIRE(a->submit(Command::forgetRoom(1)) == CommandStatus::Ok);
+    s = a->state();
+    REQUIRE(s->rooms.size() == 2);
+    CHECK(s->roomIndex == -1);
+    CHECK(a->controller->room().empty());
+    CHECK(a->submit(Command::forgetRoom(0)) == CommandStatus::InvalidArgument);  // the package's room stays
+
+    REQUIRE(a->submit(Command::selectRoom(1)) == CommandStatus::Ok);
+    CHECK(a->state()->roomIndex == 1);
+    REQUIRE(a->submit(Command::leaveRoom()) == CommandStatus::Ok);
+    CHECK(a->state()->roomIndex == -1);
+    REQUIRE(a->submit(Command::selectRoom(1)) == CommandStatus::Ok);
+
+    // A restart: the player name, the rooms and the room come back from the store
+    a.reset();
+    Device again(lan.net, lan.clock, 1, 220.0, store, 100);
+    s = again.state();
+    CHECK(s->playerName == "Alice");
+    REQUIRE(s->rooms.size() == 2);
+    CHECK(s->rooms[1].code == "23456789");
+    CHECK(s->rooms[1].name == "Rehearsal");
+    CHECK(s->roomIndex == 1);
+}
+
+TEST_CASE("A device that cannot make rooms refuses the room commands") {
+    Lan lan;
+    testing::PackageBuilder pkg;
+    testing::makeStandardPackage(pkg);
+    sim::SineInput input(1, 220.0, 0.3, kRate);
+    sim::CaptureOutput output(2, kRate);
+    node::NodeHost host(output, kBlock);
+    node::ControllerSettings settings;
+    settings.rooms = false;  // a plugin
+    node::NodeController controller(host, input, lan.net.transport(network::Endpoint::make(10, 0, 0, 9, 9000)), lan.clock, settings);
+    REQUIRE(controller.importPackage(std::make_shared<config::MemoryFileSource>(pkg.source)));
+    CHECK_FALSE(host.current()->node->device().snapshot()->roomsEditable);
+    CHECK(controller.submit(Command::createRoom()) == CommandStatus::Unsupported);
+    CHECK(controller.submit(Command::joinRoom("AB23CD45")) == CommandStatus::Unsupported);
+    CHECK(controller.submit(Command::setPlayerName("Bob")) == CommandStatus::Unsupported);
+}
+
+TEST_CASE("Two devices on one code find each other, show each other's player name and follow a new one") {
+    Lan lan;
+    Device a(lan.net, lan.clock, 1, 220.0, std::make_shared<node::MemorySettingsStore>(), 0);
+    Device b(lan.net, lan.clock, 5, 330.0, std::make_shared<node::MemorySettingsStore>(), 50);
+    REQUIRE(a.submit(Command::setPlayerName("Alice")) == CommandStatus::Ok);
+    REQUIRE(b.submit(Command::setPlayerName("Bob")) == CommandStatus::Ok);
+    REQUIRE(a.submit(Command::createRoom("Friday")) == CommandStatus::Ok);
+    const std::string code = a.state()->rooms[static_cast<size_t>(a.state()->roomIndex)].code;
+    REQUIRE(b.submit(Command::joinRoom(domain::formatRoomCode(code))) == CommandStatus::Ok);
+    lan.run({&a, &b}, 3.0);
+
+    const domain::StreamState* bobOnA = a.slot(0);
+    REQUIRE(bobOnA != nullptr);
+    CHECK(bobOnA->present);
+    CHECK(bobOnA->name == "Bob");
+    CHECK_FALSE(a.slot(1)->present);
+    const domain::StreamState* aliceOnB = b.slot(0);
+    REQUIRE(aliceOnB != nullptr);
+    CHECK(aliceOnB->present);
+    CHECK(aliceOnB->name == "Alice");
+    CHECK(a.state()->connection == domain::ConnectionState::Connected);
+    CHECK(a.host.current()->node->session().stats().activeStreams == 1);  // Bob's audio arrives
+    CHECK(b.host.current()->node->session().stats().activeStreams == 1);
+    // The local name stays on the device that gave it
+    CHECK(a.state()->rooms[static_cast<size_t>(a.state()->roomIndex)].name == "Friday");
+    CHECK(b.state()->rooms[static_cast<size_t>(b.state()->roomIndex)].name == domain::formatRoomCode(code));
+
+    REQUIRE(b.submit(Command::setPlayerName("Robert")) == CommandStatus::Ok);
+    lan.run({&a, &b}, 1.5);
+    CHECK(a.slot(0)->name == "Robert");
+
+    // Bob leaves: his slot on Alice's device is empty again after the timeout
+    REQUIRE(b.submit(Command::leaveRoom()) == CommandStatus::Ok);
+    lan.run({&a, &b}, 4.0);
+    CHECK_FALSE(a.slot(0)->present);
+    CHECK(a.slot(0)->name == "Player 2");
+}

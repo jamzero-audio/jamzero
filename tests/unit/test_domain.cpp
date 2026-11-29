@@ -11,11 +11,11 @@ namespace {
 
 DeviceState makeState() {
     DeviceState s;
-    s.name = "Guitar Node A";
+    s.playerName = "Guitar Node A";
     s.mode = DeviceMode::Guitar;
     s.presets = {{"clean", "Clean", ""}, {"crunch", "Crunch", ""}};
     s.presetIndex = 0;
-    s.rooms = {{"studio", "Studio"}};
+    s.rooms = {{"studio", "Studio", "", ""}};
     s.streams = {{1, "guitar", 0.0f, false, false}, {2, "bass", -3.0f, false, true}};
     return s;
 }
@@ -23,13 +23,16 @@ DeviceState makeState() {
 }  // namespace
 
 TEST_CASE("mode names round-trip") {
-    for (const auto m : {DeviceMode::Guitar, DeviceMode::Audio, DeviceMode::Monitor, DeviceMode::Jam}) {
+    for (const auto m : {DeviceMode::Guitar, DeviceMode::Audio, DeviceMode::Monitor}) {
         DeviceMode parsed;
         REQUIRE(parseDeviceMode(deviceModeName(m), parsed));
         CHECK(parsed == m);
     }
     DeviceMode dummy;
     CHECK_FALSE(parseDeviceMode("keyboard", dummy));
+    // The former Jam mode reads as Guitar (older packages and saved settings)
+    REQUIRE(parseDeviceMode("jam", dummy));
+    CHECK(dummy == DeviceMode::Guitar);
     CHECK_FALSE(parseDeviceMode(nullptr, dummy));
 }
 
@@ -42,7 +45,7 @@ TEST_CASE("commands update the state and publish a new revision") {
     CHECK(d.apply(Command::setVolume(-12.0f)) == CommandStatus::Ok);
     CHECK(d.apply(Command::setMute(true)) == CommandStatus::Ok);
     CHECK(d.apply(Command::setGain(6.0f)) == CommandStatus::Ok);
-    CHECK(d.apply(Command::changeMode(DeviceMode::Jam)) == CommandStatus::Ok);
+    CHECK(d.apply(Command::changeMode(DeviceMode::Monitor)) == CommandStatus::Ok);
     CHECK(d.apply(Command::setStreamGain(2, -9.0f)) == CommandStatus::Ok);
     CHECK(d.apply(Command::setStreamMute(1, true)) == CommandStatus::Ok);
 
@@ -52,7 +55,7 @@ TEST_CASE("commands update the state and publish a new revision") {
     CHECK(now->volumeDb == -12.0f);
     CHECK(now->muted);
     CHECK(now->inputGainDb == 6.0f);
-    CHECK(now->mode == DeviceMode::Jam);
+    CHECK(now->mode == DeviceMode::Monitor);
     CHECK(now->findStream(2)->gainDb == -9.0f);
     CHECK(now->findStream(1)->muted);
     CHECK(now->revision == before->revision + 8);
@@ -89,7 +92,7 @@ TEST_CASE("unsupported modes are refused") {
     DeviceCapabilities caps;
     caps.supportedModes = 1u << static_cast<unsigned>(DeviceMode::Audio);
     Device d(makeState(), caps);
-    CHECK(d.apply(Command::changeMode(DeviceMode::Jam)) == CommandStatus::Unsupported);
+    CHECK(d.apply(Command::changeMode(DeviceMode::Monitor)) == CommandStatus::Unsupported);
     CHECK(d.apply(Command::changeMode(DeviceMode::Audio)) == CommandStatus::Ok);
 }
 

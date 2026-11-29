@@ -88,6 +88,9 @@ bool DesktopNode::start(std::string* error) {
     settings.costUnit = "host_ns";
     settings.deadlineTicks = static_cast<uint64_t>(blockFrames_ * 1e9 / sampleRate_);
     if (!config_.settingsFile.empty()) settings.store = std::make_shared<desktop::FileSettingsStore>(config_.settingsFile);
+    // Rooms are made and joined on a node with a socket; their announces go to its own port
+    settings.rooms = config_.network;
+    if (config_.network) settings.roomPort = socket_.port();
     if (config_.forceGuitarMode) {
         settings.overrideMode = true;
         settings.mode = domain::DeviceMode::Guitar;

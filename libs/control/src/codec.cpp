@@ -70,9 +70,10 @@ json libraryJson(const domain::DeviceState& s) {
 json coreJson(const domain::DeviceState& s) {
     json presets = json::array(), rooms = json::array(), streams = json::array(), effects = json::array();
     for (const auto& p : s.presets) presets.push_back({{"id", p.id}, {"name", p.name}, {"folder", p.folder}});
-    for (const auto& r : s.rooms) rooms.push_back({{"id", r.id}, {"name", r.name}});
+    for (const auto& r : s.rooms) rooms.push_back({{"id", r.id}, {"name", r.name}, {"code", r.code}, {"local_name", r.localName}});
     for (const auto& st : s.streams) {
-        streams.push_back({{"id", st.id}, {"name", st.name}, {"gain_db", st.gainDb}, {"muted", st.muted}, {"remote", st.remote}});
+        streams.push_back({{"id", st.id}, {"name", st.name}, {"gain_db", st.gainDb}, {"muted", st.muted}, {"remote", st.remote},
+                           {"present", st.present}});
     }
     for (size_t row = 0; row < s.effects.size(); ++row) {
         const auto& e = s.effects[row];
@@ -95,7 +96,8 @@ json coreJson(const domain::DeviceState& s) {
         if (index < 0 || index >= static_cast<int32_t>(list.size())) return nullptr;
         return list[static_cast<size_t>(index)].id;
     };
-    return {{"name", s.name},
+    return {{"player_name", s.playerName},
+            {"rooms_editable", s.roomsEditable},
             {"mode", domain::deviceModeName(s.mode)},
             {"presets", presets},
             {"preset", id(s.presets, s.presetIndex)},
@@ -285,7 +287,8 @@ bool decodeState(const json& j, domain::DeviceState& s) {
         }
     }
     if (at(j, "mode")) {
-        read(j, "name", s.name);
+        read(j, "player_name", s.playerName);
+        read(j, "rooms_editable", s.roomsEditable);
         std::string text;
         read(j, "mode", text);
         domain::parseDeviceMode(text.c_str(), s.mode);
@@ -305,6 +308,8 @@ bool decodeState(const json& j, domain::DeviceState& s) {
             domain::RoomInfo room;
             read(r, "id", room.id);
             read(r, "name", room.name);
+            read(r, "code", room.code);
+            read(r, "local_name", room.localName);
             s.rooms.push_back(std::move(room));
         }
         s.roomIndex = indexOf(j, "room", s.rooms);
@@ -325,6 +330,7 @@ bool decodeState(const json& j, domain::DeviceState& s) {
             read(st, "gain_db", stream.gainDb);
             read(st, "muted", stream.muted);
             read(st, "remote", stream.remote);
+            read(st, "present", stream.present);
             s.streams.push_back(std::move(stream));
         }
         s.effects.clear();
@@ -457,6 +463,12 @@ bool encodeCommand(const domain::DeviceState& s, const domain::Command& c, std::
         case T::Record: method = c.flag ? "record.start" : "record.stop"; return true;
         case T::RenameTrack: method = "track.rename"; params["name"] = c.text; return id(s.tracks, c.index, params["id"]);
         case T::DeleteTrack: method = "track.delete"; return id(s.tracks, c.index, params["id"]);
+        case T::CreateRoom: method = "room.create"; params["name"] = c.text; return true;
+        case T::JoinRoom: method = "room.join"; params["code"] = c.text; return true;
+        case T::RenameRoom: method = "room.rename"; params["name"] = c.text; return id(s.rooms, c.index, params["id"]);
+        case T::ForgetRoom: method = "room.forget"; return id(s.rooms, c.index, params["id"]);
+        case T::LeaveRoom: method = "room.leave"; return true;
+        case T::SetPlayerName: method = "player.set_name"; params["name"] = c.text; return true;
     }
     return false;
 }

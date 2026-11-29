@@ -770,6 +770,69 @@ TEST_CASE("a track that fails to play is reported on the player screen") {
     checkScreenshot(h.view, "player_error");
 }
 
+TEST_CASE("the player shows folders, records, loops, renames and deletes recordings") {
+    Harness h(UiConfig{}, testing::makeUiRecorderState());
+    h.tap("nav_player");
+    REQUIRE(h.presenter.view().screen == Screen::Player);
+    REQUIRE(h.presenter.view().tracks.size() == 4);  // the recordings folder, then the three files of the root
+    CHECK(h.presenter.view().tracks[0].text == "recordings");
+    CHECK(h.presenter.view().tracks[0].detail == "2 files");
+    CHECK(h.presenter.view().recordAvailable);
+    CHECK_FALSE(h.presenter.view().trackEditable);  // a backing track cannot be renamed
+
+    h.tap("track_loop");
+    CHECK(h.backend.device().snapshot()->player.loop);
+    h.tap("track_record");
+    CHECK(h.backend.device().snapshot()->recorder.recording);
+    domain::RecorderState rec = h.backend.device().snapshot()->recorder;
+    rec.elapsedMs = 83400;
+    h.backend.device().setRecorder(rec);
+    h.step(100);
+    CHECK(h.presenter.view().recordText == "Stop 1:23");
+    checkScreenshot(h.view, "player_recording");
+    h.tap("track_record");
+    CHECK_FALSE(h.backend.device().snapshot()->recorder.recording);
+
+    h.tap("track_row_0");  // into the recordings folder
+    CHECK(h.presenter.view().trackFolderText == "Files / recordings");
+    REQUIRE(h.presenter.view().tracks.size() == 4);  // Back and three recordings
+    CHECK(h.presenter.view().tracks[0].text == "Back");
+    h.presenter.playTrackRow(3);  // Riff idea, below the visible part of the list
+    h.step(10);
+    CHECK(h.presenter.view().trackEditable);
+    CHECK(h.presenter.view().playerLoop);
+    checkScreenshot(h.view, "player_recordings");
+
+    h.tap("track_rename");
+    REQUIRE(h.presenter.view().saveDialog == SaveDialog::RenameTrack);
+    CHECK(h.presenter.view().cloneName == "Riff idea");
+    for (int i = 0; i < 9; ++i) key(h, "<backspace>");
+    CHECK_FALSE(h.presenter.view().cloneNameValid);  // empty
+    key(h, "ABC");
+    key(h, "R");
+    key(h, "abc");
+    typeText(h, "iff idea ");
+    key(h, "1#");
+    key(h, "2");
+    CHECK(h.presenter.view().cloneName == "Riff idea 2");
+    CHECK(h.presenter.view().cloneNameValid);
+    checkScreenshot(h.view, "rename_dialog");
+    h.tap("clone_save");
+    CHECK(h.backend.last.type == domain::CommandType::RenameTrack);
+    CHECK(h.backend.last.text == "Riff idea 2");
+    CHECK(h.presenter.view().message == "Renamed to Riff idea 2");
+
+    h.presenter.playTrackRow(3);
+    h.step(10);
+    h.tap("track_delete");
+    REQUIRE(h.presenter.view().saveDialog == SaveDialog::ConfirmDelete);
+    CHECK(h.presenter.view().saveDialogText == "Delete Riff idea 2?");
+    checkScreenshot(h.view, "delete_dialog");
+    h.tap("overwrite_confirm");
+    CHECK(h.backend.last.type == domain::CommandType::DeleteTrack);
+    CHECK(h.presenter.view().tracks.size() == 3);
+}
+
 TEST_CASE("the seven tabs fit the portrait panel") {
     UiConfig portrait;
     portrait.width = 480;

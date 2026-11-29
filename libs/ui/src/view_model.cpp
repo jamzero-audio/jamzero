@@ -77,11 +77,14 @@ std::string ViewModel::describe() const {
     addRows(s, "picker models", pickerModels);
     s += "library: " + std::to_string(static_cast<int>(libraryKind)) + " " + libraryTitle + " | " + libraryPathText + " | " + libraryHint + "\n";
     addRows(s, "library rows", libraryRows);
-    s += "save dialog: " + std::to_string(static_cast<int>(saveDialog)) + " " + saveDialogText + " | " + cloneName + (cloneNameValid ? " valid" : " invalid") + "\n";
+    s += "save dialog: " + std::to_string(static_cast<int>(saveDialog)) + " " + saveDialogText + " | " + cloneName + (cloneNameValid ? " valid" : " invalid") +
+         " | " + saveDialogCaption + " | " + saveDialogDetail + " | " + saveDialogButton + "\n";
     s += std::string("player: ") + (playerTab ? "tab " : "no tab ") + playerTitle + " | " + playerTimeText + " | " + std::to_string(playerProgressPermille / 10) + "% | " +
          (playerPlaying ? "playing " : "idle ") + playerButtonText + " | " + playerStatus + " (" + std::to_string(static_cast<int>(playerStatusSeverity)) +
          ") | " + trackGainText + " " + std::to_string(trackGainDb) + "\n";
     addRows(s, "tracks", tracks);
+    s += "files: " + trackFolderText + " | loop " + (playerLoop ? "on" : "off") + " | record " + (recordAvailable ? "available " : "none ") +
+         (recording ? "recording " : "") + recordText + " | " + (trackEditable ? "editable" : "fixed") + "\n";
     addRows(s, "rooms", rooms);
     s += "room status: " + roomStatus + "\n";
     s += "input gain: " + std::to_string(inputGainDb) + " [" + std::to_string(minGainDb) + ", " + std::to_string(maxGainDb) + "]\n";

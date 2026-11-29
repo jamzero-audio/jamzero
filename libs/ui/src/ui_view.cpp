@@ -24,7 +24,7 @@ constexpr Palette kLight = {0xF2F4F7, 0xFFFFFF, 0xDDE3EA, 0x14181F, 0x5C6675, 0x
 enum class IntentType : uint8_t {
     Screen, PresetRow, PresetConfirm, PresetCancel, Room, Volume, Gain, Mute, Mode, StreamGain, StreamMute,
     EffectToggle, EffectParam, EffectType, EffectDetails, PresetRevert, SaveOverwriteAsk, SaveCloneAsk, SaveConfirm, SaveCancel, CloneText,
-    TrackRow, TrackToggle, TrackGain, TrackSeek, PresetFolderOpen, LibraryOpen, LibraryRow, LibraryClose, LibraryFolderOpen,
+    TrackRow, TrackToggle, TrackGain, TrackSeek, TrackLoop, TrackRecord, TrackRename, TrackDelete, PresetFolderOpen, LibraryOpen, LibraryRow, LibraryClose, LibraryFolderOpen,
     AudioOpen, AudioTab, AudioRow, AudioChannel, AudioClose,
     BlockOpen, BlockHold, MoveStep, MoveDone, PageBack, PageType, PageRemove, PickerCategory, PickerModel, PickerBack, StepAdd, StepRemove
 };
@@ -140,6 +140,17 @@ struct UiView::Impl {
     lv_obj_t* playerButton = nullptr;
     lv_obj_t* playerButtonLabel = nullptr;
     lv_obj_t* playerStatusLabel = nullptr;
+    lv_obj_t* trackFolderLabel = nullptr;
+    lv_obj_t* loopButton = nullptr;
+    lv_obj_t* loopLabel = nullptr;
+    lv_obj_t* recordButton = nullptr;
+    lv_obj_t* recordLabel = nullptr;
+    lv_obj_t* renameButton = nullptr;
+    lv_obj_t* deleteButton = nullptr;
+    lv_obj_t* overwriteDetailLabel = nullptr;
+    lv_obj_t* overwriteConfirmLabel = nullptr;
+    lv_obj_t* cloneCaptionLabel = nullptr;
+    lv_obj_t* cloneSaveLabel = nullptr;
     lv_obj_t* trackSlider = nullptr;
     lv_obj_t* trackGainLabel = nullptr;
     // Mix
@@ -775,6 +786,11 @@ struct UiView::Impl {
 
     // The tracks of the card, and under them what is playing: progress, play or stop, level
     void buildPlayer(lv_obj_t* s) {
+        lv_obj_set_style_pad_all(s, 12, 0);
+        trackFolderLabel = label(s, &lv_font_montserrat_20, colors.text);
+        lv_obj_set_width(trackFolderLabel, lv_pct(100));
+        lv_label_set_long_mode(trackFolderLabel, LV_LABEL_LONG_MODE_DOTS);
+        name("track_folder", trackFolderLabel);
         buildListScreen(s, trackList, "track_list");
         lv_obj_t* now = card(s);
         lv_obj_set_flex_flow(now, LV_FLEX_FLOW_COLUMN);
@@ -789,6 +805,15 @@ struct UiView::Impl {
         lv_obj_set_flex_grow(playerTitleLabel, 1);
         lv_label_set_long_mode(playerTitleLabel, LV_LABEL_LONG_MODE_DOTS);
         playerTimeLabel = label(head, &lv_font_montserrat_16, colors.textDim);
+        // Rename and Delete apply to the loaded track when it is a recording
+        renameButton = button(head, "Rename", false, makeStaticHook(IntentType::TrackRename, 0));
+        deleteButton = button(head, LV_SYMBOL_TRASH, false, makeStaticHook(IntentType::TrackDelete, 0));
+        for (lv_obj_t* b : {renameButton, deleteButton}) {
+            lv_obj_set_style_pad_hor(b, 12, 0);
+            lv_obj_set_style_pad_ver(b, 6, 0);
+        }
+        name("track_rename", renameButton);
+        name("track_delete", deleteButton);
 
         // Seek bar: dragging or tapping moves the knob, the jump is sent when the finger lifts
         playerBar = lv_slider_create(now);
@@ -807,6 +832,12 @@ struct UiView::Impl {
         lv_obj_set_flex_align(controls, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
         playerButton = button(controls, "Play", true, makeStaticHook(IntentType::TrackToggle, 0), &playerButtonLabel);
         lv_obj_set_width(playerButton, 110);
+        loopButton = button(controls, LV_SYMBOL_LOOP " Loop", false, makeStaticHook(IntentType::TrackLoop, 0), &loopLabel);
+        recordButton = button(controls, "Record", false, makeStaticHook(IntentType::TrackRecord, 0), &recordLabel);
+        lv_obj_set_width(recordButton, 120);
+        for (lv_obj_t* b : {loopButton, recordButton}) lv_obj_set_style_pad_hor(b, 12, 0);
+        name("track_loop", loopButton);
+        name("track_record", recordButton);
         lv_obj_t* level = box(controls, LV_FLEX_FLOW_COLUMN, 4);
         lv_obj_set_height(level, LV_SIZE_CONTENT);
         lv_obj_set_flex_grow(level, 1);
@@ -858,18 +889,18 @@ struct UiView::Impl {
         lv_obj_set_style_pad_gap(ask, 16, 0);
         lv_obj_set_flex_align(ask, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_START);
         overwriteLabel = label(ask, &lv_font_montserrat_28, colors.text);
-        label(ask, &lv_font_montserrat_14, colors.textDim, "The saved settings of this preset are replaced.");
+        overwriteDetailLabel = label(ask, &lv_font_montserrat_14, colors.textDim);
         lv_obj_t* row = box(ask, LV_FLEX_FLOW_ROW, 10);
         lv_obj_set_size(row, lv_pct(100), LV_SIZE_CONTENT);
         lv_obj_set_flex_align(row, LV_FLEX_ALIGN_END, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
         name("overwrite_cancel", button(row, "Cancel", false, makeStaticHook(IntentType::SaveCancel, 0)));
-        name("overwrite_confirm", button(row, "Overwrite", true, makeStaticHook(IntentType::SaveConfirm, 0)));
+        name("overwrite_confirm", button(row, "Overwrite", true, makeStaticHook(IntentType::SaveConfirm, 0), &overwriteConfirmLabel));
         name("overwrite_text", overwriteLabel);
         name("overwrite_dialog", overwriteDialog);
 
         // Clone: the name field, its buttons and the keyboard
         cloneDialog = modal(root, w, h);
-        label(cloneDialog, &lv_font_montserrat_12, colors.textDim, "NAME OF THE COPY");
+        cloneCaptionLabel = label(cloneDialog, &lv_font_montserrat_12, colors.textDim, "NAME OF THE COPY");
         cloneTextArea = lv_textarea_create(cloneDialog);
         lv_textarea_set_one_line(cloneTextArea, true);
         lv_textarea_set_max_length(cloneTextArea, 64);
@@ -890,7 +921,7 @@ struct UiView::Impl {
         lv_obj_set_size(buttons, lv_pct(100), LV_SIZE_CONTENT);
         lv_obj_set_flex_align(buttons, LV_FLEX_ALIGN_END, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
         name("clone_cancel", button(buttons, "Cancel", false, makeStaticHook(IntentType::SaveCancel, 0)));
-        cloneSaveButton = button(buttons, "Save copy", true, makeStaticHook(IntentType::SaveConfirm, 0));
+        cloneSaveButton = button(buttons, "Save copy", true, makeStaticHook(IntentType::SaveConfirm, 0), &cloneSaveLabel);
         name("clone_save", cloneSaveButton);
 
         lv_obj_t* spacer = box(cloneDialog, LV_FLEX_FLOW_ROW);
@@ -1510,11 +1541,19 @@ struct UiView::Impl {
     }
 
     void applyDialogs(const ViewModel& v) {
-        lv_obj_set_hidden(overwriteDialog, v.saveDialog != SaveDialog::ConfirmOverwrite);
+        const bool asking = v.saveDialog == SaveDialog::ConfirmOverwrite || v.saveDialog == SaveDialog::ConfirmDelete;
+        lv_obj_set_hidden(overwriteDialog, !asking);
         setText(overwriteLabel, v.saveDialogText);
-        const bool cloning = v.saveDialog == SaveDialog::CloneName;
+        if (asking) {
+            setText(overwriteDetailLabel, v.saveDialogDetail);
+            setText(overwriteConfirmLabel, v.saveDialogButton);
+            lv_obj_set_style_bg_color(lv_obj_get_parent(overwriteConfirmLabel), color(v.saveDialog == SaveDialog::ConfirmDelete ? colors.error : colors.accent), 0);
+        }
+        const bool cloning = v.saveDialog == SaveDialog::CloneName || v.saveDialog == SaveDialog::RenameTrack;
         lv_obj_set_hidden(cloneDialog, !cloning);
         if (cloning) {
+            setText(cloneCaptionLabel, v.saveDialogCaption);
+            setText(cloneSaveLabel, v.saveDialogButton);
             if (v.cloneName != lv_textarea_get_text(cloneTextArea)) lv_textarea_set_text(cloneTextArea, v.cloneName.c_str());
             if (v.cloneNameValid) lv_obj_remove_state(cloneSaveButton, LV_STATE_DISABLED);
             else lv_obj_add_state(cloneSaveButton, LV_STATE_DISABLED);
@@ -1589,6 +1628,16 @@ struct UiView::Impl {
         setText(confirmLabel, v.confirmText);
 
         applyList(trackList, v.tracks, IntentType::TrackRow, "track_row_", false);
+        setText(trackFolderLabel, v.trackFolderText);
+        lv_obj_set_hidden(trackFolderLabel, v.trackFolderText.empty());
+        lv_obj_set_style_bg_color(loopButton, color(v.playerLoop ? colors.accent : colors.surfaceRaised), 0);
+        lv_obj_set_style_text_color(loopLabel, color(v.playerLoop ? colors.accentText : colors.text), 0);
+        lv_obj_set_hidden(recordButton, !v.recordAvailable);
+        setText(recordLabel, (v.recording ? std::string(LV_SYMBOL_STOP " ") : std::string(LV_SYMBOL_DUMMY)) + v.recordText);
+        lv_obj_set_style_bg_color(recordButton, color(v.recording ? colors.error : colors.surfaceRaised), 0);
+        lv_obj_set_style_text_color(recordLabel, color(v.recording ? colors.accentText : colors.error), 0);
+        lv_obj_set_hidden(renameButton, !v.trackEditable);
+        lv_obj_set_hidden(deleteButton, !v.trackEditable);
         setText(playerTitleLabel, v.playerTitle);
         setText(playerTimeLabel, v.playerTimeText);
         if (v.playerSeekable) lv_obj_remove_state(playerBar, LV_STATE_DISABLED);
@@ -1687,6 +1736,10 @@ struct UiView::Impl {
             case IntentType::TrackToggle: presenter.togglePlayback(); break;
             case IntentType::TrackGain: presenter.setTrackGainDb(static_cast<float>(i.value)); break;
             case IntentType::TrackSeek: presenter.seekTrackPermille(i.value); break;
+            case IntentType::TrackLoop: presenter.toggleLoop(); break;
+            case IntentType::TrackRecord: presenter.toggleRecording(); break;
+            case IntentType::TrackRename: presenter.requestTrackRename(); break;
+            case IntentType::TrackDelete: presenter.requestTrackDelete(); break;
             case IntentType::PresetFolderOpen: presenter.openPresetFolder(); break;
             case IntentType::LibraryOpen: presenter.openLibrary(static_cast<LibraryKind>(i.value)); break;
             case IntentType::LibraryRow: presenter.selectLibraryRow(i.value); break;

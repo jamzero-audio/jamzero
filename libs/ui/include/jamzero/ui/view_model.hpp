@@ -97,7 +97,8 @@ struct ChainBlock {
 };
 
 // The dialog of the Effects screen's save bar
-enum class SaveDialog : uint8_t { None, ConfirmOverwrite, CloneName };
+// The dialogs over a screen: overwrite a preset, name a copy, rename or delete a recording
+enum class SaveDialog : uint8_t { None, ConfirmOverwrite, CloneName, RenameTrack, ConfirmDelete };
 
 // Everything a screen displays, as plain strings and numbers; LVGL and the tests only read this
 struct ViewModel {
@@ -162,6 +163,9 @@ struct ViewModel {
     std::vector<Row> pickerModels;       // of the chosen category; empty until one is chosen
     SaveDialog saveDialog = SaveDialog::None;
     std::string saveDialogText;
+    std::string saveDialogCaption;  // over the name field: "NAME OF THE COPY", "NEW NAME"
+    std::string saveDialogDetail;   // under a question: what confirming does
+    std::string saveDialogButton;   // "Save copy", "Rename", "Overwrite", "Delete"
     std::string cloneName;        // text of the name field
     bool cloneNameValid = false;
 
@@ -172,9 +176,15 @@ struct ViewModel {
     std::vector<Row> libraryRows;
     std::string libraryHint;      // what to do when the folder is empty
 
-    // Player (the tab exists only when the card has tracks)
+    // Player (the tab exists when the card has audio files or can be recorded to); the list shows one folder
     bool playerTab = false;
-    std::vector<Row> tracks;      // detail shows the state of the loaded track
+    std::vector<Row> tracks;      // Back, subfolders, then the files of the folder; detail shows the state of the loaded track
+    std::string trackFolderText;  // "Files / recordings"; empty at the root
+    bool playerLoop = false;      // the loaded track starts again at its end
+    bool recordAvailable = false; // the card can be recorded to
+    bool recording = false;
+    std::string recordText;       // "Record", or the elapsed time while recording
+    bool trackEditable = false;   // the loaded track is a recording: Rename and Delete apply to it
     std::string playerTitle;      // loaded track, or a hint
     std::string playerTimeText;   // "0:42 / 2:10"; "~" marks a duration estimated from the bitrate
     int playerProgressPermille = 0;  // thousandths of the track played (the seek bar)

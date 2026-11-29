@@ -44,13 +44,20 @@ public:
     void setStreamGainDb(int row, float db);
     void setStreamMuted(int row, bool muted);
     void toggleStreamMute(int row);
-    // Player screen: plays a track from its start, stops, or plays again the last one (Stop while playing)
+    // Player screen: a file row plays it from its start, a folder row opens that folder, Back goes up
     void playTrackRow(int row);
     void stopTrack();
     void togglePlayback();
     // Seek bar: jumps to a thousandth of the loaded track (a finished track restarts there)
     void seekTrackPermille(int permille);
     void setTrackGainDb(float db);
+    // Loop on or off for the loaded track
+    void toggleLoop();
+    // Starts recording what is heard to a new file of the recordings folder, or stops
+    void toggleRecording();
+    // The loaded track, when it is a recording: the name dialog, or the delete question
+    void requestTrackRename();
+    void requestTrackDelete();
     // Tuner screen: opening it starts the tuner (the output and the stream to the room go silent), any other screen stops it
     void openTuner();
     // Effects screen: `effect` and `param` index ViewModel::effects; values are snapped to the parameter step
@@ -142,6 +149,9 @@ private:
     LibraryKind libraryKind_ = LibraryKind::None;
     std::string libraryFolder_;
     std::vector<RowTarget> libraryTargets_;
+    std::string trackFolder_;  // folder the Player screen shows
+    std::vector<RowTarget> trackTargets_;
+    std::string dialogTrack_;  // id of the file the rename or delete dialog is about
     uint64_t nextRescanMs_ = 0;
     int pageEffect_ = -1;      // row the effect page shows
     int pickerEffect_ = -1;    // row the picker fills (an "add" row or the page's stage)

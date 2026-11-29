@@ -925,7 +925,7 @@ TEST_CASE("a late decoder is a warning") {
 
 TEST_CASE("the track level is its own stream and stays out of the mix") {
     domain::DeviceState s = testing::makeUiAudioState();
-    s.tracks = {{"tracks/a.mp3", "a"}};
+    s.tracks = {{"tracks/a.mp3", "a", "", false}};
     s.streams.insert(s.streams.begin() + 1, {domain::kTrackStreamId, "Track", -6.0f, false});  // between Drums and Bass
     DeviceBackend backend(s);
     UiPresenter p(backend);
@@ -1545,4 +1545,16 @@ TEST_CASE("late blocks are those of the last 10 s") {
     backend.health_.deadlineMisses = 2;
     p.refresh(13500);
     CHECK(p.view().audioHealthText == "Audio: 2 late blocks (10 s)");
+}
+
+TEST_CASE("an empty card that can be recorded to says where audio files go") {
+    domain::DeviceState s = testing::makeUiDeviceState();
+    s.recorder.available = true;
+    DeviceBackend backend(s);
+    UiPresenter p(backend);
+    p.showScreen(Screen::Player);
+    REQUIRE(p.view().screen == Screen::Player);
+    CHECK(p.view().tracks.empty());
+    CHECK(p.view().recordAvailable);
+    CHECK(p.view().playerStatus.find("tracks folder") != std::string::npos);
 }

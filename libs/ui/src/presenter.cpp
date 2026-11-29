@@ -1,6 +1,7 @@
 #include "jamzero/ui/presenter.hpp"
 
 #include <algorithm>
+#include <string_view>
 #include <cctype>
 #include <cmath>
 #include <cstdio>
@@ -112,6 +113,16 @@ std::string lastName(const std::string& folder) {
 }
 
 // "Presets / Blues / Live"
+// A name a recording can take: what the device accepts (no folder, no leading dot or space, at most 64 characters)
+bool validTrackName(const std::string& name) {
+    if (name.empty() || name.size() > 64 || name.front() == '.' || name.front() == ' ' || name.back() == ' ') return false;
+    for (const char c : name) {
+        const bool ok = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || std::string_view("._- ()[]+,'&#!~@=").find(c) != std::string_view::npos;
+        if (!ok) return false;
+    }
+    return true;
+}
+
 std::string folderTitle(const std::string& root, const std::string& folder) {
     std::string out = root;
     size_t start = 0;
@@ -257,14 +268,18 @@ void UiPresenter::rebuild() {
     if (state->effects.empty() && (screen_ == Screen::Effects || screen_ == Screen::Library || screen_ == Screen::EffectPage || screen_ == Screen::EffectPicker)) {
         screen_ = guitarChain ? Screen::Presets : Screen::Mix;
     }
-    if (state->tracks.empty() && screen_ == Screen::Player) screen_ = Screen::Home;
+    if (state->tracks.empty() && !state->recorder.available && screen_ == Screen::Player) screen_ = Screen::Home;
     if (state->rooms.empty() && screen_ == Screen::Rooms) screen_ = Screen::Home;
     // The tuner screen needs a listening tuner: a mode without a guitar input, or a stopped tuner, sends it home
     if (screen_ == Screen::Tuner && !(state->tuner.available && state->tuner.active)) screen_ = Screen::Home;
 
-    // A save dialog belongs to the preset it was opened for and to edits that still exist
-    if (saveDialog_ != SaveDialog::None &&
-        (!guitarChain || state->presetIndex != dialogPreset_ || (saveDialog_ == SaveDialog::ConfirmOverwrite && !state->presetModified))) {
+    // A save dialog belongs to the preset it was opened for and to edits that still exist; a file dialog to a file that still exists
+    const bool fileDialog = saveDialog_ == SaveDialog::RenameTrack || saveDialog_ == SaveDialog::ConfirmDelete;
+    if (fileDialog) {
+        const bool exists = std::any_of(state->tracks.begin(), state->tracks.end(), [&](const domain::TrackInfo& t) { return t.id == dialogTrack_; });
+        if (!exists || screen_ != Screen::Player) saveDialog_ = SaveDialog::None;
+    } else if (saveDialog_ != SaveDialog::None &&
+               (!guitarChain || state->presetIndex != dialogPreset_ || (saveDialog_ == SaveDialog::ConfirmOverwrite && !state->presetModified))) {
         saveDialog_ = SaveDialog::None;
     }
 
@@ -577,23 +592,82 @@ void UiPresenter::rebuild() {
     v.cloneName = cloneName_;
     std::string cleanName;
     v.cloneNameValid = domain::normalizePresetName(cloneName_, cleanName);
-    if (saveDialog_ == SaveDialog::ConfirmOverwrite) v.saveDialogText = "Overwrite " + v.effectsTitle.substr(0, v.effectsTitle.size() - (state->presetModified ? 2 : 0)) + "?";
-    else if (saveDialog_ == SaveDialog::CloneName) v.saveDialogText = "Name of the copy";
+    if (saveDialog_ == SaveDialog::ConfirmOverwrite) {
+        v.saveDialogText = "Overwrite " + v.effectsTitle.substr(0, v.effectsTitle.size() - (state->presetModified ? 2 : 0)) + "?";
+        v.saveDialogDetail = "The saved settings of this preset are replaced.";
+        v.saveDialogButton = "Overwrite";
+    } else if (saveDialog_ == SaveDialog::CloneName) {
+        v.saveDialogText = "Name of the copy";
+        v.saveDialogCaption = "NAME OF THE COPY";
+        v.saveDialogButton = "Save copy";
+    } else if (saveDialog_ == SaveDialog::RenameTrack) {
+        v.saveDialogText = "New name";
+        v.saveDialogCaption = "NEW NAME OF THE RECORDING";
+        v.saveDialogButton = "Rename";
+        v.cloneNameValid = validTrackName(cloneName_);
+    } else if (saveDialog_ == SaveDialog::ConfirmDelete) {
+        std::string name = dialogTrack_;
+        for (const auto& t : state->tracks) {
+            if (t.id == dialogTrack_) name = t.name;
+        }
+        v.saveDialogText = "Delete " + name + "?";
+        v.saveDialogDetail = "The file is removed from the card.";
+        v.saveDialogButton = "Delete";
+    }
 
     {
         const domain::PlayerState& pl = state->player;
+        const domain::RecorderState& rec = state->recorder;
         const int trackCount = static_cast<int>(state->tracks.size());
         const bool loaded = pl.trackIndex >= 0 && pl.trackIndex < trackCount;
-        v.playerTab = trackCount > 0;
-        for (int i = 0; i < trackCount; ++i) {
+        v.playerTab = trackCount > 0 || rec.available;
+        // One folder at a time, as on the Presets screen
+        std::vector<std::string> folders;
+        for (const auto& t : state->tracks) folders.push_back(t.folder);
+        const bool exists = trackFolder_.empty() ||
+                            std::any_of(folders.begin(), folders.end(), [&](const std::string& f) { return within(f, trackFolder_); });
+        if (!exists) trackFolder_.clear();
+        trackTargets_.clear();
+        if (!trackFolder_.empty()) {
             Row r;
-            r.text = state->tracks[static_cast<size_t>(i)].name;
+            r.text = "Back";
+            r.detail = parentOf(trackFolder_).empty() ? "Files" : lastName(parentOf(trackFolder_));
+            r.icon = RowIcon::Back;
+            v.tracks.push_back(std::move(r));
+            trackTargets_.push_back({RowTarget::Kind::Back, -1, parentOf(trackFolder_)});
+        }
+        const std::string playingFolder =
+            loaded && pl.state == domain::PlaybackState::Playing ? state->tracks[static_cast<size_t>(pl.trackIndex)].folder : std::string("\n");
+        for (const std::string& sub : subfolders(folders, trackFolder_)) {
+            const auto count = std::count_if(folders.begin(), folders.end(), [&](const std::string& f) { return within(f, sub); });
+            Row r;
+            r.text = lastName(sub);
+            r.detail = format("%d file%s", static_cast<int>(count), count == 1 ? "" : "s");
+            r.active = within(playingFolder, sub);
+            r.icon = RowIcon::Folder;
+            v.tracks.push_back(std::move(r));
+            trackTargets_.push_back({RowTarget::Kind::Folder, -1, sub});
+        }
+        for (int i = 0; i < trackCount; ++i) {
+            const domain::TrackInfo& t = state->tracks[static_cast<size_t>(i)];
+            if (t.folder != trackFolder_) continue;
+            Row r;
+            r.text = t.name;
+            if (rec.recording && t.id == rec.path) r.detail = "Recording";
             if (i == pl.trackIndex) {
                 r.active = pl.state == domain::PlaybackState::Playing;
                 r.detail = pl.state == domain::PlaybackState::Playing ? "Playing" : pl.state == domain::PlaybackState::Finished ? "Finished" : "";
             }
             v.tracks.push_back(std::move(r));
+            trackTargets_.push_back({RowTarget::Kind::Item, i, {}});
         }
+        v.trackFolderText = trackFolder_.empty() ? std::string() : folderTitle("Files", trackFolder_);  // the root needs no title
+        v.playerLoop = pl.loop;
+        v.recordAvailable = rec.available;
+        v.recording = rec.recording;
+        v.recordText = rec.recording ? "Stop " + clockText(rec.elapsedMs) : std::string("Record");
+        v.trackEditable = loaded && state->tracks[static_cast<size_t>(pl.trackIndex)].recording &&
+                          !(rec.recording && rec.path == state->tracks[static_cast<size_t>(pl.trackIndex)].id);
         v.playerPlaying = pl.state == domain::PlaybackState::Playing;
         v.playerButtonText = v.playerPlaying ? "Stop" : "Play";
         v.playerTitle = loaded && pl.state != domain::PlaybackState::Stopped ? state->tracks[static_cast<size_t>(pl.trackIndex)].name
@@ -612,6 +686,16 @@ void UiPresenter::rebuild() {
         if (!pl.error.empty()) {
             v.playerStatus = pl.error;
             v.playerStatusSeverity = Severity::Error;
+        } else if (rec.recording) {
+            v.playerStatus = "Recording to " + rec.path + (rec.droppedMs > 0 ? format(", %u ms lost (card too slow)", rec.droppedMs) : std::string());
+            v.playerStatusSeverity = rec.droppedMs > 0 ? Severity::Warning : Severity::Error;
+        } else if (!rec.error.empty()) {
+            v.playerStatus = rec.error;
+            v.playerStatusSeverity = Severity::Error;
+        } else if (trackCount == 0) {
+            // A new card or folder: say where files go
+            v.playerStatus = "No audio file yet: copy .mp3 or .wav files into the tracks folder";
+            v.playerStatusSeverity = Severity::Neutral;
         } else if (v.playerPlaying && pl.underruns > 0) {
             v.playerStatus = format("Playing, decoder late %llu time%s", static_cast<unsigned long long>(pl.underruns), pl.underruns == 1 ? "" : "s");
             v.playerStatusSeverity = Severity::Warning;
@@ -820,7 +904,7 @@ void UiPresenter::showScreen(Screen screen) {
     if (screen == Screen::Presets && !guitarChain) screen = Screen::Mix;
     if (screen == Screen::Mix && guitarChain) screen = Screen::Presets;
     if (screen == Screen::Effects && backend_.state()->effects.empty()) return;
-    if (screen == Screen::Player && backend_.state()->tracks.empty()) return;
+    if (screen == Screen::Player && backend_.state()->tracks.empty() && !backend_.state()->recorder.available) return;
     if (screen == Screen::Rooms && backend_.state()->rooms.empty()) return;
     if (screen == Screen::Library || screen == Screen::EffectPage || screen == Screen::EffectPicker) return;  // open from the chain
     if (screen == Screen::Audio) {
@@ -829,6 +913,13 @@ void UiPresenter::showScreen(Screen screen) {
     }
     if (screen == screen_) return;
     if (screen_ == Screen::Tuner) closeTuner();
+    if (screen == Screen::Player) {
+        // The list opens where the loaded track is, and lists the files again at once
+        const auto state = backend_.state();
+        const int index = state->player.trackIndex;
+        trackFolder_ = index >= 0 && index < static_cast<int>(state->tracks.size()) ? state->tracks[static_cast<size_t>(index)].folder : std::string();
+        nextRescanMs_ = 0;
+    }
     if (screen == Screen::Presets) {
         // The list opens where the active preset is, and lists the files again at once
         const auto state = backend_.state();
@@ -843,7 +934,7 @@ void UiPresenter::showScreen(Screen screen) {
 }
 
 void UiPresenter::rescanWhenDue() {
-    if (screen_ != Screen::Presets && screen_ != Screen::Library) return;
+    if (screen_ != Screen::Presets && screen_ != Screen::Library && screen_ != Screen::Player) return;
     if (nowMs_ < nextRescanMs_) return;
     nextRescanMs_ = nowMs_ + kRescanPeriodMs;
     backend_.submit(domain::Command::rescanLibrary());  // quiet: nothing to report when nothing changed
@@ -1012,10 +1103,19 @@ void UiPresenter::toggleStreamMute(int row) {
 }
 
 void UiPresenter::playTrackRow(int row) {
+    if (trackTargets_.empty()) rebuild();  // rows are known once the view was built
+    if (row < 0 || row >= static_cast<int>(trackTargets_.size())) return;
+    const RowTarget target = trackTargets_[static_cast<size_t>(row)];
+    if (target.kind == RowTarget::Kind::Back || target.kind == RowTarget::Kind::Folder) {
+        trackFolder_ = target.folder;
+        rebuild();
+        return;
+    }
     const auto state = backend_.state();
-    if (row < 0 || row >= static_cast<int>(state->tracks.size())) return;
-    const std::string name = state->tracks[static_cast<size_t>(row)].name;
-    send(domain::Command::playTrack(row), [&] { return "Playing " + name; },
+    if (target.index < 0 || target.index >= static_cast<int>(state->tracks.size())) return;
+    const int index = target.index;
+    const std::string name = state->tracks[static_cast<size_t>(index)].name;
+    send(domain::Command::playTrack(index), [&] { return "Playing " + name; },
          [&] {
              const std::string& why = backend_.state()->player.error;
              return why.empty() ? std::string("Cannot play ") + name : why;
@@ -1046,8 +1146,59 @@ void UiPresenter::togglePlayback() {
         stopTrack();
         return;
     }
-    const int last = state->player.trackIndex;
-    playTrackRow(last >= 0 && last < static_cast<int>(state->tracks.size()) ? last : 0);
+    // Plays again the last track, else the first file of the folder on screen
+    int index = state->player.trackIndex;
+    if (index < 0 || index >= static_cast<int>(state->tracks.size())) {
+        index = -1;
+        for (const RowTarget& t : trackTargets_) {
+            if (t.kind == RowTarget::Kind::Item && index < 0) index = t.index;
+        }
+    }
+    if (index < 0) return;
+    const std::string name = state->tracks[static_cast<size_t>(index)].name;
+    send(domain::Command::playTrack(index), [&] { return "Playing " + name; },
+         [&] {
+             const std::string& why = backend_.state()->player.error;
+             return why.empty() ? std::string("Cannot play ") + name : why;
+         });
+}
+
+void UiPresenter::toggleLoop() {
+    const bool loop = !backend_.state()->player.loop;
+    send(domain::Command::setTrackLoop(loop), [&] { return std::string(loop ? "Loop on" : "Loop off"); });
+}
+
+void UiPresenter::toggleRecording() {
+    const auto state = backend_.state();
+    if (!state->recorder.available) return;
+    const bool start = !state->recorder.recording;
+    send(domain::Command::record(start), [&] {
+             const auto now = backend_.state();
+             return start ? "Recording to " + now->recorder.path : "Saved " + now->recorder.path;
+         },
+         [&] {
+             const std::string& why = backend_.state()->recorder.error;
+             return why.empty() ? std::string(start ? "Cannot record" : "Cannot finish the recording") : why;
+         });
+}
+
+void UiPresenter::requestTrackRename() {
+    const auto state = backend_.state();
+    const int index = state->player.trackIndex;
+    if (index < 0 || index >= static_cast<int>(state->tracks.size()) || !state->tracks[static_cast<size_t>(index)].recording) return;
+    saveDialog_ = SaveDialog::RenameTrack;
+    dialogTrack_ = state->tracks[static_cast<size_t>(index)].id;
+    cloneName_ = state->tracks[static_cast<size_t>(index)].name;
+    rebuild();
+}
+
+void UiPresenter::requestTrackDelete() {
+    const auto state = backend_.state();
+    const int index = state->player.trackIndex;
+    if (index < 0 || index >= static_cast<int>(state->tracks.size()) || !state->tracks[static_cast<size_t>(index)].recording) return;
+    saveDialog_ = SaveDialog::ConfirmDelete;
+    dialogTrack_ = state->tracks[static_cast<size_t>(index)].id;
+    rebuild();
 }
 
 void UiPresenter::setTrackGainDb(float db) {
@@ -1387,7 +1538,7 @@ void UiPresenter::requestClone() {
 }
 
 void UiPresenter::setCloneName(const std::string& text) {
-    if (saveDialog_ != SaveDialog::CloneName || text == cloneName_) return;
+    if ((saveDialog_ != SaveDialog::CloneName && saveDialog_ != SaveDialog::RenameTrack) || text == cloneName_) return;
     cloneName_ = text;
     rebuild();
 }
@@ -1397,8 +1548,31 @@ void UiPresenter::confirmSave() {
     if (dialog == SaveDialog::None) return;
     std::string name;
     if (dialog == SaveDialog::CloneName && !domain::normalizePresetName(cloneName_, name)) return;  // the button is disabled too
+    if (dialog == SaveDialog::RenameTrack && !validTrackName(cloneName_)) return;
     saveDialog_ = SaveDialog::None;
     const auto state = backend_.state();
+    if (dialog == SaveDialog::RenameTrack || dialog == SaveDialog::ConfirmDelete) {
+        int index = -1;
+        for (size_t i = 0; i < state->tracks.size(); ++i) {
+            if (state->tracks[i].id == dialogTrack_) index = static_cast<int>(i);
+        }
+        if (index < 0) {
+            notify("The file is gone", Severity::Error);
+            rebuild();
+            return;
+        }
+        const std::string old = state->tracks[static_cast<size_t>(index)].name;
+        const std::string typed = cloneName_;
+        const auto failure = [&] {
+            return dialog == SaveDialog::RenameTrack ? "Cannot rename " + old + " (is the name taken?)" : "Cannot delete " + old;
+        };
+        if (dialog == SaveDialog::RenameTrack) {
+            send(domain::Command::renameTrack(index, typed), [&] { return "Renamed to " + typed; }, failure);
+        } else {
+            send(domain::Command::deleteTrack(index), [&] { return "Deleted " + old; }, failure);
+        }
+        return;
+    }
     if (dialog == SaveDialog::ConfirmOverwrite) {
         const std::string saved = state->presetIndex >= 0 && state->presetIndex < static_cast<int>(state->presets.size())
                                       ? state->presets[static_cast<size_t>(state->presetIndex)].name

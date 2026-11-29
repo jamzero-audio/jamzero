@@ -257,6 +257,9 @@ std::shared_ptr<NodeInstance> NodeController::build(const config::LoadedPackage&
         return nullptr;
     };
 
+    // Instances the audio thread left behind go first: on the ESP32-P4 one takes about 100 KB of internal RAM, and keeping
+    // them until after the next build held three at once, which ran internal RAM out (FreeRTOS could not create a mutex)
+    host_.collectRetired();
     ModeOptions options;
     options.mode = mode;
     options.room = room;

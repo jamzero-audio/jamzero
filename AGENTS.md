@@ -117,7 +117,26 @@ budget: DSP is sized for it, and latency or capacity claims need a measurement o
   keep them in sync when the board changes. Codec ADC/DAC delays and the I2S block latency are assumptions until measured (M6).
 - Audio: 48 kHz, 24-bit, full duplex; float32 inside; conversion at the codec and network boundaries; the PCM depth on the wire is negotiated with
   AoO (`audio.bit_depth`: 16, 24 or 32 float).
-- Display: the 480x640 DSI touch panel in landscape (640x480); LVGL is not built for the P4 yet.
+- Display: Waveshare 2.8inch DSI LCD (480x640, held in landscape 640x480 with the panel's native top edge on the right) on
+  the dev board's DISPLAY connector (J2; J1 next to it is the camera's, same 22 pins). `esp_display.cpp`: its power and
+  backlight MCU at I2C 0x45 on the shield's bus gets Waveshare's six undocumented writes (from their `esp_lcd_dsi` v2.0.0),
+  then MIPI DSI 2 lanes at 1250 Mbit/s, PHY on LDO 3 at 2.5 V, RGB565 frame buffer in PSRAM refreshed by the DPI DMA (48 MHz
+  pixel clock, Waveshare's timings); no panel answering = the node runs headless. `esp_ui.cpp` (live mode): the LVGL screens
+  of `libs/ui` on a task of their own (core 0, priority 2, 48 KB stack in PSRAM). LVGL draws RGB565 in bands of 16 lines
+  (`UiConfig::flushBand`), each band is rotated and copied into the frame buffer by the 2D DMA. A first version drew the
+  whole 32-bit frame (1.2 MB of PSRAM) and copied it by CPU: the audio went from 49% to 87% mean with about 1,300 blocks over
+  budget per 5 s (the shared L2 cache, ASSUMED); the panel refreshing alone costs nothing measurable (49.3%). Measured with
+  the bands (Marshall 1959 FIR preset, no guitar): audio 49-50% mean, worst 56-90% while the screen redraws, 0 blocks over
+  after the first; a full screen takes 100-140 ms to draw (slow), a tab or button 12-40 ms; internal RAM 80 KiB free at
+  worst (the LVGL pool, 500 KiB, is in PSRAM through `jamzero_lvgl_pool_alloc`). Commands from the screen run on a worker
+  with a 48 KB internal stack (`ui-cmd`): flash reads and writes switch the cache off, which a task with a PSRAM stack
+  must not be running (a flash write from the UI task reset the board in a loop). LVGL is built with -Os (the app partition
+  was 9 KB short at -O3; 4% left now; the flash is 32 MB but configured as 4 MB).
+- Touch: GT911 at I2C 0x14, read every 10 ms by its own task (`touch`, priority 3) so a tap during a redraw is not lost; a
+  press released before LVGL reads the pointer still clicks (`UiView::setPointer` latches it). Its reported size (480 x 640)
+  does not match its axes: x runs along the 640-pixel side, both reversed, scales 1.36 and 0.70. The mapping is a fixed
+  affine fit of five targets tapped on the first panel (9.9 px at worst; ASSUMED the same for every panel of the model).
+  There is no calibration on the device: nobody would know to start one, and a screen touched at boot must not open it.
 - Cache arbiter livelock (all P4 revisions, confirmed by Espressif in esp-idf#19369, not fixed in IDF 6.1): with the L1 D-cache
   preload arbitration that `cache_hal_init()` sets ("arbitrary"), one core spinning on a cached address while the other misses can
   livelock, seen as a store/load access fault at a valid address. At boot it hit the ROM memset of `prvInitialiseNewTask` on 28 of 60
@@ -724,7 +743,7 @@ not run: no Rosetta on the development Mac).
 - The Rooms screen lists the streams received from peers (`StreamState::remote`, set from the bus input origin; the local inputs and the track player are not listed) with a local Mute button in every mode.
 - The last mode, preset and room are saved through `node::ISettingsStore` (`ControllerSettings::store`) and restored on the first import
  after boot; the desktop platform has `FileSettingsStore`, the ESP32-P4 has no store yet (it boots from the package values).
-- LVGL is vendored in `third_party/lvgl` and configured by `libs/ui/lvgl_conf/lv_conf.h`. It is not built for the ESP32-P4 yet.
+- LVGL is vendored in `third_party/lvgl` and configured by `libs/ui/lvgl_conf/lv_conf.h` (on the ESP32-P4 its pool is in PSRAM and Kconfig is bypassed; see Hardware).
 
 ESP32-P4 (needs ESP-IDF 6.1 and `esp-emu`):
 

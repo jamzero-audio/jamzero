@@ -71,6 +71,17 @@ bool EspI2cBus::readRegister(uint8_t address, uint8_t reg, uint8_t& value) {
     return i2c_master_transmit_receive(dev, &reg, 1, &value, 1, kI2cTimeoutMs) == ESP_OK;
 }
 
+bool EspI2cBus::probe(uint8_t address) {
+    return bus_ && i2c_master_probe(bus_, address, kI2cTimeoutMs) == ESP_OK;
+}
+
+bool EspI2cBus::transfer(uint8_t address, const uint8_t* tx, size_t txBytes, uint8_t* rx, size_t rxBytes) {
+    i2c_master_dev_t* dev = device(address);
+    if (!dev) return false;
+    if (rxBytes == 0) return i2c_master_transmit(dev, tx, txBytes, kI2cTimeoutMs) == ESP_OK;
+    return i2c_master_transmit_receive(dev, tx, txBytes, rx, rxBytes, kI2cTimeoutMs) == ESP_OK;
+}
+
 bool EspBoardPins::init() {
     gpio_config_t cfg = {};
     cfg.pin_bit_mask = 1ull << ShieldPins::kLineMode;

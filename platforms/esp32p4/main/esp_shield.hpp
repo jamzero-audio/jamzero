@@ -1,6 +1,7 @@
 #pragma once
 
 #include <atomic>
+#include <cstddef>
 #include <cstdint>
 #include <string>
 
@@ -33,6 +34,10 @@ public:
     bool init(std::string* error);
     bool writeRegister(uint8_t address, uint8_t reg, uint8_t value) override;
     bool readRegister(uint8_t address, uint8_t reg, uint8_t& value) override;
+    // Whether a device acknowledges this address (an I2C scan)
+    bool probe(uint8_t address);
+    // Writes `tx`, then reads `rxBytes` into `rx` when rxBytes > 0 (devices with 16-bit registers, such as the touch controller)
+    bool transfer(uint8_t address, const uint8_t* tx, size_t txBytes, uint8_t* rx, size_t rxBytes);
 
 private:
     i2c_master_dev_t* device(uint8_t address);
@@ -41,7 +46,7 @@ private:
     struct Slot {
         uint8_t address = 0;
         i2c_master_dev_t* handle = nullptr;
-    } slots_[2];
+    } slots_[4];  // the codec, the display MCU, the touch controller
 };
 
 // LINE_MODE GPIO: boots high (line input), like the pull-up on the shield

@@ -24,6 +24,8 @@
 #include "esp_cpu.h"
 #include "esp_heap_caps.h"
 #include "esp_control.hpp"
+#include "esp_display.hpp"
+#include "esp_ui.hpp"
 #include "esp_platform.hpp"
 #include "esp_shield.hpp"
 #include "esp_random.h"
@@ -171,6 +173,7 @@ struct App {
     std::atomic<uint64_t> liveSum{0};
     std::atomic<uint32_t> liveBlocks{0};
     std::unique_ptr<device::AudioShield> shield;
+    esp::DisplayInfo display;  // empty when no panel answered
     node::NodeHost host{output, kBlock};
     std::unique_ptr<node::NodeController> controller;
 
@@ -415,6 +418,19 @@ bool shieldPhase() {
     std::printf("  ES8388 at 0x%02x: %s after %.0f ms (registers read back, input %s)\n", device::es8388::kAddress,
                 ok ? "started" : "NOT STARTED", static_cast<double>(esp_timer_get_time() - t0) / 1000.0,
                 a.shield->inputMode() == device::InputMode::Instrument ? "instrument" : "line");
+#if CONFIG_JAMZERO_REAL_I2S
+    // The DSI panel shares the shield's I2C bus; without one the node runs headless
+    std::string displayError;
+    const bool shown = esp::startDisplay(a.i2c, a.display, &displayError);
+    std::printf("  I2C devices:");
+    for (uint8_t d : a.display.i2cDevices) std::printf(" 0x%02x", d);
+    std::printf("\n");
+    if (shown) {
+        std::printf("  display: %ux%u DSI panel on\n", static_cast<unsigned>(a.display.width), static_cast<unsigned>(a.display.height));
+    } else {
+        std::printf("  display: %s\n", displayError.c_str());
+    }
+#endif
     return ok;
 }
 
@@ -1302,6 +1318,10 @@ void controlTaskMain(void*) {
     controlConfig.device = controlApi->state()->name;
     controlConfig.firmware = "ESP32-P4";
     esp::startSerialControl(*controlApi, controlConfig);
+    if (a.display.frameBuffer) {
+        const bool ui = esp::startUi(a.display, a.i2c, a.host, *a.controller);
+        std::printf("  ui: %s\n", ui ? "touchscreen started (landscape 640x480)" : "could not start its task");
+    }
     std::printf("  control: on the USB serial console (%u baud)\n", static_cast<unsigned>(CONFIG_ESP_CONSOLE_UART_BAUDRATE));
     command("set_volume 0 dB", Command::setVolume(0.0f));
     xTaskNotifyGive(a.audioTask);

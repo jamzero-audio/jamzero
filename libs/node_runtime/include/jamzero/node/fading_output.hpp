@@ -1,5 +1,6 @@
 #pragma once
 
+#include <atomic>
 #include <vector>
 
 #include "jamzero/audio_io.hpp"
@@ -20,9 +21,15 @@ public:
     // True when the ramp has finished
     bool settled() const noexcept { return remaining_ == 0; }
     float gain() const noexcept { return gain_; }
+    // Also hands every block, as it leaves, to `tap` (the recorder; nullptr = none); it must outlive the output
+    void setTap(IAudioOutput* tap) noexcept { tap_.store(tap, std::memory_order_release); }
 
 private:
+    // Writes to the target and the tap
+    void forward(const ConstAudioBlock& block) noexcept;
+
     IAudioOutput& target_;
+    std::atomic<IAudioOutput*> tap_{nullptr};
     uint32_t maxFrames_;
     float gain_ = 1.0f;
     float targetGain_ = 1.0f;

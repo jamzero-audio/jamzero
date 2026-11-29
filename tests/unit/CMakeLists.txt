@@ -37,6 +37,7 @@ jamzero_add_test(test_config SOURCES test_config.cpp LIBS jamzero::config jamzer
 jamzero_add_test(test_authoring SOURCES test_authoring.cpp LIBS jamzero::config jamzero::testkit)
 jamzero_add_test(test_tuner SOURCES test_tuner.cpp LIBS jamzero::tuner jamzero::testkit jamzero::alloc_guard)
 jamzero_add_test(test_player SOURCES test_player.cpp LIBS jamzero::player)
+jamzero_add_test(test_media SOURCES test_media.cpp LIBS jamzero::player jamzero::alloc_guard)
 target_compile_definitions(test_player PRIVATE JAMZERO_PLAYER_FIXTURE_DIR="${CMAKE_SOURCE_DIR}/tests/fixtures/player")
 foreach(t test_tuner test_stages test_neural test_nam test_wavenet_int16 test_fir_amp test_guitar_chain test_guitar_realtime test_config test_authoring)
     target_compile_definitions(${t} PRIVATE ${JAMZERO_FIXTURE_DEF})

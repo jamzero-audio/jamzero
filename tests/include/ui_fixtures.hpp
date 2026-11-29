@@ -152,8 +152,17 @@ inline domain::DeviceState makeUiAudioState() {
 // A guitar node whose card has three backing tracks, nothing playing
 inline domain::DeviceState makeUiPlayerState() {
     domain::DeviceState s = makeUiDeviceState();
-    s.tracks = {{"tracks/Blues in A.mp3", "Blues in A"}, {"tracks/Funk groove.mp3", "Funk groove"}, {"tracks/Slow ballad.mp3", "Slow ballad"}};
+    s.tracks = {{"tracks/Blues in A.mp3", "Blues in A", "", false}, {"tracks/Funk groove.mp3", "Funk groove", "", false}, {"tracks/Slow ballad.mp3", "Slow ballad", "", false}};
     s.streams = {{domain::kTrackStreamId, "Track", 0.0f, false}};
+    return s;
+}
+
+// A card that can be recorded to, with two recordings next to the backing tracks
+inline domain::DeviceState makeUiRecorderState() {
+    domain::DeviceState s = makeUiPlayerState();
+    s.tracks.insert(s.tracks.begin(), {{"recordings/rec-001.wav", "rec-001", "recordings", true},
+                                       {"recordings/Riff idea.wav", "Riff idea", "recordings", true}});
+    s.recorder.available = true;
     return s;
 }
 
@@ -213,6 +222,7 @@ public:
             }
             p.state = domain::PlaybackState::Playing;
             p.trackIndex = command.index;
+            p.loop = state->player.loop;
             p.durationMs = 125000;
             p.durationExact = true;
             device_.setPlayer(p);
@@ -232,6 +242,46 @@ public:
             p.positionMs = 0;
             p.durationMs = 0;
             device_.setPlayer(p);
+            return domain::CommandStatus::Ok;
+        }
+        // Loop, recording, rename and delete as the node controller does them
+        if (command.type == domain::CommandType::SetTrackLoop) {
+            domain::PlayerState p = device_.snapshot()->player;
+            p.loop = command.flag;
+            device_.setPlayer(p);
+            return domain::CommandStatus::Ok;
+        }
+        if (command.type == domain::CommandType::Record) {
+            const auto state = device_.snapshot();
+            domain::RecorderState r = state->recorder;
+            if (!r.available) return domain::CommandStatus::Unsupported;
+            if (command.flag && !r.recording) {
+                r.recording = true;
+                r.path = "recordings/rec-002.wav";
+                r.elapsedMs = 0;
+            } else if (!command.flag && r.recording) {
+                r.recording = false;
+                auto tracks = state->tracks;
+                tracks.insert(tracks.begin() + 1, {r.path, "rec-002", "recordings", true});
+                const domain::PlayerState p = state->player;
+                device_.setTracks(tracks);
+                device_.setPlayer(p);
+            }
+            device_.setRecorder(r);
+            return domain::CommandStatus::Ok;
+        }
+        if (command.type == domain::CommandType::RenameTrack || command.type == domain::CommandType::DeleteTrack) {
+            const auto state = device_.snapshot();
+            if (command.index < 0 || static_cast<size_t>(command.index) >= state->tracks.size()) return domain::CommandStatus::InvalidArgument;
+            if (!state->tracks[static_cast<size_t>(command.index)].recording) return domain::CommandStatus::InvalidArgument;
+            auto tracks = state->tracks;
+            if (command.type == domain::CommandType::DeleteTrack) {
+                tracks.erase(tracks.begin() + command.index);
+            } else {
+                tracks[static_cast<size_t>(command.index)].name = command.text;
+                tracks[static_cast<size_t>(command.index)].id = "recordings/" + command.text + ".wav";
+            }
+            device_.setTracks(tracks);  // the player stops, as the controller stops a renamed or deleted file
             return domain::CommandStatus::Ok;
         }
         if (command.type == domain::CommandType::SetEffectType) return setEffectType(command);

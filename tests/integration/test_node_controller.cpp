@@ -160,11 +160,14 @@ TEST_CASE("Each operating mode is a different audio graph built from the same pa
         CHECK(state->presetIndex == 0);
         CHECK(state->rooms.size() == 1);
         CHECK(state->roomIndex == 0);
-        // The local guitar is not a peer, the streams received from the room are
-        REQUIRE(state->streams.size() == 3);
+        // The local guitar and the track player (the package can be recorded to) are not peers, the streams from the room are
+        REQUIRE(state->streams.size() == 4);
         CHECK_FALSE(state->streams[0].remote);
-        CHECK(state->streams[1].remote);
+        CHECK(state->streams[1].id == node::kTrackInputId);
+        CHECK_FALSE(state->streams[1].remote);
         CHECK(state->streams[2].remote);
+        CHECK(state->streams[3].remote);
+        CHECK(cfg.sendStreams[0].mixInputId == node::kTrackInputId);  // the room hears the track inside our stream
         CHECK(rig.controller.report().presets.size() == 2);
     }
     {
@@ -1153,9 +1156,21 @@ TEST_CASE("Track commands are validated and report a track that cannot be opened
     CHECK(rig.host.current()->node->device().apply(Command::playTrack(0)) == CommandStatus::Unsupported);
 }
 
-TEST_CASE("Without tracks there is no player") {
+namespace {
+
+// A card with nothing on it that cannot be written to
+struct EmptyReadOnlySource final : config::IFileSource {
+    bool fileSize(const std::string&, uint64_t&) override { return false; }
+    bool read(const std::string&, uint64_t, std::vector<uint8_t>&, std::string*) override { return false; }
+};
+
+}  // namespace
+
+TEST_CASE("Without files or a card to record to there is no player") {
     PackageBuilder b = standardPackage();
-    Rig rig(b);
+    node::ControllerSettings settings;
+    settings.media = std::make_shared<EmptyReadOnlySource>();
+    Rig rig(b, settings);
     REQUIRE_MESSAGE(rig.import(), rig.error);
     const auto state = playerState(rig);
     CHECK(state->tracks.empty());
@@ -1163,6 +1178,8 @@ TEST_CASE("Without tracks there is no player") {
     CHECK(rig.controller.submit(Command::playTrack(0)) == CommandStatus::Unsupported);
     CHECK(rig.controller.submit(Command::stopTrack()) == CommandStatus::Unsupported);
     CHECK(rig.controller.submit(Command::seekTrack(0)) == CommandStatus::Unsupported);
+    CHECK(rig.controller.submit(Command::record(true)) == CommandStatus::Unsupported);
+    CHECK_FALSE(state->recorder.available);
 }
 
 TEST_CASE("Playing a track allocates nothing on the audio thread") {
@@ -1509,4 +1526,182 @@ TEST_CASE("The platform hears of every active mode, to set the shield's input im
     const size_t before = active.size();
     CHECK(rig.controller.submit(Command::changeMode(static_cast<DeviceMode>(42))) != CommandStatus::Ok);
     CHECK(active.size() == before);
+}
+
+TEST_CASE("Recording takes what is heard into numbered WAV files of the recordings folder") {
+    PackageBuilder b = packageWithTracks();
+    b.add("recordings/rec-007.wav", std::string(44, '\0'));  // numbering continues after the highest
+    Rig rig(b);
+    REQUIRE_MESSAGE(rig.import(), rig.error);
+    auto state = playerState(rig);
+    CHECK(state->recorder.available);
+    CHECK_FALSE(state->recorder.recording);
+    rig.run(50);
+    const size_t start = rig.output.frames();
+    REQUIRE(rig.controller.submit(Command::record(true)) == CommandStatus::Ok);
+    CHECK(rig.controller.submit(Command::record(true)) == CommandStatus::Ok);  // already recording
+    rig.run(1);
+    state = playerState(rig);
+    CHECK(state->recorder.recording);
+    CHECK(state->recorder.path == "recordings/rec-008.wav");
+    // A mode change keeps the recording going: every graph writes to the same recorder
+    REQUIRE(rig.controller.submit(Command::changeMode(DeviceMode::Jam)) == CommandStatus::Ok);
+    rig.run(749);
+    const size_t end = rig.output.frames();
+    REQUIRE(rig.controller.submit(Command::record(false)) == CommandStatus::Ok);
+    state = playerState(rig);
+    CHECK_FALSE(state->recorder.recording);
+    CHECK(state->recorder.elapsedMs == 1000);
+    CHECK(state->recorder.droppedMs == 0);
+    CHECK(state->recorder.error.empty());
+
+    // It is listed as a recording, and holds exactly what went to the output
+    int index = -1;
+    for (size_t i = 0; i < state->tracks.size(); ++i) {
+        if (state->tracks[i].id == "recordings/rec-008.wav") index = static_cast<int>(i);
+    }
+    REQUIRE(index >= 0);
+    CHECK(state->tracks[static_cast<size_t>(index)].recording);
+    CHECK(state->tracks[static_cast<size_t>(index)].folder == "recordings");
+    CHECK_FALSE(state->tracks.back().recording);  // tracks/... are not recordings
+    CHECK(state->tracks.back().folder == "tracks");
+    const std::vector<uint8_t>* file = rig.source->find("recordings/rec-008.wav");
+    REQUIRE(file);
+    REQUIRE(file->size() == player::Recorder::kHeaderBytes + (end - start) * 6);
+    float peak = 0.0f;
+    bool same = true;
+    for (size_t f = 0; f < end - start && same; ++f) {
+        const uint8_t* p = file->data() + player::Recorder::kHeaderBytes + f * 6;
+        const int32_t v = static_cast<int32_t>(static_cast<uint32_t>(p[0]) << 8 | static_cast<uint32_t>(p[1]) << 16 | static_cast<uint32_t>(p[2]) << 24) >> 8;
+        const float heard = rig.output.channel(0)[start + f];
+        peak = std::max(peak, std::fabs(heard));
+        same = std::fabs(static_cast<float>(v) / 8388607.0f - heard) < 2e-7f;
+        if (!same) FAIL("frame " << f << ": " << v << " vs " << heard);
+    }
+    CHECK(peak > 0.05f);
+
+    REQUIRE(rig.controller.submit(Command::record(true)) == CommandStatus::Ok);
+    CHECK(playerState(rig)->recorder.path == "recordings/rec-009.wav");
+    rig.run(10);
+    REQUIRE(rig.controller.submit(Command::record(false)) == CommandStatus::Ok);
+}
+
+TEST_CASE("A recorder thread of its own writes the card; a failing card stops the recording, not the track") {
+    node::ControllerSettings settings;
+    settings.recorderThread = true;
+    Rig rig(packageWithTracks(), settings);
+    REQUIRE_MESSAGE(rig.import(), rig.error);
+    REQUIRE(rig.controller.submit(Command::setTrackLoop(true)) == CommandStatus::Ok);  // the test file is short
+    REQUIRE(rig.controller.submit(Command::playTrack(0)) == CommandStatus::Ok);
+    REQUIRE(rig.controller.submit(Command::record(true)) == CommandStatus::Ok);
+    rig.run(300);  // service() alone: nothing is written yet
+    const std::vector<uint8_t>* file = rig.source->find("recordings/rec-001.wav");
+    REQUIRE(file);
+    CHECK(file->size() <= player::Recorder::kHeaderBytes);
+    rig.controller.serviceRecorder();  // one whole chunk of the 300 blocks; the rest waits for the next chunk or the stop
+    file = rig.source->find("recordings/rec-001.wav");
+    REQUIRE(file);
+    CHECK(file->size() == player::Recorder::kHeaderBytes + player::RecorderConfig{}.writeFrames * 6);
+
+    rig.source->failWrites(true);  // the card stops answering
+    rig.run(300);  // a whole chunk is due
+    rig.controller.serviceRecorder();
+    rig.run(1);
+    const auto state = playerState(rig);
+    CHECK_FALSE(state->recorder.recording);
+    CHECK(state->recorder.error.find("write error") != std::string::npos);
+    CHECK(state->player.state == domain::PlaybackState::Playing);
+    rig.source->failWrites(false);
+}
+
+TEST_CASE("The card is not scanned while it records or plays") {
+    Rig rig(packageWithTracks());
+    REQUIRE_MESSAGE(rig.import(), rig.error);
+    const size_t before = playerState(rig)->tracks.size();
+    REQUIRE(rig.controller.submit(Command::record(true)) == CommandStatus::Ok);
+    rig.source->add("tracks/new.wav", std::string(44, '\0'));
+    CHECK(rig.controller.submit(Command::rescanLibrary()) == CommandStatus::Ok);
+    rig.run(1);
+    CHECK(playerState(rig)->tracks.size() == before);  // left alone while recording
+    REQUIRE(rig.controller.submit(Command::record(false)) == CommandStatus::Ok);
+    CHECK(playerState(rig)->tracks.size() == before + 2);  // the stop reads it again: the recording and the new file
+
+    REQUIRE(rig.controller.submit(Command::playTrack(0)) == CommandStatus::Ok);
+    rig.source->add("tracks/other.wav", std::string(44, '\0'));
+    CHECK(rig.controller.submit(Command::rescanLibrary()) == CommandStatus::Ok);
+    CHECK(playerState(rig)->tracks.size() == before + 2);  // nor while playing
+    REQUIRE(rig.controller.submit(Command::stopTrack()) == CommandStatus::Ok);
+    CHECK(rig.controller.submit(Command::rescanLibrary()) == CommandStatus::Ok);
+    CHECK(playerState(rig)->tracks.size() == before + 3);
+}
+
+TEST_CASE("Recordings are renamed and deleted; other files and bad names are refused") {
+    PackageBuilder b = packageWithTracks();
+    Rig rig(b);
+    REQUIRE_MESSAGE(rig.import(), rig.error);
+    REQUIRE(rig.controller.submit(Command::record(true)) == CommandStatus::Ok);
+    rig.run(100);
+    REQUIRE(rig.controller.submit(Command::record(false)) == CommandStatus::Ok);
+    auto find = [&](const std::string& id) {
+        const auto state = playerState(rig);
+        for (size_t i = 0; i < state->tracks.size(); ++i) {
+            if (state->tracks[i].id == id) return static_cast<int32_t>(i);
+        }
+        return -1;
+    };
+    const int32_t take = find("recordings/rec-001.wav");
+    REQUIRE(take >= 0);
+    for (const std::string& bad : {std::string(), std::string("a/b"), std::string(".hidden"), std::string(" padded"), std::string("semi;colon"),
+                                  std::string(65, 'a')}) {
+        CHECK_MESSAGE(rig.controller.submit(Command::renameTrack(take, bad)) == CommandStatus::InvalidArgument, bad);
+    }
+    CHECK(rig.controller.submit(Command::renameTrack(find("tracks/mono_48k.mp3"), "x")) == CommandStatus::InvalidArgument);
+    CHECK(rig.controller.submit(Command::deleteTrack(find("tracks/mono_48k.mp3"))) == CommandStatus::InvalidArgument);
+    CHECK(rig.controller.submit(Command::renameTrack(99, "x")) == CommandStatus::InvalidArgument);
+
+    REQUIRE(rig.controller.submit(Command::renameTrack(take, "Riff idea (take 2)")) == CommandStatus::Ok);
+    CHECK(find("recordings/rec-001.wav") < 0);
+    const int32_t renamed = find("recordings/Riff idea (take 2).wav");
+    REQUIRE(renamed >= 0);
+    CHECK(playerState(rig)->tracks[static_cast<size_t>(renamed)].name == "Riff idea (take 2)");
+    CHECK(rig.source->find("recordings/Riff idea (take 2).wav") != nullptr);
+
+    // A name in use is refused; the playing file stops before it is deleted
+    rig.source->add("recordings/taken.wav", std::string(44, '\0'));
+    REQUIRE(rig.controller.submit(Command::rescanLibrary()) == CommandStatus::Ok);
+    CHECK(rig.controller.submit(Command::renameTrack(find("recordings/Riff idea (take 2).wav"), "taken")) == CommandStatus::Failed);
+    const int32_t playing = find("recordings/Riff idea (take 2).wav");
+    REQUIRE(rig.controller.submit(Command::playTrack(playing)) == CommandStatus::Ok);
+    rig.run(20);
+    REQUIRE(rig.controller.submit(Command::deleteTrack(playing)) == CommandStatus::Ok);
+    CHECK(find("recordings/Riff idea (take 2).wav") < 0);
+    CHECK(rig.source->find("recordings/Riff idea (take 2).wav") == nullptr);
+    CHECK(playerState(rig)->player.state == domain::PlaybackState::Stopped);
+}
+
+TEST_CASE("A looping track keeps playing and the room hears the track inside our stream") {
+    PackageBuilder b = packageWithTracks();
+    Rig rig(b);
+    REQUIRE_MESSAGE(rig.import(), rig.error);
+    const int32_t mono = [&] {
+        const auto state = playerState(rig);
+        for (size_t i = 0; i < state->tracks.size(); ++i) {
+            if (state->tracks[i].id == "tracks/mono_48k.mp3") return static_cast<int32_t>(i);
+        }
+        return -1;
+    }();
+    REQUIRE(mono >= 0);
+    REQUIRE(rig.controller.submit(Command::setTrackLoop(true)) == CommandStatus::Ok);
+    CHECK(playerState(rig)->player.loop);
+    REQUIRE(rig.controller.submit(Command::playTrack(mono)) == CommandStatus::Ok);
+    const uint32_t duration = [&] {
+        rig.run(100);
+        return playerState(rig)->player.durationMs;
+    }();
+    REQUIRE(duration > 0);
+    rig.run(static_cast<int>(duration * 2 / 1.333));  // twice through
+    CHECK(playerState(rig)->player.state == domain::PlaybackState::Playing);
+    CHECK(playerState(rig)->player.positionMs < duration);
+    REQUIRE(rig.controller.submit(Command::setTrackLoop(false)) == CommandStatus::Ok);
+    CHECK(runUntilPlayback(rig, domain::PlaybackState::Finished, static_cast<int>(duration / 1.333) + 2000));
 }

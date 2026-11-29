@@ -45,6 +45,10 @@ const char* commandTypeName(CommandType type) noexcept {
         case CommandType::PlayTrack: return "PlayTrack";
         case CommandType::StopTrack: return "StopTrack";
         case CommandType::SeekTrack: return "SeekTrack";
+        case CommandType::SetTrackLoop: return "SetTrackLoop";
+        case CommandType::Record: return "Record";
+        case CommandType::RenameTrack: return "RenameTrack";
+        case CommandType::DeleteTrack: return "DeleteTrack";
         case CommandType::SetTuner: return "SetTuner";
         case CommandType::SetModel: return "SetModel";
         case CommandType::SetCabinet: return "SetCabinet";
@@ -161,6 +165,35 @@ Command Command::seekTrack(int32_t positionMs) {
     Command c;
     c.type = CommandType::SeekTrack;
     c.index = positionMs;
+    return c;
+}
+
+Command Command::setTrackLoop(bool loop) {
+    Command c;
+    c.type = CommandType::SetTrackLoop;
+    c.flag = loop;
+    return c;
+}
+
+Command Command::record(bool start) {
+    Command c;
+    c.type = CommandType::Record;
+    c.flag = start;
+    return c;
+}
+
+Command Command::renameTrack(int32_t trackIndex, std::string name) {
+    Command c;
+    c.type = CommandType::RenameTrack;
+    c.index = trackIndex;
+    c.text = std::move(name);
+    return c;
+}
+
+Command Command::deleteTrack(int32_t trackIndex) {
+    Command c;
+    c.type = CommandType::DeleteTrack;
+    c.index = trackIndex;
     return c;
 }
 

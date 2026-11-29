@@ -36,6 +36,8 @@ struct SendStreamConfig {
     };
     std::vector<Destination> destinations;
     uint32_t channels = 0;  // channels sent (0 = the bus input's count); 1 from a stereo input sends the mean of its first two
+    // A local bus input added to the stream at its fader level (the track player: the room hears it inside our stream); 0 = none
+    audiobus::StreamId mixInputId = 0;
 };
 
 // Receives an AoO stream into a bus input
@@ -154,8 +156,9 @@ private:
     std::vector<float*> silencePtrs_;
     std::vector<float> localStorage_;  // a local input made of fewer capture channels than it has
     std::vector<float*> localPtrs_;
-    std::vector<float> sendStorage_;   // a send stream with fewer channels than its input
+    std::vector<float> sendStorage_;   // a send stream with fewer channels than its input, or with an input mixed in
     std::vector<float*> sendPtrs_;
+    std::vector<float> sendMixGain_;   // per send stream: the mixed input's gain at the end of the last block (ramped)
     std::unique_ptr<tuner::TunerEngine> tuner_;
     uint32_t tunerChannel_ = 0;
     std::atomic<bool> tuning_{false};  // the tuner listens: the stream sent to the room is silent

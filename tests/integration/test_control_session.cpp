@@ -222,10 +222,11 @@ TEST_CASE("any method with parameters of any type is answered, never thrown") {
     Session s(rig.api, rig.config, rig.guard, kLan);
     const char* methods[] = {"hello", "auth", "describe", "state.get", "subscribe", "mode.set", "preset.select", "room.select",
                              "volume.set", "mute.set", "gain.set", "stream.set", "effect.enable", "param.set", "effect.set_type",
-                             "effect.move", "preset.clone", "model.set", "cabinet.set", "track.play", "track.seek", "tuner.set"};
+                             "effect.move", "preset.clone", "model.set", "cabinet.set", "track.play", "track.seek", "tuner.set",
+                             "track.loop", "record.start", "record.stop", "track.rename", "track.delete"};
     const json values[] = {nullptr, true, -1, 1e300, "x", json::array({1, "a"}), json::object({{"k", 1}})};
     const char* keys[] = {"mode", "id", "db", "muted", "effect", "enabled", "param", "value", "type", "delta", "name", "path", "ms",
-                          "active", "topics", "password", "gain_db"};
+                          "active", "topics", "password", "gain_db", "loop"};
     for (const char* method : methods) {
         for (const json& v : values) {
             json params = json::object();
@@ -308,4 +309,50 @@ TEST_CASE("the state survives the trip through JSON, and UI commands become requ
         control::Description desc;
         CHECK_NOTHROW(control::decodeDescription(json::parse(text), desc));
     }
+}
+
+TEST_CASE("recording, loop, rename and delete over JSON-RPC; the player topic carries the recorder") {
+    ControlRig rig;
+    Session s(rig.api, rig.config, rig.guard, kLan);
+    int next = 1;
+    auto call = [&](const std::string& method, json params = json::object()) {
+        std::vector<std::string> out;
+        s.handle({json{{"jsonrpc", "2.0"}, {"id", next++}, {"method", method}, {"params", params}}.dump()}, out, 0.0);
+        REQUIRE(out.size() == 1);
+        return json::parse(out[0]);
+    };
+    CHECK(call("subscribe", {{"topics", {"player", "state"}}})["result"].is_object());
+    std::vector<std::string> out;
+    s.poll(out, 0.0);
+    out.clear();
+
+    CHECK(call("track.loop", {{"loop", true}})["result"]["status"] == "ok");
+    CHECK(call("record.start")["result"]["status"] == "ok");
+    for (int i = 0; i < 40; ++i) {
+        rig.host.processAudioBlock();
+        rig.controller.service();
+    }
+    s.poll(out, 1.0);
+    bool sawRecording = false;
+    for (const auto& line : out) {
+        const json n = json::parse(line);
+        if (n["method"] == "player") {
+            sawRecording = n["params"]["recorder"]["recording"] == true && n["params"]["recorder"]["path"] == "recordings/rec-001.wav";
+            CHECK(n["params"]["loop"] == true);
+        }
+    }
+    CHECK(sawRecording);
+    CHECK(call("record.stop")["result"]["status"] == "ok");
+    const json state = call("state.get")["result"]["state"];
+    bool listed = false;
+    for (const auto& t : state["library"]["tracks"]) {
+        if (t["id"] == "recordings/rec-001.wav") listed = t["recording"] == true && t["folder"] == "recordings";
+    }
+    CHECK(listed);
+    CHECK(call("track.rename", {{"id", "recordings/rec-001.wav"}, {"name", "First take"}})["result"]["status"] == "ok");
+    CHECK(call("track.rename", {{"id", "recordings/rec-001.wav"}, {"name", "x"}})["error"]["data"]["name"] == "unknown_id");
+    CHECK(call("track.rename", {{"id", "recordings/First take.wav"}, {"name", "../up"}})["error"]["data"]["name"] == "invalid_argument");
+    CHECK(call("track.rename", {{"id", "recordings/First take.wav"}})["error"]["code"] == -32602);
+    CHECK(call("track.delete", {{"id", "recordings/First take.wav"}})["result"]["status"] == "ok");
+    CHECK(call("track.delete", {{"id", "recordings/First take.wav"}})["error"]["data"]["name"] == "unknown_id");
 }

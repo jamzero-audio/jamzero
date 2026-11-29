@@ -42,6 +42,8 @@ public:
 
     // Output every instance must be built with
     IAudioOutput& output() { return fading_; }
+    // Copies what leaves for the device, fades included, to `tap` (the recorder); it must outlive the host. Any thread.
+    void setOutputTap(IAudioOutput* tap) noexcept { fading_.setTap(tap); }
 
     // --- Control thread ---
     void activate(std::shared_ptr<NodeInstance> next);

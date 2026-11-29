@@ -12,8 +12,8 @@
 
 ---
 
-JamZero is a complete guitar rig: neural amp captures, cabinets, drives, pitch effects, delays, stereo reverbs, a tuner and a backing-track
-player. It also puts you in a room with your bandmates over the network, so you can rehearse together without sharing a building.
+JamZero is a complete guitar rig: neural amp captures, cabinets, drives, pitch effects, delays, stereo reverbs, a tuner, a backing-track
+player and a recorder. It also puts you in a room with your bandmates over the network, so you can rehearse together without sharing a building.
 
 **One rig, three ways to play it:**
 
@@ -51,7 +51,7 @@ No subscription, no account, no cloud: rooms run on your local network without a
 
 **Playing and jamming**
 - Chromatic tuner.
-- MP3 backing-track player.
+- MP3 and WAV player (loop, heard by the room too) and recording of what you hear to WAV.
 - Four modes: Guitar, Audio, Monitor and Jam.
 - Rooms over [AoO](https://aoo.iem.sh/) (Audio over OSC), with per-stream levels and local monitoring that never goes through the network.
 

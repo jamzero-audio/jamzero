@@ -2,8 +2,11 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
 
 #include "jamzero/config/authoring.hpp"
+#include "jamzero/config/library.hpp"
+#include "jamzero/config/paths.hpp"
 #include "jamzero/config/prepared_preset.hpp"
 #include "jamzero/domain/preset_name.hpp"
 #include "jamzero/guitar/effect_table.hpp"
@@ -118,7 +121,7 @@ std::vector<domain::LibraryItem> makeLibraryList(const std::vector<config::Libra
 
 std::vector<domain::TrackInfo> makeTrackList(const config::LoadedPackage& package) {
     std::vector<domain::TrackInfo> list;
-    for (const auto& t : package.tracks) list.push_back({t.path, t.name});
+    for (const auto& t : package.tracks) list.push_back({t.path, t.name, t.folder, t.folder == config::kRecordingsFolder});
     return list;
 }
 
@@ -137,7 +140,43 @@ domain::PlayerState makePlayerState(const player::TrackStatus& s, int32_t trackI
     p.durationExact = s.durationExact;
     p.underruns = s.underruns;
     p.error = s.error;
+    p.loop = s.loop;
     return p;
+}
+
+domain::RecorderState makeRecorderState(const player::RecorderStatus& s, uint32_t rate) {
+    domain::RecorderState r;
+    r.available = true;
+    r.recording = s.recording;
+    r.path = s.path;
+    // Tenths of a second, as for the player
+    r.elapsedMs = static_cast<uint32_t>(s.frames * 10 / rate) * 100;
+    r.droppedMs = static_cast<uint32_t>((s.droppedFrames * 1000 + rate - 1) / rate);
+    r.error = s.error;
+    return r;
+}
+
+// Next free name of the recordings folder: rec-001.wav, rec-002.wav... (one more than the highest number there)
+std::string nextRecordingPath(config::IFileSource& media) {
+    std::vector<std::string> names;
+    media.list(config::kRecordingsFolder, names, nullptr);
+    int highest = 0;
+    for (const std::string& n : names) {
+        if (n.size() < 9 || n.compare(0, 4, "rec-") != 0 || !config::hasExtension(n, ".wav")) continue;
+        const std::string digits = n.substr(4, n.size() - 8);
+        if (digits.empty() || digits.size() > 6 || digits.find_first_not_of("0123456789") != std::string::npos) continue;
+        highest = std::max(highest, std::stoi(digits));
+    }
+    char name[32];
+    std::snprintf(name, sizeof(name), "rec-%03d.wav", highest + 1);
+    return std::string(config::kRecordingsFolder) + "/" + name;
+}
+
+// A new name for a recording: what a user types, without folder or extension (letters, digits, space and "._-()[]+,'&#!~@=")
+bool validRecordingName(const std::string& name) {
+    if (name.empty() || name.size() > 64 || name.front() == '.' || name.front() == ' ' || name.back() == ' ') return false;
+    if (name.find('/') != std::string::npos) return false;
+    return config::validatePackagePath(std::string(config::kRecordingsFolder) + "/" + name + ".wav", 256);
 }
 
 std::string autoCloneName(const std::string& name, const config::LoadedPackage& package) {
@@ -226,6 +265,7 @@ std::shared_ptr<NodeInstance> NodeController::build(const config::LoadedPackage&
     options.captureChannels = input_.channelCount();
     options.costUnit = settings_.costUnit;
     options.deadlineTicks = settings_.deadlineTicks;
+    options.player = track != nullptr;
     ModePlan plan;
     if (!buildModePlan(package, options, plan, error)) return nullptr;
     if (presetIndex >= 0) plan.config.presetIndex = presetIndex;
@@ -244,6 +284,7 @@ std::shared_ptr<NodeInstance> NodeController::build(const config::LoadedPackage&
         instance->node->device().setTracks(makeTrackList(package));
         publishPlayer(instance->node->device(), track);
     }
+    if (recorder_ && recordable_) instance->node->device().setRecorder(makeRecorderState(recorder_->status(), package.config.audio.sampleRate));
 
     if (plan.guitarChain) {
         const uint32_t rate = package.config.audio.sampleRate;
@@ -277,6 +318,13 @@ void NodeController::carryState(const domain::DeviceState& previous, domain::Dev
             if (s.gainDb != target->gainDb) next.apply(Command::setStreamGain(s.id, s.gainDb));
             if (s.muted != target->muted) next.apply(Command::setStreamMute(s.id, s.muted));
         }
+    }
+}
+
+NodeController::~NodeController() {
+    if (recorder_) {
+        recorder_->stop(nullptr);
+        host_.setOutputTap(nullptr);
     }
 }
 
@@ -323,8 +371,35 @@ bool NodeController::importPackage(std::shared_ptr<config::IFileSource> source, 
     std::shared_ptr<config::IFileSource> previousSource = source_;
     source_ = source;
     std::string err;
+    // Audio files come from the media source when there is one; recording needs it writable
+    if (settings_.media) {
+        next->tracks.clear();
+        for (config::LibraryFile& f : config::listMedia(*settings_.media, settings_.limits.maxTracks)) next->tracks.push_back({f.path, f.name, f.folder});
+    }
+    const uint32_t rate = next->config.audio.sampleRate;
+    const bool wasRecordable = recordable_;
+    recordable_ = media().writable();
+    if (recordable_) {
+        player::RecorderConfig recorderConfig;
+        recorderConfig.sampleRate = rate;
+        recorderConfig.headerEveryFrames = rate * 10;
+        recorderConfig.ringFrames = settings_.recorderRingFrames;
+        if (!recorder_) {
+            auto recorder = std::make_shared<player::Recorder>();
+            recorder->setRecover(settings_.recoverMedia);
+            if (recorder->configure(recorderConfig)) {
+                std::lock_guard<std::mutex> playerLock(playerMutex_);
+                recorder_ = std::move(recorder);
+                recorderRate_ = rate;
+                host_.setOutputTap(recorder_.get());
+            }
+        } else if (recorderRate_ != rate && !recorder_->status().recording && recorder_->configure(recorderConfig)) {
+            recorderRate_ = rate;  // the audio side only looks at its ring while recording
+        }
+    }
+    if (recorder_ && !recordable_ && recorder_->status().recording) recorder_->stop(nullptr);  // the new package's card is read-only
     std::shared_ptr<player::TrackPlayer> track;
-    if (!next->tracks.empty()) {
+    if (!next->tracks.empty() || recordable_) {
         track = std::make_shared<player::TrackPlayer>();
         player::TrackPlayerConfig playerConfig;
         playerConfig.sampleRate = next->config.audio.sampleRate;
@@ -339,6 +414,7 @@ bool NodeController::importPackage(std::shared_ptr<config::IFileSource> source, 
     }
     if (!instance) {
         source_ = previousSource;
+        recordable_ = wasRecordable;
         return fail(err);
     }
 
@@ -355,6 +431,7 @@ bool NodeController::importPackage(std::shared_ptr<config::IFileSource> source, 
         std::lock_guard<std::mutex> playerLock(playerMutex_);
         player_ = track;
         trackIndex_ = -1;
+        trackPath_.clear();
     }
     if (track) publishPlayer(instance->node->device(), track);
     resetWorking(instance->node->device());
@@ -544,10 +621,14 @@ CommandStatus NodeController::setChainFile(const Command& command, const std::sh
 CommandStatus NodeController::rescanLibrary(const std::shared_ptr<NodeInstance>& current) {
     domain::Device& device = current->node->device();
     const auto state = device.snapshot();
+    // The card is left alone while it records or plays: a scan between the recorder's writes made one card stop answering
+    // (ESP32-P4, microSD); nothing changes there meanwhile but the file being recorded, and the list is read again at the stop
+    if (state->recorder.recording || state->player.state == domain::PlaybackState::Playing) return CommandStatus::Ok;
     const bool hasPreset = state->presetIndex >= 0 && static_cast<size_t>(state->presetIndex) < state->presets.size();
     const std::string activeId = hasPreset ? state->presets[static_cast<size_t>(state->presetIndex)].id : std::string();
     std::vector<std::string> warnings;
     const bool changed = config::refreshLibrary(*source_, *package_, activeId, warnings);
+    refreshTracks(device);
     device.setLibrary(makeLibraryList(package_->models), makeLibraryList(package_->cabinets));
     if (changed) device.setPresets(makePresetList(*package_), activeId.empty() ? state->presetIndex : package_->config.presetIndex(activeId));
     return CommandStatus::Ok;
@@ -565,13 +646,136 @@ void NodeController::publishPlayer(domain::Device& device, const std::shared_ptr
 
 void NodeController::servicePlayer() {
     std::shared_ptr<player::TrackPlayer> track;
+    std::shared_ptr<player::Recorder> recorder;
+    {
+        std::lock_guard<std::mutex> lock(playerMutex_);
+        track = player_;
+        recorder = recorder_;
+    }
+    if (recorder && !settings_.recorderThread) recorder->service();
+    const auto current = host_.current();
+    if (track) {
+        track->service();
+        if (current) publishPlayer(current->node->device(), track);
+    }
+    if (recorder && current && recordable_) current->node->device().setRecorder(makeRecorderState(recorder->status(), recorderRate_));
+}
+
+void NodeController::serviceRecorder() {
+    std::shared_ptr<player::Recorder> recorder;
+    {
+        std::lock_guard<std::mutex> lock(playerMutex_);
+        recorder = recorder_;
+    }
+    if (recorder) recorder->service();
+}
+
+void NodeController::publishRecorder(domain::Device& device) {
+    std::shared_ptr<player::Recorder> recorder;
+    {
+        std::lock_guard<std::mutex> lock(playerMutex_);
+        recorder = recorder_;
+    }
+    if (recorder && recordable_) device.setRecorder(makeRecorderState(recorder->status(), recorderRate_));
+}
+
+void NodeController::refreshTracks(domain::Device& device) {
+    if (!package_) return;
+    std::vector<config::TrackFile> tracks;
+    for (config::LibraryFile& f : config::listMedia(media(), settings_.limits.maxTracks)) tracks.push_back({f.path, f.name, f.folder});
+    const bool same = tracks.size() == package_->tracks.size() &&
+                      std::equal(tracks.begin(), tracks.end(), package_->tracks.begin(),
+                                 [](const config::TrackFile& a, const config::TrackFile& b) { return a.path == b.path && a.name == b.name; });
+    if (same) return;
+    package_->tracks = std::move(tracks);
+    device.setTracks(makeTrackList(*package_));
+    std::shared_ptr<player::TrackPlayer> track;
+    {
+        std::lock_guard<std::mutex> lock(playerMutex_);
+        track = player_;
+        trackIndex_ = -1;
+        for (size_t i = 0; i < package_->tracks.size(); ++i) {
+            if (package_->tracks[i].path == trackPath_) trackIndex_ = static_cast<int32_t>(i);
+        }
+        if (trackIndex_ < 0) trackPath_.clear();
+    }
+    publishPlayer(device, track);
+}
+
+CommandStatus NodeController::setTrackLoop(const Command& command) {
+    const auto current = host_.current();
+    std::shared_ptr<player::TrackPlayer> track;
     {
         std::lock_guard<std::mutex> lock(playerMutex_);
         track = player_;
     }
-    if (!track) return;
-    track->service();
-    if (const auto current = host_.current()) publishPlayer(current->node->device(), track);
+    if (!current || !track) return CommandStatus::Unsupported;
+    track->setLoop(command.flag);
+    publishPlayer(current->node->device(), track);
+    return CommandStatus::Ok;
+}
+
+CommandStatus NodeController::record(const Command& command, const std::shared_ptr<NodeInstance>& current) {
+    std::shared_ptr<player::Recorder> recorder;
+    {
+        std::lock_guard<std::mutex> lock(playerMutex_);
+        recorder = recorder_;
+    }
+    if (!recorder || !recordable_) return CommandStatus::Unsupported;
+    (void)current;
+    domain::Device& device = current->node->device();
+    std::string err;
+    const bool recording = recorder->status().recording;
+    if (command.flag == recording) return CommandStatus::Ok;
+    bool ok = false;
+    if (command.flag) {
+        ok = recorder->start(media(), nextRecordingPath(media()), &err);
+    } else {
+        ok = recorder->stop(&err);
+        refreshTracks(device);  // the new file appears (also when it ended early: what was written plays)
+    }
+    publishRecorder(device);
+    if (!ok) {
+        lastError_ = err;
+        ++stats_.failedCommands;
+        return CommandStatus::Failed;
+    }
+    lastError_.clear();
+    return CommandStatus::Ok;
+}
+
+CommandStatus NodeController::editRecording(const Command& command, const std::shared_ptr<NodeInstance>& current) {
+    if (!media().writable()) return CommandStatus::Unsupported;
+    if (command.index < 0 || static_cast<size_t>(command.index) >= package_->tracks.size()) return CommandStatus::InvalidArgument;
+    const config::TrackFile file = package_->tracks[static_cast<size_t>(command.index)];
+    if (file.folder != config::kRecordingsFolder) return CommandStatus::InvalidArgument;  // only recordings are renamed or deleted
+    const bool rename = command.type == CommandType::RenameTrack;
+    if (rename && !validRecordingName(command.text)) return CommandStatus::InvalidArgument;
+    std::shared_ptr<player::TrackPlayer> track;
+    std::shared_ptr<player::Recorder> recorder;
+    {
+        std::lock_guard<std::mutex> lock(playerMutex_);
+        track = player_;
+        recorder = recorder_;
+    }
+    auto fail = [&](const std::string& why) {
+        lastError_ = why;
+        ++stats_.failedCommands;
+        return CommandStatus::Failed;
+    };
+    if (recorder) {
+        const player::RecorderStatus rs = recorder->status();
+        if (rs.recording && rs.path == file.path) return fail(file.path + ": still recording");
+    }
+    // The player reads the file by name: it stops first
+    if (track && track->status().path == file.path && track->status().state != player::TrackState::Idle) track->stop();
+    std::string err;
+    const bool ok = rename ? media().rename(file.path, std::string(config::kRecordingsFolder) + "/" + command.text + ".wav", &err)
+                           : media().remove(file.path, &err);
+    refreshTracks(current->node->device());
+    if (!ok) return fail(err);
+    lastError_.clear();
+    return CommandStatus::Ok;
 }
 
 void NodeController::serviceTuner() {
@@ -593,7 +797,7 @@ CommandStatus NodeController::playTrack(const Command& command) {
     if (!current || !track || !package_) return CommandStatus::Unsupported;
     if (command.index < 0 || static_cast<size_t>(command.index) >= package_->tracks.size()) return CommandStatus::InvalidArgument;
     std::string err;
-    if (!track->play(*source_, package_->tracks[static_cast<size_t>(command.index)].path, &err)) {
+    if (!track->play(media(), package_->tracks[static_cast<size_t>(command.index)].path, &err)) {
         lastError_ = err;
         ++stats_.failedCommands;
         publishPlayer(current->node->device(), track);
@@ -602,6 +806,7 @@ CommandStatus NodeController::playTrack(const Command& command) {
     {
         std::lock_guard<std::mutex> lock(playerMutex_);
         trackIndex_ = command.index;
+        trackPath_ = package_->tracks[static_cast<size_t>(command.index)].path;
     }
     lastError_.clear();
     publishPlayer(current->node->device(), track);
@@ -626,7 +831,7 @@ CommandStatus NodeController::seekTrack(const Command& command) {
     if (before.state == player::TrackState::Finished && index >= 0 && static_cast<size_t>(index) < package_->tracks.size()) {
         // A finished track has no stream left: open it again, then jump
         std::string err;
-        if (!track->play(*source_, package_->tracks[static_cast<size_t>(index)].path, &err)) {
+        if (!track->play(media(), package_->tracks[static_cast<size_t>(index)].path, &err)) {
             lastError_ = err;
             ++stats_.failedCommands;
             publishPlayer(current->node->device(), track);
@@ -727,6 +932,13 @@ CommandStatus NodeController::submit(const Command& command) {
             return rescanLibrary(current);
         case CommandType::MoveEffect:
             return moveEffect(command, current);
+        case CommandType::SetTrackLoop:
+            return setTrackLoop(command);
+        case CommandType::Record:
+            return record(command, current);
+        case CommandType::RenameTrack:
+        case CommandType::DeleteTrack:
+            return editRecording(command, current);
         default:
             return current->node->device().apply(command);
     }

@@ -22,6 +22,10 @@ public:
     // Writes a temporary file next to the target, then renames it over the target
     bool write(const std::string& path, const std::vector<uint8_t>& data, std::string* error) override;
     bool writable() const override { return true; }
+    std::unique_ptr<config::IFileWriter> create(const std::string& path, std::string* error) override;
+    std::unique_ptr<config::IFileWriter> reopen(const std::string& path, std::string* error) override;
+    bool remove(const std::string& path, std::string* error) override;
+    bool rename(const std::string& from, const std::string& to, std::string* error) override;
 
 private:
     // Lists the regular files (or the folders) of a package folder; links and hidden entries are left out

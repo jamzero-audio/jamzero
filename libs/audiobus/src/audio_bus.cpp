@@ -246,6 +246,13 @@ bool AudioBus::setInputGainDb(StreamId id, float db) noexcept {
     return true;
 }
 
+bool AudioBus::inputFaderGain(StreamId id, float& gain) const noexcept {
+    const Input* in = find(id);
+    if (!in) return false;
+    gain = 0.5f * (in->gainL.current() + in->gainR.current());
+    return true;
+}
+
 bool AudioBus::setInputMuted(StreamId id, bool muted) noexcept {
     Input* in = find(id);
     if (!in) return false;

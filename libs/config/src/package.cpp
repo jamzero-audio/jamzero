@@ -151,19 +151,11 @@ bool loadPackage(IFileSource& source, const PackageLimits& limits, LoadedPackage
     discoverPresets(source, pkg, report.warnings);
     listModelsAndCabinets(source, pkg, report.warnings);
 
-    // Backing tracks are only listed here; the player reads and decodes them when asked
+    // Audio files are only listed here; the player reads and decodes them when asked
     {
-        std::vector<std::string> names;
-        if (source.list("tracks", names, nullptr)) {
-            for (const std::string& name : names) {
-                if (!hasExtension(name, ".mp3") || name.size() <= 4) continue;
-                if (pkg.tracks.size() >= limits.maxTracks) {
-                    report.warnings.push_back("tracks: only the first " + std::to_string(limits.maxTracks) + " files are listed");
-                    break;
-                }
-                pkg.tracks.push_back({"tracks/" + name, name.substr(0, name.size() - 4)});
-            }
-        }
+        bool truncated = false;
+        for (LibraryFile& f : listMedia(source, limits.maxTracks, &truncated)) pkg.tracks.push_back({f.path, f.name, f.folder});
+        if (truncated) report.warnings.push_back("audio files: only the first " + std::to_string(limits.maxTracks) + " are listed");
     }
 
     // Mode requirements

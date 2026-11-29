@@ -29,11 +29,12 @@ struct Member {
     network::Endpoint ep;
     double hz;
     sim::SineInput input;
+    sim::SineInput track{2, 900.0, 0.4, kRate};  // a file playing on this member, when it has a player
     sim::CaptureOutput output{2, 64 * kRate};
     std::unique_ptr<node::AudioNode> node;
     bool running = true;
 
-    Member(sim::SimNetwork& net, const ZeroClock& clock, uint8_t host, uint32_t instance, double toneHz)
+    Member(sim::SimNetwork& net, const ZeroClock& clock, uint8_t host, uint32_t instance, double toneHz, bool player = false)
         : ep(network::Endpoint::make(10, 0, 0, host, kPort)), hz(toneHz), input(1, toneHz, 0.5, kRate) {
         node::NodeConfig c;
         c.nodeId = host;
@@ -46,6 +47,18 @@ struct Member {
         c.routing.inputs.push_back(local);
         c.localInputs = {{1, 0}};
         c.sendStreams = {{1, 1, {}}};
+        if (player) {
+            // The track player as the node controller builds it: monitored locally, mixed into the stream the room gets
+            audiobus::InputSpec t;
+            t.id = 50;
+            t.name = "track";
+            t.channels = 2;
+            t.gainDb = -6.0f;
+            t.monitor = false;
+            c.routing.inputs.push_back(t);
+            c.trackInputId = 50;
+            c.sendStreams[0].mixInputId = 50;
+        }
         for (uint32_t slot = 0; slot < 2; ++slot) {
             audiobus::InputSpec remote;
             remote.id = static_cast<audiobus::StreamId>(100 + slot);
@@ -60,6 +73,7 @@ struct Member {
         c.discovery.sendStreamId = 1;
         c.discovery.localSinks = {1, 2};
         node = std::make_unique<node::AudioNode>(c, net.transport(ep), input, output, clock);
+        if (player) node->setTrackSource(&track);
         net.attach(ep, [this](const uint8_t* d, uint32_t n, const network::Endpoint& from) {
             if (running) node->onPacket(d, n, from);
         });
@@ -91,8 +105,8 @@ struct Band {
         net.setDefaultLink(link);
     }
 
-    Member& add(uint8_t host, uint32_t instance, double hz) {
-        members.push_back(std::make_unique<Member>(net, clock, host, instance, hz));
+    Member& add(uint8_t host, uint32_t instance, double hz, bool player = false) {
+        members.push_back(std::make_unique<Member>(net, clock, host, instance, hz, player));
         return *members.back();
     }
 
@@ -161,4 +175,18 @@ TEST_CASE("A full room leaves the newcomer out on both sides") {
     // it sends no audio and hears none
     for (double hz : {300.0, 500.0, 700.0}) CHECK(d.heard(hz) < 0.01);
     CHECK(d.node->session().stats().packetsSent < 50);  // announces only
+}
+
+TEST_CASE("The room hears a playing file inside the player's stream, at the level it has locally") {
+    Band band;
+    Member& a = band.add(1, 0xA, 300.0, true);
+    Member& b = band.add(2, 0xB, 500.0);
+    band.run(4.0);
+    CHECK(b.heard(300.0) > 0.4);                      // A's guitar
+    CHECK(b.heard(900.0) == doctest::Approx(0.2).epsilon(0.1));  // A's file: 0.4 at -6 dB
+    CHECK(a.heard(900.0) < 0.01);                     // nobody sends it back
+    a.node->bus().setInputGainDb(50, -60.0f);         // the player's level moves for the room too
+    band.run(2.0);
+    CHECK(b.heard(900.0) < 0.001);
+    CHECK(b.heard(300.0) > 0.4);
 }

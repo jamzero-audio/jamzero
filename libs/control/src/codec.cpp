@@ -47,8 +47,12 @@ json playerJson(const domain::DeviceState& s) {
     const auto& p = s.player;
     json track = nullptr;
     if (p.trackIndex >= 0 && p.trackIndex < static_cast<int>(s.tracks.size())) track = s.tracks[static_cast<size_t>(p.trackIndex)].id;
+    const auto& r = s.recorder;
     return {{"state", domain::playbackStateName(p.state)}, {"track", track}, {"position_ms", p.positionMs},
-            {"duration_ms", p.durationMs}, {"duration_exact", p.durationExact}, {"underruns", p.underruns}, {"error", p.error}};
+            {"duration_ms", p.durationMs}, {"duration_exact", p.durationExact}, {"underruns", p.underruns}, {"error", p.error},
+            {"loop", p.loop},
+            {"recorder", {{"available", r.available}, {"recording", r.recording}, {"path", r.path}, {"elapsed_ms", r.elapsedMs},
+                          {"dropped_ms", r.droppedMs}, {"error", r.error}}}};
 }
 
 json libraryJson(const domain::DeviceState& s) {
@@ -58,7 +62,7 @@ json libraryJson(const domain::DeviceState& s) {
         return a;
     };
     json tracks = json::array();
-    for (const auto& t : s.tracks) tracks.push_back({{"id", t.id}, {"name", t.name}});
+    for (const auto& t : s.tracks) tracks.push_back({{"id", t.id}, {"name", t.name}, {"folder", t.folder}, {"recording", t.recording}});
     return {{"models", items(s.models)}, {"cabinets", items(s.cabinets)}, {"tracks", tracks}};
 }
 
@@ -253,6 +257,16 @@ void decodePlayer(const json& j, domain::DeviceState& s) {
     read(j, "duration_exact", p.durationExact);
     read(j, "underruns", p.underruns);
     read(j, "error", p.error);
+    read(j, "loop", p.loop);
+    if (const json* r = at(j, "recorder")) {
+        auto& rec = s.recorder;
+        read(*r, "available", rec.available);
+        read(*r, "recording", rec.recording);
+        read(*r, "path", rec.path);
+        read(*r, "elapsed_ms", rec.elapsedMs);
+        read(*r, "dropped_ms", rec.droppedMs);
+        read(*r, "error", rec.error);
+    }
 }
 
 bool decodeState(const json& j, domain::DeviceState& s) {
@@ -265,6 +279,8 @@ bool decodeState(const json& j, domain::DeviceState& s) {
             domain::TrackInfo track;
             read(t, "id", track.id);
             read(t, "name", track.name);
+            read(t, "folder", track.folder);
+            read(t, "recording", track.recording);
             s.tracks.push_back(std::move(track));
         }
     }
@@ -437,6 +453,10 @@ bool encodeCommand(const domain::DeviceState& s, const domain::Command& c, std::
         case T::SetModel: method = "model.set"; params["path"] = path(c.text); return true;
         case T::SetCabinet: method = "cabinet.set"; params["path"] = path(c.text); return true;
         case T::RescanLibrary: method = "library.rescan"; return true;
+        case T::SetTrackLoop: method = "track.loop"; params["loop"] = c.flag; return true;
+        case T::Record: method = c.flag ? "record.start" : "record.stop"; return true;
+        case T::RenameTrack: method = "track.rename"; params["name"] = c.text; return id(s.tracks, c.index, params["id"]);
+        case T::DeleteTrack: method = "track.delete"; return id(s.tracks, c.index, params["id"]);
     }
     return false;
 }

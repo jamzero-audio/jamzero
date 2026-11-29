@@ -15,7 +15,7 @@ struct PackageLimits {
     uint32_t maxImpulseSamples = 8192;              // longest cabinet IR, matches the convolver
     uint32_t maxPresets = 128;                      // listed in config.json plus found in the presets folder
     uint32_t maxRooms = 16;
-    uint32_t maxTracks = 128;                       // MP3 files listed from the tracks folder
+    uint32_t maxTracks = 256;                       // audio files (MP3, WAV) listed from the package
     uint32_t maxLibraryFiles = 256;                 // models, and impulse responses, each listed from their folders
     uint32_t maxPeersPerRoom = 16;
     uint32_t maxJsonDepth = 12;

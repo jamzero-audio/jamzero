@@ -33,10 +33,12 @@ struct RoomInfo {
     std::string name;
 };
 
-// One backing track found on the card (id is its package path)
+// One audio file found on the card (id is its package path)
 struct TrackInfo {
     std::string id;
     std::string name;
+    std::string folder;      // folder of the file in the package ("" = its root, "recordings", "tracks/Blues")
+    bool recording = false;  // in the recordings folder: it can be renamed and deleted
 };
 
 enum class PlaybackState : uint8_t { Stopped, Playing, Finished };
@@ -52,10 +54,26 @@ struct PlayerState {
     bool durationExact = false;    // false: estimated from the bitrate
     uint64_t underruns = 0;        // audio blocks the decoder was late for
     std::string error;             // last track that could not be opened
+    bool loop = false;             // the track starts again when it ends
 
     bool operator==(const PlayerState& o) const noexcept {
         return state == o.state && trackIndex == o.trackIndex && positionMs == o.positionMs && durationMs == o.durationMs &&
-               durationExact == o.durationExact && underruns == o.underruns && error == o.error;
+               durationExact == o.durationExact && underruns == o.underruns && error == o.error && loop == o.loop;
+    }
+};
+
+// What the recorder is doing; refreshed by the service side about ten times a second
+struct RecorderState {
+    bool available = false;  // the card can be written to
+    bool recording = false;
+    std::string path;        // file being written, or the last one
+    uint32_t elapsedMs = 0;  // length of the current (or last) recording
+    uint32_t droppedMs = 0;  // audio lost because the card was too slow
+    std::string error;       // why the last recording failed
+
+    bool operator==(const RecorderState& o) const noexcept {
+        return available == o.available && recording == o.recording && path == o.path && elapsedMs == o.elapsedMs &&
+               droppedMs == o.droppedMs && error == o.error;
     }
 };
 
@@ -163,6 +181,7 @@ struct DeviceState {
     std::string cabinetPath;           // impulse response of the edited preset; "" = none
     std::vector<TrackInfo> tracks;     // backing tracks on the card; empty hides the player
     PlayerState player;
+    RecorderState recorder;
     TunerState tuner;
     uint64_t revision = 0;
 
@@ -200,6 +219,8 @@ public:
     void setTracks(std::vector<TrackInfo> tracks);
     // Thread-safe; publishes the player state when it differs from the current one
     void setPlayer(const PlayerState& player);
+    // Thread-safe; publishes the recorder state when it differs from the current one
+    void setRecorder(const RecorderState& recorder);
     // Thread-safe; tells whether the node has something to tune (fixed for the life of the node)
     void setTunerAvailable(bool available, float referenceHz);
     // Thread-safe; publishes what the tuner hears. Ignored while the tuner is off, so a late reading cannot reopen it

@@ -182,7 +182,7 @@ One firmware; the mode is configuration (it selects the audio graph, controls an
 ## Layout
 
 - `libs/`: portable libraries (no platform includes). `audio_core` (audio interfaces), `audio_device` (ES8388 driver, shield, I2S adapter),
-  `audiobus`, `dsp`, `guitar`, `player` (MP3 backing track), `tuner` (pitch detector and note logic), `domain`, `config`, `metrics`, `network_aoo`, `node_runtime`,
+  `audiobus`, `dsp`, `guitar`, `player` (MP3 and WAV playback, recording), `tuner` (pitch detector and note logic), `domain`, `config`, `metrics`, `network_aoo`, `node_runtime`,
   `control` (the control model every controller drives a node through: stable identifiers, describe; see Control protocol), `testkit`,
   `ui` (`ui_core`: presenter and view model without LVGL; `ui`: LVGL 9 screens rendered into a framebuffer).
 - `platforms/sim/`: simulation only, no real I/O (virtual audio devices, virtual time, simulated network, ES8388 + analog board model in `board/`); namespace `jamzero::sim`, target `jamzero::sim_platform`.
@@ -270,10 +270,32 @@ One firmware; the mode is configuration (it selects the audio graph, controls an
     audio, no shield): p99 46-48% of a 64-frame block, mean 238-252k cycles, 0 blocks over budget; with one running sum per output it
     was 102-105%. `estimateCost` (ASSUMED) still says 32%: below what the board measures.
 
-## Backing track player
+## Audio files and recording
 
-- One MP3 at a time, on demand (no loop, no playlist). Files are `tracks/*.mp3` in the package (listed through `IFileSource::list`, at most `limits.maxTracks`);
- commands `PlayTrack` (index), `StopTrack` and `SeekTrack` (ms; a finished track restarts there); state in `DeviceState::tracks` and `DeviceState::player`.
+- One file at a time, on demand (no playlist): `.mp3` and `.wav` anywhere in the media folders (`config::listMedia`: every folder of the
+ package up to 4 levels except `models/`, `impulses/` and `presets/`; hidden files left out; at most `limits.maxTracks` = 256). The media
+ source is the package, or `ControllerSettings::media` when set (the P4: the package in flash, the files in `/JamZero` of the microSD card).
+ Commands `PlayTrack` (index), `StopTrack`, `SeekTrack` (ms; a finished track restarts there), `SetTrackLoop`, `Record` (start/stop),
+ `RenameTrack` (index, new name) and `DeleteTrack`; state in `DeviceState::tracks` (`folder`, `recording`), `player` (`loop`) and `recorder`.
+- Loop: the whole file. At its end the decoder seeks to 0 and the resampler keeps its history, so there is no seam (an MP3 keeps its encoder
+ padding, a short gap). Turning loop off takes effect once the decoded ring has played (up to 0.7 s, it may already hold the next pass).
+- WAV (`player::WavStream`, `decoder.hpp` `openDecoder`): PCM 16, 24 and 32 bit, float32, WAVE_FORMAT_EXTENSIBLE, any channel count (the first
+ two are played, one is doubled); played at int16. A file whose data size is wrong (a recording cut by a power loss) is read to its end.
+- Recording (`player::Recorder`): what is heard, the node's output after the fades (`NodeHost::setOutputTap` on `FadingOutput`, so a mode or
+ preset change is in the file as it was heard), stereo 24-bit WAV at the node rate, to `recordings/rec-NNN.wav` (NNN one past the highest
+ number there). The audio thread copies each block into a 2.7 s int32 ring (1 MiB, PSRAM on the P4; lock-free, no allocation); the service
+ thread writes 4096-frame chunks and rewrites the header every 2 s with an fsync, so a power loss keeps all but the last 2 s. A card too slow
+ for the ring drops frames (counted, `RecorderState::droppedMs`, shown in red); a write error stops the recording with the reason; a file
+ stops at 4 GiB (the WAV limit). The ring size is ASSUMED to cover a card's write stalls (not measured on the P4).
+- Rename and delete apply to files of `recordings/` only (names: at most 64 characters, no `/`, no leading `.` or space; `.wav` is kept);
+ the file being recorded is refused; a file that plays is stopped first; a name taken is refused. Both rescan the list.
+- In a room: the playing file is mixed into every stream the node sends (`SendStreamConfig::mixInputId`, the track input at its fader
+ gain, ramped per block), mono in Guitar and Jam (the stream is mono). A track is never a stream of its own on the network. The local mix
+ hears it at the same fader.
+- UI: the Player tab shows when there are files or the card can be recorded to. One folder at a time (Back, subfolders with their file
+ count, files), opening where the loaded track is and listing again every 2 s; Loop and Record (elapsed time, red while recording) next
+ to Play; Rename (keyboard dialog) and Delete (confirmation) on the loaded track when it is a recording. ui-sim edits a copy of the
+ package, so recording works there.
 - `libs/player`: `Mp3Stream` (minimp3 in `third_party/minimp3`, streams through `IFileSource::readRange`, ID3v2 skip, exact duration from a Xing/Info frame else a CBR
  estimate shown with "~"), `Resampler` (exact rational polyphase, 32 taps, int16, kernel registry `setResampleKernel`), `TrackPlayer` (decodes into a stereo int16 ring; the audio
  thread only reads it).
@@ -283,9 +305,8 @@ One firmware; the mode is configuration (it selects the audio graph, controls an
 - Seek: `Mp3Stream::seek` uses the Xing table, else bytes proportional to time (accurate to a few frames, worse for VBR without a table), restarts 2 frames earlier and drops them
  (bit reservoir). `TrackPlayer::seek` fades out, moves the same stream when the audio thread is silent, and fades in; the UI bar is a slider that sends the jump on release.
 - The resampling filter bank is designed in float (the P4 has no double FPU): starting a 44.1 kHz track costs about 3M cycles (7 ms) instead of over a second in double.
-- The track is a stereo local input (`domain::kTrackStreamId` = 50), never sent to the network. The UI shows a Player tab only when tracks exist; the track level is its
- stream gain.
-- `ui-sim --tap nav_player --tap track_row_0 --wait 2000 --screenshot out.png` plays a track headless.
+- The track is a stereo local input (`domain::kTrackStreamId` = 50); the track level is its stream gain.
+- `ui-sim --tap nav_player --tap track_row_0 --tap track_row_1 --wait 2000 --screenshot out.png` opens the `tracks` folder and plays its file headless.
 - ESP32-P4 emulator (`run_emu.sh`, "Track player" phase), 400 MHz as modelled: decode about 2.7-3.3% of one core (scalar minimp3, no SIMD), 44.1 -> 48 kHz resampling
  1.3% with the PIE kernel (`platforms/esp32p4/main/resample_pie.cpp`, 6.2% portable) and about 0% at 48 kHz (bypass). The kernel must stay bit-exact:
  `platforms/esp32p4/probes/resample_pie/run.sh` must print 0 samples differ. Emulator numbers, not silicon timing.
@@ -495,12 +516,13 @@ One firmware; the mode is configuration (it selects the audio graph, controls an
   name, unit, min, max, step, labels and default), `state.get` (the device state with the identifiers above, and its revision),
   `subscribe` {`topics`: `state`, `health`, `tuner`, `player`}, `mode.set`, `preset.select`, `room.select`, `volume.set`,
   `mute.set`, `gain.set`, `stream.set`, `effect.enable`, `param.set`, `effect.set_type`, `effect.move`, `preset.save`,
-  `preset.clone`, `model.set`, `cabinet.set`, `library.rescan`, `track.play`, `track.stop`, `track.seek`, `tuner.set`. A
+  `preset.clone`, `model.set`, `cabinet.set`, `library.rescan`, `track.play`, `track.stop`, `track.seek`, `track.loop` {`loop`}, `record.start`, `record.stop`, `track.rename` {`id`,
+  `name`}, `track.delete` {`id`}, `tuner.set`. A
   result is `ok` or `clamped`; errors use the JSON-RPC codes for malformed requests and, for the command statuses,
   `invalid_argument`, `unknown_stream`, `unsupported`, `failed`, plus `unauthorized` and `unknown_id`.
 - Notifications to subscribers: `state` (the whole state on a change, at most 10 per second, coalesced, with its revision: a
   client that sees a gap calls `state.get`), `health` (once a second), `tuner` (while it listens, up to 25 per second),
-  `player` (while a track plays, 10 per second). The library lists go out only when they change.
+  `player` (while a track plays or a recording runs, 10 per second; with `loop` and a `recorder` object). The library lists go out only when they change.
 - Continuous controls (a knob, a MIDI controller): `param.set` values for one parameter are coalesced on the device (the last
   one wins at each pass of the control thread), so a fast stream of values cannot queue up behind a preset load; the audio
   side already smooths every change.
@@ -743,7 +765,41 @@ cd platforms/esp32p4 && ./run_emu.sh   # builds, runs in the emulator, prints JA
   `/sdcard/JamZero` instead of the flash one and measures every preset, found ones included. Measured on a 16 GB FAT32 card:
   mounted in 43 ms (4-bit, 20 MHz), read 6.9 MB/s, write 3.2 MB/s, rename and read-back correct, a 5 MB package imported in
   82 ms. The normal firmware still loads its package from flash: booting from the card (with the flash package as fallback,
-  and presets saved to the card) is not built yet.
+  and presets saved to the card) is not built yet. Live mode mounts the card and takes its audio files and recordings from
+  `/JamZero` (`PosixFileSource(root, writable)`: writes go through a temp file and fsync, folders are created, a file
+  being streamed is closed before it is renamed or deleted); without a card there is no file and no recording. At boot it creates
+  `JamZero/`, `JamZero/tracks/` and `JamZero/recordings/` on the card (the desktop package gets `recordings/` too), and an
+  empty Player screen says where files go.
+  Recording on the board (Marshall 1959 FIR preset, 24-bit stereo, the same 16 GB no-name card): at the default 20 MHz the
+  card lost a command response after 2-3 min twice (`SD_TRANS ... unhandled: 00000100`, a response timeout), then stayed in
+  its receive state and every write failed; ESP-IDF's wait for the card (`sdmmc_wait_for_idle`) polls it for 5 s with few
+  yields, which starved core 0 (task watchdog) and made the audio core late (28-42 blocks over budget per 5 s, up to 160%).
+  the bus was then run at 10 MHz: 6 min recorded, 0 errors, 0 ms
+  lost, 0 blocks over budget and 0 rx overruns (processing mean 50%, worst 70%), slowest card write 420 ms (over 100 ms in
+  27 of 75 windows of 5 s; the 2.7 s ring covers it). One run each way, one card: not yet proof. Recordings are written by
+  their own task (`recorderTaskMain`, core 0, priority 6, every 20 ms; `ControllerSettings::recorderThread`), so a card
+  that hangs stalls the recording, not the track or the tuner. The same failure came back at 10 MHz, every time within
+  2 s of starting a recording while the Player screen rescanned the card every 2 s (the 6 min run had no rescan), so
+  `RescanLibrary` now leaves the card alone while it records or plays (the stop reads the list again). In a scripted run
+  (no window, a rescan request every 2 s, rescans skipped while recording) the card failed at the start of a recording
+  that followed 36 s of rescans (the first start was lost in a reset), and a run without any scan
+  (recordings of 20 s, nothing else on the card) failed 11-16 s into the third recording: the scan is not the trigger. Writes were then made easier on the card (the WAV header padded with a JUNK chunk so the audio starts at byte 4096,
+  whole chunks of 16384 frames = 96 KiB, unbuffered on the P4, sizes and sync every 10 s instead of 2 s; a recovery
+  keeps whole 12 KiB blocks so later writes stay aligned): the card still failed 1 s into a recording (before the first
+  sync), so the write pattern is not the cause either. The audio stayed clean throughout (worst 75%, 0 blocks over). A remount does not bring that card back (it fails again within a
+  second, then reads fail too); only a reset does, so the remount does not cut the card's power. A second card of the same
+  brand and model (QUMOX 16 GB, CID name "asdfg") failed the same way 2.5 s into its first full recording. The same card on a
+  MacBook's reader took the same pattern (10 files of 30 s, 96 KiB uncached writes at real-time pace, header and fsync
+  every 10 s, a throw-away script) without an error and read back intact, with write stalls of up to 530 ms: the card
+  copes, the board side does not. On the board the first error is a response timeout reported while the driver is idle
+  (the controller's automatic stop after a multi-block write, ASSUMED), then the card sits in its receive state. `mountSdCard` now runs
+  the bus at 5 MHz: the same card, 9 recordings of 30 s in a row (the tenth start was lost to boot log lines), 0 card
+  errors, 0 ms lost, slowest write 496 ms, audio mean 50%, worst 80%, 0 blocks over budget. ASSUMED cause: signal
+  integrity with the weak internal pull-ups (external 10 kohm pull-ups on CMD and DAT0-3 would be the hardware fix, not
+  tried). One run of 5 min: not yet proof over hours. After a write error the recorder calls `ControllerSettings::recoverMedia` (the
+  P4 remounts the card under `PosixFileSource::remount`, which every card access waits for: a remount during a scan
+  crashed the board) and goes on in the same file (`IFileSource::reopen`), the unsynced audio counted as lost; the ring
+  is 10.9 s on the P4 (4 MiB of PSRAM) to cover the driver's 5 s wait. Remount measured once: 91 ms.
 - Internet rooms test: `CONFIG_JAMZERO_SERVER_TEST` (host `CONFIG_JAMZERO_SERVER_HOST`, default `relay.jamzero.audio`, port
   7078, room `jamzero-test`) skips the benchmark, waits for a DHCP lease, connects with `AooClient`, joins the room and prints
   AoO's events for a minute; AoO's threads get 16 KB stacks on core 0 (`esp_pthread_set_cfg`; the default 3 KB is too small).

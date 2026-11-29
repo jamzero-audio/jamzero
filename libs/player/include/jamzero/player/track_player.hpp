@@ -9,7 +9,7 @@
 
 #include "jamzero/audio_io.hpp"
 #include "jamzero/config/file_source.hpp"
-#include "jamzero/player/mp3_stream.hpp"
+#include "jamzero/player/decoder.hpp"
 #include "jamzero/player/resampler.hpp"
 
 namespace jamzero::player {
@@ -31,10 +31,12 @@ struct TrackStatus {
     uint64_t durationFrames = 0;  // output frames; 0 when unknown
     bool durationExact = false;
     uint64_t underruns = 0;
-    std::string error;  // last failure to open a track
+    bool loop = false;
+    uint64_t loops = 0;  // times the current track restarted at its end
+    std::string error;   // last failure to open a track
 };
 
-// Plays one MP3 track at a time on demand: control thread decodes into a ring, the audio thread only reads it
+// Plays one MP3 or WAV track at a time on demand: control thread decodes into a ring, the audio thread only reads it
 class TrackPlayer final : public IAudioInput {
 public:
     // Allocates the ring; call before audio starts
@@ -43,6 +45,9 @@ public:
     // Control side (any thread, serialized by a mutex): opens the file now, becomes audible after the current track fades out
     bool play(config::IFileSource& source, const std::string& path, std::string* error);
     void stop();
+    // Plays the track again from its start when it ends (the decoder restarts; no gap for WAV, MP3 keeps its encoder padding).
+    // Turning it off ends the track at the end of a pass, after the audio already decoded (up to the ring, 0.7 s) has played.
+    void setLoop(bool loop);
     // Jumps to a position (output frames, clamped to the duration) in the running or starting track; the audio fades out and
     // back in. False when no track is playing
     bool seek(uint64_t positionFrames);
@@ -58,7 +63,7 @@ public:
 private:
     // Makes the staged track current and tells the audio thread to drop what is left in the ring
     void startNextLocked();
-    // Decodes one MP3 frame into the ring; false at the end of the track
+    // Decodes the next frames into the ring (back to the start when looping); false at the end of the track
     bool pumpOneFrameLocked();
     void pushFramesLocked(const int16_t* pcm, size_t frames);
 
@@ -86,8 +91,8 @@ private:
     mutable std::mutex mutex_;
     uint32_t epoch_ = 0;
     TrackState state_ = TrackState::Idle;
-    std::unique_ptr<Mp3Stream> cur_;
-    std::unique_ptr<Mp3Stream> next_;
+    std::unique_ptr<IDecoder> cur_;
+    std::unique_ptr<IDecoder> next_;
     std::unique_ptr<Resampler> nextResampler_;  // built by play(), taken when the staged track starts
     std::string curPath_;
     std::string nextPath_;
@@ -103,6 +108,8 @@ private:
     uint64_t seekFrames_ = 0;       // output frames
     bool durationExact_ = false;
     bool eofSent_ = false;
+    bool loop_ = false;
+    uint64_t loops_ = 0;
 };
 
 }  // namespace jamzero::player

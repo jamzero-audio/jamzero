@@ -118,8 +118,9 @@ bool AudioNode::prepare(std::string* error) {
     localStorage_.assign(static_cast<size_t>(kMaxChannels) * frames, 0.0f);
     localPtrs_.resize(kMaxChannels);
     for (uint32_t c = 0; c < kMaxChannels; ++c) localPtrs_[c] = localStorage_.data() + static_cast<size_t>(c) * frames;
-    sendStorage_.assign(frames, 0.0f);
-    sendPtrs_.assign(1, sendStorage_.data());
+    sendStorage_.assign(static_cast<size_t>(2) * frames, 0.0f);
+    sendPtrs_.assign({sendStorage_.data(), sendStorage_.data() + frames});
+    sendMixGain_.assign(config_.sendStreams.size(), 0.0f);
     trackStorage_.assign(static_cast<size_t>(2) * frames, 0.0f);
     trackPtrs_.resize(2);
     for (uint32_t c = 0; c < 2; ++c) trackPtrs_[c] = trackStorage_.data() + static_cast<size_t>(c) * frames;
@@ -210,7 +211,11 @@ void AudioNode::applyCommand(const domain::Command& command, const domain::Devic
         case CommandType::PlayTrack:
         case CommandType::StopTrack:
         case CommandType::SeekTrack:
-            break;  // the node controller drives the track player
+        case CommandType::SetTrackLoop:
+        case CommandType::Record:
+        case CommandType::RenameTrack:
+        case CommandType::DeleteTrack:
+            break;  // the node controller drives the track player and the recorder
         case CommandType::ChangeMode:
             break;  // mode specific graphs are introduced with the configuration milestone
     }
@@ -277,7 +282,8 @@ void AudioNode::processAudioBlock() noexcept {
     // 4. Mix, then queue local streams for the network (never the mixed remote audio)
     AudioBlock out{outPtrs_.data(), static_cast<uint32_t>(outPtrs_.size()), frames, position};
     bus_.process(out);
-    for (const auto& ss : config_.sendStreams) {
+    for (size_t s = 0; s < config_.sendStreams.size(); ++s) {
+        const SendStreamConfig& ss = config_.sendStreams[s];
         ConstAudioBlock processed;
         if (!bus_.processedInput(ss.busInputId, processed)) continue;
         // While tuning, the room hears silence instead of the guitar
@@ -289,6 +295,32 @@ void AudioNode::processAudioBlock() noexcept {
             processed = ConstAudioBlock(sendPtrs_.data(), 1, processed.frames, processed.samplePosition);
         }
         if (ss.channels != 0) processed.channelCount = std::min(processed.channelCount, ss.channels);
+        processed.channelCount = std::min<uint32_t>(processed.channelCount, 2);
+        // The track player goes into the stream at the level it has locally, ramped over the block like the bus's fader
+        ConstAudioBlock mix;
+        float target = 0.0f;
+        if (ss.mixInputId != 0 && bus_.processedInput(ss.mixInputId, mix) && bus_.inputFaderGain(ss.mixInputId, target) &&
+            (target > 0.0f || sendMixGain_[s] > 0.0f) && mix.frames == processed.frames && mix.channelCount > 0) {
+            const uint32_t n = processed.channelCount;
+            for (uint32_t c = 0; c < n; ++c) {
+                if (processed.channels[c] != sendPtrs_[c]) std::memcpy(sendPtrs_[c], processed.channels[c], processed.frames * sizeof(float));
+            }
+            const float* ml = mix.channels[0];
+            const float* mr = mix.channelCount > 1 ? mix.channels[1] : ml;
+            const float g0 = sendMixGain_[s];
+            const float step = (target - g0) / static_cast<float>(processed.frames);
+            for (uint32_t i = 0; i < processed.frames; ++i) {
+                const float g = g0 + step * static_cast<float>(i + 1);
+                if (n == 1) {
+                    sendPtrs_[0][i] += 0.5f * (ml[i] + mr[i]) * g;
+                } else {
+                    sendPtrs_[0][i] += ml[i] * g;
+                    sendPtrs_[1][i] += mr[i] * g;
+                }
+            }
+            processed = ConstAudioBlock(sendPtrs_.data(), n, processed.frames, processed.samplePosition);
+        }
+        sendMixGain_[s] = target;
         session_->pushSendBlock(ss.aooStreamId, processed);
     }
 

@@ -10,6 +10,7 @@
 #include "jamzero/node/mode_profile.hpp"
 #include "jamzero/node/node_host.hpp"
 #include "jamzero/node/settings_store.hpp"
+#include "jamzero/player/recorder.hpp"
 
 namespace jamzero::node {
 
@@ -27,6 +28,17 @@ struct ControllerSettings {
     // Called on the control thread each time a mode becomes active (import, mode or room change): the platform sets what the
     // mode needs from the hardware, such as the shield's input impedance (instrumentInput). May be empty.
     std::function<void(domain::DeviceMode)> onModeActive;
+    // The platform writes recordings from a thread of its own (serviceRecorder), so a slow or failing card cannot stall the
+    // track decoder and the tuner; false: service() writes them too
+    bool recorderThread = false;
+    // Brings the media card back after a write error (the P4 remounts it); a recording then goes on in the same file with a gap.
+    // Empty: a write error ends the recording.
+    std::function<bool()> recoverMedia;
+    // Recorder ring in frames (power of two): what a card may stall for without losing audio (131072 = 2.7 s at 48 kHz)
+    uint32_t recorderRingFrames = 131072;
+    // Where audio files are played from and recordings written to (the P4's microSD card while its package is in flash).
+    // Null: the package's own source.
+    std::shared_ptr<config::IFileSource> media;
 };
 
 struct ControllerStats {
@@ -47,6 +59,8 @@ class NodeController {
 public:
     NodeController(NodeHost& host, IAudioInput& input, network::IPacketTransport& transport, const IClock& clock,
                    ControllerSettings settings = {}, metrics::TraceBuffer* trace = nullptr);
+    // Detaches the recorder from the host's output (stop the audio before destroying a controller whose host outlives it)
+    ~NodeController();
 
     // Validates the package (schemas, models, impulse responses, memory), builds the audio graph of
     // its mode and activates it. On failure nothing changes and the report explains why.
@@ -59,6 +73,8 @@ public:
     // Control/service thread: decodes ahead for the track player and refreshes its state in the device; call every
     // few milliseconds (it never waits for imports or commands)
     void servicePlayer();
+    // Writes what was recorded since the last call to the card (only needed with ControllerSettings::recorderThread)
+    void serviceRecorder();
     // Control/service thread: analyses what the tuner heard and publishes the note; call every few milliseconds
     void serviceTuner();
     // Everything the service thread does: the player and the tuner
@@ -107,6 +123,18 @@ private:
     domain::CommandStatus seekTrack(const domain::Command& command);
     // Copies the state of a player into a device
     void publishPlayer(domain::Device& device, const std::shared_ptr<player::TrackPlayer>& track);
+    // Loop on or off for the track player
+    domain::CommandStatus setTrackLoop(const domain::Command& command);
+    // Starts recording to the next numbered file, or stops and lists it
+    domain::CommandStatus record(const domain::Command& command, const std::shared_ptr<NodeInstance>& current);
+    // Renames or deletes a recording
+    domain::CommandStatus editRecording(const domain::Command& command, const std::shared_ptr<NodeInstance>& current);
+    // Lists the audio files again and publishes them when they changed (the playing track keeps its place by path)
+    void refreshTracks(domain::Device& device);
+    // Copies the recorder's state into a device
+    void publishRecorder(domain::Device& device);
+    // Where audio files live: the media source when there is one, else the package
+    config::IFileSource& media() const { return settings_.media ? *settings_.media : *source_; }
     // Writes the current mode, preset and room to the store (control thread, never the audio thread)
     void saveSettings();
 
@@ -121,6 +149,12 @@ private:
     mutable std::mutex playerMutex_;
     std::shared_ptr<player::TrackPlayer> player_;
     int32_t trackIndex_ = -1;
+    std::string trackPath_;  // file of trackIndex_, which follows it when the list changes
+    // Records what leaves for the device (the host's output tap); made once a writable place for files is known, then kept
+    // for the life of the controller (the audio thread holds a plain pointer to it)
+    std::shared_ptr<player::Recorder> recorder_;
+    uint32_t recorderRate_ = 48000;
+    bool recordable_ = false;  // the media source of the active package can be written to
 
     mutable std::mutex mutex_;
     std::shared_ptr<config::IFileSource> source_;

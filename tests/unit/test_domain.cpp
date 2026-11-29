@@ -188,7 +188,7 @@ TEST_CASE("Track commands belong to the node controller and the player state is 
     CHECK(std::string(commandTypeName(CommandType::SeekTrack)) == "SeekTrack");
     CHECK(device.apply(Command::seekTrack(0)) == CommandStatus::Unsupported);
 
-    device.setTracks({{"tracks/a.mp3", "a"}, {"tracks/b.mp3", "b"}});
+    device.setTracks({{"tracks/a.mp3", "a", "tracks", false}, {"tracks/b.mp3", "b", "tracks", false}});
     CHECK(device.snapshot()->tracks.size() == 2);
     CHECK(device.snapshot()->player.state == PlaybackState::Stopped);
 

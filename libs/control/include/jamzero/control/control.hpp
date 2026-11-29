@@ -133,6 +133,10 @@ public:
     Result playTrack(std::string_view id);
     Result stopTrack();
     Result seekTrack(int positionMs);
+    Result setTrackLoop(bool loop);
+    Result record(bool start);
+    Result renameTrack(std::string_view id, std::string_view name);  // recordings only; name without folder or extension
+    Result deleteTrack(std::string_view id);                         // recordings only
     Result setTuner(bool active);
 
 private:

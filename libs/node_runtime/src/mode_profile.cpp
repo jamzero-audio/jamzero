@@ -88,8 +88,9 @@ bool buildModePlan(const config::LoadedPackage& package, const ModeOptions& opti
         if (guitar) nc.tunerInputId = kLocalInputId;  // the tuner listens to the guitar before any gain or effect
     }
 
-    // Backing track player: present whenever the card has tracks, in every mode, never sent to the network
-    if (!package.tracks.empty()) {
+    // Track player: present whenever there are files to play or a card to record to, in every mode. The room hears it inside
+    // our stream (mono in Guitar and Jam), at the level it has locally.
+    if (options.player || !package.tracks.empty()) {
         audiobus::InputSpec in;
         in.id = kTrackInputId;
         in.name = "Track";
@@ -99,6 +100,7 @@ bool buildModePlan(const config::LoadedPackage& package, const ModeOptions& opti
         in.sendToNetwork = false;
         nc.routing.inputs.push_back(in);
         nc.trackInputId = kTrackInputId;
+        for (SendStreamConfig& send : nc.sendStreams) send.mixInputId = kTrackInputId;
     }
 
     // Remote streams: always heard in Audio/Monitor/Jam, optional in Guitar mode

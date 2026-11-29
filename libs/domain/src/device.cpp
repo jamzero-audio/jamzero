@@ -120,6 +120,14 @@ void Device::setPlayer(const PlayerState& player) {
     publish(std::move(next));
 }
 
+void Device::setRecorder(const RecorderState& recorder) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (state_->recorder == recorder) return;
+    DeviceState next = *state_;
+    next.recorder = recorder;
+    publish(std::move(next));
+}
+
 void Device::setTunerAvailable(bool available, float referenceHz) {
     std::lock_guard<std::mutex> lock(mutex_);
     if (state_->tuner.available == available && state_->tuner.referenceHz == referenceHz) return;
@@ -265,6 +273,10 @@ CommandStatus Device::apply(const Command& command) {
         case CommandType::SetCabinet:
         case CommandType::RescanLibrary:
         case CommandType::MoveEffect:
+        case CommandType::SetTrackLoop:
+        case CommandType::Record:
+        case CommandType::RenameTrack:
+        case CommandType::DeleteTrack:
             return CommandStatus::Unsupported;  // reading files belongs to the node controller too
     }
 

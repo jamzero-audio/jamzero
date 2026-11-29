@@ -130,8 +130,14 @@ inline void checkSame(const domain::DeviceState& a, const domain::DeviceState& b
     CHECK(a.modelPath == b.modelPath);
     CHECK(a.cabinetPath == b.cabinetPath);
     REQUIRE(a.tracks.size() == b.tracks.size());
-    for (size_t i = 0; i < a.tracks.size(); ++i) CHECK(a.tracks[i].id == b.tracks[i].id);
+    for (size_t i = 0; i < a.tracks.size(); ++i) {
+        CHECK(a.tracks[i].id == b.tracks[i].id);
+        CHECK(a.tracks[i].name == b.tracks[i].name);
+        CHECK(a.tracks[i].folder == b.tracks[i].folder);
+        CHECK(a.tracks[i].recording == b.tracks[i].recording);
+    }
     CHECK(a.player == b.player);
+    CHECK(a.recorder == b.recorder);
     CHECK(a.tuner == b.tuner);
 }
 

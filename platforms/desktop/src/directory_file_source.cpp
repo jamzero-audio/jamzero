@@ -4,6 +4,10 @@
 #include <filesystem>
 #include <fstream>
 
+#if !defined(_WIN32)
+#include <unistd.h>
+#endif
+
 #include "jamzero/config/paths.hpp"
 
 namespace jamzero::desktop {
@@ -191,6 +195,69 @@ bool DirectoryFileSource::write(const std::string& path, const std::vector<uint8
         std::error_code ignored;
         fs::remove(temp, ignored);
         if (error) *error = path + ": cannot replace the file";
+        return false;
+    }
+    return true;
+}
+
+std::unique_ptr<config::IFileWriter> DirectoryFileSource::create(const std::string& path, std::string* error) {
+    std::string full;
+    if (!resolveForWrite(path, full, error)) return nullptr;
+    std::error_code ec;
+    if (fs::exists(fs::symlink_status(full, ec))) {
+        if (error) *error = path + ": file exists";
+        return nullptr;
+    }
+    std::FILE* file = std::fopen(full.c_str(), "wb");
+    if (!file) {
+        if (error) *error = path + ": cannot create";
+        return nullptr;
+    }
+#if defined(_WIN32)
+    return std::make_unique<config::StdioFileWriter>(file);
+#else
+    return std::make_unique<config::StdioFileWriter>(file, [](std::FILE* f) { return ::fsync(fileno(f)) == 0; });
+#endif
+}
+
+std::unique_ptr<config::IFileWriter> DirectoryFileSource::reopen(const std::string& path, std::string* error) {
+    std::string full;
+    if (!resolve(path, full, error)) return nullptr;
+    std::FILE* file = std::fopen(full.c_str(), "r+b");
+    if (!file) {
+        if (error) *error = path + ": cannot open";
+        return nullptr;
+    }
+#if defined(_WIN32)
+    return std::make_unique<config::StdioFileWriter>(file);
+#else
+    return std::make_unique<config::StdioFileWriter>(file, [](std::FILE* f) { return ::fsync(fileno(f)) == 0; });
+#endif
+}
+
+bool DirectoryFileSource::remove(const std::string& path, std::string* error) {
+    std::string full;
+    if (!resolve(path, full, error)) return false;
+    std::error_code ec;
+    if (!fs::remove(full, ec) || ec) {
+        if (error) *error = path + ": cannot delete";
+        return false;
+    }
+    return true;
+}
+
+bool DirectoryFileSource::rename(const std::string& from, const std::string& to, std::string* error) {
+    std::string source;
+    std::string target;
+    if (!resolve(from, source, error) || !resolveForWrite(to, target, error)) return false;
+    std::error_code ec;
+    if (fs::exists(fs::symlink_status(target, ec))) {
+        if (error) *error = to + ": file exists";
+        return false;
+    }
+    fs::rename(source, target, ec);
+    if (ec) {
+        if (error) *error = from + ": cannot rename";
         return false;
     }
     return true;

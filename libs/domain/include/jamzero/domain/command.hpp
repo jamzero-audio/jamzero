@@ -37,7 +37,11 @@ enum class CommandType : uint8_t {
     SetModel,
     SetCabinet,
     RescanLibrary,
-    MoveEffect
+    MoveEffect,
+    SetTrackLoop,
+    Record,
+    RenameTrack,
+    DeleteTrack
 };
 
 const char* commandTypeName(CommandType type) noexcept;
@@ -49,10 +53,10 @@ struct Command {
     int32_t index = 0;                     // SelectPreset / SelectRoom / PlayTrack / effect index / SeekTrack position in ms
     int32_t param = 0;                     // SetEffectParam: parameter of the effect; MoveEffect: -1 towards the input, +1 towards the output
     std::string text;                      // ClonePreset: name of the new preset (empty = automatic); SetEffectType: effect type id (empty = none);
-                                           // SetModel / SetCabinet: package path of the file (empty = none)
+                                           // SetModel / SetCabinet: package path of the file (empty = none); RenameTrack: new name
     StreamId streamId = 0;                 // SetStreamGain / SetStreamMute
     float value = 0.0f;                    // dB for SetVolume / SetGain / SetStreamGain, parameter value for SetEffectParam
-    bool flag = false;                     // SetMute / SetStreamMute / SetEffectEnabled / SetTuner
+    bool flag = false;                     // SetMute / SetStreamMute / SetEffectEnabled / SetTuner / SetTrackLoop / Record
 
     static Command changeMode(DeviceMode m);
     static Command selectPreset(int32_t presetIndex);
@@ -85,6 +89,14 @@ struct Command {
     static Command rescanLibrary();
     // Moves the stage of an effects row one place towards the input (-1) or the output (+1), across the amp when it is at the edge
     static Command moveEffect(int32_t effect, int32_t delta);
+    // Plays the track again from its start whenever it ends
+    static Command setTrackLoop(bool loop);
+    // Starts recording what is heard to a new numbered file of the recordings folder, or stops and closes it
+    static Command record(bool start);
+    // Renames a recording (a file of the recordings folder); `name` is the new file name without its extension
+    static Command renameTrack(int32_t trackIndex, std::string name);
+    // Deletes a recording
+    static Command deleteTrack(int32_t trackIndex);
 };
 
 }  // namespace jamzero::domain

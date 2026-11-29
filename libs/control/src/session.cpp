@@ -263,6 +263,14 @@ std::string Session::dispatch(const json& m, bool skip, double now) {
     if (method == "track.play") return str("id", s) ? done(api_.playTrack(s)) : bad("id: a string");
     if (method == "track.stop") return done(api_.stopTrack());
     if (method == "track.seek") return num("ms", v) && v >= 0 ? done(api_.seekTrack(static_cast<int>(v))) : bad("ms: a position");
+    if (method == "track.loop") return flag("loop", b) ? done(api_.setTrackLoop(b)) : bad("loop: true or false");
+    if (method == "record.start" || method == "record.stop") return done(api_.record(method == "record.start"));
+    if (method == "track.rename") {
+        std::string name;
+        if (!str("id", s) || !str("name", name)) return bad("id and name: strings");
+        return done(api_.renameTrack(s, name));
+    }
+    if (method == "track.delete") return str("id", s) ? done(api_.deleteTrack(s)) : bad("id: a string");
     if (method == "tuner.set") return flag("active", b) ? done(api_.setTuner(b)) : bad("active: true or false");
     return answer(failure(id, kMethodNotFound, "method_not_found", "unknown method " + method));
 }
@@ -290,9 +298,11 @@ void Session::poll(std::vector<std::string>& out, double now) {
         tunerSent_ = true;
         lastTuner_ = now;
     }
-    if (subPlayer_ && (!playerSent_ || !(s->player == sentPlayer_)) && now - lastPlayer_ >= config_.playerInterval) {
+    if (subPlayer_ && (!playerSent_ || !(s->player == sentPlayer_) || !(s->recorder == sentRecorder_)) &&
+        now - lastPlayer_ >= config_.playerInterval) {
         out.push_back(notification("player", playerJson(*s)));
         sentPlayer_ = s->player;
+        sentRecorder_ = s->recorder;
         playerSent_ = true;
         lastPlayer_ = now;
     }

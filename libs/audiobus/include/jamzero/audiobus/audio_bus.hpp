@@ -49,6 +49,8 @@ public:
 
     // Processed (post-chain, pre-fader) audio of an input submitted in the last block, for network sending
     bool processedInput(StreamId id, ConstAudioBlock& out) const noexcept;
+    // Fader gain (linear, mute included, mean of the two sides) an input reached at the end of the last block; audio thread
+    bool inputFaderGain(StreamId id, float& gain) const noexcept;
 
     // --- Control threads (thread-safe, smoothed in the audio thread) ---
 

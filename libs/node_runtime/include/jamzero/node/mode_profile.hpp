@@ -9,7 +9,7 @@ namespace jamzero::node {
 
 // Bus input ids used by every mode profile; the UI and commands address streams by these ids
 constexpr audiobus::StreamId kLocalInputId = 1;       // guitar or line input
-constexpr audiobus::StreamId kTrackInputId = domain::kTrackStreamId;       // backing track player (stereo, local monitoring only)
+constexpr audiobus::StreamId kTrackInputId = domain::kTrackStreamId;       // track player (stereo; mixed into the stream sent to the room)
 constexpr audiobus::StreamId kFirstPeerInputId = 100;  // peer N of the room is kFirstPeerInputId + N
 constexpr uint32_t kLocalSendStreamId = 1;             // AoO source id of the local input
 
@@ -27,6 +27,7 @@ struct ModeOptions {
     uint32_t captureChannels = 2;    // channels delivered by the platform input
     std::string costUnit = "cycles";
     uint64_t deadlineTicks = 0;
+    bool player = false;             // the node has a track player (files to play or a card to record to), besides package tracks
 };
 
 // Audio graph of one operating mode derived from validated configuration

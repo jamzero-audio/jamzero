@@ -236,6 +236,19 @@ Result Api::playTrack(std::string_view id) {
 
 Result Api::stopTrack() { return submit(domain::Command::stopTrack()); }
 Result Api::seekTrack(int positionMs) { return submit(domain::Command::seekTrack(positionMs)); }
+Result Api::setTrackLoop(bool loop) { return submit(domain::Command::setTrackLoop(loop)); }
+Result Api::record(bool start) { return submit(domain::Command::record(start)); }
+
+Result Api::renameTrack(std::string_view id, std::string_view name) {
+    const int i = findTrack(*state(), id);
+    return i < 0 ? Result::unknownId() : submit(domain::Command::renameTrack(i, std::string(name)));
+}
+
+Result Api::deleteTrack(std::string_view id) {
+    const int i = findTrack(*state(), id);
+    return i < 0 ? Result::unknownId() : submit(domain::Command::deleteTrack(i));
+}
+
 Result Api::setTuner(bool active) { return submit(domain::Command::setTuner(active)); }
 
 }  // namespace jamzero::control

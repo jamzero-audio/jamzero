@@ -61,7 +61,7 @@ std::string defaultUserPackageDir() {
 
 bool ensureUserPackage(const std::string& dir, std::string* error) {
     std::error_code ec;
-    for (const char* sub : {"presets", "models", "impulses", "tracks"}) {
+    for (const char* sub : {"presets", "models", "impulses", "tracks", "recordings"}) {
         fs::create_directories(fs::path(dir) / sub, ec);
         if (ec) {
             if (error) *error = dir + ": cannot create the " + sub + " folder";

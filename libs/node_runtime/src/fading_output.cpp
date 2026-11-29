@@ -23,9 +23,14 @@ void FadingOutput::fadeTo(float gain, uint32_t frames) noexcept {
     step_ = (gain - gain_) / static_cast<float>(frames);
 }
 
+void FadingOutput::forward(const ConstAudioBlock& block) noexcept {
+    target_.write(block);
+    if (IAudioOutput* tap = tap_.load(std::memory_order_acquire)) tap->write(block);
+}
+
 void FadingOutput::write(const ConstAudioBlock& in) noexcept {
     if (remaining_ == 0 && gain_ == 1.0f) {
-        target_.write(in);
+        forward(in);
         return;
     }
     const uint32_t frames = std::min(in.frames, maxFrames_);
@@ -41,7 +46,7 @@ void FadingOutput::write(const ConstAudioBlock& in) noexcept {
     }
     gain_ = g;
     remaining_ = left;
-    target_.write(ConstAudioBlock(ptrs_.data(), channels, frames, in.samplePosition));
+    forward(ConstAudioBlock(ptrs_.data(), channels, frames, in.samplePosition));
 }
 
 }  // namespace jamzero::node

@@ -2,6 +2,8 @@
 
 #include <algorithm>
 
+#include "jamzero/player/mp3_stream.hpp"
+
 namespace jamzero::player {
 
 bool TrackPlayer::configure(const TrackPlayerConfig& config) {
@@ -23,9 +25,9 @@ bool TrackPlayer::play(config::IFileSource& source, const std::string& path, std
         return false;
     };
     if (ring_.empty()) return fail("player not configured");
-    auto stream = std::make_unique<Mp3Stream>();
     std::string why;
-    if (!stream->open(source, path, &why)) return fail(why);
+    std::unique_ptr<IDecoder> stream = openDecoder(source, path, &why);
+    if (!stream) return fail(why);
     // The filter bank is built here, on the caller's thread, and handed to the player when the track starts
     auto resampler = std::make_unique<Resampler>();
     if (!resampler->configure(stream->info().sampleRate, cfg_.sampleRate, stream->info().channels, kMp3MaxFrameSamples)) {
@@ -45,6 +47,11 @@ bool TrackPlayer::play(config::IFileSource& source, const std::string& path, std
         ctrl_.store(epoch_ << 1, std::memory_order_release);
     }
     return true;
+}
+
+void TrackPlayer::setLoop(bool loop) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    loop_ = loop;
 }
 
 void TrackPlayer::stop() {
@@ -78,7 +85,7 @@ bool TrackPlayer::seek(uint64_t positionFrames) {
 void TrackPlayer::startNextLocked() {
     cur_ = std::move(next_);
     curPath_ = nextPath_;
-    const Mp3Info& info = cur_->info();
+    const StreamInfo& info = cur_->info();
     srcChannels_ = info.channels;
     durationFrames_ = info.totalSamples * cfg_.sampleRate / info.sampleRate;
     if (reuse_) {
@@ -95,6 +102,7 @@ void TrackPlayer::startNextLocked() {
     pendingSeek_ = false;
     reuse_ = false;
     durationExact_ = info.totalExact;
+    loops_ = 0;
     eofSent_ = false;
     eof_.store(false, std::memory_order_relaxed);
     finished_.store(false, std::memory_order_relaxed);
@@ -115,7 +123,12 @@ void TrackPlayer::pushFramesLocked(const int16_t* pcm, size_t frames) {
 }
 
 bool TrackPlayer::pumpOneFrameLocked() {
-    const uint32_t samples = cur_->decode(pcm_.data());
+    uint32_t samples = cur_->decode(pcm_.data());
+    if (samples == 0 && loop_ && cur_->seek(0)) {
+        // The resampler keeps its history: the start follows the end without a seam
+        samples = cur_->decode(pcm_.data());
+        if (samples > 0) ++loops_;
+    }
     if (samples == 0) {
         const size_t tail = resampler_.flush(out_.data());
         pushFramesLocked(out_.data(), tail);
@@ -169,6 +182,10 @@ TrackStatus TrackPlayer::status() const {
         s.positionFrames = baseFrames_ + (switched ? played_.load(std::memory_order_relaxed) : 0);
     }
     if (state_ == TrackState::Finished) s.positionFrames = durationFrames_;
+    // After a loop the counter keeps growing: the place in the track is its remainder
+    if (loops_ > 0 && durationFrames_ > 0) s.positionFrames %= durationFrames_;
+    s.loop = loop_;
+    s.loops = loops_;
     s.underruns = underruns_.load(std::memory_order_relaxed);
     s.error = error_;
     return s;

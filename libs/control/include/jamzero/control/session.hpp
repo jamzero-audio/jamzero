@@ -89,6 +89,7 @@ private:
     double lastState_ = -1e9, lastHealth_ = -1e9, lastTuner_ = -1e9, lastPlayer_ = -1e9;
     domain::TunerState sentTuner_;
     domain::PlayerState sentPlayer_;
+    domain::RecorderState sentRecorder_;  // the player topic carries the recorder too
     bool tunerSent_ = false, playerSent_ = false;
 
     std::string dispatch(const nlohmann::json& request, bool skip, double now);

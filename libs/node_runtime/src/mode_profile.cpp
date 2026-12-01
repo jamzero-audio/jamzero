@@ -167,6 +167,7 @@ bool buildModePlan(const config::LoadedPackage& package, const ModeOptions& opti
         nc.discovery.instance = options.instanceId;
         nc.discovery.sendStreamId = hasLocal ? kLocalSendStreamId : 0;
         nc.discovery.playerName = options.playerName;
+        nc.discovery.server = cfg.aoo.serverSet ? cfg.aoo.server : options.roomServer;
         nc.discovery.localSinks.push_back(p.hasReceive ? p.receiveSink : 0);
         nc.discovery.slotInputs.push_back(p.hasReceive ? kFirstPeerInputId + static_cast<audiobus::StreamId>(i) : 0);
     }

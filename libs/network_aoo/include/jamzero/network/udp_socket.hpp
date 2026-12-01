@@ -54,6 +54,7 @@ public:
     }
 
     bool isOpen() const noexcept { return fd_.load(std::memory_order_acquire) >= 0; }
+    bool ready() const noexcept override { return isOpen(); }
     uint16_t port() const noexcept { return port_; }
 
     // Waits up to timeoutMs for one datagram; returns its size, 0 on timeout or when closed

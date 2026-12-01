@@ -61,6 +61,10 @@ struct AooSettings {
     bool autoJoin = true;
     double latencyMs = 10.0;  // jitter buffer depth
     bool resend = true;
+    // Room server ("host" or "host:port") where the members of an "auto" room meet across networks; absent: the node's
+    // default (the device: relay.jamzero.audio), empty: local network only
+    bool serverSet = false;
+    std::string server;
 };
 
 struct MonitorSettings {

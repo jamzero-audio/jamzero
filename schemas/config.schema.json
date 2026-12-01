@@ -55,7 +55,8 @@
         "room": {"$ref": "#/$defs/identifier"},
         "auto_join": {"type": "boolean"},
         "latency_ms": {"type": "number", "minimum": 1, "maximum": 200},
-        "resend": {"type": "boolean"}
+        "resend": {"type": "boolean"},
+        "server": {"type": "string", "maxLength": 259, "pattern": "^[A-Za-z0-9.:-]*$", "description": "room server host[:port] for rooms across networks; empty = local network only"}
       }
     },
     "monitor": {
@@ -128,7 +129,7 @@
                 "limiter": {"enabled": true, "ceiling_db": -0.5}},
       "preset": {"id": "clean", "path": "presets/clean.json"},
       "presets": [{"id": "clean", "path": "presets/clean.json"}],
-      "aoo": {"room": "studio", "auto_join": true, "latency_ms": 10, "resend": true},
+      "aoo": {"room": "studio", "auto_join": true, "latency_ms": 10, "resend": true, "server": "relay.jamzero.audio:7078"},
       "monitor": {"local": true, "remote": true},
       "rooms": [{"id": "studio", "name": "Studio", "peers": [
         {"name": "bass", "address": "10.0.0.2:9000", "send_sink": 1, "receive_sink": 11, "channels": 1,

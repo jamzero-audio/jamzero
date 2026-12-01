@@ -1,5 +1,7 @@
 #include "jamzero/node/audio_node.hpp"
 
+#include <cstdio>
+
 #include <algorithm>
 #include <cstring>
 
@@ -100,6 +102,17 @@ bool AudioNode::prepare(std::string* error) {
         if (instance == 0) instance = static_cast<uint32_t>(clock_.cycles() * 2654435761u) | 1u;
         discovery_ = std::make_unique<network::LanDiscovery>(instance, config_.discovery.room, config_.discovery.localSinks, 1000, 3000,
                                                              config_.discovery.playerName);
+        // Across networks: the room's AoO group on the room server; the name in the group only has to be unique there
+        network::RoomServerConfig rs;
+        if (!config_.discovery.server.empty() && network::RoomServerClient::available() &&
+            network::parseRoomServer(config_.discovery.server, rs.host, rs.port)) {
+            char suffix[16];
+            std::snprintf(suffix, sizeof(suffix), "-%08x", static_cast<unsigned>(instance));
+            rs.room = "jamzero-" + config_.discovery.room;
+            rs.user = config_.discovery.playerName + suffix;
+            rs.localPort = config_.discovery.port;
+            roomServer_ = std::make_unique<network::RoomServerClient>(rs, transport_);
+        }
     }
 
     // Planar scratch buffers; the audio path never allocates
@@ -164,11 +177,16 @@ bool AudioNode::prepare(std::string* error) {
 
 bool AudioNode::start() {
     if (!prepared_) return false;
-    return session_->start();
+    return session_->start();  // the room server client starts from the network thread (see networkPump)
 }
 
 void AudioNode::stop() {
+    if (roomServer_) roomServer_->stop();  // leaves the group now: the next instance joins under the same name
     if (session_) session_->stop();
+}
+
+network::RoomServerStatus AudioNode::roomServerStatus() const {
+    return roomServer_ ? roomServer_->status() : network::RoomServerStatus{};
 }
 
 void AudioNode::applyCommand(const domain::Command& command, const domain::DeviceState& state) {
@@ -381,6 +399,15 @@ void AudioNode::networkPump(uint64_t ntpNow) {
     if (!session_) return;
     lastNtp_ = ntpNow;
     session_->pump(ntpNow);
+    if (roomServer_) {
+        // Started here, not in start(), once the node's socket is open: the client opens sockets of its own, and on the P4 the
+        // audio starts before the network stack (a socket opened before lwIP is initialized asserts)
+        if (!roomServerStarted_ && transport_.ready()) {
+            roomServerStarted_ = true;
+            roomServer_->start();  // its thread connects in the background; the local network works meanwhile
+        }
+        roomServer_->pump(network::AooSession::secondsFromNtp(ntpNow));
+    }
     if (discovery_) {
         if (nameChanged_.exchange(false, std::memory_order_acquire)) {
             std::lock_guard<std::mutex> lock(nameMutex_);
@@ -389,7 +416,15 @@ void AudioNode::networkPump(uint64_t ntpNow) {
         const uint64_t nowMs = static_cast<uint64_t>(network::AooSession::secondsFromNtp(ntpNow) * 1000.0);
         uint8_t announce[network::kLanAnnounceMaxBytes];
         const size_t n = discovery_->announceDue(nowMs, announce, sizeof(announce));
-        if (n > 0) transport_.sendPacket(announce, static_cast<uint32_t>(n), network::Endpoint{0xFFFFFFFFu, config_.discovery.port});
+        if (n > 0) {
+            transport_.sendPacket(announce, static_cast<uint32_t>(n), network::Endpoint{0xFFFFFFFFu, config_.discovery.port});
+            // Members met through the room server get it directly, through the path its handshake opened
+            if (roomServer_) {
+                network::Endpoint members[8];
+                const size_t count = roomServer_->members(members, 8);
+                for (size_t i = 0; i < count; ++i) transport_.sendPacket(announce, static_cast<uint32_t>(n), members[i]);
+            }
+        }
         network::LanDiscovery::Event event;
         while (discovery_->expire(nowMs, event)) applyDiscovery(event);
     }
@@ -422,6 +457,7 @@ void AudioNode::onPacket(const uint8_t* data, uint32_t size, const network::Endp
         }
         return;  // never handed to AoO
     }
+    if (roomServer_ && roomServer_->handlePacket(data, size, from)) return;  // the room server and its peers
     if (session_) session_->onPacket(data, size, from);
 }
 

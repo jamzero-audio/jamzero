@@ -273,6 +273,7 @@ std::shared_ptr<NodeInstance> NodeController::build(const config::LoadedPackage&
     options.player = track != nullptr;
     options.deviceRooms = deviceRooms_;
     options.roomPort = settings_.roomPort;
+    options.roomServer = settings_.roomServer;
     options.roomsEditable = settings_.rooms;
     options.playerName = playerName_;
     ModePlan plan;

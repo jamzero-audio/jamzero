@@ -25,6 +25,7 @@ struct DesktopNodeConfig {
     bool fixedLatency = false;     // the bridge always holds one block minus one frame, so the delay does not depend on the
                                    // first buffer size (a plugin reports its latency to the host once)
     bool forceGuitarMode = false;  // the guitar chain whatever mode config.json or the saved settings name
+    std::string roomServer;        // host[:port] where rooms also meet across networks (unless the package names one); empty: none
 };
 
 // Timing of the audio callbacks on the wall clock

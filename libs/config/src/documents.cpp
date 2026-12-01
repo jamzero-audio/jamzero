@@ -348,7 +348,7 @@ bool parseDeviceConfig(std::string_view text, const PackageLimits& limits, Devic
 
         if (root.has("aoo")) {
             const Node aoo = root.child("aoo");
-            aoo.expectObject({"room", "auto_join", "latency_ms", "resend"});
+            aoo.expectObject({"room", "auto_join", "latency_ms", "resend", "server"});
             cfg.aoo.room = aoo.str("room", "", 64);
             if (!cfg.aoo.room.empty() && !validateIdentifier(cfg.aoo.room)) {
                 fail(aoo.path() + "/room", "identifier must match [a-z0-9][a-z0-9_-]{0,63}");
@@ -359,6 +359,17 @@ bool parseDeviceConfig(std::string_view text, const PackageLimits& limits, Devic
             cfg.aoo.autoJoin = aoo.boolean("auto_join", true);
             cfg.aoo.latencyMs = aoo.f64("latency_ms", 10.0, 1.0, 200.0);
             cfg.aoo.resend = aoo.boolean("resend", true);
+            if (aoo.has("server")) {
+                cfg.aoo.serverSet = true;
+                cfg.aoo.server = aoo.str("server", "", 259);
+                for (const char c : cfg.aoo.server) {
+                    const bool ok = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '.' || c == '-' || c == ':';
+                    if (!ok) {
+                        fail(aoo.path() + "/server", "expected host or host:port");
+                        break;
+                    }
+                }
+            }
         }
 
         if (root.has("monitor")) {

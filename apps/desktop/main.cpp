@@ -38,6 +38,8 @@ void printUsage() {
                  "  --package <dir>        the node's package (config.json, presets, models, tracks); presets are saved in it\n"
                  "                         (default: ~/Library/Application Support/JamZero, created on the first run)\n"
                  "  --port <n>             UDP port of the AoO socket (default 9000; the peers' configuration points at it)\n"
+                 "  --room-server <host[:port]>  where rooms also meet across networks (default relay.jamzero.audio:7078;\n"
+                 "                         \"\" = local network only; a package's aoo.server wins)\n"
                  "  --settings <file>      last mode, preset and room (default: ~/.config/jamzero/<package folder>.settings)\n"
                  "  --list-devices         list the audio devices and exit\n"
                  "  --input-device <name>  capture device, name or part of it (default: system default)\n"
@@ -135,6 +137,7 @@ int runRemote(const std::string& target, const std::string& password, bool portr
 
 int main(int argc, char** argv) {
     desktop::DesktopNodeConfig config;
+    config.roomServer = "relay.jamzero.audio:7078";
     desktop::DuplexConfig audio;
     bool listDevices = false, noAudio = false, headless = false, portrait = false, light = false;
     float scale = 1.0f;
@@ -159,6 +162,7 @@ int main(int argc, char** argv) {
         if (arg == "--package") config.packageDir = next();
         else if (arg == "--port") config.port = static_cast<uint16_t>(number());
         else if (arg == "--settings") config.settingsFile = next();
+        else if (arg == "--room-server") config.roomServer = next();
         else if (arg == "--list-devices") listDevices = true;
         else if (arg == "--input-device") audio.inputDevice = next(), cliInput = true;
         else if (arg == "--output-device") audio.outputDevice = next(), cliOutput = true;

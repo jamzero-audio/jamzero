@@ -17,6 +17,7 @@
 #include "jamzero/metrics/trace_buffer.hpp"
 #include "jamzero/network/aoo_session.hpp"
 #include "jamzero/network/lan_discovery.hpp"
+#include "jamzero/network/room_server.hpp"
 #include "jamzero/tuner/tuner_engine.hpp"
 
 namespace jamzero::node {
@@ -58,6 +59,7 @@ struct DiscoveryConfig {
     std::vector<uint32_t> localSinks;  // per slot: our sink for that member's stream (0: we do not hear it)
     std::vector<audiobus::StreamId> slotInputs;  // per slot: the bus input of that member's stream (0: none); named after the member
     std::string playerName;            // what our announces call us
+    std::string server;                // room server (host[:port]) where the room also meets across networks; empty: none
 };
 
 struct NodeConfig {
@@ -133,6 +135,8 @@ public:
     network::AooSession& session() { return *session_; }
     // Local-network presence (null without "auto" peers); network thread only
     const network::LanDiscovery* discovery() const { return discovery_.get(); }
+    // The room server client (Off without a server or an "auto" room); any thread
+    network::RoomServerStatus roomServerStatus() const;
     const NodeConfig& config() const { return config_; }
     uint64_t blocksProcessed() const noexcept { return blockIndex_; }
     uint64_t deadlineMisses() const noexcept { return deadlineMisses_.get(); }
@@ -181,6 +185,8 @@ private:
     uint32_t pumpsSinceConnectionCheck_ = 0;
     std::function<bool()> linkUp_;
     std::unique_ptr<network::LanDiscovery> discovery_;
+    std::unique_ptr<network::RoomServerClient> roomServer_;  // members across networks, met through the room server
+    bool roomServerStarted_ = false;                          // network thread
     uint64_t lastNtp_ = 0;  // time of the last pump, for announces received in between
     std::mutex nameMutex_;  // guards pendingName_, handed from the control thread to the network thread
     std::string pendingName_;

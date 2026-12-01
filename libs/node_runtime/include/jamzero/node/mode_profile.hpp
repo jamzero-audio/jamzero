@@ -43,6 +43,7 @@ struct ModeOptions {
     uint16_t roomPort = kDefaultRoomPort;
     bool roomsEditable = false;      // the device can make and join rooms (it has a network)
     std::string playerName = "JamZero";
+    std::string roomServer;          // host[:port] where "auto" rooms also meet across networks; empty: local network only
 };
 
 // Audio graph of one operating mode derived from validated configuration

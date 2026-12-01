@@ -42,6 +42,9 @@ struct ControllerSettings {
     // The node has a network: rooms can be made and joined on it (a plugin has none)
     bool rooms = true;
     uint16_t roomPort = kDefaultRoomPort;  // the UDP port of the node, where the announces of its rooms go
+    // Room server (host[:port], jamzero-relay) where rooms also meet across networks, unless the package names one;
+    // empty: local network only (the simulators)
+    std::string roomServer;
     // Random numbers for new room codes; empty: std::random_device
     std::function<uint32_t()> random;
     // Whether the network link is up (any thread; called from the network thread): down, a node in a room reports NoLink

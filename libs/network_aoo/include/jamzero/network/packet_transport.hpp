@@ -14,6 +14,8 @@ public:
 
     // Sends one datagram; called from the network thread only
     virtual void sendPacket(const uint8_t* data, uint32_t size, const Endpoint& to) noexcept = 0;
+    // Whether the transport can be used (a socket opened once the network is up); clients of other sockets wait for it
+    virtual bool ready() const noexcept { return true; }
 };
 
 }  // namespace jamzero::network

@@ -43,8 +43,8 @@ budget: DSP is sized for it, and latency or capacity claims need a measurement o
   output), two boards exchanging synthetic audio, measured costs and latency. M7 calibration and optimization (simulator compared
   with measurements, memory placement, multistream capacity, sustained load): not started unless asked.
 - Done since: local-network rooms with dynamic members (fixed receive slots, each node announces the sink it reserved for every
-  member, released on leave; see network_aoo). Next: the same rooms over an AoO server (Internet). The public AoO server will live
-  in a separate repository; this one holds the client side, and its tests run AoO's own server in process.
+  member, released on leave; see network_aoo), and the same rooms across networks through the room server (jamzero-relay, a
+  separate repository; this one holds the client side, and its tests run AoO's own server in process).
 - Later, not now: the configuration generator (a browser app in TypeScript producing packages for several nodes, validated together; nothing
   uploaded unless asked), Opus on the wire, packet redundancy (only after measurements).
 
@@ -88,7 +88,27 @@ budget: DSP is sized for it, and latency or capacity claims need a measurement o
   routes per announce; announces are validated and never reach AoO. `SimNetwork` delivers 255.255.255.255 to every node on
   the port (`test_lan_room`: three nodes hear each other, one leaves, a fourth takes its slot; a full room leaves the
   newcomer out). A member's name renames its slot stream (`Device::setStreamPeer`; a slot stream is `present` only while a
-  member holds it, and the screens hide the others). Not built: rooms through the AoO server.
+  member holds it, and the screens hide the others).
+- Rooms across networks (`room_server.hpp`, `RoomServerClient`): a node in a room with `auto` slots also joins the AoO group
+  `jamzero-<room id>` on the room server (jamzero-relay: rooms and NAT traversal over TCP and UDP, its relay off, never the
+  audio) as `<player name>-<instance>`. The client is AoO's, on the node's own UDP socket (external socket), so the paths its
+  handshake opens through the routers (hole punching) are the ones the room then uses: the node sends its room announces
+  directly to every member reached, and the slots, sinks and names work as on a local network (both run side by side). Its
+  own thread connects (DNS, TCP), joins and retries every 5 s; the network thread hands it the server and peer datagrams and
+  lets it send. It starts once the transport is `ready()` (the P4 starts its audio before lwIP; a socket opened earlier
+  asserted, and the board rebooted in a loop) and connects again when the node's address changes
+  (`setRoomServerLocalAddress`: a board first on a 169.254 address, then given a lease, had told the members the old one).
+  A member reached through a relay is ignored. Server: the package's `aoo.server` (`host[:port]`, empty = local network
+  only), else `ControllerSettings::roomServer` (the P4: `CONFIG_JAMZERO_ROOM_SERVER`, `relay.jamzero.audio:7078`; `jamzero`:
+  `--room-server`, same default; the simulators: none). The status (`AudioNode::roomServerStatus`: state, members reached,
+  unreachable, datagrams in and out, the address) is in the P4's live log, not on the screens yet. AoO's
+  `addInterfaceAddress` cannot work (it tests the address with port 0, which its parser refuses). `test_room_server`: two
+  desktop nodes on loopback ports (so their announces never meet) find each other through AoO's server in process and
+  one hears the other. Checked on the boards: B behind the home router (192.168.1.x), A and a Mac behind a second router
+  under it (192.168.2.x, A seen as a symmetric NAT); B did not advertise its local address until the lwIP fix (P4
+  section), and the home router does not loop back to its public address; after it A's guitar reached B, 750 packets/s,
+  0 lost. Not tested: two members in different homes (only the hole punching then), a symmetric NAT on both sides (no
+  relay fallback).
 - Network link: `ControllerSettings::linkUp` (the P4: `esp::ethernetLinkUp`, from the PHY's link events, or no link 3 s
   after the driver started) turns Connecting into `ConnectionState::NoLink`: the screens then hide the network status (the Home
   indicator, the state after the room's code) rather than say "connecting", and the Network row of Settings says
@@ -828,8 +848,12 @@ cd platforms/esp32p4 && ./run_emu.sh   # builds, runs in the emulator, prints JA
   each way in 45 s, 0 lost, 0 resent, 0 underruns; processing 48-49% mean, 54-62% worst (first block after start excepted).
   Not measured: the latency with real audio (needs a cable from one output to the other input), the codec and I2S delays.
 - The emulator build is slow (about 100 s); use the native tests for fast iteration.
-- AoO's network client (`AooClient`: rooms on an AoO server, NAT traversal) is built on the P4 (`JAMZERO_AOO_NET`, off on the
-  host): `compat/aoo_osc_int_compat.hpp` adds an `int` overload to oscpack's stream operators (int32_t is `long` on this
+- AoO's network client (`AooClient`: rooms on an AoO server, NAT traversal) is built on the P4 and the host (`JAMZERO_AOO_NET`,
+  on by default; the host also builds AoO's server, which `test_room_server` runs). `compat/aoo_lwip_compat.h` (forced into
+  AoO's sources) makes `getsockname` report the interface's address for a socket bound to 0.0.0.0: AoO finds its local
+  address from a UDP socket connected to 8.8.8.8, and lwIP reported 0.0.0.0, so the board announced only its public
+  address. The room server client's thread: core 0, priority 4, 16 KB stack (`setRoomServerThreadHook`). Also on the P4:
+  `compat/aoo_osc_int_compat.hpp` adds an `int` overload to oscpack's stream operators (int32_t is `long` on this
   toolchain, which made them ambiguous), `client.cpp` is built with `-fpermissive` for one int/long function-pointer
   conversion (same size and ABI here, guarded by a static_assert), and AoO's server sources are left out. The app partition
   is 8 MB minus 64 KB and the package is at 0x800000 (1 MB). The board's flash is 32 MB (a GigaDevice chip, detected at

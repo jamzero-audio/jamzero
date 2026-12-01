@@ -91,6 +91,7 @@ bool DesktopNode::start(std::string* error) {
     // Rooms are made and joined on a node with a socket; their announces go to its own port
     settings.rooms = config_.network;
     if (config_.network) settings.roomPort = socket_.port();
+    if (config_.network) settings.roomServer = config_.roomServer;
     if (config_.forceGuitarMode) {
         settings.overrideMode = true;
         settings.mode = domain::DeviceMode::Guitar;

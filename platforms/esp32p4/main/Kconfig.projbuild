@@ -31,6 +31,13 @@ menu "JamZero"
             Mounts the microSD card, prints its size and speed, writes and renames a temporary file in /JamZero, then imports
             the package in /JamZero instead of the one in flash and measures the cost of each of its presets.
 
+    config JAMZERO_ROOM_SERVER
+        string "Room server (host[:port])"
+        default "relay.jamzero.audio:7078"
+        help
+            Where the rooms made or joined on the board also meet across networks (jamzero-relay: rooms and hole
+            punching, never the audio). A package's aoo.server wins; empty: local network only.
+
     config JAMZERO_SERVER_TEST
         bool "Join a room on an AoO server (Internet rooms test)"
         default n

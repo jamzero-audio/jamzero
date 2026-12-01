@@ -57,6 +57,8 @@ if(NOT CMAKE_BUILD_EARLY_EXPANSION)
     target_link_libraries(${COMPONENT_LIB} PRIVATE jamzero::node_runtime jamzero::audio_device jamzero::control jamzero::ui)
     # The control server includes the BSD socket headers, which lwIP provides on the target
     target_link_libraries(jamzero_control PRIVATE idf::lwip)
+    # So does the room server client (network::RoomServerClient)
+    target_link_libraries(jamzero_network_aoo PRIVATE idf::lwip)
 endif()
 
 # The package is a plain directory of files; here it is baked into a read-only FAT partition (-DJAMZERO_P4_PACKAGE=<folder>

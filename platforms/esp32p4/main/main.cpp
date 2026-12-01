@@ -44,8 +44,8 @@
 #include "aoo.h"
 #include "aoo_client.hpp"
 #include "aoo_events.h"
-#include "esp_pthread.h"
 #endif
+#include "esp_pthread.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
 #include "freertos/task.h"
@@ -1232,6 +1232,21 @@ void controlTaskMain(void*) {
     settings.deadlineTicks = a.budgetCycles;
     settings.random = [] { return static_cast<uint32_t>(esp_random()); };  // codes of the rooms made on this board
     settings.linkUp = esp::ethernetLinkUp;  // a room shows "Cable unplugged" instead of connecting
+    settings.roomServer = CONFIG_JAMZERO_ROOM_SERVER;  // rooms also meet across networks
+    // The room server client's thread (DNS, TCP to the server): core 0, below the network task; AoO puts 4 KB buffers on its stack
+    network::setRoomServerThreadHook([] {
+        esp_pthread_cfg_t cfg = esp_pthread_get_default_config();
+        cfg.stack_size = 16384;
+        cfg.prio = 4;
+        cfg.pin_to_core = kControlCore;
+        cfg.thread_name = "room-srv";
+        esp_pthread_set_cfg(&cfg);
+    });
+    network::setRoomServerLocalAddress([]() -> std::string {
+        esp::EthernetInfo info;
+        if (!esp::refreshEthernetAddress(info) || !info.hasAddress) return {};
+        return network::Endpoint{info.ipv4, 0}.toString().substr(0, network::Endpoint{info.ipv4, 0}.toString().rfind(':'));
+    });
 #if CONFIG_JAMZERO_REAL_I2S && !CONFIG_JAMZERO_PAIR_ROLE
     // Live mode remembers the mode, preset, room, player name and rooms across resets (the benchmarks do not touch it)
     settings.store = std::make_shared<esp::NvsSettingsStore>();
@@ -1430,6 +1445,13 @@ void controlTaskMain(void*) {
                         static_cast<unsigned long long>(ns.packetsReceived), static_cast<unsigned long long>(ns.packetsSent),
                         static_cast<unsigned long long>(ns.blocksDropped), static_cast<unsigned long long>(ns.blocksResent),
                         static_cast<unsigned long long>(ns.bufferUnderruns));
+            const network::RoomServerStatus rs = a.host.current()->node->roomServerStatus();
+            if (rs.state != network::RoomServerStatus::State::Off) {
+                std::printf("  room server: %s, %u members reached, %u unreachable, %u attempts, datagrams in %llu from members %llu from the server, out %llu, local address %s%s%s\n",
+                            network::roomServerStateName(rs.state), static_cast<unsigned>(rs.members), static_cast<unsigned>(rs.unreachable),
+                            static_cast<unsigned>(rs.attempts), static_cast<unsigned long long>(rs.peerIn), static_cast<unsigned long long>(rs.serverIn),
+                            static_cast<unsigned long long>(rs.sent), rs.localAddress.empty() ? "none" : rs.localAddress.c_str(), rs.lastError.empty() ? "" : ", last error: ", rs.lastError.c_str());
+            }
         }
         // No buttons on the board yet: walk through the presets (found ones included), 20 s each
         a.output.resetPeak();

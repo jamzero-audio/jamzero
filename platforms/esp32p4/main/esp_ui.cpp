@@ -8,6 +8,7 @@
 
 #include "esp_attr.h"
 #include "esp_commands.hpp"
+#include "esp_platform.hpp"
 #include "esp_lcd_mipi_dsi.h"
 #include "esp_lcd_panel_ops.h"
 #include "esp_heap_caps.h"
@@ -63,6 +64,15 @@ public:
         i.hardware = "Waveshare ESP32-P4-ETH + ES8388 shield";
         i.sampleRate = 48000;
         i.blockFrames = 64;
+        // The board's current address on the room port (DHCP or link-local; none before Ethernet has one)
+        EthernetInfo eth;
+        if (refreshEthernetAddress(eth)) {
+            char text[24];
+            std::snprintf(text, sizeof(text), "%u.%u.%u.%u:9000", static_cast<unsigned>(eth.ipv4 >> 24),
+                          static_cast<unsigned>((eth.ipv4 >> 16) & 0xFF), static_cast<unsigned>((eth.ipv4 >> 8) & 0xFF),
+                          static_cast<unsigned>(eth.ipv4 & 0xFF));
+            i.address = text;
+        }
         return i;
     }
     // Commands run on the control task (internal stack: preparing a preset reads flash, which switches the cache off, and this

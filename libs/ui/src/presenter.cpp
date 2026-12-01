@@ -304,13 +304,13 @@ void UiPresenter::rebuild() {
     // is not in trouble either
     const bool hasRoom = state->roomIndex >= 0 && state->roomIndex < static_cast<int>(state->rooms.size());
     v.networked = !state->rooms.empty() || state->roomsEditable;
-    if (!v.networked) {
+    if (!v.networked || state->connection == ConnectionState::NoLink) {
+        // No network to talk about, or a cable unplugged: the network status is not shown at all
         v.connectionText.clear();
     } else if (!hasRoom) {
         v.connectionText = "No room";
     } else {
-        v.connectionText = state->connection == ConnectionState::NoLink ? std::string("Cable unplugged")
-                                                                         : capitalized(domain::connectionStateName(state->connection));
+        v.connectionText = capitalized(domain::connectionStateName(state->connection));
         v.connectionSeverity = connectionSeverity(state->connection);
     }
 
@@ -364,9 +364,7 @@ void UiPresenter::rebuild() {
             v.networkHealthSeverity = Severity::Error;
             break;
         case ConnectionState::NoLink:
-            v.networkHealthText = "Network: cable unplugged";
-            v.networkHealthSeverity = Severity::Error;
-            break;
+            break;  // hidden: see below
         case ConnectionState::Disconnected:
             v.networkHealthText = "Network: no peers";
             v.networkHealthSeverity = Severity::Neutral;
@@ -374,6 +372,10 @@ void UiPresenter::rebuild() {
     }
     if (!hasRoom) {
         v.networkHealthText = "Network: not in a room";
+        v.networkHealthSeverity = Severity::Neutral;
+    }
+    if (state->connection == ConnectionState::NoLink) {
+        v.networkHealthText.clear();  // the cable is out: the indicator is hidden
         v.networkHealthSeverity = Severity::Neutral;
     }
 
@@ -768,7 +770,8 @@ void UiPresenter::rebuild() {
         const domain::RoomInfo& room = state->rooms[static_cast<size_t>(state->roomIndex)];
         v.roomCode = room.code.empty() ? std::string() : domain::formatRoomCode(room.code);
         v.roomManaged = !room.code.empty() && state->roomsEditable;
-        v.roomStatus = v.roomCode.empty() ? room.name + ": " + v.connectionText : "Give this code to the others. " + v.connectionText;
+        const std::string suffix = v.connectionText.empty() ? std::string() : (v.roomCode.empty() ? ": " : " ") + v.connectionText;
+        v.roomStatus = v.roomCode.empty() ? room.name + suffix : "Give this code to the others." + suffix;
     } else {
         v.roomStatus = state->roomsEditable ? (state->rooms.empty() ? "No room yet: create one, or join with a code" : "Not in a room")
                                             : (state->rooms.empty() ? "No rooms configured" : "Not in a room");
@@ -893,6 +896,8 @@ void UiPresenter::rebuild() {
               {"Network", v.networked ? v.connectionText : std::string("No rooms configured")},
               {"Address", info.address.empty() ? std::string("-") : info.address},
               {"Audio", format("%u Hz, %u frames", info.sampleRate, info.blockFrames)}};
+    // Settings is where the cable state is told: the other screens hide the network status while it is out
+    if (v.networked && state->connection == ConnectionState::NoLink) v.info[3].second = "Cable unplugged";
 
     v.message = message_;
     v.messageSeverity = messageSeverity_;

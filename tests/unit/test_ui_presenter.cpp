@@ -274,9 +274,12 @@ TEST_CASE("connection states map to header severity") {
     CHECK(p.view().networkHealthText == "Network: failed");
     backend.device().setConnectionState(domain::ConnectionState::NoLink);
     p.refresh(2);
-    CHECK(p.view().connectionText == "Cable unplugged");
-    CHECK(p.view().connectionSeverity == Severity::Error);
-    CHECK(p.view().networkHealthText == "Network: cable unplugged");
+    // A cable unplugged hides the network status rather than saying "connecting"
+    CHECK(p.view().connectionText.empty());
+    CHECK(p.view().networkHealthText.empty());
+    bool told = false;  // Settings says why
+    for (const auto& kv : p.view().info) told = told || (kv.first == "Network" && kv.second == "Cable unplugged");
+    CHECK(told);
 }
 
 TEST_CASE("feedback disappears after its duration") {

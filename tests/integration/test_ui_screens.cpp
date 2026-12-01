@@ -261,6 +261,18 @@ TEST_CASE("dragging the slider to its ends reaches the limits") {
     CHECK(h.backend.device().snapshot()->volumeDb == doctest::Approx(6.0f));
 }
 
+TEST_CASE("an unplugged cable hides the network status on the home screen") {
+    Harness h;
+    h.step(50);
+    CHECK(h.view.widgetShown("home_network"));
+    h.backend.device().setConnectionState(domain::ConnectionState::NoLink);
+    h.step(600);
+    CHECK_FALSE(h.view.widgetShown("home_network"));
+    h.backend.device().setConnectionState(domain::ConnectionState::Connected);
+    h.step(600);
+    CHECK(h.view.widgetShown("home_network"));
+}
+
 TEST_CASE("a mode button changes the mode") {
     Harness h;
     h.tap("nav_settings");

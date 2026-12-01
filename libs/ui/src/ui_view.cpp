@@ -1660,7 +1660,7 @@ struct UiView::Impl {
         setText(navLabels[static_cast<int>(Screen::Presets)], v.secondTabText);
 
         lv_obj_set_hidden(roomField, !v.networked);
-        lv_obj_set_hidden(networkCard, !v.networked);
+        lv_obj_set_hidden(networkCard, !v.networked || v.networkHealthText.empty());
 
         setText(presetNumberLabel, v.presetNumber);
         lv_obj_set_hidden(presetNumberLabel, v.presetNumber.empty());

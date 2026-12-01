@@ -90,8 +90,9 @@ budget: DSP is sized for it, and latency or capacity claims need a measurement o
   newcomer out). A member's name renames its slot stream (`Device::setStreamPeer`; a slot stream is `present` only while a
   member holds it, and the screens hide the others). Not built: rooms through the AoO server.
 - Network link: `ControllerSettings::linkUp` (the P4: `esp::ethernetLinkUp`, from the PHY's link events, or no link 3 s
-  after the driver started) turns Connecting into `ConnectionState::NoLink` ("Cable unplugged" on the screens, which still
-  say "No room" first when the node is in none); the desktop does not report its link. Live mode on the P4 waits for an
+  after the driver started) turns Connecting into `ConnectionState::NoLink`: the screens then hide the network status (the Home
+  indicator, the state after the room's code) rather than say "connecting", and the Network row of Settings says
+  "Cable unplugged"; the desktop does not report its link. Live mode on the P4 waits for an
   address as long as it takes, so a cable plugged in after boot brings the room up.
 - Rooms of the device (`domain/room_code.hpp`, `NodeController` room commands): a room is made on the device
   (`CreateRoom`: a random code of 8 hexadecimal digits, 32 bits, shown "7E1F-2A9C", its id the code in lower case) or

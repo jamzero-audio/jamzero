@@ -173,6 +173,7 @@ struct App {
     std::atomic<uint32_t> liveOver{0};
     std::atomic<uint64_t> liveSum{0};
     std::atomic<uint32_t> liveBlocks{0};
+    std::atomic<float> liveLoad{-1.0f};  // live audio: processing per block over the budget, smoothed over about 0.5 s
     std::unique_ptr<device::AudioShield> shield;
     esp::DisplayInfo display;  // empty when no panel answered
     node::NodeHost host{output, kBlock};
@@ -241,6 +242,7 @@ void audioTaskMain(void*) {
 #if CONFIG_JAMZERO_REAL_I2S
     // On the board the I2S DMA paces the loop: reading a block waits for it. Starts once the node is active.
     ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
+    float load = -1.0f;
     for (;;) {
         const uint32_t t0 = esp_cpu_get_cycle_count();
         a.host.processAudioBlock();
@@ -252,6 +254,9 @@ void audioTaskMain(void*) {
         a.liveSum.fetch_add(cycles, std::memory_order_relaxed);
         a.liveBlocks.fetch_add(1, std::memory_order_relaxed);
         if (cycles > a.budgetCycles) a.liveOver.fetch_add(1, std::memory_order_relaxed);
+        load = load < 0.0f ? static_cast<float>(cycles) / static_cast<float>(a.budgetCycles)
+                           : load + (static_cast<float>(cycles) / static_cast<float>(a.budgetCycles) - load) * (1.0f / 375.0f);
+        a.liveLoad.store(load, std::memory_order_relaxed);
     }
 #endif
     for (;;) {
@@ -1185,6 +1190,29 @@ void liveNetworkTaskMain(void* arg) {
 }
 #endif
 
+// What a stage costs here, as a fraction of a 64-frame block at 400 MHz: measured on the board (rev v3.2, code from PSRAM)
+// after a FIR amp profile (Marshall 1959), the guitar at rest, the cost of its slot in the chain. The pitch shifters cost
+// more while notes are played (a jump per period): they take the emulator's two-voice and the board's sequencer figures
+// with a signal (about 15%) instead of the 6-7% measured at rest
+float stageLoad(dsp::StageType type) {
+    switch (type) {
+        case dsp::StageType::None: return 0.0f;
+        case dsp::StageType::Pitch: return 0.16f;
+        case dsp::StageType::PitchSequencer: return 0.15f;
+        case dsp::StageType::DelaySingle: return 0.055f;
+        case dsp::StageType::DelayDual: return 0.08f;
+        case dsp::StageType::DelayTwoTap: return 0.065f;
+        case dsp::StageType::DelaySerial: return 0.08f;
+        case dsp::StageType::DelayRhythm: return 0.075f;
+        case dsp::StageType::Reverb: return 0.12f;
+        case dsp::StageType::Ambience: return 0.19f;
+        case dsp::StageType::Spring: return 0.18f;
+        case dsp::StageType::FuzzFactory:  // not built here (95 to 114% of a block)
+        case dsp::StageType::Count: break;
+    }
+    return 1.0f;
+}
+
 void controlTaskMain(void*) {
     App& a = *app;
     bool pass = true;
@@ -1250,6 +1278,11 @@ void controlTaskMain(void*) {
 #if CONFIG_JAMZERO_REAL_I2S && !CONFIG_JAMZERO_PAIR_ROLE
     // Live mode remembers the mode, preset, room, player name and rooms across resets (the benchmarks do not touch it)
     settings.store = std::make_shared<esp::NvsSettingsStore>();
+    // The screen can be shown the other way up (a case holding the panel turned), a choice saved with the others
+    settings.onScreenTurned = [](bool turned) { esp::setScreenTurned(turned); };
+    // Stage guard: a stage that would take the audio past 80% of a block is refused
+    settings.audioLoad = [] { return app->liveLoad.load(std::memory_order_relaxed); };
+    settings.stageLoad = stageLoad;
 #endif
     // The shield's input follows the active mode: Hi-Z instrument for Guitar, line for Audio and Monitor (I2C, control thread)
     settings.onModeActive = [](DeviceMode mode) {

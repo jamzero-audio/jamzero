@@ -31,12 +31,9 @@ namespace {
 
 constexpr int kWidth = 640;  // landscape, as the UI is designed
 constexpr int kHeight = 480;
-// The final case holds the panel the other way up: the picture turns by 180 degrees (the touch has its own fit)
-#if CONFIG_JAMZERO_SCREEN_ROTATE_180
-constexpr bool kTurned = true;
-#else
-constexpr bool kTurned = false;
-#endif
+// The screen shown the other way up (a case holding the panel turned): set by the node's setting, taken by the UI task between
+// two frames (the picture) and by the touch task (its fit)
+std::atomic<bool> gTurned{false};
 constexpr uint8_t kTouch = 0x14;  // GT911
 constexpr int kCore = 0;
 constexpr UBaseType_t kPriority = 2;     // below control (5), player (8) and network (10)
@@ -144,17 +141,15 @@ private:
 // Raw touch (px, py) -> landscape pixels: x = a px + b py + c, y = d px + e py + f, least-squares fits measured on the first
 // panel (Waveshare 2.8inch DSI LCD; ASSUMED the same on every panel of that model). The GT911 says 480 x 640, but its x runs
 // along the 640-pixel side.
-//  - Turned (the case): 9 targets tapped 8 times, mean error per target 0-13 px (the taps themselves spread about 30 px).
-//    Turning the bare board's fit by 180 degrees put every tap 26-38 px too low: the touch area is not centred on the
-//    picture. Its raw py stops at 639, which is y = 451: the lowest 29 lines all read as 451.
-//  - Bare board: five targets, 9.9 px at worst.
+//  - Normal way up: five targets, 9.9 px at worst.
+//  - Turned: 9 targets tapped 8 times, mean error per target 0-13 px (the taps themselves spread about 30 px). Turning the
+//    normal fit by 180 degrees instead put every tap 26-38 px too low: the fit holds where a finger lands against what it
+//    aims at, which does not turn with the panel. The raw py stops at 639, which is y = 451: the lowest 29 lines read as 451.
 struct TouchCalibration {
-#if CONFIG_JAMZERO_SCREEN_ROTATE_180
-    float a = 1.2843f, b = -0.0043f, c = 5.0f, d = -0.0121f, e = 0.6976f, f = 7.8f;
-#else
-    float a = -1.3614f, b = -0.0383f, c = 660.6f, d = 0.0109f, e = -0.6994f, f = 445.2f;
-#endif
+    float a, b, c, d, e, f;
 };
+constexpr TouchCalibration kNormalFit{-1.3614f, -0.0383f, 660.6f, 0.0109f, -0.6994f, 445.2f};
+constexpr TouchCalibration kTurnedFit{1.2843f, -0.0043f, 5.0f, -0.0121f, 0.6976f, 7.8f};
 
 struct UiTask {
     DisplayInfo display;
@@ -178,10 +173,11 @@ struct BandFlush {
     }
 
     // Landscape (x, y) is the panel's (y, 639 - x): the band x1..x2 x y1..y2 becomes panel columns y1..y2, rows 639-x2..639-x1.
-    // Turned (kTurned) it is the panel's (479 - y, x): columns 479-y2..479-y1, rows x1..x2.
+    // Turned it is the panel's (479 - y, x): columns 479-y2..479-y1, rows x1..x2.
+    bool turned = false;  // UI task: the way up of the frame being drawn
     void flush(int x1, int y1, int x2, int y2, const uint16_t* src) {
         const int w = x2 - x1 + 1, h = y2 - y1 + 1;
-        if (kTurned) {
+        if (turned) {
             for (int y = 0; y < h; ++y) {
                 const uint16_t* row = src + y * w;
                 for (int x = 0; x < w; ++x) rotated[x * h + (h - 1 - y)] = row[x];
@@ -205,7 +201,6 @@ constexpr uint32_t kTouchPollMs = 10;
 // The touch reading the UI task takes each frame: positions packed as x << 16 | y in landscape pixels
 struct TouchShared {
     EspI2cBus* i2c;
-    TouchCalibration cal;
     std::atomic<uint32_t> at{0};
     std::atomic<bool> down{false};
     std::atomic<uint32_t> pressAt{0};
@@ -219,13 +214,13 @@ void touchTaskMain(void* arg) {
         std::printf("  touch: no GT911 answers at 0x%02x, the screen only shows\n", kTouch);
         vTaskDelete(nullptr);
     }
-    const TouchCalibration& cal = shared->cal;
     bool wasDown = false;
     TickType_t wake = xTaskGetTickCount();
     for (;;) {
         int px = 0, py = 0;
         bool down = false;
         if (touch.poll(px, py, down)) {
+            const TouchCalibration& cal = gTurned.load(std::memory_order_relaxed) ? kTurnedFit : kNormalFit;
             const float fx = cal.a * px + cal.b * py + cal.c, fy = cal.d * px + cal.e * py + cal.f;
             const int lx = std::clamp(static_cast<int>(std::lround(fx)), 0, kWidth - 1);
             const int ly = std::clamp(static_cast<int>(std::lround(fy)), 0, kHeight - 1);
@@ -269,7 +264,7 @@ void uiTaskMain(void* arg) {
     config.flushBand = [&band](int x1, int y1, int x2, int y2, const uint16_t* pixels) { band.flush(x1, y1, x2, y2, pixels); };
     ui::UiView view(presenter, config);
     // The touch controller is read by a task of its own every 10 ms, so a tap during a redraw (up to about 100 ms) is not lost
-    auto* touch = new TouchShared{t->i2c, {}};
+    auto* touch = new TouchShared{t->i2c};
     if (xTaskCreatePinnedToCoreWithCaps(touchTaskMain, "touch", 4096, touch, kTouchPriority, nullptr, kCore, MALLOC_CAP_SPIRAM) != pdPASS) {
         std::printf("  touch: could not start its task\n");
     }
@@ -292,6 +287,11 @@ void uiTaskMain(void* arg) {
         const int64_t now = esp_timer_get_time();
         const uint32_t elapsed = static_cast<uint32_t>((now - last) / 1000);
         last += static_cast<int64_t>(elapsed) * 1000;
+        // A new way up takes effect between two frames: the whole screen is drawn again into its new place
+        if (const bool turned = gTurned.load(std::memory_order_relaxed); turned != band.turned) {
+            band.turned = turned;
+            view.invalidateAll();
+        }
         if (view.update(elapsed)) {
             const int64_t took = esp_timer_get_time() - now;
             drawUs += took;
@@ -311,6 +311,8 @@ void uiTaskMain(void* arg) {
 }
 
 }  // namespace
+
+void setScreenTurned(bool turned) { gTurned.store(turned, std::memory_order_relaxed); }
 
 bool startUi(const DisplayInfo& display, EspI2cBus& i2c, node::NodeHost& host, node::NodeController& controller) {
     if (!display.frameBuffer) return false;

@@ -31,6 +31,13 @@ menu "JamZero"
             Mounts the microSD card, prints its size and speed, writes and renames a temporary file in /JamZero, then imports
             the package in /JamZero instead of the one in flash and measures the cost of each of its presets.
 
+    config JAMZERO_SCREEN_ROTATE_180
+        bool "Screen turned by 180 degrees (the final case)"
+        default y
+        help
+            The case holds the DSI panel the other way up from the bare development board: the picture and the
+            touch turn by 180 degrees. Off for the board without its case.
+
     config JAMZERO_ROOM_SERVER
         string "Room server (host[:port])"
         default "relay.jamzero.audio:7078"

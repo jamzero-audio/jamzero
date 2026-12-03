@@ -155,7 +155,9 @@ budget: DSP is sized for it, and latency or capacity claims need a measurement o
   keep them in sync when the board changes. Codec ADC/DAC delays and the I2S block latency are assumptions until measured (M6).
 - Audio: 48 kHz, 24-bit, full duplex; float32 inside; conversion at the codec and network boundaries; the PCM depth on the wire is negotiated with
   AoO (`audio.bit_depth`: 16, 24 or 32 float).
-- Display: Waveshare 2.8inch DSI LCD (480x640, held in landscape 640x480 with the panel's native top edge on the right) on
+- Display: Waveshare 2.8inch DSI LCD (480x640, held in landscape 640x480; in the final case the panel's native top edge is on
+  the left, `CONFIG_JAMZERO_SCREEN_ROTATE_180`, on by default: picture and touch turn by 180 degrees; off, the bare board's
+  orientation with that edge on the right) on
   the dev board's DISPLAY connector (J2; J1 next to it is the camera's, same 22 pins). `esp_display.cpp`: its power and
   backlight MCU at I2C 0x45 on the shield's bus gets Waveshare's six undocumented writes (from their `esp_lcd_dsi` v2.0.0),
   then MIPI DSI 2 lanes at 1250 Mbit/s, PHY on LDO 3 at 2.5 V, RGB565 frame buffer in PSRAM refreshed by the DPI DMA (48 MHz

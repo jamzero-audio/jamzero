@@ -31,6 +31,12 @@ namespace {
 
 constexpr int kWidth = 640;  // landscape, as the UI is designed
 constexpr int kHeight = 480;
+// The final case holds the panel the other way up: everything turns by 180 degrees, the touch included
+#if CONFIG_JAMZERO_SCREEN_ROTATE_180
+constexpr bool kTurned = true;
+#else
+constexpr bool kTurned = false;
+#endif
 constexpr uint8_t kTouch = 0x14;  // GT911
 constexpr int kCore = 0;
 constexpr UBaseType_t kPriority = 2;     // below control (5), player (8) and network (10)
@@ -163,9 +169,19 @@ struct BandFlush {
         return woken == pdTRUE;
     }
 
-    // Landscape (x, y) is the panel's (y, 639 - x): the band x1..x2 x y1..y2 becomes panel columns y1..y2, rows 639-x2..639-x1
+    // Landscape (x, y) is the panel's (y, 639 - x): the band x1..x2 x y1..y2 becomes panel columns y1..y2, rows 639-x2..639-x1.
+    // Turned (kTurned) it is the panel's (479 - y, x): columns 479-y2..479-y1, rows x1..x2.
     void flush(int x1, int y1, int x2, int y2, const uint16_t* src) {
         const int w = x2 - x1 + 1, h = y2 - y1 + 1;
+        if (kTurned) {
+            for (int y = 0; y < h; ++y) {
+                const uint16_t* row = src + y * w;
+                for (int x = 0; x < w; ++x) rotated[x * h + (h - 1 - y)] = row[x];
+            }
+            esp_lcd_panel_draw_bitmap(panel, kHeight - 1 - y2, x1, kHeight - y1, x2 + 1, rotated);
+            xSemaphoreTake(done, portMAX_DELAY);
+            return;
+        }
         for (int y = 0; y < h; ++y) {
             const uint16_t* row = src + y * w;
             for (int x = 0; x < w; ++x) rotated[(w - 1 - x) * h + y] = row[x];
@@ -202,7 +218,11 @@ void touchTaskMain(void* arg) {
         int px = 0, py = 0;
         bool down = false;
         if (touch.poll(px, py, down)) {
-            const float fx = cal.a * px + cal.b * py + cal.c, fy = cal.d * px + cal.e * py + cal.f;
+            float fx = cal.a * px + cal.b * py + cal.c, fy = cal.d * px + cal.e * py + cal.f;
+            if (kTurned) {
+                fx = static_cast<float>(kWidth - 1) - fx;
+                fy = static_cast<float>(kHeight - 1) - fy;
+            }
             const int lx = std::clamp(static_cast<int>(std::lround(fx)), 0, kWidth - 1);
             const int ly = std::clamp(static_cast<int>(std::lround(fy)), 0, kHeight - 1);
             const uint32_t packed = static_cast<uint32_t>(lx) << 16 | static_cast<uint32_t>(ly);

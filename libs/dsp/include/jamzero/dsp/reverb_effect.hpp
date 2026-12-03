@@ -57,10 +57,14 @@ private:
         float damp = 0.0f;  // loop low-pass state
     };
 
+    // Samples processed together: every line and allpass is longer than this, so a chunk reads them before writing them
+    static constexpr uint32_t kChunk = 64;
+
     Config decode(const StageParams& params) const noexcept;
     static float read(const Line& line, float delay) noexcept;
     static void push(Line& line, float x) noexcept;
     void updateLoop() noexcept;
+    void processChunk(const float* inL, const float* inR, float* outL, float* outR, uint32_t n, bool stereo, const Config& c) noexcept;
 
     Kind kind_;
     uint32_t sampleRate_ = 48000;
@@ -75,6 +79,8 @@ private:
     float lowpassIn_ = 0.0f, highpassIn_ = 0.0f;
     std::array<float, 2> phase_ = {0.0f, 0.5f};
     bool first_ = true;
+    // Per-chunk work buffers (no allocation in process)
+    std::array<float, kChunk> room_{}, early_{}, earlySide_{}, mixAt_{}, widthAt_{}, tail_{}, tailSide_{};
 };
 
 }  // namespace jamzero::dsp

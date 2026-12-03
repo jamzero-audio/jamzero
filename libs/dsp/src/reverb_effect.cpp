@@ -42,20 +42,6 @@ float lineScale(ReverbEffect::Kind kind, float size) noexcept {
     return kind == ReverbEffect::Kind::Reverb ? 0.3f + 0.7f * size : 0.12f + 0.28f * size;
 }
 
-// Fast Walsh-Hadamard transform of eight values, normalized (orthogonal: the loop keeps its energy)
-void hadamard(std::array<float, ReverbEffect::kLines>& v) noexcept {
-    for (int h = 1; h < ReverbEffect::kLines; h *= 2) {
-        for (int i = 0; i < ReverbEffect::kLines; i += 2 * h) {
-            for (int j = i; j < i + h; ++j) {
-                const float a = v[static_cast<size_t>(j)], b = v[static_cast<size_t>(j + h)];
-                v[static_cast<size_t>(j)] = a + b;
-                v[static_cast<size_t>(j + h)] = a - b;
-            }
-        }
-    }
-    for (float& x : v) x *= 0.35355339f;  // 1 / sqrt(8)
-}
-
 }  // namespace
 
 StageType ReverbEffect::type() const noexcept { return kind_ == Kind::Reverb ? StageType::Reverb : StageType::Ambience; }
@@ -169,6 +155,22 @@ void ReverbEffect::process(const ConstAudioBlock& input, AudioBlock& output, con
     }
     updateLoop();
 
+    // Two channels or more: the room hears their mean and the first two get their own side; one channel gets the mono room
+    const bool stereo = channels >= 2;
+    const float* inL = input.channels[0];
+    const float* inR = input.channels[stereo ? 1 : 0];
+    float* outL = output.channels[0];
+    float* outR = output.channels[stereo ? 1 : 0];
+    for (uint32_t done = 0; done < frames; done += kChunk) {
+        const uint32_t n = std::min(kChunk, frames - done);
+        processChunk(inL + done, inR + done, outL + done, outR + done, n, stereo, c);
+    }
+    for (uint32_t ch = 2; ch < channels; ++ch) std::copy(outL, outL + frames, output.channels[ch]);
+}
+
+// One chunk, stage by stage over all its samples (the same arithmetic, in the same order per sample, as one sample at a time)
+void ReverbEffect::processChunk(const float* inL, const float* inR, float* outL, float* outR, uint32_t n, bool stereo, const Config& c) noexcept {
+    const float sr = static_cast<float>(sampleRate_);
     const float gainSmooth = 1.0f - std::exp(-1.0f / (0.010f * sr));
     const float timeSmooth = 1.0f - std::exp(-1.0f / (0.030f * sr));
     const float lowCoeff = 1.0f - std::exp(-kTwoPi * c.lowCut / sr);
@@ -180,28 +182,20 @@ void ReverbEffect::process(const ConstAudioBlock& input, AudioBlock& output, con
     const bool ambience = kind_ == Kind::Ambience;
     const float reflectionScale = (0.25f + 0.75f * size_) * msToSamples;
     const float tailLevel = ambience ? 0.5f : 1.0f;  // the Ambience is mostly its reflections
-    std::array<float, kDiffusers> diffuserDelay{};  // the whole buffer but its margin, read one sample before the write
-    for (size_t k = 0; k < kDiffusers; ++k) diffuserDelay[k] = static_cast<float>(diffusers_[k].data.size()) - 5.0f;
 
-    // Two channels or more: the room hears their mean and the first two get their own side; one channel gets the mono room
-    const bool stereo = channels >= 2;
-    const float* inL = input.channels[0];
-    const float* inR = input.channels[stereo ? 1 : 0];
-    float* outL = output.channels[0];
-    float* outR = output.channels[stereo ? 1 : 0];
-    for (uint32_t i = 0; i < frames; ++i) {
-        const float dryL = inL[i], dryR = inR[i];
-        const float x = stereo ? 0.5f * (dryL + dryR) : dryL;
+    // Controls, the cuts on what enters the room, the pre-delay and the early reflections (the pre-delay may be shorter
+    // than the chunk, so this part stays sample by sample)
+    for (uint32_t i = 0; i < n; ++i) {
+        const float x = stereo ? 0.5f * (inL[i] + inR[i]) : inL[i];
         mix_ += (c.mix - mix_) * gainSmooth;
         width_ += (c.width - width_) * gainSmooth;
         preDelay_ += (c.preDelay - preDelay_) * timeSmooth;
-
-        // Cuts on what enters the room, then the pre-delay
+        mixAt_[i] = mix_;
+        widthAt_[i] = width_;
         lowpassIn_ += (x - lowpassIn_) * highCoeff;
         highpassIn_ += (lowpassIn_ - highpassIn_) * lowCoeff;
         push(pre_, lowpassIn_ - highpassIn_);
-        float s = read(pre_, preDelay_);
-
+        room_[i] = read(pre_, preDelay_);
         float early = 0.0f, earlySide = 0.0f;
         if (ambience) {
             float g = 1.0f;
@@ -214,48 +208,122 @@ void ReverbEffect::process(const ConstAudioBlock& input, AudioBlock& output, con
             early *= 0.53f;  // 1 / sqrt(sum of the squared tap gains)
             earlySide *= 0.53f;
         }
+        early_[i] = early;
+        earlySide_[i] = earlySide;
+    }
 
-        // Diffusion: four Schroeder allpasses smear the attack before it enters the loop
-        for (size_t k = 0; k < kDiffusers; ++k) {
-            const float d = read(diffusers_[k], diffuserDelay[k]);
-            const float w = s + diffusion * d;
-            push(diffusers_[k], w);
-            s = d - diffusion * w;
+    // Diffusion: four Schroeder allpasses smear the attack before it enters the loop. Each reads its oldest sample (the
+    // whole buffer but a margin of 4), which this chunk has not written yet
+    for (Line& line : diffusers_) {
+        float* data = line.data.data();
+        const int size = static_cast<int>(line.data.size());
+        int w = line.write;
+        int r = w + 4 < size ? w + 4 : w + 4 - size;
+        for (uint32_t i = 0; i < n; ++i) {
+            const float d = data[r];
+            const float v = room_[i] + diffusion * d;
+            data[w] = v;
+            room_[i] = d - diffusion * v;
+            if (++w == size) w = 0;
+            if (++r == size) r = 0;
         }
+        line.write = w;
+    }
 
-        // The network: read every line, mix them orthogonally, damp and feed back with the input
+    // The network, one sample at a time with the eight lines side by side: their work is independent, which keeps the FPU
+    // busy between the dependent steps of each (an in-order core waits for every result otherwise). Every line is longer
+    // than a chunk, so a read never meets this chunk's writes
+    float* data[kLines];
+    int size[kLines], w[kLines], p0[kLines];
+    float frac[kLines], damp[kLines], maxDelay[kLines];
+#pragma GCC unroll 8
+    for (size_t k = 0; k < kLines; ++k) {
+        Line& line = lines_[k];
+        data[k] = line.data.data();
+        size[k] = static_cast<int>(line.data.size());
+        w[k] = line.write;
+        damp[k] = line.damp;
+        maxDelay[k] = static_cast<float>(size[k] - 2);
+        // Even lines have a fixed length: one read position that walks, one interpolation weight for the whole chunk
+        const float d = std::clamp(length_[k] - 1.0f, 0.0f, maxDelay[k]);
+        const int di = static_cast<int>(d);
+        frac[k] = d - static_cast<float>(di);
+        p0[k] = w[k] - 1 - di;
+        if (p0[k] < 0) p0[k] += size[k];
+    }
+    const float g0 = gain_[0], g1 = gain_[1], g2 = gain_[2], g3 = gain_[3], g4 = gain_[4], g5 = gain_[5], g6 = gain_[6], g7 = gain_[7];
+    const float gains[kLines] = {g0, g1, g2, g3, g4, g5, g6, g7};
+    for (uint32_t i = 0; i < n; ++i) {
         const float w0 = modDepth * (1.0f + wave(phase_[0]));
         const float w1 = modDepth * (1.0f + wave(phase_[1]));
         phase_[0] = wrap(phase_[0] + rate0);
         phase_[1] = wrap(phase_[1] + rate1);
-        const std::array<float, kLines> mod = {0.0f, w0, 0.0f, w1, 0.0f, 2.0f * modDepth - w0, 0.0f, 2.0f * modDepth - w1};
-        std::array<float, kLines> o{};
-        float tail = 0.0f, tailSide = 0.0f;
+        // Lines 1 and 5 follow one wave, 3 and 7 the other, the second of each pair upside down
+        const float mod[kLines] = {0.0f, w0, 0.0f, w1, 0.0f, 2.0f * modDepth - w0, 0.0f, 2.0f * modDepth - w1};
+        float o[kLines];
+#pragma GCC unroll 8
         for (size_t k = 0; k < kLines; ++k) {
-            o[k] = read(lines_[k], length_[k] + mod[k] - 1.0f);
+            int a = p0[k];
+            float f = frac[k];
+            if (k % 2 == 1) {
+                const float d = std::clamp(length_[k] + mod[k] - 1.0f, 0.0f, maxDelay[k]);
+                const int di = static_cast<int>(d);
+                f = d - static_cast<float>(di);
+                a = w[k] - 1 - di;
+                if (a < 0) a += size[k];
+            }
+            const int b = a == 0 ? size[k] - 1 : a - 1;
+            const float y0 = data[k][a];
+            o[k] = y0 + (data[k][b] - y0) * f;
+            if (k % 2 == 0) p0[k] = a + 1 == size[k] ? 0 : a + 1;
+        }
+        float tail = 0.0f, tailSide = 0.0f;
+#pragma GCC unroll 8
+        for (size_t k = 0; k < kLines; ++k) {
             tail += kOutSign[k] * o[k];
             tailSide += kSideSign[k] * o[k];
         }
-        hadamard(o);
-        const float inject = s * 0.35355339f;
-        for (size_t k = 0; k < kLines; ++k) {
-            Line& line = lines_[k];
-            line.damp += (o[k] * gain_[k] - line.damp) * highCoeff;
-            push(line, line.damp + kInSign[k] * inject + 1.0e-20f);  // the offset keeps the loop out of denormals
+        tail_[i] = tail;
+        tailSide_[i] = tailSide;
+        // Orthogonal mix: a fast Walsh-Hadamard transform, normalized (the loop keeps its energy)
+#pragma GCC unroll 8
+        for (size_t h = 1; h < kLines; h *= 2) {
+#pragma GCC unroll 8
+            for (size_t a = 0; a < kLines; a += 2 * h) {
+#pragma GCC unroll 8
+                for (size_t j = a; j < a + h; ++j) {
+                    const float u = o[j], v = o[j + h];
+                    o[j] = u + v;
+                    o[j + h] = u - v;
+                }
+            }
         }
+        const float inject = room_[i] * 0.35355339f;
+#pragma GCC unroll 8
+        for (size_t k = 0; k < kLines; ++k) {
+            damp[k] += (o[k] * 0.35355339f * gains[k] - damp[k]) * highCoeff;  // 0.354 = 1 / sqrt(8)
+            data[k][w[k]] = damp[k] + kInSign[k] * inject + 1.0e-20f;            // the offset keeps the loop out of denormals
+            w[k] = w[k] + 1 == size[k] ? 0 : w[k] + 1;
+        }
+    }
+#pragma GCC unroll 8
+    for (size_t k = 0; k < kLines; ++k) {
+        lines_[k].write = w[k];
+        lines_[k].damp = damp[k];
+    }
 
-        const float wet = early + tailLevel * wetGain_ * tail;
+    for (uint32_t i = 0; i < n; ++i) {
+        const float wet = early_[i] + tailLevel * wetGain_ * tail_[i];
         if (!stereo) {
-            outL[i] = dryL + mix_ * wet;
+            outL[i] = inL[i] + mixAt_[i] * wet;
             continue;
         }
         // Mid and side keep the level of each side whatever the width: (mid +- w side) / sqrt(1 + w^2)
-        const float side = width_ * (earlySide + tailLevel * wetGain_ * tailSide);
-        const float norm = mix_ / std::sqrt(1.0f + width_ * width_);
-        outL[i] = dryL + norm * (wet + side);
-        outR[i] = dryR + norm * (wet - side);
+        const float side = widthAt_[i] * (earlySide_[i] + tailLevel * wetGain_ * tailSide_[i]);
+        const float norm = mixAt_[i] / std::sqrt(1.0f + widthAt_[i] * widthAt_[i]);
+        outL[i] = inL[i] + norm * (wet + side);
+        outR[i] = inR[i] + norm * (wet - side);
     }
-    for (uint32_t ch = 2; ch < channels; ++ch) std::copy(outL, outL + frames, output.channels[ch]);
 }
 
 CostEstimate ReverbEffect::estimateCost() const {

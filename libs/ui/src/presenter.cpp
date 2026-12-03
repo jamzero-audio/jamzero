@@ -766,6 +766,8 @@ void UiPresenter::rebuild() {
     v.roomsEditable = state->roomsEditable;
     v.roomActive = hasRoom;
     v.playerName = state->playerName;
+    v.screenTurnable = state->screenTurnable;
+    v.screenTurned = state->screenTurned;
     if (hasRoom) {
         const domain::RoomInfo& room = state->rooms[static_cast<size_t>(state->roomIndex)];
         v.roomCode = room.code.empty() ? std::string() : domain::formatRoomCode(room.code);
@@ -928,6 +930,7 @@ void UiPresenter::send(const domain::Command& command, const std::function<std::
         case CommandStatus::UnknownStream: notify("Unknown stream", Severity::Error); break;
         case CommandStatus::Unsupported: notify("Not supported on this device", Severity::Error); break;
         case CommandStatus::Failed: notify(failureText ? failureText() : std::string("Could not apply, previous setting kept"), Severity::Error); break;
+        case CommandStatus::Overloaded: notify("Not enough processing power left for this", Severity::Error); break;
     }
     rebuild();
 }
@@ -1163,6 +1166,13 @@ void UiPresenter::requestPlayerName() {
     saveDialog_ = SaveDialog::PlayerName;
     cloneName_ = state->playerName;
     rebuild();
+}
+
+void UiPresenter::toggleScreenTurned() {
+    const auto state = backend_.state();
+    if (!state->screenTurnable) return;
+    const bool turned = !state->screenTurned;
+    send(domain::Command::setScreenTurned(turned), [&] { return std::string(turned ? "Screen turned upside down" : "Screen the normal way up"); });
 }
 
 void UiPresenter::setVolumeDb(float db) {
@@ -1591,7 +1601,9 @@ void UiPresenter::pickModel(int index) {
         pageEffect_ = effect;
         screen_ = Screen::EffectPage;
     } else {
-        notify(status == CommandStatus::Unsupported ? std::string("No room for another effect here") : std::string("Could not apply, previous setting kept"),
+        notify(status == CommandStatus::Unsupported  ? std::string("No room for another effect here")
+               : status == CommandStatus::Overloaded ? "Not enough processing power for " + name
+                                                     : std::string("Could not apply, previous setting kept"),
                Severity::Error);
     }
     rebuild();

@@ -43,6 +43,8 @@ public:
 
     // Advances UI time, handles input, refreshes the presenter and renders; true when the framebuffer changed
     bool update(uint32_t elapsedMs);
+    // Draws the whole screen again at the next update (a platform that changed where its pixels go, e.g. turned the panel)
+    void invalidateAll();
 
     uint32_t width() const;
     uint32_t height() const;

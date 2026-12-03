@@ -63,6 +63,7 @@ const char* commandTypeName(CommandType type) noexcept {
         case CommandType::ForgetRoom: return "ForgetRoom";
         case CommandType::LeaveRoom: return "LeaveRoom";
         case CommandType::SetPlayerName: return "SetPlayerName";
+        case CommandType::SetScreenTurned: return "SetScreenTurned";
     }
     return "Unknown";
 }
@@ -245,6 +246,13 @@ Command Command::setPlayerName(std::string name) {
     Command c;
     c.type = CommandType::SetPlayerName;
     c.text = std::move(name);
+    return c;
+}
+
+Command Command::setScreenTurned(bool turned) {
+    Command c;
+    c.type = CommandType::SetScreenTurned;
+    c.flag = turned;
     return c;
 }
 

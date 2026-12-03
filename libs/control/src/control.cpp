@@ -18,6 +18,7 @@ const char* errorName(Error e) noexcept {
         case Error::UnknownStream: return "unknown_stream";
         case Error::Unsupported: return "unsupported";
         case Error::Failed: return "failed";
+        case Error::Overloaded: return "overloaded";
     }
     return "failed";
 }
@@ -31,6 +32,7 @@ Result Result::from(domain::CommandStatus status) noexcept {
         case S::UnknownStream: return {status, Error::UnknownStream};
         case S::Unsupported: return {status, Error::Unsupported};
         case S::Failed: return {status, Error::Failed};
+        case S::Overloaded: return {status, Error::Overloaded};
     }
     return {status, Error::Failed};
 }
@@ -211,6 +213,7 @@ Result Api::forgetRoom(std::string_view id) {
 
 Result Api::leaveRoom() { return submit(domain::Command::leaveRoom()); }
 Result Api::setPlayerName(std::string_view name) { return submit(domain::Command::setPlayerName(std::string(name))); }
+Result Api::setScreenTurned(bool turned) { return submit(domain::Command::setScreenTurned(turned)); }
 
 Result Api::setVolume(float db) { return submit(domain::Command::setVolume(db)); }
 Result Api::setMute(bool muted) { return submit(domain::Command::setMute(muted)); }

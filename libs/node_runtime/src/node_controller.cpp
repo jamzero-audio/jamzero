@@ -291,6 +291,7 @@ std::shared_ptr<NodeInstance> NodeController::build(const config::LoadedPackage&
         instance->node->setTrackSource(track.get());
     }
     if (!instance->node->prepare(&err)) return fail("audio graph: " + err);
+    instance->node->device().setScreen(static_cast<bool>(settings_.onScreenTurned), screenTurned_);
     if (instance->track) {
         instance->node->device().setTracks(makeTrackList(package));
         publishPlayer(instance->node->device(), track);
@@ -368,6 +369,7 @@ bool NodeController::importPackage(std::shared_ptr<config::IFileSource> source, 
         if (firstImport) {
             std::string name;
             if (domain::normalizePlayerName(saved.playerName, name)) playerName_ = name;
+            screenTurned_ = saved.screenTurned;
             deviceRooms_.clear();
             for (const SavedRoom& r : saved.rooms) {
                 SavedRoom known;
@@ -448,6 +450,8 @@ bool NodeController::importPackage(std::shared_ptr<config::IFileSource> source, 
     if (const auto previous = host_.current()) carryState(*previous->node->device().snapshot(), instance->node->device());
 
     package_ = std::move(next);
+    // The screen takes the saved way up once, at boot (the platform starts it the normal way)
+    if (firstImport && settings_.onScreenTurned) settings_.onScreenTurned(screenTurned_);
     settingsLoaded_ = true;
     mode_ = mode;
     room_ = room;
@@ -530,8 +534,41 @@ CommandStatus NodeController::selectPreset(const Command& command) {
     return status;
 }
 
+CommandStatus NodeController::guardStage(dsp::StageType adding, dsp::StageType removing) {
+    if (!settings_.audioLoad || !settings_.stageLoad || adding == dsp::StageType::None) return CommandStatus::Ok;
+    const float load = settings_.audioLoad();
+    const float cost = settings_.stageLoad(adding);
+    if (load < 0.0f || cost < 0.0f) return CommandStatus::Ok;
+    const float freed = removing == dsp::StageType::None ? 0.0f : std::max(0.0f, settings_.stageLoad(removing));
+    const uint64_t now = clock_.nowNs();
+    if (now - guardAt_ > 2'000'000'000ull) guardPending_ = 0.0f;
+    const float after = load + guardPending_ + cost - freed;
+    if (after > settings_.loadLimit) {
+        char why[96];
+        std::snprintf(why, sizeof(why), "not enough processing power: %.0f%% of a block with this stage, at most %.0f%%", 100.0f * after,
+                      100.0f * settings_.loadLimit);
+        lastError_ = why;
+        ++stats_.failedCommands;
+        return CommandStatus::Overloaded;
+    }
+    guardPending_ += cost - freed;
+    guardAt_ = now;
+    return CommandStatus::Ok;
+}
+
 CommandStatus NodeController::editEffect(const Command& command, const std::shared_ptr<NodeInstance>& current) {
     if (!current->chain) return CommandStatus::Unsupported;
+    if (command.type == CommandType::SetEffectEnabled && command.flag) {
+        // A bypassed stage costs nothing: switching it on adds its whole cost
+        const auto before = current->node->device().snapshot();
+        if (command.index >= 0 && static_cast<size_t>(command.index) < before->effects.size()) {
+            const domain::EffectState& e = before->effects[static_cast<size_t>(command.index)];
+            if (e.slot && !e.enabled) {
+                const CommandStatus guard = guardStage(guitar::stageTypeFromId(e.type), dsp::StageType::None);
+                if (guard != CommandStatus::Ok) return guard;
+            }
+        }
+    }
     const CommandStatus status = current->node->device().apply(command);
     if (!domain::isAccepted(status)) return status;
     const auto state = current->node->device().snapshot();
@@ -549,6 +586,12 @@ CommandStatus NodeController::editEffectType(const Command& command, const std::
     if (command.index < 0 || static_cast<size_t>(command.index) >= state->effects.size()) return CommandStatus::InvalidArgument;
     const dsp::StageType type = guitar::stageTypeFromId(command.text);
     if (!command.text.empty() && type == dsp::StageType::None) return CommandStatus::InvalidArgument;
+    const domain::EffectState& row = state->effects[static_cast<size_t>(command.index)];
+    if (row.slot) {
+        const dsp::StageType old = row.enabled ? guitar::stageTypeFromId(row.type) : dsp::StageType::None;
+        const CommandStatus guard = guardStage(type, old);
+        if (guard != CommandStatus::Ok) return guard;
+    }
 
     config::PresetDoc doc = working_;
     applyEffectStates(state->effects, doc.settings);
@@ -1018,6 +1061,7 @@ void NodeController::saveSettings() {
     s.hasRoom = true;
     s.room = room_;
     s.playerName = playerName_;
+    s.screenTurned = screenTurned_;
     s.rooms = deviceRooms_;
     if (state->presetIndex >= 0 && static_cast<size_t>(state->presetIndex) < state->presets.size()) {
         s.presetId = state->presets[static_cast<size_t>(state->presetIndex)].id;
@@ -1093,6 +1137,14 @@ CommandStatus NodeController::submit(const Command& command) {
         case CommandType::LeaveRoom:
         case CommandType::SetPlayerName:
             return roomCommand(command, current);
+        case CommandType::SetScreenTurned: {
+            if (!settings_.onScreenTurned) return CommandStatus::Unsupported;
+            screenTurned_ = command.flag;
+            settings_.onScreenTurned(screenTurned_);
+            current->node->device().setScreen(true, screenTurned_);
+            saveSettings();
+            return CommandStatus::Ok;
+        }
         default:
             return current->node->device().apply(command);
     }

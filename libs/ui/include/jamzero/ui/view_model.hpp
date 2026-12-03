@@ -209,6 +209,8 @@ struct ViewModel {
     bool roomActive = false;     // Leave exists
     bool roomManaged = false;    // the active room is one of the device: Rename and Forget exist
     std::string playerName;      // Settings
+    bool screenTurnable = false; // Settings: the device's screen can be turned by 180 degrees
+    bool screenTurned = false;
 
     // Volume screen: input gain and output volume
     float inputGainDb = 0.0f;

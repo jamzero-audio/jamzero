@@ -37,7 +37,8 @@ constexpr uint32_t kBlock = 64;
 
 class TestClock final : public IClock {
 public:
-    uint64_t nowNs() const noexcept override { return 0; }
+    std::atomic<uint64_t> now{0};  // a test moves it
+    uint64_t nowNs() const noexcept override { return now.load(); }
     uint64_t cycles() const noexcept override {
         return static_cast<uint64_t>(
             std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch()).count());
@@ -1711,4 +1712,50 @@ TEST_CASE("A looping track keeps playing and the room hears the track inside our
     CHECK(playerState(rig)->player.positionMs < duration);
     REQUIRE(rig.controller.submit(Command::setTrackLoop(false)) == CommandStatus::Ok);
     CHECK(runUntilPlayback(rig, domain::PlaybackState::Finished, static_cast<int>(duration / 1.333) + 2000));
+}
+
+TEST_CASE("The stage guard refuses a stage the audio thread has no time left for") {
+    PackageBuilder b = standardPackage();
+    auto load = std::make_shared<std::atomic<float>>(0.5f);
+    node::ControllerSettings settings;
+    settings.audioLoad = [load] { return load->load(); };
+    settings.stageLoad = [](dsp::StageType t) {
+        return t == dsp::StageType::Reverb ? 0.2f : t == dsp::StageType::DelaySingle ? 0.05f : -1.0f;  // others unknown
+    };
+    Rig rig(b, settings);
+    REQUIRE_MESSAGE(rig.import(), rig.error);
+    const int addPost = 6;  // the add row after the EQ
+    REQUIRE(stateOf(rig)->effects[addPost].slot);
+
+    // 50% + 20% fits under the 80% limit
+    REQUIRE(rig.controller.submit(Command::setEffectType(addPost, "reverb")) == CommandStatus::Ok);
+    // Right after, the measured load has not taken the first one in: the guard counts it, 50 + 20 + 20 > 80
+    CHECK(rig.controller.submit(Command::setEffectType(addPost + 1, "reverb")) == CommandStatus::Overloaded);
+    CHECK(stateOf(rig)->effects[addPost + 1].type.empty());
+    CHECK(rig.controller.lastError().find("processing power") != std::string::npos);
+    CHECK(rig.controller.submit(Command::setEffectType(addPost + 1, "delay_single")) == CommandStatus::Ok);  // 75%
+    // A type whose cost is not known is not refused
+    CHECK(rig.controller.submit(Command::setEffectType(kEffectAddPre, "pitch")) == CommandStatus::Ok);
+    const int reverb = addPost + 1, delay = addPost + 2;  // the pitch stage moved the post rows down by one
+    REQUIRE(stateOf(rig)->effects[reverb].type == "reverb");
+    REQUIRE(stateOf(rig)->effects[delay].type == "delay_single");
+
+    // Later the measured load has them all; replacing the reverb by a delay frees its cost: 78 - 20 + 5
+    rig.clock.now = 3'000'000'000ull;
+    load->store(0.78f);
+    CHECK(rig.controller.submit(Command::setEffectType(reverb, "delay_single")) == CommandStatus::Ok);
+
+    // A bypassed stage costs nothing; switching it on again is guarded like adding it
+    rig.clock.now = 6'000'000'000ull;
+    REQUIRE(rig.controller.submit(Command::setEffectEnabled(delay, false)) == CommandStatus::Ok);
+    load->store(0.77f);
+    CHECK(rig.controller.submit(Command::setEffectEnabled(delay, true)) == CommandStatus::Overloaded);
+    CHECK_FALSE(stateOf(rig)->effects[delay].enabled);
+    load->store(0.70f);
+    CHECK(rig.controller.submit(Command::setEffectEnabled(delay, true)) == CommandStatus::Ok);
+
+    // A load that is not known (the audio has not run yet) refuses nothing
+    rig.clock.now = 9'000'000'000ull;
+    load->store(-1.0f);
+    CHECK(rig.controller.submit(Command::setEffectType(reverb, "reverb")) == CommandStatus::Ok);
 }

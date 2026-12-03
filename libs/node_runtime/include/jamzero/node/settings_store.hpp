@@ -24,6 +24,7 @@ struct SavedSettings {
     bool hasRoom = false;  // an empty room id means "left the room"
     std::string room;
     std::string playerName;        // empty = none saved
+    bool screenTurned = false;     // the screen is shown the other way up
     std::vector<SavedRoom> rooms;  // most recent first
 };
 

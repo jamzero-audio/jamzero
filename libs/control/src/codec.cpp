@@ -98,6 +98,8 @@ json coreJson(const domain::DeviceState& s) {
     };
     return {{"player_name", s.playerName},
             {"rooms_editable", s.roomsEditable},
+            {"screen_turnable", s.screenTurnable},
+            {"screen_turned", s.screenTurned},
             {"mode", domain::deviceModeName(s.mode)},
             {"presets", presets},
             {"preset", id(s.presets, s.presetIndex)},
@@ -289,6 +291,8 @@ bool decodeState(const json& j, domain::DeviceState& s) {
     if (at(j, "mode")) {
         read(j, "player_name", s.playerName);
         read(j, "rooms_editable", s.roomsEditable);
+        read(j, "screen_turnable", s.screenTurnable);
+        read(j, "screen_turned", s.screenTurned);
         std::string text;
         read(j, "mode", text);
         domain::parseDeviceMode(text.c_str(), s.mode);
@@ -469,6 +473,7 @@ bool encodeCommand(const domain::DeviceState& s, const domain::Command& c, std::
         case T::ForgetRoom: method = "room.forget"; return id(s.rooms, c.index, params["id"]);
         case T::LeaveRoom: method = "room.leave"; return true;
         case T::SetPlayerName: method = "player.set_name"; params["name"] = c.text; return true;
+        case T::SetScreenTurned: method = "screen.turn"; params["turned"] = c.flag; return true;
     }
     return false;
 }
@@ -487,6 +492,7 @@ domain::CommandStatus decodeStatus(const json& r) {
     if (name == "unknown_id" || name == "invalid_argument" || name == "invalid_params") return S::InvalidArgument;
     if (name == "unknown_stream") return S::UnknownStream;
     if (name == "unsupported") return S::Unsupported;
+    if (name == "overloaded") return S::Overloaded;
     return S::Failed;
 }
 

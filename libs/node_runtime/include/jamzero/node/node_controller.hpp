@@ -7,6 +7,7 @@
 
 #include "jamzero/config/file_source.hpp"
 #include "jamzero/config/package.hpp"
+#include "jamzero/dsp/stage_effect.hpp"
 #include "jamzero/node/mode_profile.hpp"
 #include "jamzero/node/node_host.hpp"
 #include "jamzero/node/settings_store.hpp"
@@ -50,6 +51,14 @@ struct ControllerSettings {
     // Whether the network link is up (any thread; called from the network thread): down, a node in a room reports NoLink
     // instead of Connecting. Empty: the link is not known (the desktop).
     std::function<bool()> linkUp;
+    // Shows the device's own screen turned by 180 degrees or not (control thread, once at the first import with the saved
+    // choice, then on each SetScreenTurned). Empty: the screen cannot be turned (no screen, or a window on a computer)
+    std::function<void(bool turned)> onScreenTurned;
+    // Stage guard: a stage is refused (Overloaded) when the measured load plus its cost would pass loadLimit. Both are
+    // fractions of a block; negative means not known, and an empty function turns the guard off (a computer's CPU)
+    std::function<float()> audioLoad;                     // the audio thread's load now, smoothed over about half a second
+    std::function<float(dsp::StageType type)> stageLoad;  // what a stage of this type costs on this platform
+    float loadLimit = 0.80f;                              // ASSUMED: leaves room for the blocks slower than the mean
 };
 
 struct ControllerStats {
@@ -117,6 +126,9 @@ private:
     domain::CommandStatus editEffect(const domain::Command& command, const std::shared_ptr<NodeInstance>& current);
     // Puts another effect type on a stage row, adds or removes a stage
     domain::CommandStatus editEffectType(const domain::Command& command, const std::shared_ptr<NodeInstance>& current);
+    // The stage guard (ControllerSettings::audioLoad): Ok, or Overloaded when running `adding` in place of `removing` would
+    // pass the load limit
+    domain::CommandStatus guardStage(dsp::StageType adding, dsp::StageType removing);
     // Moves a stage one place towards the input or the output
     domain::CommandStatus moveEffect(const domain::Command& command, const std::shared_ptr<NodeInstance>& current);
     // Puts another model or cabinet file (or none) in the edited preset
@@ -178,12 +190,15 @@ private:
     std::string room_;
     std::vector<SavedRoom> deviceRooms_;  // rooms made or joined on the device, most recent first
     std::string playerName_ = "JamZero";
+    bool screenTurned_ = false;
     bool settingsLoaded_ = false;  // the store was read (first import)
     // The preset being edited: the saved document with the model, cabinet and amp knobs chosen since (the other edits live
     // in the device's effect rows)
     config::PresetDoc working_;
     config::PackageReport report_;
     std::string lastError_;
+    float guardPending_ = 0.0f;  // what the stages accepted in the last 2 s add, which the smoothed load may not show yet
+    uint64_t guardAt_ = 0;       // clock time of the last stage accepted
     ControllerStats stats_;
 };
 

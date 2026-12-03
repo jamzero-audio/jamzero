@@ -155,9 +155,9 @@ budget: DSP is sized for it, and latency or capacity claims need a measurement o
   keep them in sync when the board changes. Codec ADC/DAC delays and the I2S block latency are assumptions until measured (M6).
 - Audio: 48 kHz, 24-bit, full duplex; float32 inside; conversion at the codec and network boundaries; the PCM depth on the wire is negotiated with
   AoO (`audio.bit_depth`: 16, 24 or 32 float).
-- Display: Waveshare 2.8inch DSI LCD (480x640, held in landscape 640x480; in the final case the panel's native top edge is on
-  the left, `CONFIG_JAMZERO_SCREEN_ROTATE_180`, on by default: the picture turns by 180 degrees and the touch has a fit of its own; off, the bare board's
-  orientation with that edge on the right) on
+- Display: Waveshare 2.8inch DSI LCD (480x640, held in landscape 640x480 with the panel's native top edge on the right, or
+  turned by 180 degrees for a case that holds it the other way up: `SetScreenTurned`, the Screen card of Settings, saved
+  with the other settings; `esp::setScreenTurned` takes it between two frames and draws the whole screen again) on
   the dev board's DISPLAY connector (J2; J1 next to it is the camera's, same 22 pins). `esp_display.cpp`: its power and
   backlight MCU at I2C 0x45 on the shield's bus gets Waveshare's six undocumented writes (from their `esp_lcd_dsi` v2.0.0),
   then MIPI DSI 2 lanes at 1250 Mbit/s, PHY on LDO 3 at 2.5 V, RGB565 frame buffer in PSRAM refreshed by the DPI DMA (48 MHz
@@ -176,10 +176,11 @@ budget: DSP is sized for it, and latency or capacity claims need a measurement o
 - Touch: GT911 at I2C 0x14, read every 10 ms by its own task (`touch`, priority 3) so a tap during a redraw is not lost; a
   press released before LVGL reads the pointer still clicks (`UiView::setPointer` latches it). Its reported size (480 x 640)
   does not match its axes: x runs along the 640-pixel side, both reversed, scales 1.36 and 0.70. The mapping is a fixed
-  affine fit measured on the first panel (ASSUMED the same for every panel of the model): in the case (turned), 9 targets
-  tapped 8 times, mean error per target 0-13 px; turning the bare board's fit (five targets, 9.9 px at worst) instead put
-  every tap 26-38 px too low, as the touch area is not centred on the picture. The raw y stops at 639, which is screen
-  y = 451 in the case: the lowest 29 lines all read as 451 (a control there must be taller than that).
+  affine fit per way up, measured on the first panel (ASSUMED the same for every panel of the model): the normal way up, five
+  targets, 9.9 px at worst; turned, 9 targets tapped 8 times, mean error per target 0-13 px. Turning the normal fit by 180
+  degrees instead put every tap 26-38 px too low: a fit holds where a finger lands against what it aims at, which does not
+  turn with the panel. Turned, the raw y stops at 639, which is screen y = 451: the lowest 29 lines all read as 451 (a
+  control there must be taller than that); the normal way up loses the same edge of the glass.
   There is no calibration on the device: nobody would know to start one, and a screen touched at boot must not open it.
 - AoO's 64-bit atomics: by default AoO emulates `double` and `int64` atomics with a global spinlock that spins without
   yielding. On a board in a room the network task (priority 10, core 0) spun on it for good while a lower-priority task of
@@ -311,6 +312,13 @@ One firmware; the mode is configuration (it selects the audio graph, controls an
  on the board (p99 of a 64-frame block): `nam-lite-amp` 71% (was 107%), `nam-lite-cab` 96% (was 182%), 0 blocks over budget; LSTM and FIR
  presets unchanged; paced run with live changes 82% (was 102%), with an MP3 playing 79% (was 158%). Both NAM presets are above the 60%
  target: they fit, without margin for stages.
+- Code from PSRAM (`CONFIG_SPIRAM_XIP_FROM_PSRAM`): the firmware is copied from the flash to PSRAM at boot (0.4 s, about 3 MB of
+ PSRAM) and runs from there. The flash is DIO at 80 MHz, so a code line missing from L2 cost far more than a PSRAM one, and a chain
+ whose PSRAM data evicts the code paid it at every block. Measured on the board (Marshall 1959 FIR profile + Reverb + TwoTap delay,
+ the guitar at rest): from flash 92.4% of a block, about 1,050 blocks over per 5 s, the amp alone slowed from 38.7% to 43%, the
+ reverb from 13% to 20.6% and the rest of the node from 9% to 16%; from PSRAM 68.4%, 0 over, each stage at its own cost. The
+ screen draws faster too (a few redraws, mean 85 -> 68 ms). Tried in the same session and dropped, as they gained nothing once
+ the code ran from PSRAM: the stages' code in IRAM, the FIR amp's taps and histories in internal RAM.
 - The ESP32-P4 emulator charges about one cycle per instruction and its timing moves by several percent with code layout, so
   compare variants on the same build and quote p99 from `run_emu.sh`; it is not silicon timing.
 - With `CONFIG_SPIRAM_MALLOC_ALWAYSINTERNAL=1024` the WaveNet history (about 110 KiB) lands in PSRAM on the board; place it in
@@ -484,7 +492,7 @@ One firmware; the mode is configuration (it selects the audio graph, controls an
   A line is 1.25 s of float (about 235 KiB, two lines for Dual and Serial: PSRAM on the board). Analog or tape character is a setting of the cuts, flutter and grit, not a type.
   Not built: tempo sync (the node has no clock), stereo spread and panorama (mono chain), Chorus, Crystal, Quad and Legacy delays, anything with pitch or chromatic voices.
   Measured (host, Apple silicon, 64-frame blocks): about 0.7-0.8 us mean per block plain and 1.0-1.3 us with modulation, flutter, grit, ducking and reverse on, p99 under 1.4 us per 1333 us block.
-  Not measured on the ESP32-P4; `estimateStageCost` is ASSUMED. Per-block cost does not depend on the delay time.
+  On the board 5.4 to 7.8% of a block (see the table of stage costs); `estimateStageCost` is ASSUMED. Per-block cost does not depend on the delay time.
 - Fuzz Factory (`FuzzFactoryEffect`, `StageType::FuzzFactory`, key `fuzz_factory`): a transient circuit simulation of the ZVex pedal, vendored from the separate fuzz-factory project
   (`cpp/fuzzcore` at commit b8efb76, in `libs/dsp/src/fuzz_factory/`; the only local change is `EngineT::recover()`, so a diverged circuit restarts on the audio thread without allocating).
   3 transistors (2N3904 + two AC128 germanium), 17 nodes, port-reduced Newton solver in single precision at 2x oversampling, knob laws and parts fitted on the real pedal by that project.
@@ -508,7 +516,14 @@ One firmware; the mode is configuration (it selects the audio graph, controls an
     output on both sides sample for sample. Measured on noise at Width 100%: L/R correlation of the wet signal under 0.2, each side within 1.5 dB of the mono room.
   - Measured (host, 48 kHz, `test_stages`): the decay within 4% from 0.5 to 8 s, 17 s for 20 s; nothing before the pre-delay; mix 0 transparent; no
     allocation. Cost on the host (Apple silicon, 64-frame stereo blocks, throw-away harness): Reverb mean 1.8 us, Ambience 2.4 us per 1333 us block.
-    State 125 KB (Reverb) and 90 KB (Ambience). Not measured on the ESP32-P4; `estimateCost` is ASSUMED. Not built: freeze, plate or shimmer models.
+    State 125 KB (Reverb) and 90 KB (Ambience). Not built: freeze, plate or shimmer models.
+  - The loop runs in chunks of up to 64 samples (`processChunk`): input and early reflections sample by sample (the pre-delay may be
+    shorter than a chunk), each allpass over the chunk, then the eight lines side by side one sample at a time in local variables.
+    Every line and allpass is longer than a chunk, so a chunk reads them before writing them; the output is identical to the
+    sample-by-sample version, sample for sample (throw-away comparison at blocks of 1 to 128, mono, stereo, in place). On the P4
+    (an in-order core: a dependent float result waits 4 to 7 cycles, a taken branch about 5) the lines side by side give the
+    FPU independent work: board probe, warm cache, 1,337 -> 830 cycles per sample (16.0% -> 10.0% of a 64-frame block); the
+    same chunks with one line at a time gave 1,107.
 - Spring reverb (`SpringReverbEffect`, `StageType::Spring`, key `spring`, category Reverb): the parametric spring model of Valimaki, Parker and Abel (JAES 2010)
   in the efficient form of J. Parker, "Efficient dispersion generation structures for spring reverb emulation" (EURASIP JASP 2011, article 646134).
   - Clf (the loud chirps below the transition frequency fC): a feedback loop at fs/4 (Butterworth order 8 decimation, `designBiquad` sections; the paper
@@ -527,7 +542,7 @@ One firmware; the mode is configuration (it selects the audio graph, controls an
     no allocation. The spectrogram of the impulse response (throw-away harness) has the shape of the paper's figure 9(b). A one-channel output is the mean
     of the two springs, about 3 dB under one side. Known: the crossover leaves the small notch at fC/2 that the paper describes.
   - Cost: host (Apple silicon, 64-frame stereo blocks, throw-away harness) mean 5.2 us, p99 6.6 us per 1333 us block, about three times the Reverb.
-    ESP32-P4: not measured; `estimateCost` (ASSUMED) gives about 220 multiply-adds per sample, 6% of a 400 MHz core by the cost model. The three
+    ESP32-P4: 17.8% of a block measured (see the table below); `estimateCost` (ASSUMED) gives about 220 multiply-adds per sample, 6% by the cost model. The three
     full-rate order 8 low-passes (60) and the Chf chain (48) are the largest parts. State about 20 KB.
 - Stereo chain: `StageEffect::stereoOutput` marks an effect whose first two output channels differ (the three reverbs only). `GuitarChain` runs the fixed stages
   (trim, gate, amp, cab, EQ) on the first channel alone; the stages get two channels, and `StageSlot::setStereoInput` / `stereoOutput` tell whether they
@@ -553,7 +568,19 @@ One firmware; the mode is configuration (it selects the audio graph, controls an
   `Static` 2.9 KB, a `LinT<double>` 8.8 KB, the matrices of `build_base`), which overflowed the control task. Without the
   option the type is in no list, `describe` or command, and a preset naming it is refused at load. Known, not fixed:
   `recover()` runs the same `dc_point()` on the audio thread (12 KB stack on the P4), so the stage would need that state
-  preallocated before it could run there. The other stages were not measured on the board.
+  preallocated before it could run there.
+- Cost of each stage on the board (rev v3.2, code from PSRAM, after the Marshall 1959 FIR profile, the guitar at rest, the time of
+  its slot in the chain, % of a 64-frame block): pitch 6.7, sequencer 6.3, single delay 5.4, dual 7.7, TwoTap 6.1, serial 7.8,
+  rhythm 7.5, reverb 11.7, ambience 18.5, spring 17.8. The pitch stages cost more while notes are played (a jump per period).
+- Stage guard: `ControllerSettings::audioLoad` (the audio thread's load, a fraction of a block smoothed over about 0.5 s) and
+  `stageLoad` (the cost of a type on this platform) make `SetEffectType` and switching a bypassed stage on answer `Overloaded`
+  ("Not enough processing power for ..." on the screen, `overloaded` 1005 in the protocol) when the load plus the stage's cost,
+  less the one it replaces, would pass `loadLimit` (0.80, ASSUMED: at a 74% mean the board had 1 to 2 blocks over per 5 s). The
+  stages accepted in the last 2 s count until the smoothed load shows them. The P4 sets both (`stageLoad` in `main.cpp`: the
+  table above, rounded up, the pitch stages at 15-16% from the emulator and the sequencer's board figure with a signal); the
+  desktop and the plugin leave the guard off. Checked on the board: Marshall + Reverb + TwoTap at 68.8%, an Ambience refused,
+  a single delay accepted (74.3% expected, 74.4% measured). Not guarded: a preset whose stages do not fit (selected as saved),
+  a model or cab change (`SetModel`, `SetCabinet`).
 - Not built: modulation, an expression pedal, other circuit models than the Fuzz Factory.
 
 ## Editing and saving presets
@@ -605,10 +632,12 @@ One firmware; the mode is configuration (it selects the audio graph, controls an
   `mute.set`, `gain.set`, `stream.set`, `effect.enable`, `param.set`, `effect.set_type`, `effect.move`, `preset.save`,
   `preset.clone`, `model.set`, `cabinet.set`, `library.rescan`, `track.play`, `track.stop`, `track.seek`, `track.loop` {`loop`}, `record.start`, `record.stop`, `track.rename` {`id`,
   `name`}, `track.delete` {`id`}, `tuner.set`, `room.create` {`name`?}, `room.join` {`code`},
-  `room.rename` {`id`, `name`}, `room.forget` {`id`}, `room.leave`, `player.set_name` {`name`}. The state carries
-  `player_name`, `rooms_editable`, each room's `code` and `local_name`, and each stream's `present`. A
+  `room.rename` {`id`, `name`}, `room.forget` {`id`}, `room.leave`, `player.set_name` {`name`}, `screen.turn` {`turned`}
+  (`unsupported` on a node without a screen of its own). The state carries `player_name`, `rooms_editable`,
+  `screen_turnable`, `screen_turned`, each room's `code` and `local_name`, and each stream's `present`. A
   result is `ok` or `clamped`; errors use the JSON-RPC codes for malformed requests and, for the command statuses,
-  `invalid_argument`, `unknown_stream`, `unsupported`, `failed`, plus `unauthorized` and `unknown_id`.
+  `invalid_argument`, `unknown_stream`, `unsupported`, `failed`, `overloaded` (a stage the processing budget has no room for),
+  plus `unauthorized` and `unknown_id`.
 - Notifications to subscribers: `state` (the whole state on a change, at most 10 per second, coalesced, with its revision: a
   client that sees a gap calls `state.get`), `health` (once a second), `tuner` (while it listens, up to 25 per second),
   `player` (while a track plays or a recording runs, 10 per second; with `loop` and a `recorder` object). The library lists go out only when they change.
@@ -629,7 +658,7 @@ One firmware; the mode is configuration (it selects the audio graph, controls an
   of one connection (`LineReader` splits them, 64 KiB at most) and writes back what it returns; `poll` gives the due
   notifications. `isLocalAddress` and `AuthGuard` (per address, at most 64 tracked) carry the access rules above. Errors:
   -32700 / -32600 / -32601 / -32602, then 1000 `unknown_id`, 1001 `invalid_argument`, 1002 `unknown_stream`, 1003
-  `unsupported`, 1004 `failed`, 1010 `unauthorized`, the name in `error.data.name`. A request without an id is run and not
+  `unsupported`, 1004 `failed`, 1005 `overloaded`, 1010 `unauthorized`, the name in `error.data.name`. A request without an id is run and not
   answered. Coalescing: the `param.set` of one parameter among the lines of one read run once, the last value (the others
   answer `merged`). The `state` notification leaves out the tuner and the player (their own topics) and adds `library` only
   when the lists changed; a revision that changed only the tuner or the player sends nothing there. Effects in the state
@@ -816,8 +845,10 @@ not run: no Rosetta on the development Mac).
 - The Rooms screen: Create room and Join with code (a keyboard dialog) and Leave, the active room's code in large type with
   Rename and Forget (device rooms only), the members heard (present slots, `StreamState::remote`) with a local Mute, then the
   known rooms (a tap joins one; a named room shows its code). A node that cannot make rooms (`DeviceState::roomsEditable`
-  false: the plugin, no network) hides the actions. Settings has the player name (a keyboard dialog).
-- The last mode, preset and room, the player name and the device rooms are saved through `node::ISettingsStore`
+  false: the plugin, no network) hides the actions. Settings has the player name (a keyboard dialog) and, on a device whose
+  screen can be turned (`DeviceState::screenTurnable`: `ControllerSettings::onScreenTurned` set, the P4 in live mode), the
+  Screen card (a tap turns it by 180 degrees or back).
+- The last mode, preset and room, the player name, the device rooms and the way up of the screen are saved through `node::ISettingsStore`
  (`ControllerSettings::store`) and restored on the first import after boot; the desktop platform has `FileSettingsStore`,
  the ESP32-P4 `esp::NvsSettingsStore` (the text form as one string in the `nvs` partition, live mode only, so the benches
  never write it). Live mode now always brings the network up (a room can be made at any time). Checked on two boards: a

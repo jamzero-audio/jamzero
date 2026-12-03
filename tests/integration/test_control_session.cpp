@@ -217,16 +217,31 @@ TEST_CASE("subscribers get the state on a change, at most 10 a second, with its 
     CHECK(json::parse(out[0])["method"] == "health");
 }
 
+TEST_CASE("screen.turn needs a device with a screen of its own, and the state says whether it has one") {
+    ControlRig rig;
+    Session s(rig.api, rig.config, rig.guard, kLan);
+    std::vector<std::string> out;
+    s.handle({R"({"jsonrpc":"2.0","id":1,"method":"state.get"})", R"({"jsonrpc":"2.0","id":2,"method":"screen.turn","params":{"turned":true}})",
+              R"({"jsonrpc":"2.0","id":3,"method":"screen.turn","params":{"turned":"yes"}})"},
+             out, 0.0);
+    REQUIRE(out.size() == 3);
+    const json state = json::parse(out[0])["result"]["state"];
+    CHECK(state["screen_turnable"] == false);
+    CHECK(state["screen_turned"] == false);
+    CHECK(json::parse(out[1])["error"]["data"]["name"] == "unsupported");  // the rig has no screen
+    CHECK(json::parse(out[2])["error"]["code"] == -32602);                 // turned must be true or false
+}
+
 TEST_CASE("any method with parameters of any type is answered, never thrown") {
     ControlRig rig;
     Session s(rig.api, rig.config, rig.guard, kLan);
     const char* methods[] = {"hello", "auth", "describe", "state.get", "subscribe", "mode.set", "preset.select", "room.select",
                              "volume.set", "mute.set", "gain.set", "stream.set", "effect.enable", "param.set", "effect.set_type",
                              "effect.move", "preset.clone", "model.set", "cabinet.set", "track.play", "track.seek", "tuner.set",
-                             "track.loop", "record.start", "record.stop", "track.rename", "track.delete"};
+                             "track.loop", "record.start", "record.stop", "track.rename", "track.delete", "screen.turn"};
     const json values[] = {nullptr, true, -1, 1e300, "x", json::array({1, "a"}), json::object({{"k", 1}})};
     const char* keys[] = {"mode", "id", "db", "muted", "effect", "enabled", "param", "value", "type", "delta", "name", "path", "ms",
-                          "active", "topics", "password", "gain_db", "loop"};
+                          "active", "topics", "password", "gain_db", "loop", "turned"};
     for (const char* method : methods) {
         for (const json& v : values) {
             json params = json::object();
@@ -299,6 +314,8 @@ TEST_CASE("the state survives the trip through JSON, and UI commands become requ
     CHECK_FALSE(control::encodeCommand(decoded, domain::Command::selectPreset(99), method, params));
     CHECK_FALSE(control::encodeCommand(decoded, domain::Command::setEffectParam(99, 0, 1.0f), method, params));
     CHECK(control::decodeStatus(json::parse(R"({"error":{"data":{"name":"unknown_stream"}}})")) == CommandStatus::UnknownStream);
+    CHECK(control::decodeStatus(json::parse(R"({"error":{"data":{"name":"overloaded"}}})")) == CommandStatus::Overloaded);
+    CHECK(std::string(control::errorName(control::Result::from(CommandStatus::Overloaded).error)) == "overloaded");
     CHECK(control::decodeStatus(json::parse("42")) == CommandStatus::Failed);
 
     // Decoding whatever a peer sends never throws

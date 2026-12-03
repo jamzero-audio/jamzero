@@ -49,7 +49,8 @@ enum class CommandType : uint8_t {
     RenameRoom,
     ForgetRoom,
     LeaveRoom,
-    SetPlayerName
+    SetPlayerName,
+    SetScreenTurned
 };
 
 const char* commandTypeName(CommandType type) noexcept;
@@ -65,7 +66,7 @@ struct Command {
                                            // CreateRoom / RenameRoom: local name of the room; JoinRoom: its code; SetPlayerName: the name
     StreamId streamId = 0;                 // SetStreamGain / SetStreamMute
     float value = 0.0f;                    // dB for SetVolume / SetGain / SetStreamGain, parameter value for SetEffectParam
-    bool flag = false;                     // SetMute / SetStreamMute / SetEffectEnabled / SetTuner / SetTrackLoop / Record
+    bool flag = false;                     // SetMute / SetStreamMute / SetEffectEnabled / SetTuner / SetTrackLoop / Record / SetScreenTurned
 
     static Command changeMode(DeviceMode m);
     static Command selectPreset(int32_t presetIndex);
@@ -118,6 +119,8 @@ struct Command {
     static Command leaveRoom();
     // The name the other musicians of the room see for this device
     static Command setPlayerName(std::string name);
+    // The screen shown the other way up (a case that holds the panel turned by 180 degrees)
+    static Command setScreenTurned(bool turned);
 };
 
 }  // namespace jamzero::domain

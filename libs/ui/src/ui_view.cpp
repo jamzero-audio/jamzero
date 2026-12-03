@@ -28,7 +28,7 @@ enum class IntentType : uint8_t {
     TrackRow, TrackToggle, TrackGain, TrackSeek, TrackLoop, TrackRecord, TrackRename, TrackDelete, PresetFolderOpen, LibraryOpen, LibraryRow, LibraryClose, LibraryFolderOpen,
     AudioOpen, AudioTab, AudioRow, AudioChannel, AudioClose,
     BlockOpen, BlockHold, MoveStep, MoveDone, PageBack, PageType, PageRemove, PickerCategory, PickerModel, PickerBack, StepAdd, StepRemove,
-    RoomCreate, RoomJoinAsk, RoomLeave, RoomRenameAsk, RoomForgetAsk, PlayerNameAsk
+    RoomCreate, RoomJoinAsk, RoomLeave, RoomRenameAsk, RoomForgetAsk, PlayerNameAsk, ScreenTurn
 };
 
 // `value` is the row or screen it applies to (effect * 32 + parameter for EffectParam, effect * 32 + type + 1 for EffectType, 0 = remove), `arg` the level or state for the
@@ -130,6 +130,8 @@ struct UiView::Impl {
     lv_obj_t* roomManage = nullptr;    // Rename, Forget
     lv_obj_t* playerSection = nullptr;
     lv_obj_t* playerNameLabel = nullptr;
+    lv_obj_t* screenSection = nullptr;
+    lv_obj_t* screenTurnLabel = nullptr;
     // Volume
     lv_obj_t* gainValueLabel = nullptr;
     lv_obj_t* gainSlider = nullptr;
@@ -1180,6 +1182,21 @@ struct UiView::Impl {
         lv_obj_add_event_cb(playerCard, clickCallback, LV_EVENT_CLICKED, makeStaticHook(IntentType::PlayerNameAsk, 0));
         name("player_name", playerCard);
 
+        // A device whose case holds the panel the other way up
+        screenSection = box(s, LV_FLEX_FLOW_COLUMN, 12);
+        lv_obj_set_size(screenSection, lv_pct(100), LV_SIZE_CONTENT);
+        label(screenSection, &lv_font_montserrat_12, colors.textDim, "SCREEN");
+        lv_obj_t* screenCard = card(screenSection);
+        lv_obj_set_width(screenCard, lv_pct(100));
+        lv_obj_set_style_bg_color(screenCard, color(colors.surfaceRaised), 0);
+        lv_obj_set_style_bg_opa(screenCard, LV_OPA_70, LV_STATE_PRESSED);
+        lv_obj_set_clickable(screenCard, true);
+        screenTurnLabel = label(screenCard, &lv_font_montserrat_16, colors.text);
+        lv_obj_set_flex_grow(screenTurnLabel, 1);
+        label(screenCard, &lv_font_montserrat_16, colors.textDim, LV_SYMBOL_REFRESH);
+        lv_obj_add_event_cb(screenCard, clickCallback, LV_EVENT_CLICKED, makeStaticHook(IntentType::ScreenTurn, 0));
+        name("screen_turn", screenCard);
+
         label(s, &lv_font_montserrat_12, colors.textDim, "DEVICE");
         infoBox = card(s);
         lv_obj_set_flex_flow(infoBox, LV_FLEX_FLOW_COLUMN);
@@ -1725,6 +1742,8 @@ struct UiView::Impl {
         lv_obj_set_hidden(roomManage, !v.roomManaged);
         lv_obj_set_hidden(playerSection, !v.roomsEditable);
         setText(playerNameLabel, v.playerName);
+        lv_obj_set_hidden(screenSection, !v.screenTurnable);
+        setText(screenTurnLabel, v.screenTurned ? "Turned upside down" : "Normal way up");
 
         setText(gainValueLabel, v.inputGainText);
         lv_slider_set_range(gainSlider, static_cast<int32_t>(v.minGainDb), static_cast<int32_t>(v.maxGainDb));
@@ -1780,6 +1799,7 @@ struct UiView::Impl {
             case IntentType::RoomRenameAsk: presenter.requestRoomRename(); break;
             case IntentType::RoomForgetAsk: presenter.requestRoomForget(); break;
             case IntentType::PlayerNameAsk: presenter.requestPlayerName(); break;
+            case IntentType::ScreenTurn: presenter.toggleScreenTurned(); break;
             case IntentType::Volume: presenter.setVolumeDb(static_cast<float>(i.value)); break;
             case IntentType::Gain: presenter.setInputGainDb(static_cast<float>(i.value)); break;
             case IntentType::Mute: presenter.setMuted(i.value != 0); break;
@@ -1957,6 +1977,11 @@ bool UiView::keyboardKeyBounds(const std::string& key, int& x, int& y, int& w, i
 }
 
 bool UiView::update(uint32_t elapsedMs) { return impl_->update(elapsedMs); }
+
+void UiView::invalidateAll() {
+    lv_obj_invalidate(lv_display_get_screen_active(impl_->display));
+    lv_obj_invalidate(lv_display_get_layer_top(impl_->display));
+}
 
 uint32_t UiView::width() const { return impl_->config.width; }
 uint32_t UiView::height() const { return impl_->config.height; }

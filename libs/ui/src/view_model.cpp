@@ -89,6 +89,7 @@ std::string ViewModel::describe() const {
     s += "room status: " + roomStatus + "\n";
     s += "room code: " + roomCode + (roomsEditable ? " editable" : "") + (roomActive ? " active" : "") + (roomManaged ? " managed" : "") + "\n";
     s += "player: " + playerName + "\n";
+    if (screenTurnable) s += std::string("screen turned: ") + (screenTurned ? "yes" : "no") + "\n";
     s += "input gain: " + std::to_string(inputGainDb) + " [" + std::to_string(minGainDb) + ", " + std::to_string(maxGainDb) + "]\n";
     s += "volume: " + std::to_string(volumeDb) + " [" + std::to_string(minVolumeDb) + ", " + std::to_string(maxVolumeDb) + "] " +
          (muted ? "muted" : "on") + "\n";

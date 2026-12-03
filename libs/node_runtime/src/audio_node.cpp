@@ -253,7 +253,8 @@ void AudioNode::applyCommand(const domain::Command& command, const domain::Devic
         case CommandType::ForgetRoom:
         case CommandType::LeaveRoom:
         case CommandType::SetPlayerName:
-            break;  // the node controller keeps the rooms and the player name
+        case CommandType::SetScreenTurned:
+            break;  // the node controller keeps the rooms, the player name and the screen
     }
 }
 

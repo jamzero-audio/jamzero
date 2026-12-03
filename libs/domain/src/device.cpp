@@ -33,6 +33,7 @@ const char* commandStatusName(CommandStatus status) noexcept {
         case CommandStatus::UnknownStream: return "unknown_stream";
         case CommandStatus::Unsupported: return "unsupported";
         case CommandStatus::Failed: return "failed";
+        case CommandStatus::Overloaded: return "overloaded";
     }
     return "unknown";
 }
@@ -100,6 +101,14 @@ void Device::setRooms(std::vector<RoomInfo> rooms, int32_t roomIndex, std::strin
     next.roomIndex = roomIndex;
     next.playerName = std::move(playerName);
     next.roomsEditable = editable;
+    publish(std::move(next));
+}
+
+void Device::setScreen(bool turnable, bool turned) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    DeviceState next = *state_;
+    next.screenTurnable = turnable;
+    next.screenTurned = turned;
     publish(std::move(next));
 }
 
@@ -306,7 +315,8 @@ CommandStatus Device::apply(const Command& command) {
         case CommandType::ForgetRoom:
         case CommandType::LeaveRoom:
         case CommandType::SetPlayerName:
-            return CommandStatus::Unsupported;  // the rooms a device remembers and its player name belong to the node controller
+        case CommandType::SetScreenTurned:
+            return CommandStatus::Unsupported;  // the rooms a device remembers, its player name and its screen belong to the node controller
     }
 
     publish(std::move(next));

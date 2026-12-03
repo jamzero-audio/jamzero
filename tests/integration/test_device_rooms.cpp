@@ -276,3 +276,65 @@ TEST_CASE("A device whose cable is unplugged says so instead of connecting") {
     lan.run({&a}, 0.5);
     CHECK(a.state()->connection == domain::ConnectionState::Connecting);  // alone in the room until someone joins
 }
+
+TEST_CASE("The screen of a device can be turned upside down, and stays so after a restart") {
+    Lan lan;
+    testing::PackageBuilder pkg;
+    testing::makeStandardPackage(pkg);
+    const auto source = std::make_shared<config::MemoryFileSource>(pkg.source);
+    sim::SineInput input(1, 220.0, 0.3, kRate);
+    sim::CaptureOutput output(2, kRate);
+    auto store = std::make_shared<node::MemorySettingsStore>();
+    auto& transport = lan.net.transport(network::Endpoint::make(10, 0, 0, 7, 9000));
+
+    {
+        // A node without a screen of its own (the desktop) refuses it
+        node::NodeHost host(output, kBlock);
+        node::NodeController controller(host, input, transport, lan.clock, node::ControllerSettings{});
+        REQUIRE(controller.importPackage(source));
+        CHECK_FALSE(host.current()->node->device().snapshot()->screenTurnable);
+        CHECK(controller.submit(Command::setScreenTurned(true)) == CommandStatus::Unsupported);
+    }
+
+    std::vector<bool> applied;  // what the platform was told, in order
+    const auto settings = [&] {
+        node::ControllerSettings s;
+        s.store = store;
+        s.onScreenTurned = [&](bool turned) { applied.push_back(turned); };
+        return s;
+    };
+    {
+        node::NodeHost host(output, kBlock);
+        node::NodeController controller(host, input, transport, lan.clock, settings());
+        REQUIRE(controller.importPackage(source));
+        CHECK(applied == std::vector<bool>{false});  // the boot applies the saved choice: none yet, the normal way up
+        auto s = host.current()->node->device().snapshot();
+        CHECK(s->screenTurnable);
+        CHECK_FALSE(s->screenTurned);
+
+        REQUIRE(controller.submit(Command::setScreenTurned(true)) == CommandStatus::Ok);
+        CHECK(applied == std::vector<bool>{false, true});
+        CHECK(host.current()->node->device().snapshot()->screenTurned);
+        // A new audio graph (mode change) keeps it, without telling the platform again
+        REQUIRE(controller.submit(Command::changeMode(domain::DeviceMode::Audio)) == CommandStatus::Ok);
+        CHECK(host.current()->node->device().snapshot()->screenTurned);
+        CHECK(applied.size() == 2);
+    }
+
+    // A restart: the saved choice comes back and the platform is told at boot
+    applied.clear();
+    node::NodeHost host(output, kBlock);
+    node::NodeController controller(host, input, transport, lan.clock, settings());
+    REQUIRE(controller.importPackage(source));
+    CHECK(applied == std::vector<bool>{true});
+    CHECK(host.current()->node->device().snapshot()->screenTurned);
+
+    // The text form keeps it on a line of its own
+    node::SavedSettings saved;
+    REQUIRE(store->load(saved));
+    CHECK(saved.screenTurned);
+    node::SavedSettings decoded;
+    REQUIRE(node::decodeSettings(node::encodeSettings(saved), decoded));
+    CHECK(decoded.screenTurned);
+    CHECK(node::encodeSettings(saved).find("screen=turned\n") != std::string::npos);
+}

@@ -25,6 +25,7 @@ int errorCode(Error e) noexcept {
         case Error::UnknownStream: return 1002;
         case Error::Unsupported: return 1003;
         case Error::Failed: return 1004;
+        case Error::Overloaded: return 1005;
         case Error::None: break;
     }
     return 1004;
@@ -228,6 +229,7 @@ std::string Session::dispatch(const json& m, bool skip, double now) {
     if (method == "room.forget") return str("id", s) ? done(api_.forgetRoom(s)) : bad("id: a string");
     if (method == "room.leave") return done(api_.leaveRoom());
     if (method == "player.set_name") return str("name", s) ? done(api_.setPlayerName(s)) : bad("name: a string");
+    if (method == "screen.turn") return flag("turned", b) ? done(api_.setScreenTurned(b)) : bad("turned: true or false");
     if (method == "volume.set") return num("db", v) ? done(api_.setVolume(static_cast<float>(v))) : bad("db: a number");
     if (method == "mute.set") return flag("muted", b) ? done(api_.setMute(b)) : bad("muted: true or false");
     if (method == "gain.set") return num("db", v) ? done(api_.setGain(static_cast<float>(v))) : bad("db: a number");

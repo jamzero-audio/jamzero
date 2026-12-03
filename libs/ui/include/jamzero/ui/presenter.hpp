@@ -44,6 +44,8 @@ public:
     void requestRoomForget();
     // Settings: the dialog for the name the other musicians see
     void requestPlayerName();
+    // Settings: shows the device's screen the other way up, or back
+    void toggleScreenTurned();
     // Whole dB steps; the same value as the device already has sends nothing
     void setVolumeDb(float db);
     void setInputGainDb(float db);

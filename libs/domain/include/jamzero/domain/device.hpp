@@ -168,6 +168,8 @@ struct TunerState {
 struct DeviceState {
     std::string playerName = "JamZero";  // what the other musicians of the room see for this device
     bool roomsEditable = false;          // rooms can be made, joined, renamed and forgotten here (a node with a network)
+    bool screenTurnable = false;         // the device's own screen can be shown the other way up (SetScreenTurned)
+    bool screenTurned = false;           // it is: turned by 180 degrees
     DeviceMode mode = DeviceMode::Guitar;
     std::vector<PresetInfo> presets;
     int32_t presetIndex = -1;
@@ -196,7 +198,8 @@ struct DeviceState {
 };
 
 // Failed: the command was valid but the new configuration could not be prepared; the previous one stays active
-enum class CommandStatus : uint8_t { Ok, Clamped, InvalidArgument, UnknownStream, Unsupported, Failed };
+// Overloaded: refused because the audio thread would run out of time (a stage that does not fit the processing budget)
+enum class CommandStatus : uint8_t { Ok, Clamped, InvalidArgument, UnknownStream, Unsupported, Failed, Overloaded };
 
 const char* commandStatusName(CommandStatus status) noexcept;
 
@@ -219,6 +222,8 @@ public:
     void setStreamPeer(StreamId id, std::string name, bool present);
     // Thread-safe; replaces the rooms the node knows, the active one, the player name and whether rooms can be edited
     void setRooms(std::vector<RoomInfo> rooms, int32_t roomIndex, std::string playerName, bool editable);
+    // Thread-safe; whether the device's screen can be turned, and whether it is
+    void setScreen(bool turnable, bool turned);
 
     // Thread-safe; replaces the effects of the active preset (a preset was loaded or saved: nothing is modified)
     void setEffects(std::vector<EffectState> effects, bool modified = false);

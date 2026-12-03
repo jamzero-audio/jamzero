@@ -19,7 +19,7 @@ namespace jamzero::control {
 // (JSON-RPC), drives a node through Api with stable identifiers; Api turns them into domain commands for the node's controller.
 
 // Why a request was refused (the command statuses, plus an identifier that names nothing)
-enum class Error { None, UnknownId, InvalidArgument, UnknownStream, Unsupported, Failed };
+enum class Error { None, UnknownId, InvalidArgument, UnknownStream, Unsupported, Failed, Overloaded };
 const char* errorName(Error e) noexcept;
 
 struct Result {
@@ -122,6 +122,7 @@ public:
     Result forgetRoom(std::string_view id);                      // rooms of the device only
     Result leaveRoom();
     Result setPlayerName(std::string_view name);
+    Result setScreenTurned(bool turned);                         // the device's own screen turned by 180 degrees
     Result setVolume(float db);
     Result setMute(bool muted);
     Result setGain(float db);

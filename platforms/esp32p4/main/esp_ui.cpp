@@ -31,7 +31,7 @@ namespace {
 
 constexpr int kWidth = 640;  // landscape, as the UI is designed
 constexpr int kHeight = 480;
-// The final case holds the panel the other way up: everything turns by 180 degrees, the touch included
+// The final case holds the panel the other way up: the picture turns by 180 degrees (the touch has its own fit)
 #if CONFIG_JAMZERO_SCREEN_ROTATE_180
 constexpr bool kTurned = true;
 #else
@@ -141,11 +141,19 @@ private:
     bool pressed_ = false;
 };
 
-// Raw touch (px, py) -> landscape pixels: x = a px + b py + c, y = d px + e py + f. The GT911 says 480 x 640, but its x runs
-// along the 640-pixel side, both axes reversed: a five-target least-squares fit measured on the first panel (Waveshare
-// 2.8inch DSI LCD, 9.9 px at worst; ASSUMED the same on every panel of that model)
+// Raw touch (px, py) -> landscape pixels: x = a px + b py + c, y = d px + e py + f, least-squares fits measured on the first
+// panel (Waveshare 2.8inch DSI LCD; ASSUMED the same on every panel of that model). The GT911 says 480 x 640, but its x runs
+// along the 640-pixel side.
+//  - Turned (the case): 9 targets tapped 8 times, mean error per target 0-13 px (the taps themselves spread about 30 px).
+//    Turning the bare board's fit by 180 degrees put every tap 26-38 px too low: the touch area is not centred on the
+//    picture. Its raw py stops at 639, which is y = 451: the lowest 29 lines all read as 451.
+//  - Bare board: five targets, 9.9 px at worst.
 struct TouchCalibration {
+#if CONFIG_JAMZERO_SCREEN_ROTATE_180
+    float a = 1.2843f, b = -0.0043f, c = 5.0f, d = -0.0121f, e = 0.6976f, f = 7.8f;
+#else
     float a = -1.3614f, b = -0.0383f, c = 660.6f, d = 0.0109f, e = -0.6994f, f = 445.2f;
+#endif
 };
 
 struct UiTask {
@@ -218,11 +226,7 @@ void touchTaskMain(void* arg) {
         int px = 0, py = 0;
         bool down = false;
         if (touch.poll(px, py, down)) {
-            float fx = cal.a * px + cal.b * py + cal.c, fy = cal.d * px + cal.e * py + cal.f;
-            if (kTurned) {
-                fx = static_cast<float>(kWidth - 1) - fx;
-                fy = static_cast<float>(kHeight - 1) - fy;
-            }
+            const float fx = cal.a * px + cal.b * py + cal.c, fy = cal.d * px + cal.e * py + cal.f;
             const int lx = std::clamp(static_cast<int>(std::lround(fx)), 0, kWidth - 1);
             const int ly = std::clamp(static_cast<int>(std::lround(fy)), 0, kHeight - 1);
             const uint32_t packed = static_cast<uint32_t>(lx) << 16 | static_cast<uint32_t>(ly);

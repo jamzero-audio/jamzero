@@ -156,7 +156,7 @@ budget: DSP is sized for it, and latency or capacity claims need a measurement o
 - Audio: 48 kHz, 24-bit, full duplex; float32 inside; conversion at the codec and network boundaries; the PCM depth on the wire is negotiated with
   AoO (`audio.bit_depth`: 16, 24 or 32 float).
 - Display: Waveshare 2.8inch DSI LCD (480x640, held in landscape 640x480; in the final case the panel's native top edge is on
-  the left, `CONFIG_JAMZERO_SCREEN_ROTATE_180`, on by default: picture and touch turn by 180 degrees; off, the bare board's
+  the left, `CONFIG_JAMZERO_SCREEN_ROTATE_180`, on by default: the picture turns by 180 degrees and the touch has a fit of its own; off, the bare board's
   orientation with that edge on the right) on
   the dev board's DISPLAY connector (J2; J1 next to it is the camera's, same 22 pins). `esp_display.cpp`: its power and
   backlight MCU at I2C 0x45 on the shield's bus gets Waveshare's six undocumented writes (from their `esp_lcd_dsi` v2.0.0),
@@ -176,7 +176,10 @@ budget: DSP is sized for it, and latency or capacity claims need a measurement o
 - Touch: GT911 at I2C 0x14, read every 10 ms by its own task (`touch`, priority 3) so a tap during a redraw is not lost; a
   press released before LVGL reads the pointer still clicks (`UiView::setPointer` latches it). Its reported size (480 x 640)
   does not match its axes: x runs along the 640-pixel side, both reversed, scales 1.36 and 0.70. The mapping is a fixed
-  affine fit of five targets tapped on the first panel (9.9 px at worst; ASSUMED the same for every panel of the model).
+  affine fit measured on the first panel (ASSUMED the same for every panel of the model): in the case (turned), 9 targets
+  tapped 8 times, mean error per target 0-13 px; turning the bare board's fit (five targets, 9.9 px at worst) instead put
+  every tap 26-38 px too low, as the touch area is not centred on the picture. The raw y stops at 639, which is screen
+  y = 451 in the case: the lowest 29 lines all read as 451 (a control there must be taller than that).
   There is no calibration on the device: nobody would know to start one, and a screen touched at boot must not open it.
 - AoO's 64-bit atomics: by default AoO emulates `double` and `int64` atomics with a global spinlock that spins without
   yielding. On a board in a room the network task (priority 10, core 0) spun on it for good while a lower-priority task of

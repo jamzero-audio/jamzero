@@ -68,6 +68,7 @@ bool buildModePlan(const config::LoadedPackage& package, const ModeOptions& opti
 
     ModePlan plan;
     NodeConfig& nc = plan.config;
+    nc.clockInstance = options.instanceId;
     nc.nodeId = options.nodeId;
     nc.name = cfg.name;
     nc.playerName = options.playerName;

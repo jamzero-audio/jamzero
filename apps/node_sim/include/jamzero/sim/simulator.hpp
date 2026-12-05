@@ -79,6 +79,8 @@ private:
     void scheduleNetTick(SimNode& n, uint64_t tick);
     void scheduleExternalEvents();
     uint64_t blockTimeNs(const SimNode& n, uint64_t blockIndex) const;
+    // The node's own clock at a true time: shared NTP time, or its sample clock (`sample_clock`)
+    double nodeSeconds(const SimNode& n, uint64_t trueNs) const;
 
     ScenarioSpec spec_;
     sim::VirtualScheduler scheduler_;

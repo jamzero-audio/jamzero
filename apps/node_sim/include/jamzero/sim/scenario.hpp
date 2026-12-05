@@ -97,6 +97,9 @@ struct NodeSpec {
     double clockPpm = 0.0;        // sample clock deviation from 48 kHz
     double startOffsetMs = 0.0;   // boot phase of the audio clock
     double ntpOffsetMs = 0.0;     // wall-clock offset of this node
+    // The node's clock (AoO stamps, packet times) runs from its sample clock, as on a board, instead of a shared NTP time
+    bool sampleClock = false;
+    bool clockSync = true;        // the relayed clock (NodeConfig::clockSync)
     domain::DeviceMode mode = domain::DeviceMode::Audio;
     bool hasMode = false;      // "mode" given explicitly (overrides the package's mode)
     std::string packageDir;    // configuration package directory; replaces local/receive when set

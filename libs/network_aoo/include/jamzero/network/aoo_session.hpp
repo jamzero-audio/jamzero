@@ -84,6 +84,8 @@ public:
     void sendPending();
     // Feeds one received datagram into AoO
     void onPacket(const uint8_t* data, uint32_t size, const Endpoint& from);
+    // Network thread: the nodes whose AoO packets arrived in the last kPeerTimeoutSeconds (at most `max`)
+    size_t heardPeers(Endpoint* out, size_t max) const;
 
     // Snapshot of counters and live AoO measurements
     NetworkStats stats();

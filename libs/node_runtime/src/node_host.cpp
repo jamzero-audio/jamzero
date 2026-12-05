@@ -82,8 +82,8 @@ void NodeHost::networkSend() {
     if (auto n = networkNode()) n->node->networkSend();
 }
 
-void NodeHost::onPacket(const uint8_t* data, uint32_t size, const network::Endpoint& from) {
-    if (auto n = networkNode()) n->node->onPacket(data, size, from);
+void NodeHost::onPacket(const uint8_t* data, uint32_t size, const network::Endpoint& from, uint64_t ntpNow) {
+    if (auto n = networkNode()) n->node->onPacket(data, size, from, ntpNow);
 }
 
 }  // namespace jamzero::node

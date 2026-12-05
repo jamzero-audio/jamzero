@@ -1,6 +1,7 @@
 add_library(jamzero_network_aoo STATIC
     src/aoo_runtime.cpp
     src/aoo_session.cpp
+    src/clock_sync.cpp
     src/lan_discovery.cpp
     src/latency_policy.cpp
     src/room_server.cpp

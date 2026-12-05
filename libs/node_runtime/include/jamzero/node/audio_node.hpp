@@ -16,6 +16,7 @@
 #include "jamzero/metrics/stats.hpp"
 #include "jamzero/metrics/trace_buffer.hpp"
 #include "jamzero/network/aoo_session.hpp"
+#include "jamzero/network/clock_sync.hpp"
 #include "jamzero/network/lan_discovery.hpp"
 #include "jamzero/network/room_server.hpp"
 #include "jamzero/tuner/tuner_engine.hpp"
@@ -85,6 +86,10 @@ struct NodeConfig {
     int32_t roomIndex = -1;
 
     network::AooSessionConfig aoo;  // nodeId, sampleRate and blockFrames are overridden
+    // Relayed clock (network::ClockSync): AoO's audio is stamped at the rate of the room's reference member, so AoO's
+    // resampling follows the drift between the members' sample clocks. Off: stamped with the platform's clock as it is
+    bool clockSync = true;
+    uint32_t clockInstance = 0;  // the instance that elects the reference (0: the discovery instance, else random)
     DiscoveryConfig discovery;
 
     uint32_t captureChannels = 2;  // channels delivered by the IAudioInput
@@ -120,7 +125,8 @@ public:
     // --- Network thread ---
     void networkPump(uint64_t ntpNow);
     void networkSend();
-    void onPacket(const uint8_t* data, uint32_t size, const network::Endpoint& from);
+    // `ntpNow`: the time it arrived, on the clock networkPump gets (0: the time of the last pump)
+    void onPacket(const uint8_t* data, uint32_t size, const network::Endpoint& from, uint64_t ntpNow = 0);
 
     // --- Control/service thread: analyses what the tuner heard and publishes it in the device state; call every few ms ---
     void serviceTuner();
@@ -137,6 +143,8 @@ public:
     const network::LanDiscovery* discovery() const { return discovery_.get(); }
     // The room server client (Off without a server or an "auto" room); any thread
     network::RoomServerStatus roomServerStatus() const;
+    // The relayed clock (reference, rate followed); any thread, updated by the network thread
+    network::ClockSyncStatus clockStatus() const;
     const NodeConfig& config() const { return config_; }
     uint64_t blocksProcessed() const noexcept { return blockIndex_; }
     uint64_t deadlineMisses() const noexcept { return deadlineMisses_.get(); }
@@ -188,6 +196,11 @@ private:
     std::unique_ptr<network::RoomServerClient> roomServer_;  // members across networks, met through the room server
     bool roomServerStarted_ = false;                          // network thread
     uint64_t lastNtp_ = 0;  // time of the last pump, for announces received in between
+    std::unique_ptr<network::ClockSync> clockSync_;  // network thread
+    double clockBaseSeconds_ = -1.0;                 // the clock's microseconds count from here (network thread)
+    int64_t clockUs(uint64_t ntp);
+    mutable std::mutex clockStatusMutex_;
+    network::ClockSyncStatus clockStatus_;
     std::mutex nameMutex_;  // guards pendingName_, handed from the control thread to the network thread
     std::string pendingName_;
     std::atomic<bool> nameChanged_{false};

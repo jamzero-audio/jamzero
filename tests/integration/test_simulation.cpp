@@ -54,6 +54,7 @@ struct PairOptions {
     double duration = 3.0;
     uint64_t seed = 1;
     std::string events = "[]";
+    std::string nodeExtra;  // keys added to both nodes, e.g. "sample_clock":true,
     std::string capture = R"({"type":"sine","channels":1,"frequency_hz":1000,"amplitude":0.5})";
 
     PairOptions& withCapture(const std::string& v) { capture = v; return *this; }
@@ -67,11 +68,11 @@ std::string pairScenario(const PairOptions& o) {
     std::ostringstream s;
     s << R"({"schema_version":1,"name":"pair","seed":)" << o.seed << R"(,"duration_s":)" << o.duration
       << R"(,"default_link":)" << o.link << R"(,"network_events":)" << o.events << R"(,"nodes":[
-      {"name":"tx","address":"10.0.0.1:9000","mode":"guitar",
+      {"name":"tx","address":"10.0.0.1:9000","mode":"guitar",)" << o.nodeExtra << R"(
        "capture":)" << o.capture << R"(,
        "local":[{"id":1,"name":"g","channels":1,"monitor":true,"send":{"stream":1,"to":[{"node":"rx","sink":1}]}}],
        "aoo":)" << o.aoo << R"(},
-      {"name":"rx","address":"10.0.0.2:9000","clock_ppm":)" << o.rxPpm << R"(,
+      {"name":"rx","address":"10.0.0.2:9000",)" << o.nodeExtra << R"("clock_ppm":)" << o.rxPpm << R"(,
        "capture":{"type":"silence","channels":1},
        "receive":[{"sink":1,"input_id":10,"name":"g","channels":1}],
        "aoo":)" << o.aoo << R"(}]})";
@@ -189,7 +190,38 @@ TEST_CASE("clock drift between nodes is compensated without underruns") {
     CHECK(rx.jitterBufferFill > 0.05);
     CHECK(rx.jitterBufferFill < 0.95);
     const tk::Signal remote = outputChannel(*sim, "rx");
-    CHECK(toneBetween(remote, 1000.0, 10.0, 12.0) > 0.45);
+    // Compensated: rx's samples run 200 ppm fast, so the tone sits 200 ppm low in them
+    CHECK(toneBetween(remote, 1000.0 / (1.0 + 200e-6), 10.0, 12.0) > 0.45);
+}
+
+TEST_CASE("the relayed clock lets AoO follow the drift of sample clocks that are also the node clocks") {
+    // As on the boards: each node's clock comes from the quartz of its own audio, so alone it sees no drift. 200 ppm over
+    // 40 s is 8 ms, more than the 5 ms jitter buffer
+    const auto run = [](bool sync) {
+        PairOptions o;
+        o.link = R"({"base_delay_ms":2})";
+        o.aoo = R"({"latency_ms":5})";
+        o.rxPpm = 200.0;
+        o.duration = 40.0;
+        o.nodeExtra = std::string(R"("sample_clock":true,"clock_sync":)") + (sync ? "true," : "false,");
+        return runSpec(parseText(pairScenario(o)));
+    };
+    const auto without = run(false);
+    const auto with = run(true);
+    const auto a = without->node("rx").session().stats();
+    const auto b = with->node("rx").session().stats();
+    INFO("without: underruns " << a.bufferUnderruns << " overruns " << a.bufferOverruns << " fill " << a.jitterBufferFill);
+    INFO("with: underruns " << b.bufferUnderruns << " overruns " << b.bufferOverruns << " fill " << b.jitterBufferFill);
+    CHECK(a.bufferUnderruns + a.bufferOverruns + a.streamStarts > 1);  // the uncorrected drift breaks the stream
+    CHECK(b.bufferUnderruns == 0);
+    CHECK(b.bufferOverruns == 0);
+    CHECK(b.streamStarts == 1);
+    const auto st = with->node("rx").clockStatus();
+    CHECK_FALSE(st.isReference);  // tx has the smaller instance
+    CHECK(st.locked);
+    CHECK(st.ppm == doctest::Approx(-200.0).epsilon(0.05));
+    const tk::Signal remote = outputChannel(*with, "rx");
+    CHECK(toneBetween(remote, 1000.0 / (1.0 + 200e-6), 36.0, 40.0) > 0.45);
 }
 
 TEST_CASE("a network interruption silences the stream and the audio recovers afterwards") {
@@ -264,7 +296,10 @@ TEST_CASE("scenario files run to completion and write all reports") {
 TEST_CASE("stress scenario keeps every stream alive under heavy impairment") {
     const auto sim = runSpec(loadFile("stress.json"));
     const auto stats = sim->node("sink").session().stats();
-    CHECK(stats.activeStreams == 4);
+    // Every stream started once and never stopped (one may be briefly inactive, refilling, at the very last block)
+    CHECK(stats.streamStarts == 4);
+    CHECK(stats.streamStops == 0);
+    CHECK(stats.activeStreams >= 3);
     CHECK(stats.rxQueueUnderruns == 0);
     CHECK(sim->network().totals().lostTotal() > 100);
     const tk::Signal out = outputChannel(*sim, "sink");

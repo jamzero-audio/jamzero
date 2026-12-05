@@ -304,7 +304,7 @@ bool AooSession::addSendStream(uint32_t streamId, uint32_t channels, std::string
     s->channels = channels;
     s->source = AooSource::create(static_cast<AooId>(streamId));
     if (!s->source) return fail("AooSource_new failed");
-    if (s->source->setup(static_cast<AooInt32>(channels), cfg.sampleRate, static_cast<AooInt32>(cfg.blockFrames), 0) !=
+    if (s->source->setup(static_cast<AooInt32>(channels), cfg.sampleRate, static_cast<AooInt32>(cfg.blockFrames), kAooFixedBlockSize) !=
         kAooOk) {
         return fail("AooSource::setup failed");
     }
@@ -346,7 +346,7 @@ bool AooSession::addReceiveStream(uint32_t sinkId, uint32_t channels, std::strin
     r->channels = channels;
     r->sink = AooSink::create(static_cast<AooId>(sinkId));
     if (!r->sink) return fail("AooSink_new failed");
-    if (r->sink->setup(static_cast<AooInt32>(channels), cfg.sampleRate, static_cast<AooInt32>(cfg.blockFrames), 0) !=
+    if (r->sink->setup(static_cast<AooInt32>(channels), cfg.sampleRate, static_cast<AooInt32>(cfg.blockFrames), kAooFixedBlockSize) !=
         kAooOk) {
         return fail("AooSink::setup failed");
     }
@@ -436,6 +436,15 @@ bool AooSession::popReceiveBlock(uint32_t sinkId, AudioBlock& out, bool& valid) 
     }
     impl_->record(EventType::AOO_PACKET_DEQUEUE, static_cast<uint32_t>(n), sinkId, r->ring.size());
     return true;
+}
+
+size_t AooSession::heardPeers(Endpoint* out, size_t max) const {
+    size_t n = 0;
+    for (const auto& [peer, heard] : impl_->peerHeard) {
+        if (n == max) break;
+        out[n++] = peer;
+    }
+    return n;
 }
 
 void AooSession::pump(uint64_t ntpNow) {

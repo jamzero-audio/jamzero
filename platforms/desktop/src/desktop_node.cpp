@@ -178,7 +178,7 @@ void DesktopNode::networkMain() {
         network::Endpoint from;
         uint32_t n = socket_.receive(packet, sizeof(packet), from, 1);
         for (int drained = 0; n > 0 && drained < 16; ++drained) {
-            host_->onPacket(packet, n, from);
+            host_->onPacket(packet, n, from, network::AooSession::ntpFromSeconds(3.9e9 + steadySeconds()));
             n = socket_.receive(packet, sizeof(packet), from, 0);
         }
         host_->networkPump(network::AooSession::ntpFromSeconds(3.9e9 + steadySeconds()));

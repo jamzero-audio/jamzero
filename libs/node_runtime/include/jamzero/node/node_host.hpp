@@ -58,7 +58,7 @@ public:
     // --- Network thread ---
     void networkPump(uint64_t ntpNow);
     void networkSend();
-    void onPacket(const uint8_t* data, uint32_t size, const network::Endpoint& from);
+    void onPacket(const uint8_t* data, uint32_t size, const network::Endpoint& from, uint64_t ntpNow = 0);
 
 private:
     std::shared_ptr<NodeInstance> networkNode() const;

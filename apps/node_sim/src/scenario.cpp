@@ -209,7 +209,7 @@ void parseAoo(const json& j, const std::string& path, network::AooSessionConfig&
 }
 
 NodeSpec parseNode(const json& j, const std::string& path, const std::string& baseDir) {
-    checkKeys(j, path, {"name", "address", "clock_ppm", "start_offset_ms", "ntp_offset_ms", "mode", "capture",
+    checkKeys(j, path, {"name", "address", "clock_ppm", "start_offset_ms", "ntp_offset_ms", "sample_clock", "clock_sync", "mode", "capture",
                         "local", "receive", "master_gain_db", "limiter", "output_wav", "aoo", "package", "shield"});
     NodeSpec n;
     n.name = require<std::string>(j, path, "name");
@@ -217,6 +217,8 @@ NodeSpec parseNode(const json& j, const std::string& path, const std::string& ba
     n.clockPpm = get<double>(j, path, "clock_ppm", n.clockPpm);
     n.startOffsetMs = get<double>(j, path, "start_offset_ms", n.startOffsetMs);
     n.ntpOffsetMs = get<double>(j, path, "ntp_offset_ms", n.ntpOffsetMs);
+    n.sampleClock = get<bool>(j, path, "sample_clock", n.sampleClock);
+    n.clockSync = get<bool>(j, path, "clock_sync", n.clockSync);
     n.masterGainDb = get<float>(j, path, "master_gain_db", n.masterGainDb);
     n.limiter = get<bool>(j, path, "limiter", n.limiter);
     n.outputWav = get<std::string>(j, path, "output_wav", n.name + ".wav");

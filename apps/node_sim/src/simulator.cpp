@@ -145,6 +145,11 @@ domain::CommandStatus Simulator::submit(const std::string& node, const domain::C
 
 const sim::CaptureOutput& Simulator::output(const std::string& name) const { return *find(name).output; }
 
+double Simulator::nodeSeconds(const SimNode& n, uint64_t trueNs) const {
+    const double scale = n.spec.sampleClock ? 1.0 + n.spec.clockPpm * 1e-6 : 1.0;
+    return kNtpBaseSeconds + static_cast<double>(trueNs) * 1e-9 * scale + n.spec.ntpOffsetMs * 1e-3;
+}
+
 uint64_t Simulator::blockTimeNs(const SimNode& n, uint64_t blockIndex) const {
     return n.startNs + static_cast<uint64_t>(static_cast<double>(blockIndex) * n.blockNs + 0.5);
 }
@@ -259,6 +264,7 @@ bool Simulator::build(std::string* error) {
             settings.overrideMode = ns.hasMode;
             settings.mode = ns.mode;
             settings.roomPort = ns.endpoint.port;
+            settings.instanceId = 1000u + sn->id;  // deterministic: the first node is the clock reference
             sn->controller = std::make_unique<node::NodeController>(*sn->host, *deviceIn, network_->transport(ns.endpoint),
                                                                     *sn->clock, settings, &trace_);
             if (!sn->controller->importPackage(std::make_shared<desktop::DirectoryFileSource>(ns.packageDir), &nerr)) {
@@ -276,6 +282,8 @@ bool Simulator::build(std::string* error) {
             cfg.aoo = ns.aoo;
             cfg.costUnit = "host_ns";
             cfg.deadlineTicks = deadlineTicks;
+            cfg.clockSync = ns.clockSync;
+            cfg.clockInstance = 1000u + sn->id;
             cfg.routing.masterGainDb = ns.masterGainDb;
             cfg.routing.limiterEnabled = ns.limiter;
 
@@ -331,8 +339,9 @@ bool Simulator::build(std::string* error) {
         }
 
         node::NodeHost* hostPtr = sn->host.get();
-        network_->attach(ns.endpoint, [hostPtr](const uint8_t* data, uint32_t size, const network::Endpoint& from) {
-            hostPtr->onPacket(data, size, from);
+        SimNode* nodePtr = sn.get();
+        network_->attach(ns.endpoint, [this, hostPtr, nodePtr](const uint8_t* data, uint32_t size, const network::Endpoint& from) {
+            hostPtr->onPacket(data, size, from, network::AooSession::ntpFromSeconds(nodeSeconds(*nodePtr, scheduler_.nowNs())));
         });
         nodes_.push_back(std::move(sn));
     }
@@ -359,9 +368,7 @@ void Simulator::scheduleBlock(SimNode& n, uint64_t blockIndex) {
         if (blockIndex % 256 == 255) n.host->collectRetired();
 
         // The network task wakes up shortly after the audio task has queued the block
-        const double ntpSeconds =
-            kNtpBaseSeconds + static_cast<double>(blockTimeNs(n, blockIndex)) * 1e-9 + n.spec.ntpOffsetMs * 1e-3;
-        const uint64_t ntp = network::AooSession::ntpFromSeconds(ntpSeconds);
+        const uint64_t ntp = network::AooSession::ntpFromSeconds(nodeSeconds(n, blockTimeNs(n, blockIndex)));
         const uint64_t pumpAt = scheduler_.nowNs() + static_cast<uint64_t>(spec_.netTaskLatencyUs * 1e3);
         scheduler_.schedule(pumpAt, [&n, ntp] {
             n.host->networkPump(ntp);

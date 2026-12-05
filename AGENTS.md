@@ -134,7 +134,24 @@ budget: DSP is sized for it, and latency or capacity claims need a measurement o
   calls the DSP graph: bounded queues in both directions. LAN without any Internet server; WAN through a configurable AoO server, without
   assuming NAT traversal works everywhere. Metrics: packets sent, received, lost, late, sequence gaps, resend requests, jitter buffer and queue
   depths, drift, active streams and peers (a peer counts while it was heard in the last 3 s,
-  `AooSession::kPeerTimeoutSeconds`: it used to count forever, so a node showed Connected after its cable was pulled). No blind
+  `AooSession::kPeerTimeoutSeconds`: it used to count forever, so a node showed Connected after its cable was pulled).
+  Clock drift (`clock_sync.hpp`, `ClockSync`, `NodeConfig::clockSync`, on by default): AoO compensates drift between two
+  sample clocks by resampling, but only from the stamps it is given, and every node stamps with a clock from the same quartz
+  as its audio (the P4: `esp_timer`), so each alone saw 0 ppm. Measured between the P4 in Paris and a Linux node in Nantes
+  (one endurance session, on a temporary branch): about 30 ppm, the jitter buffer fill sliding 4.6 ms in 140 s,
+  an underrun and a stream reset every 2-3 min one way. The relayed clock: every node pings (datagrams "JZCLK", 31 bytes,
+  5 per second per peer, never handed to AoO) the nodes whose AoO packets it hears and those that ping it, takes each
+  second the offset of the shortest round trip to the reference (the smallest instance heard: the discovery instance, else
+  random), fits a line through the last 64 (`ReferenceFit`) and stamps AoO at the reference's rate: only the rate, never
+  the time, so a lock or a new reference never makes the stamps jump (a first version stepped to the reference's time and
+  the stream did not start again). No server: it works on a direct cable as through the room server's punched paths. AoO's
+  sources and sinks are now set up with `kAooFixedBlockSize`: without it AoO's dynamic resampling never ran
+  (`dynamicResampling` was on, but did nothing). Same session after both: 0 underruns either way, latency within 12-13 ms
+  and 16.6-18.1 ms over 5 min (each direction keeps the fill it started with: nothing re-centers it). `test_clock_sync`
+  (fit, election, malformed datagrams) and `test_simulation` (two nodes whose clocks are their sample clocks,
+  `"sample_clock": true`, 200 ppm apart, 5 ms buffer, 40 s: the stream breaks without, 0 underruns with). The 20 ppm
+  quartz tolerance and the 64 s window are ASSUMED fine for every board; a reference that leaves makes the others run on
+  their own clock for about 4 s until they lock on the next. The P4's live log prints the clock line. No blind
   packet duplication.
 - `config`: versioned JSON (schemas in `schemas/`), packages as plain folders (see Library and preset folders).
 - `ui`: see UI. `metrics`: preallocated trace buffers, the same logical events on every platform (`AUDIO_PROCESS_BEGIN/END`, `AOO_PACKET_*`,
@@ -254,7 +271,7 @@ One firmware; the mode is configuration (it selects the audio graph, controls an
 - The simulators run the real shared libraries (real AudioBus, guitar chain, AoO, domain, config); no fake DSP or AoO. The simulated network
   replaces the socket boundary only.
 - `node_sim`: several virtual nodes, WAV and synthetic inputs (sine, impulse, silence, recorded guitar), a deterministic virtual clock per node
-  with adjustable drift, seeded randomness, and a packet scheduler with delay, jitter, loss, bursts, duplication, reordering and bandwidth limits.
+  with adjustable drift (`clock_ppm`; `sample_clock` makes the node's clock follow it, as on a board, instead of a shared NTP time), seeded randomness, and a packet scheduler with delay, jitter, loss, bursts, duplication, reordering and bandwidth limits.
   Scenarios in `tests/scenarios/` (two nodes, four-piece band, remote studio, stress); stream counts there are not P4 capacities.
 - Real UDP mode: nodes over localhost or the LAN (`udp_peer`, `test_udp_socket`, `test_desktop_node`); not deterministic.
 - ESP32-P4 emulator: boots the real ESP-IDF firmware and FreeRTOS; no I2S (synthetic audio), the ES8388 is a register file. Its time is not

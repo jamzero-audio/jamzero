@@ -1,5 +1,6 @@
 #include "jamzero/node/audio_node.hpp"
 
+#include <cmath>
 #include <cstdio>
 
 #include <algorithm>
@@ -97,9 +98,13 @@ bool AudioNode::prepare(std::string* error) {
     for (const auto& rs : config_.receiveStreams) {
         if (!session_->addReceiveStream(rs.sinkId, rs.channels, &sessionError)) return fail(sessionError);
     }
+    uint32_t instance = config_.discovery.instance;
+    if (instance == 0) instance = static_cast<uint32_t>(clock_.cycles() * 2654435761u) | 1u;
+    if (config_.clockSync) {
+        clockSync_ = std::make_unique<network::ClockSync>(config_.clockInstance != 0 ? config_.clockInstance : instance);
+        clockStatus_ = clockSync_->status();
+    }
     if (!config_.discovery.room.empty()) {
-        uint32_t instance = config_.discovery.instance;
-        if (instance == 0) instance = static_cast<uint32_t>(clock_.cycles() * 2654435761u) | 1u;
         discovery_ = std::make_unique<network::LanDiscovery>(instance, config_.discovery.room, config_.discovery.localSinks, 1000, 3000,
                                                              config_.discovery.playerName);
         // Across networks: the room's AoO group on the room server; the name in the group only has to be unique there
@@ -396,10 +401,31 @@ void AudioNode::setPlayerName(const std::string& name) {
     nameChanged_.store(true, std::memory_order_release);
 }
 
+int64_t AudioNode::clockUs(uint64_t ntp) {
+    const double seconds = network::AooSession::secondsFromNtp(ntp);
+    if (clockBaseSeconds_ < 0.0) clockBaseSeconds_ = std::floor(seconds);
+    return static_cast<int64_t>(std::llround((seconds - clockBaseSeconds_) * 1e6));
+}
+
+network::ClockSyncStatus AudioNode::clockStatus() const {
+    std::lock_guard<std::mutex> lock(clockStatusMutex_);
+    return clockStatus_;
+}
+
 void AudioNode::networkPump(uint64_t ntpNow) {
     if (!session_) return;
     lastNtp_ = ntpNow;
-    session_->pump(ntpNow);
+    uint64_t aooNow = ntpNow;
+    if (clockSync_) {
+        // Pings go to every node whose audio we hear (local network, room server, fixed addresses alike)
+        network::Endpoint peers[network::ClockSync::kMaxPeers];
+        const size_t count = session_->heardPeers(peers, network::ClockSync::kMaxPeers);
+        const int64_t now = clockUs(ntpNow);
+        clockSync_->pump(now, peers, count, transport_);
+        aooNow = network::AooSession::ntpFromSeconds(clockBaseSeconds_ + static_cast<double>(clockSync_->aooTimeUs(now)) * 1e-6);
+        if (std::unique_lock<std::mutex> lock(clockStatusMutex_, std::try_to_lock); lock.owns_lock()) clockStatus_ = clockSync_->status();
+    }
+    session_->pump(aooNow);
     if (roomServer_) {
         // Started here, not in start(), once the node's socket is open: the client opens sockets of its own, and on the P4 the
         // audio starts before the network stack (a socket opened before lwIP is initialized asserts)
@@ -447,7 +473,12 @@ void AudioNode::networkSend() {
     if (session_) session_->sendPending();
 }
 
-void AudioNode::onPacket(const uint8_t* data, uint32_t size, const network::Endpoint& from) {
+void AudioNode::onPacket(const uint8_t* data, uint32_t size, const network::Endpoint& from, uint64_t ntpNow) {
+    if (network::isClockDatagram(data, size)) {
+        const uint64_t at = ntpNow != 0 ? ntpNow : lastNtp_;
+        if (clockSync_ && at != 0) clockSync_->onDatagram(data, size, from, clockUs(at), transport_);
+        return;
+    }
     if (network::isLanAnnounce(data, size)) {
         network::LanAnnounce announce;
         network::LanDiscovery::Event events[network::LanDiscovery::kMaxEventsPerAnnounce];

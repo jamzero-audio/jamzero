@@ -360,7 +360,8 @@ void wakeNetwork(void* context) {
 }
 
 // Relays the audio task's wake to the network task: one byte to the node's own socket through the loopback interface, so the
-// network task's wait for a datagram ends (a select() over the socket and an eventfd stalled core 0 for 13 ms at times)
+// network task's wait for a datagram ends. A select() over the socket and an eventfd did not sleep with a 1 ms timeout: the
+// network task then took all of core 0
 constexpr uint8_t kWakeByte = 0x57;
 bool isWake(const uint8_t* p, uint32_t n, const network::Endpoint& from) {
     return n == 1 && p[0] == kWakeByte && from.ipv4 == 0x7F000001u;
@@ -392,18 +393,21 @@ void networkTaskMain(void*) {
     uint8_t packet[1536];
     TickType_t last = xTaskGetTickCount();
     int64_t lastPassUs = esp_timer_get_time();
+    int64_t lastPumpUs = 0;
     for (;;) {
         // A pass at least every millisecond while the socket is open: a longer pause means the task could not run
         const int64_t passUs = esp_timer_get_time();
         const uint32_t pause = static_cast<uint32_t>(passUs - lastPassUs);
         lastPassUs = passUs;
         if (pause > a.netPauseMaxUs.load(std::memory_order_relaxed)) a.netPauseMaxUs.store(pause, std::memory_order_relaxed);
+        bool woke = false;
         if (a.transport.isOpen()) {
             // The wait for a datagram (or the audio task's wake) is the loop's pacing; whatever else already arrived is drained
             network::Endpoint from;
             uint32_t n = a.transport.receive(packet, sizeof(packet), from, 1);
             for (int drained = 0; n > 0 && drained < 16; ++drained) {
                 if (isWake(packet, n, from)) {
+                    woke = true;
                     a.netWakeQueued.store(false, std::memory_order_release);
                     n = a.transport.receive(packet, sizeof(packet), from, 0);
                     continue;
@@ -434,6 +438,10 @@ void networkTaskMain(void*) {
             sendPing(a, 0, esp_timer_get_time(), 0, a.pingPeer);
         }
 #endif
+        // A pass that only handed packets to AoO has nothing to make or send: the pump runs on a wake from the audio task (its
+        // blocks), else every millisecond (with it on every packet the task took 57% of core 0 and starved its idle task)
+        if (!woke && esp_timer_get_time() - lastPumpUs < 1000) continue;
+        lastPumpUs = esp_timer_get_time();
         const double seconds = 3.9e9 + static_cast<double>(esp_timer_get_time()) * 1e-6;
         a.host.networkPump(network::AooSession::ntpFromSeconds(seconds));
         a.host.networkSend();
@@ -1529,11 +1537,12 @@ void controlTaskMain(void*) {
         }
         if (a.transport.isOpen()) {
             const auto ns = a.host.current()->node->session().stats();
-            std::printf("  room: streams %u, jitter buffer %.2f ms fill %.2f, packets in %llu out %llu, dropped %llu, resent %llu, underruns %llu\n",
-                        static_cast<unsigned>(ns.activeStreams), ns.sinkLatencySeconds * 1000.0, ns.jitterBufferFill,
+            std::printf("  room: streams %u, jitter buffer %.2f ms fill %.2f ms min %.2f depth %.2f (recentering %+.0f ppm), packets in %llu out %llu, dropped %llu, resent %llu, underruns %llu, overruns %llu, starts %llu\n",
+                        static_cast<unsigned>(ns.activeStreams), ns.sinkLatencySeconds * 1000.0, ns.jitterBufferFillSeconds * 1000.0, ns.jitterBufferFillMinSeconds * 1000.0, ns.activeLatencySeconds * 1000.0, ns.recenterPpm,
                         static_cast<unsigned long long>(ns.packetsReceived), static_cast<unsigned long long>(ns.packetsSent),
                         static_cast<unsigned long long>(ns.blocksDropped), static_cast<unsigned long long>(ns.blocksResent),
-                        static_cast<unsigned long long>(ns.bufferUnderruns));
+                        static_cast<unsigned long long>(ns.bufferUnderruns), static_cast<unsigned long long>(ns.bufferOverruns),
+                        static_cast<unsigned long long>(ns.streamStarts));
             std::printf("  handoff: tx mean %.0f us max %.0f us, rx mean %.0f us max %.0f us, rx queue underruns %llu trimmed %llu, "
                         "jitter buffer overruns %llu, network task longest pause %.1f ms\n",
                         ns.txHandoffMeanUs, ns.txHandoffMaxUs, ns.rxHandoffMeanUs, ns.rxHandoffMaxUs,

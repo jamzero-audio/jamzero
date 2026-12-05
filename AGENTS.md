@@ -923,12 +923,14 @@ cd platforms/esp32p4 && ./run_emu.sh   # builds, runs in the emulator, prints JA
   Hi-Z input, nothing on the output, preset lstm12-cab, volume -20 dB): the codec starts in 768 ms (input settle included),
   48 kHz in and out, 0 rx overruns and 0 tx timeouts once the audio runs, 0 clipped samples. Guitar on the left input: strings
   muted -80 to -83 dBFS RMS (peak -66 to -71), played hard peaks of -16 to -22 dBFS (RMS -34 to -43): at least 16 dB of headroom,
-  so +6 to +9 dB of PGA could be used (tried, not kept: below). Input noise, Hi-Z, a plug in the jack or nothing on a
-  board whose jack works: -86.6 to -86.8 dBFS RMS (peak -73), the converter's own: a +9 dB PGA (throw-away build) raised it
-  to -85.7 dBFS only, about 8 dB of signal-to-noise, but a player's guitar with a treble booster then peaked at 0 dBFS, so the
-  PGA stays at 0 dB. A high-gain model brings that floor up to an audible hiss between notes: its preset needs the gate. On
-  one of the two shields the input jack does not ground the tip when unplugged (its TN contact; -69 dBFS RMS, peak -61, with
-  nothing in, -82 dBFS with a cable whose other end is open; the other shield -86.8 dBFS): an assembly fault, not the design. Processing per block (the I2S read and write waits subtracted, `MeterInput` /
+  so +6 to +9 dB of PGA could be used (tried, not kept: below). Input noise, Hi-Z, nothing in the jack or a guitar
+  plugged in: -86.6 to -86.8 dBFS RMS (peak -73), the converter's own: a +9 dB PGA (throw-away build) raised it
+  to -85.7 dBFS only, about 8 dB of signal-to-noise, but a player's guitar with a treble booster then peaked at 0 dBFS. So
+  instrument mode runs the PGA at +3 dB and the ADC's digital volume at -3 dB (`AudioShieldConfig::instrumentPgaDb`, applied
+  while the ADC is muted around a mode change): the same level, about 3 dB less noise, heard as slightly less hiss in an A/B
+  on the board; that guitar peaked at -3.2 dBFS at 0 dB, so +6 would clip. A high-gain model brings that floor up to an
+  audible hiss between notes: its preset needs the gate. Both
+  shields, screen on: -86.8 dBFS RMS with nothing in the jack, a guitar at volume 0 or at full volume strings muted (-86.6). Processing per block (the I2S read and write waits subtracted, `MeterInput` /
   `MeterOutput`): mean 68%, worst 73%, against 72% p99 in the synthetic bench. The DMA runs during the package import before the
   audio task reads, so about 9900 rx overruns are counted at start (reported apart).
   Live mode options: `CONFIG_JAMZERO_LIVE_PRESET` (part of a preset name to start on; empty: the package's preset) and

@@ -122,6 +122,23 @@ TEST_CASE("instrument mode reaches the ADC at the simulated level") {
     CHECK(peak == doctest::Approx(expected).epsilon(0.02));
 }
 
+TEST_CASE("instrument mode adds PGA gain and takes it back with the ADC volume, line mode has neither") {
+    Bench b(Bench::makeConfig(1.0, 32.0, false), 0.5);
+    REQUIRE(b.rig.begin());
+    const auto& codec = b.rig.board().codec();
+    CHECK(codec.pgaDb(0) == doctest::Approx(0.0));
+    CHECK(codec.adcVolumeDb(0) == doctest::Approx(0.0));
+    REQUIRE(b.rig.shield().setInputMode(device::InputMode::Instrument));
+    CHECK(codec.pgaDb(0) == doctest::Approx(3.0));
+    CHECK(codec.pgaDb(1) == doctest::Approx(3.0));
+    CHECK(codec.adcVolumeDb(0) == doctest::Approx(-3.0));
+    CHECK(codec.adcVolumeDb(1) == doctest::Approx(-3.0));
+    REQUIRE(b.rig.shield().setInputMode(device::InputMode::Line));
+    CHECK(codec.pgaDb(0) == doctest::Approx(0.0));
+    CHECK(codec.adcVolumeDb(0) == doctest::Approx(0.0));
+    CHECK(codec.events().inputClicks == 0);
+}
+
 TEST_CASE("line mode attenuates by 16.4 dB and the PGA adds back its gain") {
     Bench b(Bench::makeConfig(4.0, 32.0, false), 1.0);  // 4 V peak line signal
     REQUIRE(b.rig.begin());
@@ -138,7 +155,8 @@ TEST_CASE("a hot instrument input clips in the buffer and then at the ADC") {
     REQUIRE(b.rig.begin());
     REQUIRE(b.rig.shield().setInputMode(device::InputMode::Instrument));
     const float peak = b.run(40);
-    CHECK(peak >= 0.99f);
+    // Clipped at the ADC's full scale, then lowered by the ADC volume that cancels the instrument PGA (-3 dB)
+    CHECK(peak == doctest::Approx(std::pow(10.0, -3.0 / 20.0)).epsilon(0.01));
     CHECK(b.rig.board().stats().adcClippedFrames > 0);
     CHECK(b.rig.board().stats().inputPeakVolts <= 1.661f);
 }

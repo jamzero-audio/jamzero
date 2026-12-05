@@ -12,6 +12,10 @@ struct AudioShieldConfig {
     InputMode inputMode = InputMode::Line;  // the hardware boots in line mode (LINE_MODE is pulled up)
     uint32_t inputSettleMs = 700;           // the input bias settles to 1 % in 696 ms after power-up (ngspice report)
     uint32_t switchSettleMs = 5;            // analog switch and bias recovery after a mode change
+    // Instrument mode adds this PGA gain and takes it back with the ADC's digital volume: the same level, 3 dB less of the
+    // converter's own noise (measured on the board: -86.8 dBFS RMS at 0 dB, -85.7 at +9). +3 keeps a hot guitar's peaks
+    // (-3 dBFS measured with a treble booster) under full scale; +6 and +9 clipped them.
+    float instrumentPgaDb = 3.0f;
 };
 
 // The audio shield as the firmware uses it: codec + input mode pin, with safe startup and click-free changes.
@@ -25,10 +29,13 @@ public:
 
     // Changes the input mode; the ADC is faded out around the 16 dB level jump of the attenuator
     bool setInputMode(InputMode mode);
-    bool setInputGainDb(float db) { return codec_.setAdcPgaDb(db); }
+    // Line mode's PGA (instrument mode adds `instrumentPgaDb` on top)
+    bool setInputGainDb(float db);
     bool setOutputVolumeDb(float db) { return codec_.setOutputVolumeDb(db); }
     bool setOutputMuted(bool muted) { return codec_.setDacMuted(muted); }
 
+    // Applies the PGA and ADC volume of `mode` (the ADC must be muted: the level steps)
+    bool applyInputGain(InputMode mode);
     // Fades out and powers the codec down
     void shutdown();
 
@@ -42,6 +49,7 @@ private:
     IDelay& delay_;
     InputMode mode_ = InputMode::Line;
     uint32_t switchSettleMs_ = 5;
+    float basePgaDb_ = 0.0f, baseAdcVolumeDb_ = 0.0f, instrumentPgaDb_ = 0.0f;
     bool running_ = false;
 };
 

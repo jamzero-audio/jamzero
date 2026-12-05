@@ -12,6 +12,9 @@ if(NOT CMAKE_BUILD_EARLY_EXPANSION)
     # while a lower-priority task on the same core held it (task watchdog in aoo::source_desc::try_decode_block).
     set(AOO_HAVE_ATOMIC_DOUBLE TRUE CACHE INTERNAL "" FORCE)
     set(AOO_HAVE_ATOMIC_INT64 TRUE CACHE INTERNAL "" FORCE)
+    # Every AoO allocation goes to PSRAM (aooPsramAlloc in main.cpp): its blocks are under the 1024-byte threshold of
+    # CONFIG_SPIRAM_MALLOC_ALWAYSINTERNAL, so a stereo stream took about 100 KiB of internal RAM and a mode change ran it out
+    set(AOO_CUSTOM_ALLOCATOR ON CACHE BOOL "" FORCE)
     # The Fuzz Factory's circuit solver takes 95 to 114% of a core here: the type is left out of the firmware
     set(JAMZERO_FUZZ_FACTORY OFF CACHE BOOL "" FORCE)
     # The LVGL touchscreen UI on the DSI panel (esp_ui.cpp)

@@ -57,6 +57,17 @@ using domain::DeviceMode;
 
 namespace {
 
+// AoO's allocator: PSRAM for everything (the network task reads it through the L2 cache; internal RAM stays for stacks,
+// FreeRTOS objects and the drivers)
+void* aooPsramAlloc(void* ptr, size_t oldSize, size_t newSize) {
+    if (newSize == 0) {
+        if (ptr && oldSize) heap_caps_free(ptr);
+        return nullptr;
+    }
+    if (oldSize == 0) return heap_caps_malloc(newSize, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    return heap_caps_realloc(ptr, newSize, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+}
+
 constexpr uint32_t kRate = 48000;
 constexpr uint32_t kBlock = 64;
 constexpr int kAudioCore = 1;
@@ -1308,7 +1319,7 @@ void controlTaskMain(void*) {
         vTaskDelete(nullptr);
     }
 
-    network::initAooRuntime(1u << 20);
+    network::initAooRuntime(1u << 20, aooPsramAlloc);
     node::ControllerSettings settings;
     settings.costUnit = "cycles";
     settings.instanceId = esp_random();  // tells this board's announces from the other boards' (local-network discovery)
@@ -1537,12 +1548,13 @@ void controlTaskMain(void*) {
         }
         if (a.transport.isOpen()) {
             const auto ns = a.host.current()->node->session().stats();
-            std::printf("  room: streams %u, jitter buffer %.2f ms fill %.2f ms min %.2f depth %.2f (recentering %+.0f ppm), packets in %llu out %llu, dropped %llu, resent %llu, underruns %llu, overruns %llu, starts %llu\n",
+            std::printf("  room: streams %u, jitter buffer %.2f ms fill %.2f ms min %.2f depth %.2f (recentering %+.0f ppm), packets in %llu out %llu, dropped %llu, resent %llu, underruns %llu, overruns %llu, starts %llu, xrun blocks %llu, sink silent %llu\n",
                         static_cast<unsigned>(ns.activeStreams), ns.sinkLatencySeconds * 1000.0, ns.jitterBufferFillSeconds * 1000.0, ns.jitterBufferFillMinSeconds * 1000.0, ns.activeLatencySeconds * 1000.0, ns.recenterPpm,
                         static_cast<unsigned long long>(ns.packetsReceived), static_cast<unsigned long long>(ns.packetsSent),
                         static_cast<unsigned long long>(ns.blocksDropped), static_cast<unsigned long long>(ns.blocksResent),
                         static_cast<unsigned long long>(ns.bufferUnderruns), static_cast<unsigned long long>(ns.bufferOverruns),
-                        static_cast<unsigned long long>(ns.streamStarts));
+                        static_cast<unsigned long long>(ns.streamStarts), static_cast<unsigned long long>(ns.blocksXRun),
+                        static_cast<unsigned long long>(ns.sinkSilentBlocks));
             std::printf("  handoff: tx mean %.0f us max %.0f us, rx mean %.0f us max %.0f us, rx queue underruns %llu trimmed %llu, "
                         "jitter buffer overruns %llu, network task longest pause %.1f ms\n",
                         ns.txHandoffMeanUs, ns.txHandoffMaxUs, ns.rxHandoffMeanUs, ns.rxHandoffMaxUs,

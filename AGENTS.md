@@ -160,15 +160,26 @@ budget: DSP is sized for it, and latency or capacity claims need a measurement o
   so a received block was 2.3 and 3.5 ms old when played instead of about 1. The audio thread now drops the older blocks
   when the queue holds more than the prefill (`rxQueueTrimmed`; `test_aoo_session`). AoO is given the time the audio
   thread queued the block (send) or asked for it (receive), not the time the network thread runs. The audio thread wakes
-  the network thread once its blocks are queued (`IPacketTransport::wake`): on the P4 a task notification to `net-wake`
-  (core 0, priority 11), which sends one byte to the node's own socket over the loopback interface (at most one waiting:
-  lwIP queues 6 datagrams per UDP socket); the network task waits on its socket as before. Send wait 0.25-0.40 ms mean,
-  0.8-1.2 ms max -> 0.17-0.27 and 0.4-0.5; received block 0.95-1.1 ms old -> 0.77-0.98 (max 1.2); 90 s: 0 lost, 1 jitter
-  buffer underrun, audio 50% unchanged. A select() over the socket and an eventfd was tried first: now and then core 0
-  stopped for 13 ms (a priority-23 task saw it) while the status printed its longest line, the burst that followed overran
-  AoO's jitter buffer (twice per 5 s, then an underrun); not understood, not seen with the loopback wake. Not done: the
-  desktop node still polls; making the received block while the chain runs and mixing it at the end (about 0.6 ms more, a
-  lost block if it is late) needs the bus to take remote inputs after the chain.
+  the network thread after it took its received blocks (so the next ones are made while the chain runs) and after it
+  queued its blocks to send (`IPacketTransport::wake`): on the P4 a task notification to `net-wake` (core 0, priority 11),
+  which sends one byte to the node's own socket over the loopback interface (at most one waiting); the network task waits
+  on its socket as before, and makes the received blocks before it sends. Waking only after the block left the received
+  block what the block left of its period minus the wake: 0.5 ms at 50% load, and in some phases between the two boards
+  about 2 blocks a second came too late (silence) for a minute. Without any wake (blocks made when packets arrive, or
+  after the 1 ms wait) 15 and 292 came late in 3 min on the two boards, depending on the phase between them: the blocks
+  the receive queue used to keep for good had hidden it, and one more block ahead would cost 1.33 ms. Send wait 0.25-0.40 ms mean, 0.8-1.2 ms max -> 0.17 and
+  0.25-0.43; received block 0.95-1.1 ms old -> 1.02-1.07 (max 1.1-1.3); 3 min: 0 late, 0 lost, 0 jitter buffer underruns,
+  network task never paused over 1.2 ms (live log: `network task longest pause`), audio 50% unchanged, also with 120
+  `describe` replies (15 KB each) on the serial link. A select() over the socket and an eventfd was tried first: now and
+  then core 0 stopped for 13 ms (a priority-23 task saw it) while the status printed its longest line; not understood,
+  not seen since.
+- Pauses of the network task (measured with a task holding core 0 for 15 ms every 2 s, 55 s): AoO's jitter buffer held
+  twice the latency, so the packets that arrived at once overran it and the stream restarted (101-105 overruns, 30-35
+  underruns); its room is now the configured latency plus `AooSessionConfig::sinkBurstSeconds` (30 ms, adds no latency;
+  AoO's fill ratio is of that room, so the live log's fill reads lower) and lwIP keeps 32 datagrams per UDP socket
+  instead of 6 (8 ms of a stream; `sdkconfig.defaults`, a build folder made before keeps its own value): 6-8 overruns,
+  6-10 underruns. A pause still plays as silence for its length. Not done: the desktop node still polls; the received
+  block could be made later and mixed after the chain (less age, a lost block if late).
 - `config`: versioned JSON (schemas in `schemas/`), packages as plain folders (see Library and preset folders).
 - `ui`: see UI. `metrics`: preallocated trace buffers, the same logical events on every platform (`AUDIO_PROCESS_BEGIN/END`, `AOO_PACKET_*`,
   `AUDIO_UNDERRUN`, `PRESET_CHANGE`, ...), JSON and CSV export; reports give min, mean, p50, p95, p99, p99.9, max, deadline misses, underruns,

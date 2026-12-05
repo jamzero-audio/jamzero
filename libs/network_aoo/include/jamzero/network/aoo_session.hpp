@@ -22,6 +22,7 @@ struct AooSessionConfig {
     uint32_t blockFrames = 64;
     PcmBitDepth bitDepth = PcmBitDepth::Int24;
     double sinkLatencySeconds = 0.010;  // jitter buffer depth
+    double sinkBurstSeconds = 0.030;    // jitter buffer room beyond the latency for a burst after a pause (ASSUMED: P4 stalls of 15-20 ms seen)
     bool dynamicResampling = true;      // AoO's DLL based clock drift compensation
     bool resendEnabled = true;          // retransmission requests for lost blocks
     double resendBufferSeconds = 0.25;  // source side history kept for retransmission

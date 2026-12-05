@@ -385,6 +385,9 @@ bool AooSession::addReceiveStream(uint32_t sinkId, uint32_t channels, std::strin
     }
     r->sink->setLatency(cfg.sinkLatencySeconds);
     r->latency.store(cfg.sinkLatencySeconds, std::memory_order_relaxed);
+    // Room for what arrives at once after the network thread could not run (AoO's default, twice the latency, resets the
+    // stream after a pause of a few ms once the measured latency is short); room adds no latency
+    r->sink->setBufferSize(cfg.sinkLatencySeconds + cfg.sinkBurstSeconds);
     if (cfg.adaptiveLatency) {
         r->sink->setPingInterval(0.05);  // enough round trips for the probe
         r->rtts.reserve(128);            // bounded: the probe stops adding when full
@@ -515,23 +518,8 @@ void AooSession::pump(uint64_t ntpNow) {
         if (target < r->latency.load(std::memory_order_relaxed) - 1e-4) impl_->setLatency(*r, target);
     }
 
-    // Send direction: queued audio blocks enter the AoO sources
-    for (auto& s : impl_->sends) {
-        const uint32_t queued = s->ring.size();
-        for (uint32_t k = 0; k < queued; ++k) {
-            AudioBlock block{s->ptrs.data(), s->channels, frames, 0};
-            bool valid = false;
-            if (!s->ring.tryRead(block, valid)) break;
-            const uint64_t pushed = s->pushedNs[s->taken++ % kStampSlots].load(std::memory_order_relaxed);
-            const uint64_t now = impl_->nowNs();
-            if (pushed != 0) impl_->txHandoff.add(now, now > pushed ? now - pushed : 0);
-            // AoO sees the time the audio thread queued the block, not the time this thread runs
-            const uint64_t t = Impl::stampTime(ntpNow, now, pushed, ntpNow - static_cast<uint64_t>(queued - 1 - k) * impl_->ntpBlockDelta);
-            s->source->process(s->ptrs.data(), static_cast<AooInt32>(block.frames), t);
-        }
-    }
-
-    // Receive direction: produce exactly as many blocks as the audio thread consumed
+    // Receive direction first: the audio thread needs these by its next block, a block sent a little later only waits longer.
+    // Produce exactly as many blocks as the audio thread consumed
     for (auto& r : impl_->receives) {
         const uint64_t target = r->consumed.load(std::memory_order_acquire) + impl_->config.rxPrefillBlocks;
         const uint64_t missing = target > r->produced ? target - r->produced : 0;
@@ -552,6 +540,22 @@ void AooSession::pump(uint64_t ntpNow) {
                 break;
             }
             ++r->produced;
+        }
+    }
+
+    // Send direction: queued audio blocks enter the AoO sources
+    for (auto& s : impl_->sends) {
+        const uint32_t queued = s->ring.size();
+        for (uint32_t k = 0; k < queued; ++k) {
+            AudioBlock block{s->ptrs.data(), s->channels, frames, 0};
+            bool valid = false;
+            if (!s->ring.tryRead(block, valid)) break;
+            const uint64_t pushed = s->pushedNs[s->taken++ % kStampSlots].load(std::memory_order_relaxed);
+            const uint64_t now = impl_->nowNs();
+            if (pushed != 0) impl_->txHandoff.add(now, now > pushed ? now - pushed : 0);
+            // AoO sees the time the audio thread queued the block, not the time this thread runs
+            const uint64_t t = Impl::stampTime(ntpNow, now, pushed, ntpNow - static_cast<uint64_t>(queued - 1 - k) * impl_->ntpBlockDelta);
+            s->source->process(s->ptrs.data(), static_cast<AooInt32>(block.frames), t);
         }
     }
 

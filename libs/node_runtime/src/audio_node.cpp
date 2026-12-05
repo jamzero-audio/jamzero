@@ -293,6 +293,9 @@ void AudioNode::processAudioBlock() noexcept {
             bus_.submitInput(rs.busInputId, ConstAudioBlock(rb));
         }
     }
+    // The network thread makes the next received blocks while this one is processed: made when packets arrived (or after
+    // the block), they were late now and then, depending on the phase between the two nodes' blocks
+    if (!config_.receiveStreams.empty()) transport_.wake();
 
     // 3. Local audio
     for (const auto& li : config_.localInputs) {
@@ -365,8 +368,8 @@ void AudioNode::processAudioBlock() noexcept {
         sendMixGain_[s] = target;
         session_->pushSendBlock(ss.aooStreamId, processed);
     }
-    // The network thread sends these blocks and makes the next received ones now, not at its next poll
-    if (!config_.sendStreams.empty() || !config_.receiveStreams.empty()) transport_.wake();
+    // The network thread sends these blocks now, not at its next poll
+    if (!config_.sendStreams.empty()) transport_.wake();
 
     // 5. Playback
     const uint64_t processEnd = clock_.cycles();

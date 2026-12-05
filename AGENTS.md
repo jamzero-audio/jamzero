@@ -316,6 +316,11 @@ One firmware; the mode is configuration (it selects the audio graph, controls an
  `platforms/esp32p4/probes/wavenet_pie/run.sh` checks the PIE kernels against the portable ones (must print 0 samples differ) and prints cycles;
  the same probe flashed on the board (`idf.py flash` in its folder) is the check that counts, since the emulator differs from silicon (below).
  PIE load/store need 16-byte aligned buffers (`AlignedI16`); avoid double and int64 per sample (no double FPU; 64-bit ops are soft).
+ Precision on a real capture (an A2 amp + cab model from TONE3000, its Lite submodel, the `di_pluck` fixture, host): int16
+ against float 32 dB SNR at a 0.03 peak, 40 dB at 0.1, 46 dB at 0.3, 35 dB at 1.0 (60 saturations). The same model on the float
+ engine on the board (amp only, live, throw-away build): 76% mean, 23-38 blocks over budget per 5 s absorbed by the DMA margin,
+ 0 tx underruns, the package imported in 2.7 s instead of 18 s (no int16 calibration); the hiss a player heard was the same on
+ both, so it was not the int16 engine (see the input noise in the live I2S paragraph).
 - Planar layout (`NativeWaveNetInt16<C, Planar>`, the default up to 4 channels): the layer histories, the residual stream and
  the head sums are kept per channel over time, so a vector holds 8 samples of one channel instead of the 3 channels of one
  sample (5 lanes of 8 were zero for A2 Lite). Same arithmetic and weight layouts; `WaveNetInt16PlanarLayer`, portable
@@ -918,7 +923,12 @@ cd platforms/esp32p4 && ./run_emu.sh   # builds, runs in the emulator, prints JA
   Hi-Z input, nothing on the output, preset lstm12-cab, volume -20 dB): the codec starts in 768 ms (input settle included),
   48 kHz in and out, 0 rx overruns and 0 tx timeouts once the audio runs, 0 clipped samples. Guitar on the left input: strings
   muted -80 to -83 dBFS RMS (peak -66 to -71), played hard peaks of -16 to -22 dBFS (RMS -34 to -43): at least 16 dB of headroom,
-  so +6 to +9 dB of PGA could be used (not done). Processing per block (the I2S read and write waits subtracted, `MeterInput` /
+  so +6 to +9 dB of PGA could be used (tried, not kept: below). Input noise, Hi-Z, a plug in the jack or nothing on a
+  board whose jack works: -86.6 to -86.8 dBFS RMS (peak -73), the converter's own: a +9 dB PGA (throw-away build) raised it
+  to -85.7 dBFS only, about 8 dB of signal-to-noise, but a player's guitar with a treble booster then peaked at 0 dBFS, so the
+  PGA stays at 0 dB. A high-gain model brings that floor up to an audible hiss between notes: its preset needs the gate. On
+  one of the two shields the input jack does not ground the tip when unplugged (its TN contact; -69 dBFS RMS, peak -61, with
+  nothing in, -82 dBFS with a cable whose other end is open; the other shield -86.8 dBFS): an assembly fault, not the design. Processing per block (the I2S read and write waits subtracted, `MeterInput` /
   `MeterOutput`): mean 68%, worst 73%, against 72% p99 in the synthetic bench. The DMA runs during the package import before the
   audio task reads, so about 9900 rx overruns are counted at start (reported apart).
   Live mode options: `CONFIG_JAMZERO_LIVE_PRESET` (part of a preset name to start on; empty: the package's preset) and

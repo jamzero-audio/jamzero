@@ -375,7 +375,8 @@ void networkTaskMain(void*) {
                     a.pingPeerKnown = true;
                 }
 #endif
-                a.host.onPacket(packet, n, from);
+                a.host.onPacket(packet, n, from,
+                                network::AooSession::ntpFromSeconds(3.9e9 + static_cast<double>(esp_timer_get_time()) * 1e-6));
                 n = a.transport.receive(packet, sizeof(packet), from, 0);
             }
         } else {
@@ -1478,6 +1479,12 @@ void controlTaskMain(void*) {
                         static_cast<unsigned long long>(ns.packetsReceived), static_cast<unsigned long long>(ns.packetsSent),
                         static_cast<unsigned long long>(ns.blocksDropped), static_cast<unsigned long long>(ns.blocksResent),
                         static_cast<unsigned long long>(ns.bufferUnderruns));
+            const network::ClockSyncStatus cs = a.host.current()->node->clockStatus();
+            if (cs.peers > 0) {
+                std::printf("  clock: %s %08x, %s, %.2f ppm, round trip %.2f ms, %u nodes\n", cs.isReference ? "reference (us)" : "following",
+                            static_cast<unsigned>(cs.reference), cs.locked ? "locked" : (cs.isReference ? "-" : "measuring"), cs.ppm,
+                            static_cast<double>(cs.rttUs) * 1e-3, static_cast<unsigned>(cs.peers));
+            }
             const network::RoomServerStatus rs = a.host.current()->node->roomServerStatus();
             if (rs.state != network::RoomServerStatus::State::Off) {
                 std::printf("  room server: %s, %u members reached, %u unreachable, %u attempts, datagrams in %llu from members %llu from the server, out %llu, local address %s%s%s\n",

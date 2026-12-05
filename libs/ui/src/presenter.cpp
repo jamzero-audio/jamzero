@@ -228,7 +228,9 @@ uint64_t UiPresenter::RecentCount::update(uint64_t nowMs, uint64_t total, bool a
     if (samples.empty() || nowMs >= samples.back().first + kSampleMs) samples.emplace_back(nowMs, total);
     // The base is the newest sample at least 10 s old (or the first one, when the screen is younger than that)
     while (samples.size() > 1 && nowMs >= samples[1].first + kWindowMs) samples.pop_front();
-    return total - samples.front().second;
+    // Up to the newest sample, not the live total: an overloaded node misses blocks all the time, and a count that changed
+    // at every frame made the screen redraw at every frame (35-45 per second on the P4, which slowed the audio core further)
+    return samples.back().second - samples.front().second;
 }
 
 void UiPresenter::rebuild() {

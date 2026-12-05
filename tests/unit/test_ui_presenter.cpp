@@ -1555,6 +1555,20 @@ TEST_CASE("late blocks are those of the last 10 s") {
     CHECK(p.view().audioHealthText == "Audio: 2 late blocks (10 s)");
 }
 
+TEST_CASE("an overloaded node changes the late block count twice a second at most, not at every frame") {
+    DeviceBackend backend;
+    UiPresenter p(backend);
+    p.refresh(0);
+    uint64_t versions = 0, last = p.version();
+    for (uint64_t t = 20; t <= 2000; t += 20) {  // 50 frames per second, a block missed at every frame
+        backend.health_.deadlineMisses += 15;
+        p.refresh(t);
+        if (p.version() != last) ++versions, last = p.version();
+    }
+    CHECK(versions <= 4);
+    CHECK(p.view().audioHealthText == "Audio: 1500 late blocks (10 s)");
+}
+
 TEST_CASE("dropped network blocks are those of the last 10 s") {
     DeviceBackend backend;
     UiPresenter p(backend);

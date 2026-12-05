@@ -121,7 +121,7 @@ TEST_CASE("screenshots show muted audio, degraded health and the portrait layout
         h.backend.health_.blocksDropped = 9;
         h.backend.health_.packetLossPercent = 3.2;
         h.backend.device().apply(domain::Command::setMute(true));
-        h.step(100);
+        h.step(600);  // the late block count moves at the next 500 ms sample
         checkScreenshot(h.view, "home_degraded_muted");
     }
     {

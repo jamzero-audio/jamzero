@@ -856,6 +856,10 @@ not run: no Rosetta on the development Mac).
 - The home screen's audio indicator shows the late blocks of the last 10 s (`UiPresenter::recentMisses`: samples of the
   node's total every 500 ms), not the total since the node started: the first blocks after a start or a preset change are
   late on the P4 (cold caches) and used to stay on screen for good; those from before the screen opened are not shown.
+  The count moves only when a 500 ms sample is taken: it used to follow the live total, so an overloaded node (NAM Lite
+  + cab, every block late) changed the text at every frame and the P4 redrew 35-45 times per second, which through the
+  shared L2 cache doubled the audio core's costs (NAM 74 -> 113%, cab 14 -> 27% of a block; whole block about 101% without
+  the UI task, 159% with it). Now 2-4 redraws per second there and 109%. The panel's own refresh costs nothing measurable.
   The network indicator counts dropped blocks over the same 10 s window (`UiPresenter::RecentCount`).
 - No header bar: the screens use the whole height above the tabs; the connection shows on Home (network card) and Rooms, the
   mode in Settings.

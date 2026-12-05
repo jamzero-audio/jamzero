@@ -39,6 +39,12 @@ struct NetworkStats {
 
     // Jitter buffer fill ratio averaged over incoming sources (0 empty .. 1 full), -1 if no source
     double jitterBufferFill = -1.0;
+    // Jitter buffer fill in seconds averaged over about 1 s (mean over the receive streams), -1 while none is measured
+    double jitterBufferFillSeconds = -1.0;
+    double jitterBufferFillMinSeconds = -1.0;  // lowest fill seen since the last stats() (receive streams together)
+    double activeLatencySeconds = -1.0;        // depth of the streams whose fill is measured (largest)
+    // Rate the recentering stamps a sink's clock with (ppm, largest in magnitude over the receive streams); 0 when centered
+    double recenterPpm = 0.0;
     // Largest jitter buffer depth over the receive streams (s), -1 without one; moves with adaptiveLatency
     double sinkLatencySeconds = -1.0;
     uint32_t latencyChanges = 0;  // depth changes made by adaptiveLatency (measurements and backoffs)

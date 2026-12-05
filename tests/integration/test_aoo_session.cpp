@@ -47,11 +47,13 @@ struct Pair {
     }
 
     // Streams `input` and collects the sink output; returns frames produced
-    void run(const tk::Signal& input) {
+    void run(const tk::Signal& input) { run(input, 0, input.size() / kBlock); }
+    // Blocks [first, last) of `input` (a run in several steps keeps the clock going)
+    void run(const tk::Signal& input, size_t first, size_t last) {
         const double blockNs = kBlock * 1e9 / kRate;
         testing::Buf tx(1, kBlock), rx(1, kBlock);
-        const size_t blocks = input.size() / kBlock;
-        for (size_t k = 0; k < blocks; ++k) {
+        const size_t blocks = last;
+        for (size_t k = first; k < blocks; ++k) {
             sched.runUntil(static_cast<uint64_t>(k * blockNs));
             std::copy(input.begin() + k * kBlock, input.begin() + (k + 1) * kBlock, tx.ch(0).begin());
             a->pushSendBlock(1, tx.cblock());
@@ -70,7 +72,7 @@ struct Pair {
             b->pump(ntp);
             b->sendPending();
         }
-        sched.runUntil(static_cast<uint64_t>(blocks * blockNs) + 100000000ull);
+        if (last == input.size() / kBlock) sched.runUntil(static_cast<uint64_t>(blocks * blockNs) + 100000000ull);
     }
 };
 
@@ -235,4 +237,37 @@ TEST_CASE("A measured link lowers the jitter buffer after the probe and the stre
     CHECK(s.latencyChanges >= 1);
     // The last second plays: the change cost at most a short gap
     CHECK(tk::rms(p.received, p.received.size() - kRate) > 0.3);
+}
+
+TEST_CASE("the jitter buffer fill comes back to the depth after the network delay steps") {
+    // A route that gets 4 ms shorter leaves 4 ms more in the buffer for good (and one that gets longer, 4 ms less): the
+    // recentering brings the fill back to the depth without a gap
+    for (const double stepMs : {-4.0, 4.0}) {
+        for (const bool recenter : {false, true}) {
+            AooSessionConfig cfg;
+            cfg.sinkLatencySeconds = 0.010;
+            cfg.recenter = recenter;
+            const double before = stepMs < 0 ? 5.0 : 1.0;
+            Pair p(cfg, idealLink(before));
+            const tk::Signal sent = tk::makeSine(440.0, 0.5, kRate, 60 * kRate);
+            const size_t stepBlock = 4 * kRate / kBlock, end = sent.size() / kBlock;
+            p.run(sent, 0, stepBlock);
+            const double fillBefore = p.b->stats().jitterBufferFillSeconds;
+            p.net.setLink(p.epA, p.epB, idealLink(before + stepMs));
+            p.run(sent, stepBlock, end);
+            const auto s = p.b->stats();
+            MESSAGE("step " << stepMs << " ms, recenter " << recenter << ": fill " << fillBefore * 1000.0 << " -> "
+                            << s.jitterBufferFillSeconds * 1000.0 << " ms, rate " << s.recenterPpm << " ppm, underruns "
+                            << s.bufferUnderruns);
+            CHECK(fillBefore == doctest::Approx(0.010).epsilon(0.1));
+            if (recenter) {
+                CHECK(s.jitterBufferFillSeconds == doctest::Approx(0.010).epsilon(0.05));
+            } else {
+                CHECK(std::abs(s.jitterBufferFillSeconds - 0.010) > 0.003);
+            }
+            CHECK(s.bufferUnderruns == 0);
+            // Every second after the step still plays the tone
+            for (size_t sec = 5; sec < 60; ++sec) CHECK(tk::rms(p.received, sec * kRate, (sec + 1) * kRate) > 0.3);
+        }
+    }
 }

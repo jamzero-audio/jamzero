@@ -147,7 +147,7 @@ budget: DSP is sized for it, and latency or capacity claims need a measurement o
   the stream did not start again). No server: it works on a direct cable as through the room server's punched paths. AoO's
   sources and sinks are now set up with `kAooFixedBlockSize`: without it AoO's dynamic resampling never ran
   (`dynamicResampling` was on, but did nothing). Same session after both: 0 underruns either way, latency within 12-13 ms
-  and 16.6-18.1 ms over 5 min (each direction keeps the fill it started with: nothing re-centers it). `test_clock_sync`
+  and 16.6-18.1 ms over 5 min (each direction kept the fill it started with: see the recentering below). `test_clock_sync`
   (fit, election, malformed datagrams) and `test_simulation` (two nodes whose clocks are their sample clocks,
   `"sample_clock": true`, 200 ppm apart, 5 ms buffer, 40 s: the stream breaks without, 0 underruns with). The 20 ppm
   quartz tolerance and the 64 s window are ASSUMED fine for every board; a reference that leaves makes the others run on
@@ -170,9 +170,8 @@ budget: DSP is sized for it, and latency or capacity claims need a measurement o
   the receive queue used to keep for good had hidden it, and one more block ahead would cost 1.33 ms. Send wait 0.25-0.40 ms mean, 0.8-1.2 ms max -> 0.17 and
   0.25-0.43; received block 0.95-1.1 ms old -> 1.02-1.07 (max 1.1-1.3); 3 min: 0 late, 0 lost, 0 jitter buffer underruns,
   network task never paused over 1.2 ms (live log: `network task longest pause`), audio 50% unchanged, also with 120
-  `describe` replies (15 KB each) on the serial link. A select() over the socket and an eventfd was tried first: now and
-  then core 0 stopped for 13 ms (a priority-23 task saw it) while the status printed its longest line; not understood,
-  not seen since.
+  `describe` replies (15 KB each) on the serial link. A select() over the socket and an eventfd was tried first and
+  again later: with a 1 ms timeout it did not sleep, and the network task took all of core 0.
 - Pauses of the network task (measured with a task holding core 0 for 15 ms every 2 s, 55 s): AoO's jitter buffer held
   twice the latency, so the packets that arrived at once overran it and the stream restarted (101-105 overruns, 30-35
   underruns); its room is now the configured latency plus `AooSessionConfig::sinkBurstSeconds` (30 ms, adds no latency;
@@ -180,6 +179,30 @@ budget: DSP is sized for it, and latency or capacity claims need a measurement o
   instead of 6 (8 ms of a stream; `sdkconfig.defaults`, a build folder made before keeps its own value): 6-8 overruns,
   6-10 underruns. A pause still plays as silence for its length. Not done: the desktop node still polls; the received
   block could be made later and mixed after the chain (less age, a lost block if late).
+- Core 0 in a room (P4, FreeRTOS run-time statistics, throw-away build): the network task pumped AoO after every datagram,
+  about 2,450 passes a second of about 230 us, 57% of core 0; with lwIP (15%), the screen (19%, it takes what is left by
+  design) and the wake relay (5%), core 0's idle task ran under 20 ms in 5 s, the task watchdog fired every 5 s, and its
+  interrupt printed a register dump (1.2 KB at 921600 baud, interrupts off) that stopped core 0 for 13.5 ms (64 ms the first
+  time). That was the "13 ms stall" seen before: the packets held back then reached the other board at once (overruns, the
+  fill jumping). Now the network task hands each datagram to AoO and pumps only on the audio task's wake or after 1 ms, and
+  `AooSession::sendPending` does nothing until a source has a new block or 1 ms passed: 45-50% of core 0, idle task
+  80-350 ms in 5 s. Still thin, so the watchdog no longer watches core 0's idle task (`sdkconfig.defaults`; core 1, the
+  audio, stays watched). Tried and dropped: skipping the AoO sinks of empty slots (60 us each a pass, but a stream then
+  started later with a fuller buffer, and a guitar test over AoO came out resampled), lwIP's task on core 1 (core 0 idle
+  1.3 s in 5 s, but blocks over budget on the audio core at every boot). Three boots, 90 s each, room server on: 0
+  watchdog, longest network pause 1.4-1.5 ms, 0 lost, 0 underruns, audio 50-52% mean, 64-69% worst, 0 blocks over.
+- Jitter buffer recentering (`AooSessionConfig::recenter`, on): the fill a stream settles at depends on how it started (the
+  two boards: 0.5 to 0.9 of the depth by session; the Paris - Nantes session kept 12-13 and 16.6-18.1 ms), and nothing else
+  moved it. The pump averages each received stream's fill over 1 s (AoO's fill ratio times its room, read every 8 blocks),
+  and when it is more than 0.5 ms from the stream's depth (until it is back within 0.15 ms) stamps that sink's clock (only
+  the sink's) 50 ppm fast or slow per ms of error, at most 300 ppm (0.5 cent, ASSUMED inaudible), so AoO's resampler drains
+  or fills it without a gap. Nothing for 1 s after a stream starts or the depth changes. The gain: AoO's rate estimate lags
+  3-4 s, and 80 ppm per ms or more oscillated in the simulator. `test_aoo_session`: the path's delay steps by 4 ms, the fill
+  stays 4 ms off without, comes back within 0.6 ms with, no underrun; in `test_simulation` (200 ppm, no relayed clock) it
+  carries the drift on its own (a standing error of 4 ms at its limit), with the relayed clock it has nothing to do. Live
+  log: `fill`, `min`, `depth`, `recentering`. Boards (direct cable): the fill within 0.5 ms of the depth on both sides, 0
+  to 57 ppm. A -> B through the cable (the probe of the live I2S paragraph, three boots, a throw-away build): 109-126
+  samples after the cable, against 80-89 in that paragraph (depths not compared run for run; not explained yet).
 - `config`: versioned JSON (schemas in `schemas/`), packages as plain folders (see Library and preset folders).
 - `ui`: see UI. `metrics`: preallocated trace buffers, the same logical events on every platform (`AUDIO_PROCESS_BEGIN/END`, `AOO_PACKET_*`,
   `AUDIO_UNDERRUN`, `PRESET_CHANGE`, ...), JSON and CSV export; reports give min, mean, p50, p95, p99, p99.9, max, deadline misses, underruns,
@@ -1099,11 +1122,11 @@ cd platforms/esp32p4 && ./run_emu.sh   # builds, runs in the emulator, prints JA
   (output): no codec, no I2S. Measured (lstm12-cab, Jam: 5 ms AoO jitter buffer, 64-frame blocks): B -> A 13.8 ms (13.79-13.95),
   A -> B 10.9 ms (10.84-10.96, one outlier at 109.7 ms not explained), the same board's input to its own output 0.97 ms (block
   processing and the detection), ping round trip 0.29 ms. The two directions differ by the jitter buffer fill each session settled
-  at (A 0.75-0.88, B 0.50-0.63) and the receive queue; how a session starts decides it, and nothing re-centers it yet. The
+  at (A 0.75-0.88, B 0.50-0.63) and the receive queue; how a session starts decided it (now re-centered: see network_aoo). The
   converters and I2S at both ends add about 3.2 ms (measured later with a cable: see the live I2S paragraph).
   With the measured jitter buffer (same test, audio running without a pause between the phases): the depth dropped from 5 ms
   to 3.90 / 3.68 ms after the 2 s probe, 0 underruns and 0 losses after that; latency 7.55 ms (B -> A) and 9.19 ms (A -> B).
-  A fixed 2 ms depth gave 6.7-7.4 ms on the same cable. The two directions still differ by the fill each session settles at.
+  A fixed 2 ms depth gave 6.7-7.4 ms on the same cable. The two directions differed by the fill each session settled at.
 
 ## Git
 

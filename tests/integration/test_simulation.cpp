@@ -210,9 +210,14 @@ TEST_CASE("the relayed clock lets AoO follow the drift of sample clocks that are
     const auto with = run(true);
     const auto a = without->node("rx").session().stats();
     const auto b = with->node("rx").session().stats();
-    INFO("without: underruns " << a.bufferUnderruns << " overruns " << a.bufferOverruns << " fill " << a.jitterBufferFill);
-    INFO("with: underruns " << b.bufferUnderruns << " overruns " << b.bufferOverruns << " fill " << b.jitterBufferFill);
-    CHECK(a.bufferUnderruns + a.bufferOverruns + a.streamStarts > 1);  // the uncorrected drift breaks the stream
+    INFO("without: underruns " << a.bufferUnderruns << " overruns " << a.bufferOverruns << " fill " << a.jitterBufferFill
+                               << " recentering " << a.recenterPpm << " ppm");
+    INFO("with: underruns " << b.bufferUnderruns << " overruns " << b.bufferOverruns << " fill " << b.jitterBufferFill
+                            << " recentering " << b.recenterPpm << " ppm");
+    // Without it the jitter buffer recentering carries the whole drift (up to its limit, a standing error of 200 / 50 = 4 ms
+    // of fill); with it the recentering has nothing left to do
+    CHECK(std::abs(a.recenterPpm) > 100.0);
+    CHECK(std::abs(b.recenterPpm) < 30.0);
     CHECK(b.bufferUnderruns == 0);
     CHECK(b.bufferOverruns == 0);
     CHECK(b.streamStarts == 1);

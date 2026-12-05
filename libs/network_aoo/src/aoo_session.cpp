@@ -108,6 +108,18 @@ struct ReceiveStream {
     bool probing = false;
     double probeStart = 0.0;      // seconds (session clock)
     double changedAt = -1e9;      // last depth change: underruns right after it come from the reset it causes
+
+    // Recentering (network side): the fill's average, the rate the sink's clock is stamped at and what that added so far
+    double capacitySeconds = 0.0;  // AoO's jitter buffer size, what its fill ratio is a fraction of
+    double startedAt = -1e9;       // last stream start (AoO buffers to the depth again then)
+    double fillAverage = -1.0;     // seconds, -1: not measured since the last start or change
+    double lastControl = 0.0;
+    bool correcting = false;
+    double warpPpm = 0.0;
+    double warpTicks = 0.0;        // NTP units added to the sink's stamps
+    uint64_t fillSampleBlocks = 0; // blocks made since the fill was last read
+    std::atomic<double> fillOut{-1.0}, ppmOut{0.0};
+    std::atomic<double> fillMin{1e9};  // lowest since the last stats()
 };
 
 // User data passed to AoO's poll-mode event handlers
@@ -142,6 +154,8 @@ struct AooSession::Impl {
     std::atomic<double> reportedLoss{0.0};
     std::atomic<uint32_t> latencyChanges{0};
     double nowSeconds = 0.0;  // time of the last pump
+    bool sourcesFed = false;  // a block entered a source since the last send
+    double lastSendAt = -1.0;
 
     LatencyPolicy latencyPolicy() const noexcept {
         LatencyPolicy p;
@@ -152,6 +166,7 @@ struct AooSession::Impl {
         p.probeSeconds = config.probeSeconds;
         return p;
     }
+    void recenter(ReceiveStream& r, uint64_t blocks);
     void setLatency(ReceiveStream& r, double seconds) {
         r.sink->setLatency(seconds);
         r.latency.store(seconds, std::memory_order_relaxed);
@@ -288,7 +303,10 @@ void AooSession::Impl::handleEvent(ReceiveStream* sink, SendStream*, const AooEv
         case kAooEventStreamState:
             if (auto* r = findRemote(e.streamState.endpoint)) r->active = e.streamState.state == kAooStreamStateActive;
             break;
-        case kAooEventStreamStart: streamStarts.add(); break;
+        case kAooEventStreamStart:
+            streamStarts.add();
+            if (sink) sink->startedAt = nowSeconds;
+            break;
         case kAooEventStreamStop: streamStops.add(); break;
         case kAooEventBlockDrop: blocksDropped.add(static_cast<uint64_t>(std::max<int32_t>(e.blockDrop.count, 0))); break;
         case kAooEventBlockResend: blocksResent.add(static_cast<uint64_t>(std::max<int32_t>(e.blockResend.count, 0))); break;
@@ -388,6 +406,9 @@ bool AooSession::addReceiveStream(uint32_t sinkId, uint32_t channels, std::strin
     // Room for what arrives at once after the network thread could not run (AoO's default, twice the latency, resets the
     // stream after a pause of a few ms once the measured latency is short); room adds no latency
     r->sink->setBufferSize(cfg.sinkLatencySeconds + cfg.sinkBurstSeconds);
+    // AoO rounds the size up to whole blocks
+    r->capacitySeconds = std::ceil((cfg.sinkLatencySeconds + cfg.sinkBurstSeconds) * cfg.sampleRate / cfg.blockFrames) *
+                         cfg.blockFrames / static_cast<double>(cfg.sampleRate);
     if (cfg.adaptiveLatency) {
         r->sink->setPingInterval(0.05);  // enough round trips for the probe
         r->rtts.reserve(128);            // bounded: the probe stops adding when full
@@ -529,7 +550,10 @@ void AooSession::pump(uint64_t ntpNow) {
             const uint64_t asked = r->produced >= impl_->config.rxPrefillBlocks
                                        ? r->askedNs[(r->produced - impl_->config.rxPrefillBlocks) % kStampSlots].load(std::memory_order_relaxed)
                                        : 0;
-            const uint64_t t = Impl::stampTime(ntpNow, now, asked, ntpNow - (missing - 1 - k) * impl_->ntpBlockDelta);
+            uint64_t t = Impl::stampTime(ntpNow, now, asked, ntpNow - (missing - 1 - k) * impl_->ntpBlockDelta);
+            // The recentering's rate, on this sink's clock only (its sources and the other sinks keep the node's)
+            r->warpTicks += r->warpPpm * 1e-6 * static_cast<double>(impl_->ntpBlockDelta);
+            t += static_cast<uint64_t>(static_cast<int64_t>(r->warpTicks));
             const AooError err = r->sink->process(r->ptrs.data(), static_cast<AooInt32>(frames), t, nullptr, nullptr);
             const bool valid = err == kAooOk;
             r->producedNs[r->produced % kStampSlots].store(impl_->nowNs(), std::memory_order_relaxed);  // published by the write
@@ -541,6 +565,7 @@ void AooSession::pump(uint64_t ntpNow) {
             }
             ++r->produced;
         }
+        if (missing > 0) impl_->recenter(*r, missing);
     }
 
     // Send direction: queued audio blocks enter the AoO sources
@@ -556,6 +581,7 @@ void AooSession::pump(uint64_t ntpNow) {
             // AoO sees the time the audio thread queued the block, not the time this thread runs
             const uint64_t t = Impl::stampTime(ntpNow, now, pushed, ntpNow - static_cast<uint64_t>(queued - 1 - k) * impl_->ntpBlockDelta);
             s->source->process(s->ptrs.data(), static_cast<AooInt32>(block.frames), t);
+            impl_->sourcesFed = true;
         }
     }
 
@@ -568,7 +594,61 @@ void AooSession::pump(uint64_t ntpNow) {
     }
 }
 
+// Network thread, after the sink made `blocks` blocks: averages its fill and (when enabled) sets the rate that brings it
+// back to the depth
+void AooSession::Impl::recenter(ReceiveStream& r, uint64_t blocks) {
+    const RemoteSource* src = nullptr;
+    for (const auto& remote : r.remotes) {
+        if (remote.active) src = &remote;
+    }
+    constexpr double kSettleSeconds = 1.0;  // after a start or a depth change AoO buffers again: the fill means nothing yet
+    double ratio = 0.0;
+    AooEndpoint ep{};
+    if (src) ep = AooEndpoint{src->peer->bytes, src->peer->length, src->id};
+    if (!src || nowSeconds - r.startedAt < kSettleSeconds || nowSeconds - r.changedAt < kSettleSeconds) {
+        r.fillAverage = -1.0;
+        r.fillSampleBlocks = 0;
+        r.correcting = false;
+        r.warpPpm = 0.0;
+        r.fillOut.store(-1.0, std::memory_order_relaxed);
+        r.ppmOut.store(0.0, std::memory_order_relaxed);
+        return;
+    }
+    // About one second of average: the fill moves by a block with every packet and every block made. Read every 8 blocks
+    // (it takes AoO's lock; every block it cost about 7% of the P4's network task)
+    r.fillSampleBlocks += blocks;
+    if (r.fillAverage >= 0.0 && r.fillSampleBlocks < 8) return;
+    blocks = r.fillSampleBlocks;
+    r.fillSampleBlocks = 0;
+    if (r.sink->getBufferFillRatio(ep, ratio) != kAooOk) return;
+    const double fill = ratio * r.capacitySeconds;
+    if (fill < r.fillMin.load(std::memory_order_relaxed)) r.fillMin.store(fill, std::memory_order_relaxed);
+    const double blockSeconds = static_cast<double>(config.blockFrames) / config.sampleRate;
+    const double alpha = std::min(1.0, static_cast<double>(blocks) * blockSeconds / 1.0);
+    if (r.fillAverage < 0.0) {
+        r.fillAverage = fill;
+        r.lastControl = nowSeconds;
+    } else {
+        r.fillAverage += alpha * (fill - r.fillAverage);
+    }
+    r.fillOut.store(r.fillAverage, std::memory_order_relaxed);
+    if (!config.recenter || !config.dynamicResampling || nowSeconds - r.lastControl < 0.1) return;
+    r.lastControl = nowSeconds;
+    // Fill above the depth: the sink's clock runs fast, its resampler takes more of the stream per block, the fill drains
+    const double errorMs = (r.fillAverage - r.latency.load(std::memory_order_relaxed)) * 1000.0;
+    if (!r.correcting && std::abs(errorMs) > 0.5) r.correcting = true;  // dead band: the average still wanders a little
+    if (r.correcting && std::abs(errorMs) < 0.15) r.correcting = false;
+    r.warpPpm = r.correcting ? std::clamp(errorMs * config.recenterPpmPerMs, -config.recenterMaxPpm, config.recenterMaxPpm) : 0.0;
+    r.ppmOut.store(r.warpPpm, std::memory_order_relaxed);
+}
+
 void AooSession::sendPending() {
+    // AoO's send() of every source and sink is costly (on the P4 about 100 us for four): it runs when a block was fed, else
+    // at most every millisecond for the sinks' and sources' own messages (pings, resend requests, replies)
+    constexpr double kIdleSendSeconds = 0.001;
+    if (!impl_->sourcesFed && impl_->nowSeconds - impl_->lastSendAt < kIdleSendSeconds) return;
+    impl_->sourcesFed = false;
+    impl_->lastSendAt = impl_->nowSeconds;
     for (auto& s : impl_->sends) s->source->send(&Impl::sendCallback, impl_.get());
     for (auto& r : impl_->receives) r->sink->send(&Impl::sendCallback, impl_.get());
 }
@@ -669,6 +749,21 @@ NetworkStats AooSession::stats() {
         }
     }
     s.rxQueueDepth = i.receives.empty() ? 0 : minDepth;
+    double fillSecondsSum = 0.0;
+    uint32_t fillSecondsCount = 0;
+    for (const auto& r : i.receives) {
+        const double f = r->fillOut.load(std::memory_order_relaxed);
+        if (f >= 0.0) {
+            fillSecondsSum += f;
+            ++fillSecondsCount;
+            s.activeLatencySeconds = std::max(s.activeLatencySeconds, r->latency.load(std::memory_order_relaxed));
+        }
+        const double m = r->fillMin.exchange(1e9, std::memory_order_relaxed);
+        if (m < 1e8 && (s.jitterBufferFillMinSeconds < 0.0 || m < s.jitterBufferFillMinSeconds)) s.jitterBufferFillMinSeconds = m;
+        const double ppm = r->ppmOut.load(std::memory_order_relaxed);
+        if (std::abs(ppm) > std::abs(s.recenterPpm)) s.recenterPpm = ppm;
+    }
+    if (fillSecondsCount > 0) s.jitterBufferFillSeconds = fillSecondsSum / fillSecondsCount;
     for (const auto& r : i.receives) s.sinkLatencySeconds = std::max(s.sinkLatencySeconds, r->latency.load(std::memory_order_relaxed));
     s.latencyChanges = i.latencyChanges.load(std::memory_order_relaxed);
     if (fillCount > 0) s.jitterBufferFill = fillSum / fillCount;

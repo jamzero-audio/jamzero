@@ -24,6 +24,12 @@ struct AooSessionConfig {
     double sinkLatencySeconds = 0.010;  // jitter buffer depth
     double sinkBurstSeconds = 0.030;    // jitter buffer room beyond the latency for a burst after a pause (ASSUMED: P4 stalls of 15-20 ms seen)
     bool dynamicResampling = true;      // AoO's DLL based clock drift compensation
+    // Keeps each received stream's jitter buffer fill at its depth: the fill a stream settles at depends on how it started
+    // (two boards: 2-3 ms apart between the two directions, 4-5 ms over the Internet) and nothing else moves it. The sink's
+    // clock is stamped slightly fast or slow so AoO's resampler drains or fills it, never a gap (needs dynamicResampling).
+    bool recenter = true;
+    double recenterPpmPerMs = 50.0;  // per ms of error: AoO's rate estimate lags 3-4 s, so 80 and more oscillated (sim)
+    double recenterMaxPpm = 300.0;    // 0.5 cent of pitch at most (ASSUMED inaudible)
     bool resendEnabled = true;          // retransmission requests for lost blocks
     double resendBufferSeconds = 0.25;  // source side history kept for retransmission
     uint32_t packetSizeBytes = 0;       // 0 = AoO default

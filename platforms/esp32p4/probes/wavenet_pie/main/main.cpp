@@ -76,6 +76,19 @@ void run(const char* name, const std::vector<int>& kernels, const std::vector<in
     }
     printf("PIEKERNEL %s C=%d%s: %zu of %zu samples differ (max %.3g), out[100]=%g/%g\n", name, C, Planar ? " planar" : "", bad, in.size(), maxDiff, a[100], b[100]);
 
+    // A hot input (4x, clipped to full scale) drives layers into saturation: the extraction must clamp, never wrap
+    {
+        std::vector<float> hot(in.size()), ha(in.size()), hb(in.size());
+        for (size_t i = 0; i < in.size(); ++i) hot[i] = std::max(-1.0f, std::min(1.0f, 4.0f * in[i]));
+        const uint64_t before = portable.saturations();
+        portable.process(hot.data(), ha.data(), static_cast<uint32_t>(hot.size()));
+        pie.process(hot.data(), hb.data(), static_cast<uint32_t>(hot.size()));
+        size_t hotBad = 0;
+        for (size_t i = 0; i < hot.size(); ++i) hotBad += ha[i] != hb[i] ? 1 : 0;
+        printf("PIEKERNEL %s C=%d%s hot input: %zu of %zu samples differ, %llu clamps in the portable kernel\n", name, C,
+               Planar ? " planar" : "", hotBad, hot.size(), static_cast<unsigned long long>(portable.saturations() - before));
+    }
+
     // Timing: whole-engine cycles per 64-sample block (steady state)
     float tmp[64];
     for (int i = 0; i < 4; ++i) pie.process(in.data(), tmp, 64);

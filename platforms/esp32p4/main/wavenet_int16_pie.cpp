@@ -22,9 +22,7 @@ struct alignas(16) Block {
     uint32_t endOffset;                 // +40  samples * 16 bytes
     int sarHead;                        // +44
     int sarRes;                         // +48
-    alignas(16) int16_t limit[8];       // +64  0x7fff in every lane
 };
-static_assert(offsetof(Block, limit) == 64, "the assembly reads the limit vector at +64");
 
 // One layer in a single assembly block, looping over the samples. PIE address operands only accept a0-a5, s1, s8-s11 and
 // t3-t6, so the registers are pinned. Per sample: taps (broadcast input x weight vector into the QACC), mixin and offset,
@@ -103,26 +101,8 @@ static_assert(offsetof(Block, limit) == 64, "the assembly reads the limit vector
     "bne %[tab], %[end], 1b\n"                                                       \
     "2:\n"
 
-// Saturating int16 extraction after `srcmb Y` (y = low 16 bits of v = QACC >> sh). On silicon srcmb wraps instead of saturating
-// (the emulator saturates), and it shifts the QACC in place, so two more srcmb give u = (v >> 15) mod 2^16 and p = v >> 31 (exact:
-// the QACC is 40 bits). v fits in int16 when u == p == (y < 0 ? -1 : 0); otherwise the result is 0x7fff ^ (p < 0). U, P, M, K are
-// scratch registers; q5 is zero. Correct whether srcmb saturates or wraps.
-#define PIE_SAT16(Y, U, P, M, K)                                                     \
-    "li %[ph], 15\n"                                                                 \
-    "esp.srcmb.s16.qacc " U ", %[ph], 0\n"                                           \
-    "li %[ph], 16\n"                                                                 \
-    "esp.srcmb.s16.qacc " P ", %[ph], 0\n"                                           \
-    "esp.vcmp.eq.s16 " M ", " U ", " P "\n"                                          \
-    "esp.vcmp.lt.s16 " K ", " Y ", q5\n"                                             \
-    "esp.vcmp.eq.s16 " K ", " U ", " K "\n"                                          \
-    "esp.andq " M ", " M ", " K "\n"                                                 \
-    "esp.vcmp.lt.s16 " P ", " P ", q5\n"                                             \
-    "addi %[ph], %[scr], 64\n"                                                       \
-    "esp.vld.128.ip " K ", %[ph], 0\n"                                               \
-    "esp.xorq " P ", " P ", " K "\n"                                                 \
-    "esp.xorq " Y ", " Y ", " P "\n"                                                 \
-    "esp.andq " Y ", " Y ", " M "\n"                                                 \
-    "esp.xorq " Y ", " Y ", " P "\n"
+// srcmb's last operand is its `sat` field (TRM 4.7.2.331): 1 clamps to int16, 0 keeps the low 16 bits (the emulator clamps
+// either way, so only the board shows the difference)
 
 // Mixin, accumulator offset, shift, leaky ReLU and head sum; leaves the activation in q3
 #define PIE_ACTIVATION(SAR_SLOPE, SAR_HEAD)                                                     \
@@ -132,8 +112,7 @@ static_assert(offsetof(Block, limit) == 64, "the assembly reads the limit vector
     "esp.vld.128.ip q3, %[vp], 16\n"                                                 \
     "esp.vmulas.s16.qacc q4, q3\n"                                                   \
     "lw %[ph], 32(%[scr])\n"                                                         \
-    "esp.srcmb.s16.qacc q2, %[ph], 0\n"                                              \
-    PIE_SAT16("q2", "q3", "q4", "q6", "q7")                                          \
+    "esp.srcmb.s16.qacc q2, %[ph], 1\n"                                              \
     "esp.vmax.s16 q3, q2, q5\n"                                                      \
     "esp.vmin.s16 q4, q2, q5\n"                                                      \
     SAR_SLOPE                                                                        \
@@ -178,8 +157,7 @@ static_assert(offsetof(Block, limit) == 64, "the assembly reads the limit vector
     "esp.vmulas.s16.qacc q2, q3\n"
 #define PIE_RESIDUAL(SAR_RES)                                                        \
     "lw %[ph], 36(%[scr])\n"                                                         \
-    "esp.srcmb.s16.qacc q4, %[ph], 0\n"                                              \
-    PIE_SAT16("q4", "q0", "q1", "q2", "q3")                                          \
+    "esp.srcmb.s16.qacc q4, %[ph], 1\n"                                              \
     SAR_RES                                                                          \
     "esp.vld.128.ip q6, %[vp], 16\n"                                                 \
     "esp.vld.128.ip q7, %[x], 0\n"                                                   \
@@ -216,7 +194,6 @@ void pieLayer(const WaveNetInt16Layer& L, uint64_t*) {
     block.endOffset = L.samples * 16u;
     block.sarHead = L.headSar;
     block.sarRes = L.resSar;
-    for (int16_t& v : block.limit) v = 0x7fff;
     // The same shift (14) serves the leaky ReLU, the head term and the residual in almost every layer
     const bool uniform = L.headSar == 14 && (Last || L.resSar == 14);
 
@@ -267,32 +244,12 @@ void pieLayer(const WaveNetInt16Layer& L, uint64_t*) {
 // src.q), then the same saturating extraction, leaky ReLU and head sum as the row kernel; the activations of the group are
 // kept in `pl.a` for the 1x1 convolution and the residual update of each channel.
 struct alignas(16) PlanarScratch {
-    int16_t a[3][8];     // +0  activations of the current group, per channel
-    int16_t limit[8];    // +48 0x7fff in every lane
+    int16_t a[3][8];  // activations of the current group, per channel
 };
-
-// PIE_SAT16 with its constant vector at +48 of the scratch block (`lim`) and `ph` as the scalar scratch register
-#define PIE_PSAT16(Y, U, P, M, K)                                                    \
-    "li %[ph], 15\n"                                                                 \
-    "esp.srcmb.s16.qacc " U ", %[ph], 0\n"                                           \
-    "li %[ph], 16\n"                                                                 \
-    "esp.srcmb.s16.qacc " P ", %[ph], 0\n"                                           \
-    "esp.vcmp.eq.s16 " M ", " U ", " P "\n"                                          \
-    "esp.vcmp.lt.s16 " K ", " Y ", q5\n"                                             \
-    "esp.vcmp.eq.s16 " K ", " U ", " K "\n"                                          \
-    "esp.andq " M ", " M ", " K "\n"                                                 \
-    "esp.vcmp.lt.s16 " P ", " P ", q5\n"                                             \
-    "mv %[ph], %[lim]\n"                                                             \
-    "esp.vld.128.ip " K ", %[ph], 0\n"                                               \
-    "esp.xorq " P ", " P ", " K "\n"                                                 \
-    "esp.xorq " Y ", " Y ", " P "\n"                                                 \
-    "esp.andq " Y ", " Y ", " M "\n"                                                 \
-    "esp.xorq " Y ", " Y ", " P "\n"
 
 void piePlanar3(const WaveNetInt16PlanarLayer& L, uint64_t*) {
     if (L.samples == 0) return;
     PlanarScratch pl;
-    for (int16_t& v : pl.limit) v = 0x7fff;
     const uint32_t groups = (L.samples + 7) / 8;
     const int16_t* const vec = L.vectors;
     for (uint32_t g = 0; g < groups; ++g) {
@@ -306,7 +263,6 @@ void piePlanar3(const WaveNetInt16PlanarLayer& L, uint64_t*) {
             register int16_t* hp asm("t3") = L.head + o * L.actStride + g * 8;
             register int16_t* ap asm("t4") = pl.a[o];
             register const int16_t* uv asm("t5") = vec + kVecSlope * 8;  // uniform vectors: slope, then head factor
-            register const int16_t* lim asm("t6") = pl.limit;
             const uint32_t go = g * 16;
             const int32_t step = L.planeStride * 2 - 16;
             const int32_t shConv = L.shConv, slopeSar = L.slopeSar, headSar = L.headSar;
@@ -343,8 +299,7 @@ void piePlanar3(const WaveNetInt16PlanarLayer& L, uint64_t*) {
                 "bne %[tab], %[end], 1b\n"
                 // z = sat16(acc >> shConv)
                 "mv %[ph], %[shc]\n"
-                "esp.srcmb.s16.qacc q2, %[ph], 0\n"
-                PIE_PSAT16("q2", "q3", "q4", "q6", "q7")
+                "esp.srcmb.s16.qacc q2, %[ph], 1\n"
                 // leaky ReLU and head sum
                 "esp.vmax.s16 q3, q2, q5\n"
                 "esp.vmin.s16 q4, q2, q5\n"
@@ -362,7 +317,7 @@ void piePlanar3(const WaveNetInt16PlanarLayer& L, uint64_t*) {
                 "esp.vst.128.ip q7, %[hp], 0\n"
                 "esp.vst.128.ip q3, %[ap], 0\n"
                 : [w] "+r"(w), [tab] "+r"(tab), [ph] "=&r"(ph), [cp] "+r"(cp), [vo] "+r"(vo), [hp] "+r"(hp), [ap] "+r"(ap), [uv] "+r"(uv)
-                : [end] "r"(end), [lim] "r"(lim), [go] "r"(go), [step] "r"(step), [shc] "r"(shConv), [ssl] "r"(slopeSar), [shd] "r"(headSar)
+                : [end] "r"(end), [go] "r"(go), [step] "r"(step), [shc] "r"(shConv), [ssl] "r"(slopeSar), [shd] "r"(headSar)
                 : "memory");
         }
         if (L.last) continue;
@@ -372,7 +327,6 @@ void piePlanar3(const WaveNetInt16PlanarLayer& L, uint64_t*) {
             register const char* ph asm("a2");
             register int16_t* xp asm("t3") = L.act + o * L.actStride + g * 8;
             register const int16_t* rf asm("t5") = vec + waveNetVecResF(3) * 8;
-            register const int16_t* lim asm("t6") = pl.limit;
             const int32_t shW1 = L.shW1, resSar = L.resSar;
             asm volatile(
                 "esp.zero.q q5\n"
@@ -390,8 +344,7 @@ void piePlanar3(const WaveNetInt16PlanarLayer& L, uint64_t*) {
                 "esp.vmulas.s16.qacc q0, q1\n"
                 "esp.vmulas.s16.qacc q2, q3\n"
                 "mv %[ph], %[sh1]\n"
-                "esp.srcmb.s16.qacc q4, %[ph], 0\n"
-                PIE_PSAT16("q4", "q0", "q1", "q2", "q3")
+                "esp.srcmb.s16.qacc q4, %[ph], 1\n"
                 "mv %[ph], %[srs]\n"
                 "esp.movx.w.sar %[ph]\n"
                 "esp.vld.128.ip q6, %[rf], 0\n"
@@ -400,7 +353,7 @@ void piePlanar3(const WaveNetInt16PlanarLayer& L, uint64_t*) {
                 "esp.vadd.s16 q7, q7, q4\n"
                 "esp.vst.128.ip q7, %[xp], 0\n"
                 : [vo] "+r"(vo), [ap] "+r"(ap), [ph] "=&r"(ph), [xp] "+r"(xp)
-                : [rf] "r"(rf), [lim] "r"(lim), [sh1] "r"(shW1), [srs] "r"(resSar)
+                : [rf] "r"(rf), [sh1] "r"(shW1), [srs] "r"(resSar)
                 : "memory");
         }
     }

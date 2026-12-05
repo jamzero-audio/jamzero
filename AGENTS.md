@@ -324,13 +324,16 @@ One firmware; the mode is configuration (it selects the audio graph, controls an
  the row one sample for sample (A2 Lite fixture, saturating random networks, uneven blocks). Board probe: 0 samples differ,
  Lite shape 330k -> 197k cycles per block (62% -> 37%). Live on the board (NAM A2-Lite + cab preset, screen on): mean
  66% (was 109%, and 159% before the UI fix), 0 tx underruns, a few blocks over budget per 5 s (worst 104-141%) absorbed by
- the DMA margin.
-- PIE on silicon (rev v3.2, measured with throw-away probes): `esp.srcmb.s16.qacc` keeps the low 16 bits instead of saturating (the emulator
- saturates) and shifts the QACC in place; `vadd.s16` and `vmul.s16` saturate. The layer kernel therefore extracts with `PIE_SAT16` (two more
- srcmb give v >> 15 and v >> 31, then a select): before it, a layer that left the int16 range flipped sign at full scale (NAM Lite: 138 of
- 2560 probe samples wrong, up to 0.49), which the emulator never showed. Cost per instruction is not one cycle there: a dependent load adds
- about 2 cycles, srcmb about 2.5, vmul.s16 about 2.9, a taken loop branch about 5.
- Board figures (probe, everything in internal RAM): Lite shape (3ch) 329k cycles per 64-frame block (62%), Standard shape (8ch) 517k (97%).
+ the DMA margin. With srcmb's `sat` (below): 62% mean, worst 98-126%, 0 tx underruns.
+- PIE on silicon (rev v3.2, measured with throw-away probes): the last operand of `esp.srcmb.s16.qacc` is its `sat` field
+ (ESP32-P4 TRM v1.0, 4.7.2.331): 1 clamps the shifted value to int16, 0 keeps its low 16 bits; either way the QACC is
+ shifted in place. The kernels passed 0 and the emulator clamps regardless, so on the board a layer that left the int16
+ range flipped sign at full scale (NAM Lite: 138 of 2560 probe samples wrong, up to 0.49); this was first read as a
+ silicon fault and worked around with two more srcmb and a select per extraction (`PIE_SAT16`). With `sat` = 1 the
+ workaround is gone: bit-exact on the board with a hot input (3035 clamps in the Lite shape), Lite planar 197k -> 179k
+ cycles, Standard shape (8ch) 517k -> 470k (97% -> 88%). `vadd.s16` and `vmul.s16` saturate. Cost per instruction is not
+ one cycle there: a dependent load adds about 2 cycles, srcmb about 2.5, vmul.s16 about 2.9, a taken loop branch about 5.
+ Board figures (probe, everything in internal RAM, before the planar layout and `sat`): Lite shape (3ch) 329k cycles per 64-frame block (62%), Standard shape (8ch) 517k (97%); now Lite 179k (34%), Standard 470k (88%).
 - L2 cache: it caches both the flash code and the PSRAM data. At 128 KiB the NAM history (about 110 KiB in PSRAM) evicted the code: in the
  firmware the model took 419k cycles instead of the probe's 329k and slowed the rest of the block from 42k to 116k. `sdkconfig.defaults`
  sets 256 KiB (128 KiB less internal RAM; minimum free internal heap over the whole `run_emu.sh` sequence on the board: 167 KiB

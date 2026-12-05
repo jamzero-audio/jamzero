@@ -140,9 +140,9 @@ budget: DSP is sized for it, and latency or capacity claims need a measurement o
   as its audio (the P4: `esp_timer`), so each alone saw 0 ppm. Measured between the P4 in Paris and a Linux node in Nantes
   (one endurance session, on a temporary branch): about 30 ppm, the jitter buffer fill sliding 4.6 ms in 140 s,
   an underrun and a stream reset every 2-3 min one way. The relayed clock: every node pings (datagrams "JZCLK", 31 bytes,
-  5 per second per peer, never handed to AoO) the nodes whose AoO packets it hears and those that ping it, takes each
+  20 per second per peer, never handed to AoO) the nodes whose AoO packets it hears and those that ping it, takes each
   second the offset of the shortest round trip to the reference (the smallest instance heard: the discovery instance, else
-  random), fits a line through the last 64 (`ReferenceFit`) and stamps AoO at the reference's rate: only the rate, never
+  random), fits a line through the last 128 (`ReferenceFit`; with 5 pings per second and 64 s the rate it followed wandered 13 to 44 ppm where the probes of the endurance session saw 25 to 36, and the buffer drifted into an underrun; with 20 and 128 s, 23 to 35 and no underrun past the start in 5 min) and stamps AoO at the reference's rate: only the rate, never
   the time, so a lock or a new reference never makes the stamps jump (a first version stepped to the reference's time and
   the stream did not start again). No server: it works on a direct cable as through the room server's punched paths. AoO's
   sources and sinks are now set up with `kAooFixedBlockSize`: without it AoO's dynamic resampling never ran

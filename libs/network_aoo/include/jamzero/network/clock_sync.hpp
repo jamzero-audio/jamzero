@@ -13,7 +13,7 @@ namespace jamzero::network {
 // follows bends smoothly towards the fit (never a step), so AoO's rate estimator sees a smooth clock.
 class ReferenceFit {
 public:
-    static constexpr size_t kSamples = 64;        // one per second: about a minute
+    static constexpr size_t kSamples = 128;       // one per second: about two minutes
     static constexpr double kSlewSeconds = 20.0;  // time to close a remaining error (ASSUMED: slow next to AoO's DLL)
     static constexpr double kMaxPpm = 500.0;      // a rate further from 1 is not a quartz: refused
 
@@ -68,7 +68,7 @@ struct ClockSyncStatus {
 // Network thread only; no allocation after construction.
 class ClockSync {
 public:
-    static constexpr int64_t kPingIntervalUs = 200000;  // per peer (ASSUMED: 5 samples per second for the shortest trip)
+    static constexpr int64_t kPingIntervalUs = 50000;  // per peer: 20 per second for the shortest trip (5 gave 13-44 ppm where the truth was 25-36)
     static constexpr int64_t kPeerTimeoutUs = 3000000;
     static constexpr size_t kMaxPeers = 16;
 

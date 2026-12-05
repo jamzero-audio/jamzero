@@ -111,11 +111,14 @@ public:
         std::vector<float> postTaps;  // output filter, last tap first
     };
 
-    FirAmp(const FirAmpProfile& profile, uint32_t sampleRate);
+    // `design` false: filters of the right length but silent (a package check, never played)
+    FirAmp(const FirAmpProfile& profile, uint32_t sampleRate, bool design = true);
 
     // Control thread: the coefficients and the output filter (last tap first) of a profile
     static Settings computeSettings(const FirAmpProfile& profile, uint32_t sampleRate);
     static std::vector<float> designPost(const FirAmpProfile& profile, uint32_t sampleRate);
+    // The same design, computed (designPost takes it from the design cache when it was made before)
+    static std::vector<float> designPostUncached(const FirAmpProfile& profile, uint32_t sampleRate);
 
     void reset() noexcept;
     void process(const float* in, float* out, uint32_t n) noexcept;
@@ -222,6 +225,6 @@ private:
 };
 
 // Loads a profile document as a model that runs at `sampleRate`; returns nullptr and sets `error` otherwise
-std::unique_ptr<NeuralModel> makeFirAmpModel(std::string_view text, uint32_t sampleRate, std::string* error);
+std::unique_ptr<NeuralModel> makeFirAmpModel(std::string_view text, uint32_t sampleRate, std::string* error, ModelLoad load = ModelLoad::Run);
 
 }  // namespace jamzero::guitar

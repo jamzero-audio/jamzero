@@ -307,6 +307,17 @@ One firmware; the mode is configuration (it selects the audio graph, controls an
   `"format": "fir-amp-profile"`). Every supported shape is validated explicitly.
 - The NAM engine (`native_wavenet.hpp`) is checked against NeuralAmpModelerCore via `tests/fixtures/guitar/golden_nam_a2_lite.f32`
   (input then output, float32; generated with NAMCore commit 0b3d3c97, generic path).
+- Load-time results are computed once (`design_cache.hpp`): a NAM network's calibration ranges and a FIR amp's two filters are
+ kept in a process-wide cache (32 networks, 64 filters, least recently used first) keyed by a 128-bit fingerprint of
+ what they come from (the network's shape and weights and the rate; the profile's tables, the cab knobs and the rate), so
+ a preset chosen again, or two presets on one model file, do not compute them again; `modelCacheStats()` counts hits and
+ misses. Checking a package (`loadPackage`'s dry run, `ModelLoad::Check`) builds the models with unit ranges and silent
+ filters of the right length: same cost and memory estimates, nothing playable, nothing computed. Measured on the board
+ (a package of 21 presets: 9 NAM, 12 FIR): import 54.7 s -> 3.9 s; choosing a preset the first time is unchanged (FIR
+ about 0.5 s, of which 425-458 ms the filter design; NAM about 5.9 s, of which 5.3-5.8 s the calibration), again 57 ms
+ (FIR) and 181 ms (NAM), the serial command's own round trip included. Not kept across a reset yet (the first choice of
+ each preset after boot pays it again). The FIR design costs 85 times more on the P4 than on the host (5 ms): not
+ looked into.
 - NAM models run on the portable int16 engine (`wavenet_int16.hpp`, power-of-two requantization, scales calibrated at load from the
  float engine on a built-in signal) when `JAMZERO_WAVENET_INT16` is ON (default; host). `loadNeuralModel(..., WaveNetPrecision::Float32)`
  gives the float reference (golden tests use it). The layer and head loops run through a kernel registry

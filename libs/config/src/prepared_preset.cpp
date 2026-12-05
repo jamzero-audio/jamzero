@@ -14,12 +14,14 @@ bool fail(std::string* error, const std::string& msg) {
 
 }  // namespace
 
-bool preparePreset(IFileSource& source, const LoadedPackage& package, size_t index, PreparedPreset& out, std::string* error) {
+bool preparePreset(IFileSource& source, const LoadedPackage& package, size_t index, PreparedPreset& out, std::string* error,
+                   guitar::ModelLoad load) {
     if (index >= package.presets.size()) return fail(error, "preset index out of range");
-    return preparePresetDoc(source, package, package.presets[index], out, error);
+    return preparePresetDoc(source, package, package.presets[index], out, error, load);
 }
 
-bool preparePresetDoc(IFileSource& source, const LoadedPackage& package, const PresetDoc& doc, PreparedPreset& out, std::string* error) {
+bool preparePresetDoc(IFileSource& source, const LoadedPackage& package, const PresetDoc& doc, PreparedPreset& out, std::string* error,
+                      guitar::ModelLoad load) {
     const uint32_t rate = package.config.audio.sampleRate;
 
     PreparedPreset p;
@@ -32,7 +34,7 @@ bool preparePresetDoc(IFileSource& source, const LoadedPackage& package, const P
     if (!doc.modelPath.empty()) {
         if (!readPackageFile(source, package.limits, doc.modelPath, package.limits.maxModelBytes, bytes, &err)) return fail(error, err);
         p.model = guitar::loadNeuralModel(std::string_view(reinterpret_cast<const char*>(bytes.data()), bytes.size()), &err,
-                                          doc.activation, guitar::NeuralEngine::Native, guitar::WaveNetPrecision::BuildDefault, rate);
+                                          doc.activation, guitar::NeuralEngine::Native, guitar::WaveNetPrecision::BuildDefault, rate, load);
         if (!p.model) return fail(error, doc.modelPath + ": " + err);
         const uint32_t trained = p.model->info().trainedSampleRate;
         if (trained != 0 && trained != rate) {

@@ -26,6 +26,8 @@ jamzero_add_test(test_realtime_alloc SOURCES test_realtime_alloc.cpp
 set(JAMZERO_FIXTURE_DEF "JAMZERO_FIXTURE_DIR=\"${CMAKE_SOURCE_DIR}/tests/fixtures/guitar\"")
 jamzero_add_test(test_convolver SOURCES test_convolver.cpp LIBS jamzero::dsp jamzero::testkit)
 jamzero_add_test(test_neural SOURCES test_neural.cpp LIBS jamzero::guitar jamzero::testkit)
+jamzero_add_test(test_design_cache SOURCES test_design_cache.cpp LIBS jamzero::guitar jamzero::testkit jamzero_json)
+target_include_directories(test_design_cache PRIVATE ${CMAKE_SOURCE_DIR}/libs/guitar/src)
 jamzero_add_test(test_nam SOURCES test_nam.cpp LIBS jamzero::guitar jamzero::testkit jamzero::alloc_guard jamzero_json)
 jamzero_add_test(test_wavenet_int16 SOURCES test_wavenet_int16.cpp LIBS jamzero::guitar jamzero::testkit)
 target_include_directories(test_wavenet_int16 PRIVATE ${CMAKE_SOURCE_DIR}/libs/guitar/src)
@@ -40,7 +42,7 @@ jamzero_add_test(test_tuner SOURCES test_tuner.cpp LIBS jamzero::tuner jamzero::
 jamzero_add_test(test_player SOURCES test_player.cpp LIBS jamzero::player)
 jamzero_add_test(test_media SOURCES test_media.cpp LIBS jamzero::player jamzero::alloc_guard)
 target_compile_definitions(test_player PRIVATE JAMZERO_PLAYER_FIXTURE_DIR="${CMAKE_SOURCE_DIR}/tests/fixtures/player")
-foreach(t test_tuner test_stages test_neural test_nam test_wavenet_int16 test_fir_amp test_guitar_chain test_guitar_realtime test_config test_authoring)
+foreach(t test_tuner test_stages test_neural test_design_cache test_nam test_wavenet_int16 test_fir_amp test_guitar_chain test_guitar_realtime test_config test_authoring)
     target_compile_definitions(${t} PRIVATE ${JAMZERO_FIXTURE_DEF})
 endforeach()
 jamzero_add_test(test_schemas SOURCES test_schemas.cpp LIBS jamzero::config jamzero_json

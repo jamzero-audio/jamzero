@@ -7,6 +7,7 @@
 #include <cstring>
 #include <vector>
 
+#include "design_cache.hpp"
 #include "native_wavenet.hpp"
 #include "wavenet_int16_kernel.hpp"
 
@@ -550,14 +551,20 @@ inline std::vector<float> makeWaveNetCalibrationSignal(uint32_t sampleRate) {
     return x;
 }
 
-// Ranges of the network's activations on the calibration signal, from the float engine (load time only)
+// Ranges of the network's activations on the calibration signal, from the float engine (load time only); kept in the
+// calibration cache, so the same network loaded again (another preset, the same preset chosen again) is not run again
 template <int C>
 WaveNetRanges calibrateWaveNet(const WaveNetSpec& spec, uint32_t sampleRate) {
-    NativeWaveNet<C> net(spec);
-    const std::vector<float> signal = makeWaveNetCalibrationSignal(sampleRate);
-    WaveNetRanges ranges;
-    net.measureRanges(signal.data(), static_cast<uint32_t>(signal.size()), ranges);
-    return ranges;
+    ContentKey key;
+    key.value(C).value(sampleRate).value(spec.channels).value(spec.headKernel).value(spec.leakySlope);
+    key.add(spec.kernelSizes).add(spec.dilations).add(spec.weights);
+    return waveNetCalibrationCache().get(key, [&] {
+        NativeWaveNet<C> net(spec);
+        const std::vector<float> signal = makeWaveNetCalibrationSignal(sampleRate);
+        WaveNetRanges ranges;
+        net.measureRanges(signal.data(), static_cast<uint32_t>(signal.size()), ranges);
+        return ranges;
+    });
 }
 
 }  // namespace jamzero::guitar

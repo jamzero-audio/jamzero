@@ -48,8 +48,8 @@ private:
 template <int C>
 class WaveNetInt16Model final : public NeuralModel {
 public:
-    WaveNetInt16Model(const WaveNetSpec& spec, NeuralModelInfo info)
-        : net_(spec, calibrateWaveNet<C>(spec, kCalibrationRate)), info_(std::move(info)) {
+    WaveNetInt16Model(const WaveNetSpec& spec, NeuralModelInfo info, ModelLoad load)
+        : net_(spec, load == ModelLoad::Run ? calibrateWaveNet<C>(spec, kCalibrationRate) : uncalibrated(spec)), info_(std::move(info)) {
         info_.engineCost.name = "native_wavenet" + std::to_string(C) + "_int16";
         info_.engineCost.stateBytes = net_.stateBytes();
         info_.engineCost.scratchBytes = net_.scratchBytes();
@@ -64,20 +64,29 @@ public:
 
 private:
     static constexpr uint32_t kCalibrationRate = 48000;
+    // Unit ranges: the engine's shape and memory, scales that are not meant to play
+    static WaveNetRanges uncalibrated(const WaveNetSpec& spec) {
+        WaveNetRanges r;
+        r.maxX.assign(spec.kernelSizes.size(), 1.0f);
+        r.maxZ.assign(spec.kernelSizes.size(), 1.0f);
+        r.maxHead = 1.0f;
+        return r;
+    }
     NativeWaveNetInt16<C> net_;
     NeuralModelInfo info_;
 };
 
 // Builds the NAM engine selected at build time (JAMZERO_WAVENET_INT16) unless float32 is requested
 template <int C>
-std::unique_ptr<NeuralModel> makeWaveNet(const WaveNetSpec& spec, NeuralModelInfo info, WaveNetPrecision precision) {
+std::unique_ptr<NeuralModel> makeWaveNet(const WaveNetSpec& spec, NeuralModelInfo info, WaveNetPrecision precision, ModelLoad load) {
 #if JAMZERO_WAVENET_INT16
     if (precision == WaveNetPrecision::BuildDefault) {
         info.quantized = true;
-        return std::make_unique<WaveNetInt16Model<C>>(spec, info);
+        return std::make_unique<WaveNetInt16Model<C>>(spec, info, load);
     }
 #else
     (void)precision;
+    (void)load;
 #endif
     return std::make_unique<WaveNetModel<C>>(spec, info);
 }
@@ -296,7 +305,7 @@ const std::vector<uint32_t>& supportedHiddenUnits() {
 bool rtneuralEngineAvailable() noexcept { return JAMZERO_WITH_RTNEURAL != 0; }
 
 std::unique_ptr<NeuralModel> loadNeuralModel(std::string_view text, std::string* error, ActivationMode activation,
-                                             NeuralEngine engine, WaveNetPrecision precision, uint32_t sampleRate) {
+                                             NeuralEngine engine, WaveNetPrecision precision, uint32_t sampleRate, ModelLoad load) {
     if (text.size() > kMaxModelJsonBytes) {
         fail(error, "model file is larger than " + std::to_string(kMaxModelJsonBytes) + " bytes");
         return nullptr;
@@ -319,7 +328,7 @@ std::unique_ptr<NeuralModel> loadNeuralModel(std::string_view text, std::string*
                 fail(error, "FIR amp profiles run on the native engine only");
                 return nullptr;
             }
-            return makeFirAmpModel(text, sampleRate, error);
+            return makeFirAmpModel(text, sampleRate, error, load);
         }
         if (root.is_object() && root.contains("architecture")) {
             // Neural Amp Modeler document
@@ -331,8 +340,8 @@ std::unique_ptr<NeuralModel> loadNeuralModel(std::string_view text, std::string*
             if (!parseNamModel(text, spec, info, error)) return nullptr;
             info.activation = activation;
             info.engine = engine;
-            if (spec.channels == 3) return makeWaveNet<3>(spec, info, precision);
-            if (spec.channels == 8) return makeWaveNet<8>(spec, info, precision);
+            if (spec.channels == 3) return makeWaveNet<3>(spec, info, precision, load);
+            if (spec.channels == 8) return makeWaveNet<8>(spec, info, precision, load);
             fail(error, "unsupported NAM channel count");
             return nullptr;
         }

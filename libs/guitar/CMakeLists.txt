@@ -1,6 +1,7 @@
 add_library(jamzero_guitar STATIC
     src/neural_model.cpp
     src/nam_model.cpp
+    src/design_cache.cpp
     src/fir_amp_design.cpp
     src/fir_amp.cpp
     src/neural_amp.cpp

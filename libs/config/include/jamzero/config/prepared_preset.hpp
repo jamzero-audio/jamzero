@@ -22,10 +22,13 @@ struct PreparedPreset {
     bool impulseNormalize = false;
 };
 
-// Loads the model and impulse response of preset `index` (hashes are checked again); control thread only
-bool preparePreset(IFileSource& source, const LoadedPackage& package, size_t index, PreparedPreset& out, std::string* error);
+// Loads the model and impulse response of preset `index` (hashes are checked again); control thread only. `load` Check
+// validates and costs the model without making it playable (the package check: no calibration, no filter design)
+bool preparePreset(IFileSource& source, const LoadedPackage& package, size_t index, PreparedPreset& out, std::string* error,
+                   guitar::ModelLoad load = guitar::ModelLoad::Run);
 // The same for a document that is not (or not yet) in the package: an edited preset whose model or cabinet was changed
-bool preparePresetDoc(IFileSource& source, const LoadedPackage& package, const PresetDoc& doc, PreparedPreset& out, std::string* error);
+bool preparePresetDoc(IFileSource& source, const LoadedPackage& package, const PresetDoc& doc, PreparedPreset& out, std::string* error,
+                      guitar::ModelLoad load = guitar::ModelLoad::Run);
 
 // Installs a prepared preset into a running chain. Everything is checked before the chain is touched, so a
 // failure leaves the previous sound unchanged. The chain must have been prepared at `sampleRate`.

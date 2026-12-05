@@ -19,6 +19,10 @@ enum class NeuralEngine { Native, RTNeural };
 // Arithmetic of the native WaveNet engine: the build default (int16 with JAMZERO_WAVENET_INT16, else float32) or float32 as reference
 enum class WaveNetPrecision { BuildDefault, Float32 };
 
+// Run: a model ready to play. Check: validated and costed the same way, but not playable (a NAM network is not calibrated,
+// a FIR amp's filters are not designed), for a package check that must not spend seconds per preset
+enum class ModelLoad { Run, Check };
+
 // Describes a loaded network; every supported shape is listed explicitly
 struct NeuralModelInfo {
     std::string name;
@@ -101,7 +105,14 @@ std::unique_ptr<NeuralModel> loadNeuralModel(std::string_view json, std::string*
                                              ActivationMode activation = ActivationMode::Fast,
                                              NeuralEngine engine = NeuralEngine::Native,
                                              WaveNetPrecision precision = WaveNetPrecision::BuildDefault,
-                                             uint32_t sampleRate = 48000);
+                                             uint32_t sampleRate = 48000, ModelLoad load = ModelLoad::Run);
+
+// Load-time results reused (NAM calibrations, FIR amp filters, kept by the content they come from) and computed, since start
+struct ModelCacheStats {
+    uint64_t hits = 0;
+    uint64_t misses = 0;
+};
+ModelCacheStats modelCacheStats() noexcept;
 
 // True when the RTNeural engine was compiled in (JAMZERO_WITH_RTNEURAL)
 bool rtneuralEngineAvailable() noexcept;

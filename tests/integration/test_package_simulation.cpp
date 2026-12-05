@@ -4,6 +4,7 @@
 #include <fstream>
 #include <string>
 
+#include "jamzero/guitar/neural_model.hpp"
 #include "jamzero/config/authoring.hpp"
 #include "jamzero/config/package.hpp"
 #include "jamzero/desktop/directory_file_source.hpp"
@@ -144,6 +145,17 @@ TEST_CASE("The shipped fixture packages validate from the filesystem") {
         config::PackageReport report;
         CHECK_MESSAGE(config::loadPackage(source, config::PackageLimits{}, package, report), report.message());
     }
+}
+
+TEST_CASE("Checking a package neither calibrates its NAM models nor designs its FIR amps") {
+    desktop::DirectoryFileSource source("tests/fixtures/packages/p4bench");
+    config::LoadedPackage package;
+    config::PackageReport report;
+    const guitar::ModelCacheStats before = guitar::modelCacheStats();
+    REQUIRE_MESSAGE(config::loadPackage(source, config::PackageLimits{}, package, report), report.message());
+    CHECK(guitar::modelCacheStats().misses == before.misses);
+    CHECK(guitar::modelCacheStats().hits == before.hits);
+    CHECK(report.presets.size() == package.presets.size());
 }
 
 TEST_CASE("DirectoryFileSource only reads regular files inside its root") {

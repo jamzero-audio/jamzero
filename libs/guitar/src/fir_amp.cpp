@@ -6,6 +6,7 @@
 
 #include <nlohmann/json.hpp>
 
+#include "design_cache.hpp"
 #include "jamzero/handoff.hpp"
 
 namespace jamzero::guitar {
@@ -256,8 +257,8 @@ private:
 // Model interface of the FIR amp
 class FirAmpModel final : public NeuralModel {
 public:
-    FirAmpModel(const FirAmpProfile& profile, uint32_t sampleRate)
-        : amp_(profile, sampleRate),
+    FirAmpModel(const FirAmpProfile& profile, uint32_t sampleRate, ModelLoad load)
+        : amp_(profile, sampleRate, load == ModelLoad::Run),
           link_(std::make_shared<FirAmpLink>()),
           controls_(std::make_shared<FirAmpControls>(profile, sampleRate, link_, amp_.postCoefficients())) {
         info_.name = profile.name;
@@ -354,14 +355,14 @@ bool parseFirAmpProfile(std::string_view text, FirAmpProfile& profile, std::stri
     return true;
 }
 
-std::unique_ptr<NeuralModel> makeFirAmpModel(std::string_view text, uint32_t sampleRate, std::string* error) {
+std::unique_ptr<NeuralModel> makeFirAmpModel(std::string_view text, uint32_t sampleRate, std::string* error, ModelLoad load) {
     if (!isFirAmpSampleRate(sampleRate)) {
         fail(error, "the FIR amp runs at 44100 or 48000 Hz, not " + std::to_string(sampleRate));
         return nullptr;
     }
     FirAmpProfile profile;
     if (!parseFirAmpProfile(text, profile, error)) return nullptr;
-    return std::make_unique<FirAmpModel>(profile, sampleRate);
+    return std::make_unique<FirAmpModel>(profile, sampleRate, load);
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -566,6 +567,14 @@ FirAmp::Settings FirAmp::computeSettings(const FirAmpProfile& profile, uint32_t 
 }
 
 std::vector<float> FirAmp::designPost(const FirAmpProfile& profile, uint32_t sampleRate) {
+    // The design depends only on these: a profile's output filter at a cab setting is designed once (design cache)
+    ContentKey key;
+    key.value('o').value(sampleRate).value(profile.hasCab).value(profile.ampOutput).value(profile.cab);
+    key.value(profile.knobs.cabHighShift).value(profile.knobs.cabLowShift).value(profile.knobs.cabCharacter);
+    return firTapsCache().get(key, [&] { return designPostUncached(profile, sampleRate); });
+}
+
+std::vector<float> FirAmp::designPostUncached(const FirAmpProfile& profile, uint32_t sampleRate) {
     // A profile without cab gets a flat one (no DC), so the cab parameters and the filter length stay the same
     firamp::Table cab = profile.cab;
     if (!profile.hasCab) {
@@ -581,10 +590,27 @@ std::vector<float> FirAmp::designPost(const FirAmpProfile& profile, uint32_t sam
     return taps;
 }
 
-FirAmp::FirAmp(const FirAmpProfile& profile, uint32_t sampleRate) : s_(computeSettings(profile, sampleRate)) {
-    std::vector<float> pre = firamp::convertTaps(firamp::designFir(profile.ampInput, firamp::kPreTaps, firamp::kPreFirstCall), firamp::kPreTaps, sampleRate);
-    std::reverse(pre.begin(), pre.end());
-    padTaps(pre);
+FirAmp::FirAmp(const FirAmpProfile& profile, uint32_t sampleRate, bool design) : s_(computeSettings(profile, sampleRate)) {
+    if (!design) {
+        std::vector<float> pre = firamp::convertTaps(std::vector<float>(firamp::kPreTaps, 0.0f), firamp::kPreTaps, sampleRate);
+        std::vector<float> post = firamp::convertTaps(std::vector<float>(firamp::kPostTaps, 0.0f), firamp::kPostTaps, sampleRate);
+        padTaps(pre);
+        padTaps(post);
+        pre_.set(pre);
+        post_.set(post);
+        hum_.assign(static_cast<size_t>(std::lround(kHumSeconds * sampleRate)), 0.0f);
+        rampGroups_ = static_cast<uint32_t>(std::max(1L, std::lround(kRampSeconds * sampleRate / kGroup)));
+        reset();
+        return;
+    }
+    ContentKey key;
+    key.value('i').value(sampleRate).value(profile.ampInput);
+    const std::vector<float> pre = firTapsCache().get(key, [&] {
+        std::vector<float> taps = firamp::convertTaps(firamp::designFir(profile.ampInput, firamp::kPreTaps, firamp::kPreFirstCall), firamp::kPreTaps, sampleRate);
+        std::reverse(taps.begin(), taps.end());
+        padTaps(taps);
+        return taps;
+    });
     pre_.set(pre);
     post_.set(designPost(profile, sampleRate));
     hum_.assign(static_cast<size_t>(std::lround(kHumSeconds * sampleRate)), 0.0f);

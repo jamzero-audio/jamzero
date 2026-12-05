@@ -165,13 +165,14 @@ bool loadPackage(IFileSource& source, const PackageLimits& limits, LoadedPackage
         return false;
     }
 
-    // 5-7. Models, impulse responses and memory: a dry run of the real preparation path for every preset
+    // 5-7. Models, impulse responses and memory: a dry run of the real preparation path for every preset, without what makes a
+    // model playable (calibration, filter design: seconds per preset on the ESP32-P4), which runs when a preset is chosen
     const AudioSettings& audio = pkg.config.audio;
     std::vector<uint64_t> sizes;
     for (size_t i = 0; i < pkg.presets.size(); ++i) {
         if (pkg.config.presets[i].discovered) continue;  // checked when chosen
         PreparedPreset prepared;
-        if (!preparePreset(source, pkg, i, prepared, &err)) {
+        if (!preparePreset(source, pkg, i, prepared, &err, guitar::ModelLoad::Check)) {
             report.errors.push_back(pkg.presets[i].id + ": " + err);
             continue;
         }

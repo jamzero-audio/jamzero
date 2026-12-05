@@ -181,6 +181,8 @@ struct App {
 
     uint32_t budgetCycles = 0;  // one block at the real clock
     TaskHandle_t audioTask = nullptr;
+    TaskHandle_t netWakeTask = nullptr;  // relays the audio task's wake to the network task
+    std::atomic<bool> netWakeQueued{false};  // a wake datagram waits in the socket (at most one: lwIP queues 6 datagrams per socket)
     TaskHandle_t playerTask = nullptr;
     SemaphoreHandle_t burstDone = nullptr;
     esp_timer_handle_t pacer = nullptr;
@@ -351,17 +353,54 @@ void handlePing(App& a, const uint8_t* p, uint32_t n, const network::Endpoint& f
 }
 #endif
 
-// Network task: receives datagrams, then pumps and sends the AoO session, as in the simulator
+// Audio task, once per block (UdpSocket::wake): a task notification, which never waits (a send goes through lwIP's locks)
+void wakeNetwork(void* context) {
+    xTaskNotifyGive(static_cast<TaskHandle_t>(context));
+}
+
+// Relays the audio task's wake to the network task: one byte to the node's own socket through the loopback interface, so the
+// network task's wait for a datagram ends (a select() over the socket and an eventfd stalled core 0 for 13 ms at times)
+constexpr uint8_t kWakeByte = 0x57;
+bool isWake(const uint8_t* p, uint32_t n, const network::Endpoint& from) {
+    return n == 1 && p[0] == kWakeByte && from.ipv4 == 0x7F000001u;
+}
+void netWakeTaskMain(void*) {
+    App& a = *app;
+    int fd = -1;
+    for (;;) {
+        ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
+        const uint16_t port = a.transport.port();
+        if (!a.transport.isOpen() || port == 0) continue;
+        if (fd < 0) fd = ::socket(AF_INET, SOCK_DGRAM, IPPROTO_IP);  // once the stack is up
+        if (fd < 0 || a.netWakeQueued.exchange(true, std::memory_order_acq_rel)) continue;
+        sockaddr_in to{};
+        to.sin_family = AF_INET;
+        to.sin_addr.s_addr = htonl(0x7F000001u);
+        to.sin_port = htons(port);
+        if (::sendto(fd, &kWakeByte, 1, MSG_DONTWAIT, reinterpret_cast<sockaddr*>(&to), sizeof(to)) != 1) {
+            a.netWakeQueued.store(false, std::memory_order_release);
+        }
+    }
+}
+
+// Network task: receives datagrams, then pumps and sends the AoO session, as in the simulator. It runs when a datagram
+// arrives, when the audio task has queued a block (so it is sent, and the next received one made, at once) and at least
+// every millisecond.
 void networkTaskMain(void*) {
     App& a = *app;
     uint8_t packet[1536];
     TickType_t last = xTaskGetTickCount();
     for (;;) {
         if (a.transport.isOpen()) {
-            // The wait for a datagram is the loop's pacing; whatever else already arrived is drained without waiting
+            // The wait for a datagram (or the audio task's wake) is the loop's pacing; whatever else already arrived is drained
             network::Endpoint from;
             uint32_t n = a.transport.receive(packet, sizeof(packet), from, 1);
             for (int drained = 0; n > 0 && drained < 16; ++drained) {
+                if (isWake(packet, n, from)) {
+                    a.netWakeQueued.store(false, std::memory_order_release);
+                    n = a.transport.receive(packet, sizeof(packet), from, 0);
+                    continue;
+                }
                 noteSource(a, from);
 #if CONFIG_JAMZERO_PAIR_ROLE
                 if (n >= 6 && std::memcmp(packet, "JZPNG", 5) == 0) {
@@ -1337,6 +1376,12 @@ void controlTaskMain(void*) {
 #endif
     a.controller = std::make_unique<node::NodeController>(a.host, *a.audioIn, a.transport, a.clock, settings);
 
+    // The network task runs as soon as the audio task has queued a block
+    if (xTaskCreatePinnedToCore(netWakeTaskMain, "net-wake", 3072, nullptr, kNetworkPriority + 1, &a.netWakeTask, kControlCore) == pdPASS) {
+        a.transport.setWake(wakeNetwork, a.netWakeTask);
+    } else {
+        std::printf("network wake unavailable: the network task polls every millisecond\n");
+    }
     xTaskCreatePinnedToCore(audioTaskMain, "audio", 12288, nullptr, kAudioPriority, &a.audioTask, kAudioCore);
     // 16 KB: with AoO's network client built in, AoO keeps larger packet buffers on the stack when it sends (8 KB overflowed in send_ping)
     xTaskCreatePinnedToCore(networkTaskMain, "net", 16384, nullptr, kNetworkPriority, nullptr, kControlCore);
@@ -1482,6 +1527,11 @@ void controlTaskMain(void*) {
                         static_cast<unsigned long long>(ns.packetsReceived), static_cast<unsigned long long>(ns.packetsSent),
                         static_cast<unsigned long long>(ns.blocksDropped), static_cast<unsigned long long>(ns.blocksResent),
                         static_cast<unsigned long long>(ns.bufferUnderruns));
+            std::printf("  handoff: tx mean %.0f us max %.0f us, rx mean %.0f us max %.0f us, rx queue underruns %llu trimmed %llu, "
+                        "jitter buffer overruns %llu\n",
+                        ns.txHandoffMeanUs, ns.txHandoffMaxUs, ns.rxHandoffMeanUs, ns.rxHandoffMaxUs,
+                        static_cast<unsigned long long>(ns.rxQueueUnderruns), static_cast<unsigned long long>(ns.rxQueueTrimmed),
+                        static_cast<unsigned long long>(ns.bufferOverruns));
             const network::ClockSyncStatus cs = a.host.current()->node->clockStatus();
             if (cs.peers > 0) {
                 std::printf("  clock: %s %08x, %s, %.2f ppm, round trip %.2f ms, %u nodes\n", cs.isReference ? "reference (us)" : "following",

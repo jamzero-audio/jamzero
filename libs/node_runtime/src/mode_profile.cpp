@@ -39,6 +39,7 @@ config::RoomConfig makeDeviceRoom(const SavedRoom& room, uint16_t port) {
         p.port = port;
         p.hasReceive = true;
         p.receiveSink = static_cast<uint32_t>(i + 1);
+        p.channels = 2;  // every node sends stereo (a mono stream is copied to both sides)
         r.peers.push_back(std::move(p));
     }
     return r;
@@ -113,7 +114,7 @@ bool buildModePlan(const config::LoadedPackage& package, const ModeOptions& opti
         SendStreamConfig send;
         send.busInputId = kLocalInputId;
         send.aooStreamId = kLocalSendStreamId;
-        if (guitar) send.channels = 1;  // the room hears the mean of the two sides
+        // Stereo in every mode: the chain's stereo effects and a stereo track reach the room as they are heard here
         bool discovered = false;
         for (const auto& p : peers) {
             if (p.discover) discovered = true;  // sent to whatever sink each member reserves for us (DiscoveryConfig)

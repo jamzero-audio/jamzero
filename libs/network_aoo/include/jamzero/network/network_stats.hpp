@@ -16,6 +16,7 @@ struct NetworkStats {
     uint64_t blocksDropped = 0;
     uint64_t blocksResent = 0;     // blocks recovered through resend requests
     uint64_t blocksXRun = 0;       // empty blocks caused by a source xrun
+    uint64_t sinkSilentBlocks = 0; // blocks a sink holding a stream did not make (AoO busy or not ready): played as silence
     uint64_t framesResent = 0;     // source side: frames re-sent on request (retransmissions)
     uint64_t bufferOverruns = 0;   // jitter buffer overrun events
     uint64_t bufferUnderruns = 0;  // jitter buffer underrun events
@@ -41,7 +42,7 @@ struct NetworkStats {
     double jitterBufferFill = -1.0;
     // Jitter buffer fill in seconds averaged over about 1 s (mean over the receive streams), -1 while none is measured
     double jitterBufferFillSeconds = -1.0;
-    double jitterBufferFillMinSeconds = -1.0;  // lowest fill seen since the last stats() (receive streams together)
+    double jitterBufferFillMinSeconds = -1.0;  // lowest fill of the last whole 5 s window (receive streams together), -1: none
     double activeLatencySeconds = -1.0;        // depth of the streams whose fill is measured (largest)
     // Rate the recentering stamps a sink's clock with (ppm, largest in magnitude over the receive streams); 0 when centered
     double recenterPpm = 0.0;

@@ -86,11 +86,15 @@ struct SendStream {
     std::array<std::atomic<uint64_t>, kStampSlots> pushedNs{};  // when each queued block was pushed
     uint64_t written = 0;  // audio thread
     uint64_t taken = 0;    // network thread
+    std::atomic<double> driftPpmOut{0.0};  // AoO's estimate of this source's clock, published for stats()
 };
+
+constexpr double kFillMinWindowSeconds = 5.0;
 
 struct ReceiveStream {
     uint32_t id = 0;
     uint32_t channels = 0;
+    uint32_t remoteChannels = 0;  // the stream's own channel count (its format); a mono stream is copied to every channel
     AooSink::Ptr sink;
     BlockRing ring;
     std::vector<float> scratch;
@@ -119,7 +123,12 @@ struct ReceiveStream {
     double warpTicks = 0.0;        // NTP units added to the sink's stamps
     uint64_t fillSampleBlocks = 0; // blocks made since the fill was last read
     std::atomic<double> fillOut{-1.0}, ppmOut{0.0};
-    std::atomic<double> fillMin{1e9};  // lowest since the last stats()
+    double fillMin = 1e9;                 // lowest of the current window (network thread)
+    double fillMinWindowStart = -1.0;     // seconds (session clock)
+    std::atomic<double> fillMinOut{-1.0}; // lowest of the last whole window, -1: none; every reader sees the same
+    // Published by the network thread for stats(): only that thread may call into AoO (see stats())
+    std::atomic<uint32_t> activeOut{0};
+    std::atomic<double> ratioOut{-1.0};
 };
 
 // User data passed to AoO's poll-mode event handlers
@@ -147,7 +156,7 @@ struct AooSession::Impl {
     uint64_t ntpBlockDelta = 0;
 
     Counter packetsSent, packetsReceived, bytesSent, bytesReceived, malformed;
-    Counter blocksDropped, blocksResent, blocksXRun, framesResent, bufferOverruns, bufferUnderruns;
+    Counter blocksDropped, blocksResent, blocksXRun, framesResent, bufferOverruns, bufferUnderruns, sinkSilent;
     Counter streamStarts, streamStops, txOverruns, rxUnderruns, rxOverruns, rxTrimmed;
     HandoffMeter txHandoff;  // written by the network thread
     HandoffMeter rxHandoff;  // written by the audio thread
@@ -306,6 +315,9 @@ void AooSession::Impl::handleEvent(ReceiveStream* sink, SendStream*, const AooEv
         case kAooEventStreamStart:
             streamStarts.add();
             if (sink) sink->startedAt = nowSeconds;
+            break;
+        case kAooEventFormatChange:
+            if (sink && e.formatChange.format) sink->remoteChannels = static_cast<uint32_t>(std::max<AooInt32>(e.formatChange.format->numChannels, 0));
             break;
         case kAooEventStreamStop: streamStops.add(); break;
         case kAooEventBlockDrop: blocksDropped.add(static_cast<uint64_t>(std::max<int32_t>(e.blockDrop.count, 0))); break;
@@ -556,6 +568,11 @@ void AooSession::pump(uint64_t ntpNow) {
             t += static_cast<uint64_t>(static_cast<int64_t>(r->warpTicks));
             const AooError err = r->sink->process(r->ptrs.data(), static_cast<AooInt32>(frames), t, nullptr, nullptr);
             const bool valid = err == kAooOk;
+            if (!valid && !r->remotes.empty()) impl_->sinkSilent.add();
+            // A mono stream into a stereo slot: in the middle, not on the left alone (AoO leaves the other channels silent)
+            if (valid && r->remoteChannels == 1) {
+                for (uint32_t c = 1; c < r->channels; ++c) std::copy(r->ptrs[0], r->ptrs[0] + frames, r->ptrs[c]);
+            }
             r->producedNs[r->produced % kStampSlots].store(impl_->nowNs(), std::memory_order_relaxed);  // published by the write
             AudioBlock produced{r->ptrs.data(), r->channels, frames, 0};
             bool ok = valid ? r->ring.tryWrite(ConstAudioBlock(produced), true) : r->ring.tryWriteSilence(frames, false);
@@ -583,6 +600,10 @@ void AooSession::pump(uint64_t ntpNow) {
             s->source->process(s->ptrs.data(), static_cast<AooInt32>(block.frames), t);
             impl_->sourcesFed = true;
         }
+        double sr = 0.0;
+        if (queued > 0 && s->source->getRealSampleRate(sr) == kAooOk && sr > 0.0) {
+            s->driftPpmOut.store((sr / impl_->config.sampleRate - 1.0) * 1e6, std::memory_order_relaxed);
+        }
     }
 
     // Diagnostics
@@ -598,20 +619,32 @@ void AooSession::pump(uint64_t ntpNow) {
 // back to the depth
 void AooSession::Impl::recenter(ReceiveStream& r, uint64_t blocks) {
     const RemoteSource* src = nullptr;
+    uint32_t active = 0;
     for (const auto& remote : r.remotes) {
-        if (remote.active) src = &remote;
+        if (remote.active) {
+            src = &remote;
+            ++active;
+        }
     }
+    r.activeOut.store(active, std::memory_order_relaxed);
     constexpr double kSettleSeconds = 1.0;  // after a start or a depth change AoO buffers again: the fill means nothing yet
     double ratio = 0.0;
     AooEndpoint ep{};
     if (src) ep = AooEndpoint{src->peer->bytes, src->peer->length, src->id};
     if (!src || nowSeconds - r.startedAt < kSettleSeconds || nowSeconds - r.changedAt < kSettleSeconds) {
         r.fillAverage = -1.0;
-        r.fillSampleBlocks = 0;
+        r.fillMin = 1e9;  // a new window once the fill means something again
+        r.fillMinWindowStart = -1.0;
+        r.fillMinOut.store(-1.0, std::memory_order_relaxed);
         r.correcting = false;
         r.warpPpm = 0.0;
         r.fillOut.store(-1.0, std::memory_order_relaxed);
         r.ppmOut.store(0.0, std::memory_order_relaxed);
+        // AoO's own fill ratio is still published (stats()), at the same pace as below
+        r.fillSampleBlocks += blocks;
+        if (r.fillSampleBlocks < 8) return;
+        r.fillSampleBlocks = 0;
+        r.ratioOut.store(src && r.sink->getBufferFillRatio(ep, ratio) == kAooOk ? ratio : -1.0, std::memory_order_relaxed);
         return;
     }
     // About one second of average: the fill moves by a block with every packet and every block made. Read every 8 blocks
@@ -621,8 +654,16 @@ void AooSession::Impl::recenter(ReceiveStream& r, uint64_t blocks) {
     blocks = r.fillSampleBlocks;
     r.fillSampleBlocks = 0;
     if (r.sink->getBufferFillRatio(ep, ratio) != kAooOk) return;
+    r.ratioOut.store(ratio, std::memory_order_relaxed);
     const double fill = ratio * r.capacitySeconds;
-    if (fill < r.fillMin.load(std::memory_order_relaxed)) r.fillMin.store(fill, std::memory_order_relaxed);
+    // Lowest fill per window of kFillMinWindowSeconds (the P4's status line prints every 5 s); stats() only reads it
+    if (r.fillMinWindowStart < 0.0) r.fillMinWindowStart = nowSeconds;
+    r.fillMin = std::min(r.fillMin, fill);
+    if (nowSeconds - r.fillMinWindowStart >= kFillMinWindowSeconds) {
+        r.fillMinOut.store(r.fillMin, std::memory_order_relaxed);
+        r.fillMin = 1e9;
+        r.fillMinWindowStart = nowSeconds;
+    }
     const double blockSeconds = static_cast<double>(config.blockFrames) / config.sampleRate;
     const double alpha = std::min(1.0, static_cast<double>(blocks) * blockSeconds / 1.0);
     if (r.fillAverage < 0.0) {
@@ -695,6 +736,9 @@ void AooSession::onPacket(const uint8_t* data, uint32_t size, const Endpoint& fr
     if (!handled) impl_->malformed.add();
 }
 
+// Any thread. It never calls into AoO: on ESP-IDF a sink's per-source lock is a pthread rwlock whose try-lock fails while
+// another thread is inside it, even a reader, and AoO's process() then makes a block of silence and skips the next one
+// (a click the receiver heard every 5-20 s: the status, the screen and the control protocol each read the fill here)
 NetworkStats AooSession::stats() {
     NetworkStats s;
     const Impl& i = *impl_;
@@ -706,6 +750,7 @@ NetworkStats AooSession::stats() {
     s.blocksDropped = i.blocksDropped.get();
     s.blocksResent = i.blocksResent.get();
     s.blocksXRun = i.blocksXRun.get();
+    s.sinkSilentBlocks = i.sinkSilent.get();
     s.framesResent = i.framesResent.get();
     s.bufferOverruns = i.bufferOverruns.get();
     s.bufferUnderruns = i.bufferUnderruns.get();
@@ -727,25 +772,19 @@ NetworkStats AooSession::stats() {
 
     for (const auto& snd : i.sends) {
         s.txQueueDepth = std::max(s.txQueueDepth, snd->ring.size());
-        double sr = 0.0;
-        if (snd->source->getRealSampleRate(sr) == kAooOk && sr > 0.0) {
-            const double ppm = (sr / i.config.sampleRate - 1.0) * 1e6;
-            if (std::abs(ppm) > std::abs(s.driftPpm)) s.driftPpm = ppm;
-        }
+        const double ppm = snd->driftPpmOut.load(std::memory_order_relaxed);
+        if (std::abs(ppm) > std::abs(s.driftPpm)) s.driftPpm = ppm;
     }
     double fillSum = 0.0;
     uint32_t fillCount = 0;
     uint32_t minDepth = 0xFFFFFFFFu;
     for (const auto& r : i.receives) {
         minDepth = std::min(minDepth, r->ring.size());
-        for (const auto& remote : r->remotes) {
-            if (remote.active) ++s.activeStreams;
-            double ratio = 0.0;
-            AooEndpoint ep{remote.peer->bytes, remote.peer->length, remote.id};
-            if (r->sink->getBufferFillRatio(ep, ratio) == kAooOk) {
-                fillSum += ratio;
-                ++fillCount;
-            }
+        s.activeStreams += r->activeOut.load(std::memory_order_relaxed);
+        const double ratio = r->ratioOut.load(std::memory_order_relaxed);
+        if (ratio >= 0.0) {
+            fillSum += ratio;
+            ++fillCount;
         }
     }
     s.rxQueueDepth = i.receives.empty() ? 0 : minDepth;
@@ -758,8 +797,8 @@ NetworkStats AooSession::stats() {
             ++fillSecondsCount;
             s.activeLatencySeconds = std::max(s.activeLatencySeconds, r->latency.load(std::memory_order_relaxed));
         }
-        const double m = r->fillMin.exchange(1e9, std::memory_order_relaxed);
-        if (m < 1e8 && (s.jitterBufferFillMinSeconds < 0.0 || m < s.jitterBufferFillMinSeconds)) s.jitterBufferFillMinSeconds = m;
+        const double m = r->fillMinOut.load(std::memory_order_relaxed);
+        if (m >= 0.0 && (s.jitterBufferFillMinSeconds < 0.0 || m < s.jitterBufferFillMinSeconds)) s.jitterBufferFillMinSeconds = m;
         const double ppm = r->ppmOut.load(std::memory_order_relaxed);
         if (std::abs(ppm) > std::abs(s.recenterPpm)) s.recenterPpm = ppm;
     }

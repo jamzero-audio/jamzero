@@ -145,7 +145,7 @@ TEST_CASE("Each operating mode is a different audio graph built from the same pa
         CHECK(cfg.localInputs[0].captureChannels == 1);
         CHECK(cfg.routing.inputs[0].sendToNetwork);
         CHECK(cfg.sendStreams.size() == 1);
-        CHECK(cfg.sendStreams[0].channels == 1);  // the room hears the mean
+        CHECK(cfg.sendStreams[0].channels == 0);  // the input's two: the room hears the chain in stereo
         CHECK(cfg.sendStreams[0].destinations.size() == 1);  // only the bass takes our guitar
         REQUIRE(cfg.receiveStreams.size() == 2);
         CHECK(cfg.receiveStreams[0].busInputId == node::kFirstPeerInputId);

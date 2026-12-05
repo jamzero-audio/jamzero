@@ -119,7 +119,7 @@ budget: DSP is sized for it, and latency or capacity claims need a measurement o
   joined with a code (`JoinRoom`, dashes, spaces and case ignored; typed on a pad of 16 large keys, Backspace and OK, since
   the full keyboard was too small to type on); its name (at most 32 characters) is
   optional and local, never sent (`RenameRoom`); `ForgetRoom` drops one (leaving it when active), `LeaveRoom` plays alone.
-  Every device room is three `auto` slots on the room port (`makeDeviceRoom`, sinks 1-3, "Player 2..4"): four musicians.
+  Every device room is three `auto` slots on the room port (`makeDeviceRoom`, sinks 1-3, "Player 2..4", two channels each): four musicians.
   At most 12 rooms are kept (the oldest that is not active makes way). The player name (`SetPlayerName`, 1 to 24
   characters, default "JamZero") goes into the announce at once, without a rebuild. Rooms, the active room and the player
   name are saved with the other settings (`known_room=CODE name` and `player=` lines) and the last room is joined again
@@ -203,6 +203,18 @@ budget: DSP is sized for it, and latency or capacity claims need a measurement o
   log: `fill`, `min`, `depth`, `recentering`. Boards (direct cable): the fill within 0.5 ms of the depth on both sides, 0
   to 57 ppm. A -> B through the cable (the probe of the live I2S paragraph, three boots, a throw-away build): 109-126
   samples after the cable, against 80-89 in that paragraph (depths not compared run for run; not explained yet).
+  The live log's `min` is the lowest fill of the last whole 5 s window, computed by the network thread: it used to be
+  reset by every `stats()`, and with three readers (the status line, the screen, the control protocol) the status line
+  often found nothing (it printed -1000).
+- Only the network thread calls into AoO; `AooSession::stats()` (any thread) reads what that thread publishes (active
+  streams, fill ratio, drift). It used to ask AoO for each sink's fill: on ESP-IDF a sink's per-source lock is a pthread
+  rwlock whose try-lock fails while another thread is inside it, even a reader, and AoO's process then leaves that block
+  silent and skips the next one to catch up, counting nothing. A player heard it as small clicks on loud attacks (a song
+  sent by B in Audio mode, board A receiving through the room server, every 5-20 s); a recording on A held 64-sample
+  blocks of exact zeros on both channels while every counter stood still. Turning off AoO's resampling on A changed
+  nothing; after the fix the same song played clean by ear, and 30 min on A: about 440,000 packets, 0 lost, 0 jitter
+  buffer underruns, 0 late blocks. The live log adds `xrun blocks` (AoO's empty blocks) and `sink silent` (a sink with a
+  stream that made no block); neither has moved since.
 - `config`: versioned JSON (schemas in `schemas/`), packages as plain folders (see Library and preset folders).
 - `ui`: see UI. `metrics`: preallocated trace buffers, the same logical events on every platform (`AUDIO_PROCESS_BEGIN/END`, `AOO_PACKET_*`,
   `AUDIO_UNDERRUN`, `PRESET_CHANGE`, ...), JSON and CSV export; reports give min, mean, p50, p95, p99, p99.9, max, deadline misses, underruns,
@@ -290,6 +302,13 @@ budget: DSP is sized for it, and latency or capacity claims need a measurement o
   5 s. Measured on the board (6 changes, then 30 s): at 4096 internal RAM was still 5-26 KiB free with a minimum of 0; at
   1024 (the setting now) 150-184 KiB, audio mean 50.1% -> 50.7%, worst block 58-79% -> 63-89%; at 512, 175 KiB and 51.5%.
   The first blocks after a change are late in all three (7-16 per change, cold caches).
+  AoO allocates its blocks one by one, under that threshold, so they went to internal RAM too: with stereo streams a room
+  took it from about 148 to 42 KiB free (largest block 31 KiB), and a change to Monitor crashed the board (`pthread:
+  Failed to create task`; once a load fault in the network task, likely the same shortage). The P4 now builds AoO with
+  `AOO_CUSTOM_ALLOCATOR` and gives it a PSRAM allocator (`aooPsramAlloc`, `initAooRuntime`): in a room 122 KiB free in
+  Audio, 97 KiB in Guitar, at least 61 KiB through Audio, Monitor and Guitar changes; the network task's longest pause
+  stayed 1.4-1.5 ms. Its cost on core 0 is not measured (with stereo streams, before this change, the network task took
+  59% of core 0 and its idle task did not run in 5 s).
 - In the audio hot path: no heap allocation, no blocking mutex, no filesystem, no sockets, no logging, no JSON parsing, no model loading, no UI
   updates, no unbounded loops, no waiting on another task. Prepare every resource before processing starts; parameters and graph changes go
   through bounded, lock-free handoffs.
@@ -486,7 +505,7 @@ One firmware; the mode is configuration (it selects the audio graph, controls an
 - Rename and delete apply to files of `recordings/` only (names: at most 64 characters, no `/`, no leading `.` or space; `.wav` is kept);
  the file being recorded is refused; a file that plays is stopped first; a name taken is refused. Both rescan the list.
 - In a room: the playing file is mixed into every stream the node sends (`SendStreamConfig::mixInputId`, the track input at its fader
- gain, ramped per block), mono in Guitar (the stream is mono). A track is never a stream of its own on the network. The local mix
+ gain, ramped per block), in stereo in every mode. A track is never a stream of its own on the network. The local mix
  hears it at the same fader.
 - UI: the Player tab shows when there are files or the card can be recorded to. One folder at a time (Back, subfolders with their file
  count, files), opening where the loaded track is and listing again every 2 s; Loop and Record (elapsed time, red while recording) next
@@ -649,9 +668,14 @@ One firmware; the mode is configuration (it selects the audio graph, controls an
   (trim, gate, amp, cab, EQ) on the first channel alone; the stages get two channels, and `StageSlot::setStereoInput` / `stereoOutput` tell whether they
   differ. A mono effect after a stereo one hears their mean (`StageSlot` writes it into the first channel and copies the effect's output to the others),
   and so does a fixed stage, so a delay after the reverb folds it back to mono (stereo delays are not built). The output gain runs on two channels while
-  they differ. The node's guitar input has two channels fed from one capture channel (`LocalInputMap::captureChannels`); the stream sent to the room is
-  mono, the mean of the two sides (`SendStreamConfig::channels` = 1, in `mode_profile.cpp`). A stereo send is not built (see the plan: a package setting,
-  a room check that sender and receiver agree on the channel count).
+  they differ. The node's guitar input has two channels fed from one capture channel (`LocalInputMap::captureChannels`); the stream sent to the room
+  is stereo in every mode (`SendStreamConfig::channels` 0: the input's), so a stereo effect or a track on the card reaches
+  the room as it is heard here. It was mono in Guitar, and a device room's slots were mono too: AoO's sink keeps the
+  channels it has and drops the others without a word, so a song played into the line input of Audio mode lost its right
+  side at the receiver (a band's second guitar, panned right, was gone). A slot now has two channels and a mono stream
+  (an older node, a one-channel line input) is copied to both (`AooSession`, from AoO's format event), so it sits in the
+  middle (`test_aoo_session`). The cost: twice the PCM on the wire, about 2.3 Mbit/s of audio per stream at 24 bits
+  (plus about 0.4 of headers), and twice each slot's jitter buffer memory; the packet count does not change.
 - Preset file: `"stages": {"pre": [...], "post": [...]}`, each stage `{"type", "enabled", "params": {key: value}}` (at most 4 per zone, unknown keys and out-of-range values rejected);
   absent keys take the type's defaults. The older `whammy` and `processors.whammy` keys are gone.
 - Commands: `SetEffectType(row, type id)` puts a type on an empty slot, replaces the type of a used slot (defaults restored) or removes the stage (empty id);

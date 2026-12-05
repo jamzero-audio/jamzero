@@ -27,10 +27,13 @@ struct Pair {
     Endpoint epA = Endpoint::make(10, 0, 0, 1, 9000);
     Endpoint epB = Endpoint::make(10, 0, 0, 2, 9000);
     std::unique_ptr<AooSession> a, b;
-    tk::Signal received;
+    tk::Signal received, receivedRight;  // the sink's first and second channels
+    const tk::Signal* inputRight = nullptr;  // the source's second channel, when it has two
+    uint32_t txChannels, rxChannels;
     uint64_t invalidBlocks = 0;
 
-    Pair(AooSessionConfig cfg, const sim::LinkConfig& link, uint64_t seed = 1) : net(sched, seed) {
+    Pair(AooSessionConfig cfg, const sim::LinkConfig& link, uint64_t seed = 1, uint32_t txCh = 1, uint32_t rxCh = 1)
+        : net(sched, seed), txChannels(txCh), rxChannels(rxCh) {
         initAooRuntime(4u << 20);
         net.setDefaultLink(link);
         cfg.sampleRate = kRate;
@@ -39,9 +42,9 @@ struct Pair {
         b = std::make_unique<AooSession>(cfg, net.transport(epB));
         net.attach(epA, [this](const uint8_t* d, uint32_t n, const Endpoint& from) { a->onPacket(d, n, from); });
         net.attach(epB, [this](const uint8_t* d, uint32_t n, const Endpoint& from) { b->onPacket(d, n, from); });
-        REQUIRE(a->addSendStream(1, 1));
+        REQUIRE(a->addSendStream(1, txChannels));
         REQUIRE(a->addDestination(1, epB, 1));
-        REQUIRE(b->addReceiveStream(1, 1));
+        REQUIRE(b->addReceiveStream(1, rxChannels));
         REQUIRE(a->start());
         REQUIRE(b->start());
     }
@@ -51,11 +54,15 @@ struct Pair {
     // Blocks [first, last) of `input` (a run in several steps keeps the clock going)
     void run(const tk::Signal& input, size_t first, size_t last) {
         const double blockNs = kBlock * 1e9 / kRate;
-        testing::Buf tx(1, kBlock), rx(1, kBlock);
+        testing::Buf tx(txChannels, kBlock), rx(rxChannels, kBlock);
         const size_t blocks = last;
         for (size_t k = first; k < blocks; ++k) {
             sched.runUntil(static_cast<uint64_t>(k * blockNs));
             std::copy(input.begin() + k * kBlock, input.begin() + (k + 1) * kBlock, tx.ch(0).begin());
+            if (txChannels > 1) {
+                const tk::Signal& right = inputRight ? *inputRight : input;
+                std::copy(right.begin() + k * kBlock, right.begin() + (k + 1) * kBlock, tx.ch(1).begin());
+            }
             a->pushSendBlock(1, tx.cblock());
 
             AudioBlock out = rx.block();
@@ -63,8 +70,10 @@ struct Pair {
             if (b->popReceiveBlock(1, out, valid)) {
                 if (!valid) ++invalidBlocks;
                 received.insert(received.end(), rx.ch(0).begin(), rx.ch(0).end());
+                if (rxChannels > 1) receivedRight.insert(receivedRight.end(), rx.ch(1).begin(), rx.ch(1).end());
             } else {
                 received.insert(received.end(), kBlock, 0.0f);
+                if (rxChannels > 1) receivedRight.insert(receivedRight.end(), kBlock, 0.0f);
             }
             const uint64_t ntp = AooSession::ntpFromSeconds(1000.0 + k * blockNs * 1e-9);
             a->pump(ntp);
@@ -122,6 +131,29 @@ TEST_CASE("AoO carries PCM audio losslessly over a clean link") {
         CHECK(rx.streamStarts >= 1);
         CHECK(rx.malformedPackets == 0);
         CHECK(rx.blocksDropped == 0);
+    }
+}
+
+TEST_CASE("a stereo stream keeps its two sides and a mono one is heard on both") {
+    AooSessionConfig cfg;
+    cfg.bitDepth = PcmBitDepth::Float32;
+    cfg.dynamicResampling = false;
+    const tk::Signal left = tk::makeNoise(0.5, kBlock * 600, 11);
+    const tk::Signal right = tk::makeNoise(0.5, kBlock * 600, 12);
+    {
+        Pair p(cfg, idealLink(), 1, 2, 2);
+        p.inputRight = &right;
+        p.run(left);
+        int64_t lag = 0;
+        CHECK(alignedError(left, p.received, lag) == 0.0);
+        CHECK(alignedError(right, p.receivedRight, lag) == 0.0);
+    }
+    {
+        Pair p(cfg, idealLink(), 1, 1, 2);
+        p.run(left);
+        int64_t lag = 0;
+        CHECK(alignedError(left, p.received, lag) == 0.0);
+        CHECK(alignedError(left, p.receivedRight, lag) == 0.0);  // AoO alone left the second channel silent
     }
 }
 
@@ -266,6 +298,10 @@ TEST_CASE("the jitter buffer fill comes back to the depth after the network dela
                 CHECK(std::abs(s.jitterBufferFillSeconds - 0.010) > 0.003);
             }
             CHECK(s.bufferUnderruns == 0);
+            // The lowest fill of the last whole 5 s window (the average is of the last second), the same for every reader
+            CHECK(s.jitterBufferFillMinSeconds > 0.0);
+            CHECK(s.jitterBufferFillMinSeconds < s.jitterBufferFillSeconds + 0.001);
+            CHECK(p.b->stats().jitterBufferFillMinSeconds == s.jitterBufferFillMinSeconds);
             // Every second after the step still plays the tone
             for (size_t sec = 5; sec < 60; ++sec) CHECK(tk::rms(p.received, sec * kRate, (sec + 1) * kRate) > 0.3);
         }

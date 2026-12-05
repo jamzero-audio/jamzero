@@ -316,8 +316,14 @@ One firmware; the mode is configuration (it selects the audio graph, controls an
  (a package of 21 presets: 9 NAM, 12 FIR): import 54.7 s -> 3.9 s; choosing a preset the first time is unchanged (FIR
  about 0.5 s, of which 425-458 ms the filter design; NAM about 5.9 s, of which 5.3-5.8 s the calibration), again 57 ms
  (FIR) and 181 ms (NAM), the serial command's own round trip included. Not kept across a reset yet (the first choice of
- each preset after boot pays it again). The FIR design costs 85 times more on the P4 than on the host (5 ms): not
- looked into.
+ each preset after boot pays it again).
+- FIR amp design on the ESP32-P4 (`fir_amp_design.cpp`, board, per filter): it was 150 ms of iterative design (about 220
+ rounds of a 512-point FFT each way) and 60 ms of rate conversion, which recomputed about 10,000 double precision sines
+ (software on the P4) at every call. The conversion's grid (unit steps and band limit per bin) and the FFT twiddles are now
+ computed once per rate and size (same results): 13 ms (256 taps) and 25 ms (512). The design's transforms of real
+ signals go through a 256-point complex FFT and a split step (`RealFft`): 100 ms, rounding differences only (-70.6 and
+ -70.9 dB against the reference, was -70.7 and -70.8). A profile now takes about 240 ms instead of 425-458 (a cab knob,
+ the output filter alone: about 125 ms, ASSUMED from these figures); the package import 3.9 -> 2.7 s.
 - NAM models run on the portable int16 engine (`wavenet_int16.hpp`, power-of-two requantization, scales calibrated at load from the
  float engine on a built-in signal) when `JAMZERO_WAVENET_INT16` is ON (default; host). `loadNeuralModel(..., WaveNetPrecision::Float32)`
  gives the float reference (golden tests use it). The layer and head loops run through a kernel registry

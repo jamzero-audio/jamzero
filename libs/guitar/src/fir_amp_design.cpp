@@ -2,6 +2,8 @@
 
 #include <algorithm>
 #include <cmath>
+#include <memory>
+#include <mutex>
 
 namespace jamzero::guitar::firamp {
 
@@ -81,6 +83,73 @@ private:
     std::vector<float> cos_, sin_;
 };
 
+// Transforms of a real signal of N points through one complex FFT of N / 2 (even samples real, odd ones imaginary) and a
+// split step: half the butterflies of the complex N-point transform. Bins 0..N/2 of the spectrum; the rest is their mirror
+class RealFft {
+public:
+    explicit RealFft(int size) : half_(size / 2), fft_(size / 2), wr_(static_cast<size_t>(size / 2)), wi_(static_cast<size_t>(size / 2)),
+                                 zr_(static_cast<size_t>(size / 2)), zi_(static_cast<size_t>(size / 2)) {
+        for (int k = 0; k < half_; ++k) {
+            const double a = 2.0 * kPi * k / size;
+            wr_[static_cast<size_t>(k)] = static_cast<float>(std::cos(a));
+            wi_[static_cast<size_t>(k)] = static_cast<float>(-std::sin(a));  // e^(-j 2 pi k / N)
+        }
+    }
+
+    // Spectrum of x[0..N-1]: re/im[0..N/2]
+    void forward(const float* x, float* re, float* im) {
+        const int m = half_;
+        for (int n = 0; n < m; ++n) {
+            zr_[static_cast<size_t>(n)] = x[2 * n];
+            zi_[static_cast<size_t>(n)] = x[2 * n + 1];
+        }
+        fft_.forward(zr_.data(), zi_.data());
+        for (int k = 0; k <= m; ++k) {
+            const int a = k % m, b = (m - k) % m;
+            const float ar = zr_[static_cast<size_t>(a)], ai = zi_[static_cast<size_t>(a)];
+            const float br = zr_[static_cast<size_t>(b)], bi = -zi_[static_cast<size_t>(b)];  // conj(Z[M-k])
+            const float er = 0.5f * (ar + br), ei = 0.5f * (ai + bi);                     // even samples
+            const float orr = 0.5f * (ai - bi), oi = -0.5f * (ar - br);                   // odd samples: (Z - conj) / 2j
+            const float tr = k < m ? wr_[static_cast<size_t>(k)] : -1.0f, ti = k < m ? wi_[static_cast<size_t>(k)] : 0.0f;
+            re[k] = er + orr * tr - oi * ti;
+            im[k] = ei + orr * ti + oi * tr;
+        }
+    }
+
+    // x[0..N-1] from the spectrum re/im[0..N/2] of a real signal, scaled by 1 / N like Fft::inverse
+    void inverse(const float* re, const float* im, float* x) {
+        const int m = half_;
+        for (int k = 0; k < m; ++k) {
+            const float ar = re[k], ai = im[k];
+            const float br = re[m - k], bi = -im[m - k];  // conj(X[M-k])
+            const float er = 0.5f * (ar + br), ei = 0.5f * (ai + bi);
+            const float dr = 0.5f * (ar - br), di = 0.5f * (ai - bi);
+            const float tr = wr_[static_cast<size_t>(k)], ti = -wi_[static_cast<size_t>(k)];  // e^(+j 2 pi k / N)
+            const float orr = dr * tr - di * ti, oi = dr * ti + di * tr;
+            zr_[static_cast<size_t>(k)] = er - oi;  // E + j O
+            zi_[static_cast<size_t>(k)] = ei + orr;
+        }
+        fft_.inverse(zr_.data(), zi_.data());  // scaled by 2 / N
+        for (int n = 0; n < m; ++n) {
+            x[2 * n] = zr_[static_cast<size_t>(n)];
+            x[2 * n + 1] = zi_[static_cast<size_t>(n)];
+        }
+    }
+
+private:
+    int half_;
+    Fft fft_;
+    std::vector<float> wr_, wi_, zr_, zi_;
+};
+
+// One FFT per size for the whole program: its twiddles (double precision sines, emulated in software on the ESP32-P4) are
+// computed once
+const Fft& fftOf(int size) {
+    static const Fft small(kFftSize);
+    static const Fft large(kConvertFft);
+    return size == kFftSize ? small : large;
+}
+
 float stepSize(int call) { return std::max(kStepFirst * std::pow(kStepDecay, static_cast<float>(call - 1)), kStepLast); }
 
 // Leaky smoothing of a work table from the top bin down, then from the bottom up; values never go below zero
@@ -125,20 +194,20 @@ void minimumPhase(const Fft& fft, const Table& work, float* cosOut, float* sinOu
 
 // Taps of a work table played with the given phase: inverse transform, optional removal of the constant that zeroes the
 // last tap (`offset`, latched on the first call when `latch` is set), cut to `length` with a fade
-void synthesize(const Fft& fft, const Table& work, const float* cosP, const float* sinP, int length, bool dcFree, bool latch,
+void synthesize(RealFft& fft, const Table& work, const float* cosP, const float* sinP, int length, bool dcFree, bool latch,
                 float& offset, float* re, float* im) {
-    re[0] = work[0];
-    im[0] = 0.0f;
+    float sr[kBins + 1], si[kBins + 1];
+    sr[0] = work[0];
+    si[0] = 0.0f;
     for (int k = 1; k < kBins; ++k) {
         const float m = work[static_cast<size_t>(k)];
-        re[k] = m * cosP[k];
-        im[k] = m * sinP[k];
-        re[kFftSize - k] = re[k];
-        im[kFftSize - k] = -im[k];
+        sr[k] = m * cosP[k];
+        si[k] = m * sinP[k];
     }
-    re[kBins] = work[kBins - 1] * cosP[kBins - 1];
-    im[kBins] = 0.0f;
-    fft.inverse(re, im);
+    sr[kBins] = work[kBins - 1] * cosP[kBins - 1];
+    si[kBins] = 0.0f;
+    fft.inverse(sr, si, re);
+    (void)im;
     if (latch) offset = re[kFftSize - 1];
     const float shift = dcFree ? offset : 0.0f;
     for (int n = 0; n < length - kFade; ++n) re[n] -= shift;
@@ -175,6 +244,33 @@ Complex bandLimit(double hz, double sampleRate) {
         g = mul(g, div(num, den));
     }
     return g;
+}
+
+// The bins of the rate conversion below the old Nyquist frequency at one device rate: the unit step of each frequency at the
+// table rate and the band limit there. Computed once per rate (double precision trigonometry, slow on the ESP32-P4)
+struct ConvertGrid {
+    uint32_t sampleRate = 0;
+    std::vector<Complex> z, band;
+};
+
+const ConvertGrid& convertGrid(uint32_t sampleRate) {
+    static std::mutex mutex;
+    static std::vector<std::unique_ptr<ConvertGrid>> grids;
+    std::lock_guard<std::mutex> lock(mutex);
+    for (const auto& g : grids) {
+        if (g->sampleRate == sampleRate) return *g;
+    }
+    auto g = std::make_unique<ConvertGrid>();
+    g->sampleRate = sampleRate;
+    for (int k = 0; k < kConvertFft / 2; ++k) {
+        const double hz = static_cast<double>(k) * sampleRate / kConvertFft;
+        if (hz >= kTableRate / 2.0) break;
+        const double w = 2.0 * kPi * hz / kTableRate;
+        g->z.push_back({static_cast<float>(std::cos(w)), static_cast<float>(-std::sin(w))});
+        g->band.push_back(bandLimit(hz, sampleRate));
+    }
+    grids.push_back(std::move(g));
+    return *grids.back();
 }
 
 }  // namespace
@@ -214,8 +310,10 @@ Table shapeCab(const Table& cab, float highShift, float lowShift, float characte
 }
 
 std::vector<float> designFir(const Table& target, int length, int firstCall) {
-    const Fft fft(kFftSize);
+    const Fft& fft = fftOf(kFftSize);
+    RealFft real(kFftSize);
     std::vector<float> re(kFftSize), im(kFftSize), taps(kFftSize);
+    float sr[kBins + 1], si[kBins + 1];
     float cosP[kBins], sinP[kBins];
 
     const bool dcFree = target[0] <= 2.0f * kTableStep;  // a table without DC gets a filter without DC
@@ -223,19 +321,18 @@ std::vector<float> designFir(const Table& target, int length, int firstCall) {
     smooth(work, stepSize(firstCall) / 128.0f);
     minimumPhase(fft, work, cosP, sinP);
     float offset = 0.0f;
-    synthesize(fft, work, cosP, sinP, length, dcFree, true, offset, re.data(), im.data());
+    synthesize(real, work, cosP, sinP, length, dcFree, true, offset, re.data(), im.data());
     taps = re;
 
     for (int call = firstCall + kCallStride; call < kCalls; call += kCallStride) {
         const float mu = stepSize(call);
-        std::fill(im.begin(), im.end(), 0.0f);
-        fft.forward(re.data(), im.data());
+        real.forward(re.data(), sr, si);
         for (size_t k = 0; k < kBins; ++k) {
-            const float magnitude = std::sqrt(re[k] * re[k] + im[k] * im[k]);
+            const float magnitude = std::sqrt(sr[k] * sr[k] + si[k] * si[k]);
             work[k] = std::max(work[k] + mu * (target[k] - magnitude), 0.0f);
         }
         smooth(work, mu / 128.0f);
-        synthesize(fft, work, cosP, sinP, length, dcFree, false, offset, re.data(), im.data());
+        synthesize(real, work, cosP, sinP, length, dcFree, false, offset, re.data(), im.data());
         taps = re;
     }
     return taps;
@@ -247,19 +344,17 @@ std::vector<float> convertTaps(const std::vector<float>& taps, int length, uint3
 
     // Spectrum on the grid of the new rate: the response of the taps below the old Nyquist frequency, band-limited by a
     // minimum-phase low-pass so that the cut at 22.05 kHz leaves no pre-ringing, and nothing above
-    const Fft fft(kConvertFft);
+    const Fft& fft = fftOf(kConvertFft);
+    const ConvertGrid& grid = convertGrid(sampleRate);
     std::vector<float> re(kConvertFft, 0.0f), im(kConvertFft, 0.0f);
-    for (int k = 0; k < kConvertFft / 2; ++k) {
-        const double hz = static_cast<double>(k) * sampleRate / kConvertFft;
-        if (hz >= kTableRate / 2.0) break;
-        const double w = 2.0 * kPi * hz / kTableRate;
-        const Complex z{static_cast<float>(std::cos(w)), static_cast<float>(-std::sin(w))};
+    for (int k = 0; k < static_cast<int>(grid.z.size()); ++k) {
+        const Complex z = grid.z[static_cast<size_t>(k)];
         Complex h{0.0f, 0.0f};
         for (int n = length - 1; n >= 0; --n) {
             h = mul(h, z);
             h.re += taps[static_cast<size_t>(n)];
         }
-        h = mul(h, bandLimit(hz, sampleRate));
+        h = mul(h, grid.band[static_cast<size_t>(k)]);
         re[static_cast<size_t>(k)] = h.re;
         im[static_cast<size_t>(k)] = h.im;
         if (k > 0) {

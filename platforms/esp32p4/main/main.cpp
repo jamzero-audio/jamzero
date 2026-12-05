@@ -1398,7 +1398,8 @@ void controlTaskMain(void*) {
     xTaskCreatePinnedToCore(liveNetworkTaskMain, "net-up", 12288, new LiveNetwork{controlApi, controlConfig, controlSettings}, 3, nullptr,
                             kControlCore);
     std::printf("\n== Live audio through the shield (status every 5 s)\n");
-    uint64_t lastOverruns = a.i2sPort.stats().rxOverruns, lastTimeouts = a.i2sPort.stats().txTimeouts;
+    uint64_t lastOverruns = a.i2sPort.stats().rxOverruns, lastTimeouts = a.i2sPort.stats().txTimeouts,
+             lastUnderruns = a.i2sPort.stats().txUnderruns;
     std::printf("  rx overruns before the audio started (the DMA ran during the import): %llu\n", static_cast<unsigned long long>(lastOverruns));
     uint32_t liveWindows = 0;
     std::string lastRecorderError;
@@ -1439,13 +1440,15 @@ void controlTaskMain(void*) {
                     100.0 * maxCycles / a.budgetCycles, static_cast<unsigned>(over));
         const auto io = a.i2sPort.stats();
         const auto conv = a.i2sDevice->conversionStats();
-        std::printf("  i2s: %llu in / %llu out frames, rx overruns +%llu, tx timeouts +%llu, clipped %llu, read/write failures %llu/%llu, out peak %.1f dBFS\n",
+        std::printf("  i2s: %llu in / %llu out frames, rx overruns +%llu, tx timeouts +%llu, tx underruns +%llu, clipped %llu, read/write failures %llu/%llu, out peak %.1f dBFS\n",
                     static_cast<unsigned long long>(io.framesRead), static_cast<unsigned long long>(io.framesWritten),
                     static_cast<unsigned long long>(io.rxOverruns - lastOverruns), static_cast<unsigned long long>(io.txTimeouts - lastTimeouts),
+                    static_cast<unsigned long long>(io.txUnderruns - lastUnderruns),
                     static_cast<unsigned long long>(conv.clippedSamples), static_cast<unsigned long long>(conv.readFailures),
                     static_cast<unsigned long long>(conv.writeFailures), 20.0 * std::log10(std::fmax(a.output.peak(), 1e-9f)));
         lastOverruns = io.rxOverruns;
         lastTimeouts = io.txTimeouts;
+        lastUnderruns = io.txUnderruns;
         std::printf("  heap: internal %u KiB free (minimum %u, largest block %u), psram %u KiB free\n",
                     static_cast<unsigned>(heap_caps_get_free_size(MALLOC_CAP_INTERNAL) / 1024),
                     static_cast<unsigned>(heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL) / 1024),

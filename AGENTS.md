@@ -881,6 +881,18 @@ cd platforms/esp32p4 && ./run_emu.sh   # builds, runs in the emulator, prints JA
 ```
 
 - The emulator has no I2S: audio stays synthetic there, the ES8388 is a register-file I2C device (`--i2c-dev 0:0x10`).
+- Audio path latency (`probes/loopback_latency`: a cable from the shield's output to its input, the input copied to the
+  output and an impulse every second; the echo's distance in samples is the whole path: output DMA queue, DAC, cable, ADC,
+  input DMA; no processing): with 4 DMA buffers of 64 frames 278.3 samples (5.80 ms), 3: 215.3 (4.49 ms), 2: 151.2
+  (3.15 ms), identical over 8 impulses; line and instrument inputs within 1.2 samples. Each output buffer is one block;
+  the rest is one block in, one block out and about 23 samples (0.48 ms) of codec filters and analog path. `EspI2sPort`
+  now uses 2 (`setDmaBuffers`), with `auto_clear` (a late block plays silence, not the previous block again) and a count
+  of those (`I2sStats::txUnderruns`, "tx underruns" in the live log). The margin is about one block: checked on the board
+  in live mode cycling every preset 20 s each: 0 tx underruns on the presets that fit (FIR 47-50% mean, LSTM 12 60-72%,
+  LSTM 8 52%), preset changes and blocks up to 142% included; LSTM 16 (108% mean) and both NAM presets (107-151%) do not
+  fit in live mode and underrun about 70-270 blocks per second whatever the buffering (not guarded: see Stage guard).
+  The local monitoring latency is that round trip plus the chain's own (FIR amp 3 samples, pitch stages about a period);
+  not measured through the whole firmware yet.
 - Live I2S audio is behind `CONFIG_JAMZERO_REAL_I2S` (default off). First run on the board (shield fitted, a passive guitar on the
   Hi-Z input, nothing on the output, preset lstm12-cab, volume -20 dB): the codec starts in 768 ms (input settle included),
   48 kHz in and out, 0 rx overruns and 0 tx timeouts once the audio runs, 0 clipped samples. Guitar on the left input: strings

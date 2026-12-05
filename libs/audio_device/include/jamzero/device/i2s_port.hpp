@@ -12,6 +12,7 @@ struct I2sStats {
     uint64_t framesWritten = 0;
     uint64_t rxOverruns = 0;   // capture frames the DMA had to drop because nobody read them in time
     uint64_t txTimeouts = 0;   // writes that did not complete in time (the DMA is not draining)
+    uint64_t txUnderruns = 0;  // output blocks the DMA played without new data (silence): the audio task was late
 };
 
 // One block of interleaved frames per call; both calls wait for the DMA on hardware and must never allocate

@@ -77,10 +77,15 @@ public:
 
     // Called from the driver's ISR callback
     void noteRxOverrun() noexcept { rxOverruns_.fetch_add(1, std::memory_order_relaxed); }
+    void noteTxUnderrun() noexcept { txUnderruns_.fetch_add(1, std::memory_order_relaxed); }
+    // DMA buffers of one block each, in each direction (before start): the output queue holds up to this many blocks, and
+    // the audio task may be late by about one block less before the output plays silence
+    void setDmaBuffers(uint32_t count) { dmaBuffers_ = count; }
 
 private:
     uint32_t sampleRate_;
     uint32_t blockFrames_;
+    uint32_t dmaBuffers_ = 2;  // 4 gave 5.80 ms from output to input through a cable, 2 gives 3.15 ms (loopback probe)
     i2s_channel_obj_t* tx_ = nullptr;
     i2s_channel_obj_t* rx_ = nullptr;
     bool running_ = false;
@@ -88,6 +93,7 @@ private:
     std::atomic<uint64_t> framesWritten_{0};
     std::atomic<uint64_t> rxOverruns_{0};
     std::atomic<uint64_t> writeTimeouts_{0};
+    std::atomic<uint64_t> txUnderruns_{0};
 };
 
 }  // namespace jamzero::esp

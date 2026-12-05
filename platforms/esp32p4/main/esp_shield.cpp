@@ -18,6 +18,11 @@ bool onRxOverflow(i2s_chan_handle_t, i2s_event_data_t*, void* context) {
     static_cast<EspI2sPort*>(context)->noteRxOverrun();
     return false;
 }
+// Every DMA buffer was sent and none was written again: the output plays silence (auto clear) until the next write
+bool onTxUnderrun(i2s_chan_handle_t, i2s_event_data_t*, void* context) {
+    static_cast<EspI2sPort*>(context)->noteTxUnderrun();
+    return false;
+}
 }  // namespace
 
 EspI2cBus::~EspI2cBus() {
@@ -102,7 +107,8 @@ EspI2sPort::~EspI2sPort() { stop(); }
 bool EspI2sPort::start() {
     if (running_) return true;
     i2s_chan_config_t chan = I2S_CHANNEL_DEFAULT_CONFIG(I2S_NUM_0, I2S_ROLE_MASTER);
-    chan.dma_desc_num = 4;
+    chan.dma_desc_num = dmaBuffers_;
+    chan.auto_clear = true;  // a late block gives silence, not the previous block played again
     chan.dma_frame_num = blockFrames_;
     if (i2s_new_channel(&chan, &tx_, &rx_) != ESP_OK) return false;
 
@@ -120,6 +126,9 @@ bool EspI2sPort::start() {
         i2s_event_callbacks_t callbacks = {};
         callbacks.on_recv_q_ovf = onRxOverflow;
         ok = i2s_channel_register_event_callback(rx_, &callbacks, this) == ESP_OK;
+        i2s_event_callbacks_t txCallbacks = {};
+        txCallbacks.on_send_q_ovf = onTxUnderrun;
+        ok = ok && i2s_channel_register_event_callback(tx_, &txCallbacks, this) == ESP_OK;
     }
     ok = ok && i2s_channel_enable(tx_) == ESP_OK && i2s_channel_enable(rx_) == ESP_OK;
     if (!ok) {
@@ -173,6 +182,7 @@ device::I2sStats EspI2sPort::stats() const noexcept {
     s.framesWritten = framesWritten_.load(std::memory_order_relaxed);
     s.rxOverruns = rxOverruns_.load(std::memory_order_relaxed);
     s.txTimeouts = writeTimeouts_.load(std::memory_order_relaxed);
+    s.txUnderruns = txUnderruns_.load(std::memory_order_relaxed);
     return s;
 }
 

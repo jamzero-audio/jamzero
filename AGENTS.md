@@ -904,9 +904,11 @@ cd platforms/esp32p4 && ./run_emu.sh   # builds, runs in the emulator, prints JA
   the rest is one block in, one block out and about 23 samples (0.48 ms) of codec filters and analog path. `EspI2sPort`
   now uses 2 (`setDmaBuffers`), with `auto_clear` (a late block plays silence, not the previous block again) and a count
   of those (`I2sStats::txUnderruns`, "tx underruns" in the live log). The margin is about one block: checked on the board
-  in live mode cycling every preset 20 s each: 0 tx underruns on the presets that fit (FIR 47-50% mean, LSTM 12 60-72%,
-  LSTM 8 52%), preset changes and blocks up to 142% included; LSTM 16 (108% mean) and both NAM presets (107-151%) do not
-  fit in live mode and underrun about 70-270 blocks per second whatever the buffering (not guarded: see Stage guard).
+  in live mode cycling every preset 20 s each (after the UI redraw fix and the planar NAM kernel): 0 tx underruns while
+  playing NAM Lite + cab (62% mean), NAM Lite amp (47%), FIR (46-49%), LSTM 12 (61-72%) and LSTM 8 (49%), blocks up to
+  143% included; a change to a NAM preset underruns 4 blocks once (the first block after it takes up to 270-320%), and
+  the switch from LSTM 16 to NAM Lite + cab 71 (with LSTM 16's own). LSTM 16 + cab (95% mean) does not fit: 10-20
+  underruns per 5 s (not guarded: see Stage guard).
   The local monitoring latency is that round trip plus the chain's own (FIR amp 3 samples, pitch stages about a period);
   not measured through the whole firmware yet.
 - Live I2S audio is behind `CONFIG_JAMZERO_REAL_I2S` (default off). First run on the board (shield fitted, a passive guitar on the

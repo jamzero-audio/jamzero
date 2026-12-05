@@ -988,7 +988,13 @@ cd platforms/esp32p4 && ./run_emu.sh   # builds, runs in the emulator, prints JA
   Two boards with shields in Jam (room `lan` with an `auto` peer, a Kemper Marshall 1959 profile, direct cable with AutoIP): the
   guitar on board A is heard on board B; both report one stream, a measured jitter buffer of 3.1-3.9 ms, about 30,000 packets
   each way in 45 s, 0 lost, 0 resent, 0 underruns; processing 48-49% mean, 54-62% worst (first block after start excepted).
-  Not measured: the latency with real audio (needs a cable from one output to the other input), the codec and I2S delays.
+  Latency with real audio (throw-away probe, after the handoff work; a cable from A's output to B's
+  input, Kemper AC30 FIR preset, 5 ms jitter buffer, 2 DMA buffers): each board adds a click to its input every 200 ms; B
+  finds A's click on its input (through the cable) and in the stream it receives (not played, so nothing loops back), both
+  on B's sample count. The stream came 80-89 samples (median 84, 1.75 ms) after the cable, over 206 clicks. With the
+  loopback figure below (151 samples from an output write to the input, ASSUMED the same on both boards), A's guitar to B's
+  ear is about 151 + 84 + 151 = 386 samples (8.0 ms), of which the network from block to block about 4.9 ms. One direction
+  and 40 s only.
 - The emulator build is slow (about 100 s); use the native tests for fast iteration.
 - AoO's network client (`AooClient`: rooms on an AoO server, NAT traversal) is built on the P4 and the host (`JAMZERO_AOO_NET`,
   on by default; the host also builds AoO's server, which `test_room_server` runs). `compat/aoo_lwip_compat.h` (forced into
@@ -1093,8 +1099,8 @@ cd platforms/esp32p4 && ./run_emu.sh   # builds, runs in the emulator, prints JA
   (output): no codec, no I2S. Measured (lstm12-cab, Jam: 5 ms AoO jitter buffer, 64-frame blocks): B -> A 13.8 ms (13.79-13.95),
   A -> B 10.9 ms (10.84-10.96, one outlier at 109.7 ms not explained), the same board's input to its own output 0.97 ms (block
   processing and the detection), ping round trip 0.29 ms. The two directions differ by the jitter buffer fill each session settled
-  at (A 0.75-0.88, B 0.50-0.63) and the receive queue; how a session starts decides it, and nothing re-centers it yet. ASSUMED on
-  the shield: about two more blocks of I2S DMA plus the ES8388 converters at each end (not measured).
+  at (A 0.75-0.88, B 0.50-0.63) and the receive queue; how a session starts decides it, and nothing re-centers it yet. The
+  converters and I2S at both ends add about 3.2 ms (measured later with a cable: see the live I2S paragraph).
   With the measured jitter buffer (same test, audio running without a pause between the phases): the depth dropped from 5 ms
   to 3.90 / 3.68 ms after the 2 s probe, 0 underruns and 0 losses after that; latency 7.55 ms (B -> A) and 9.19 ms (A -> B).
   A fixed 2 ms depth gave 6.7-7.4 ms on the same cable. The two directions still differ by the fill each session settles at.

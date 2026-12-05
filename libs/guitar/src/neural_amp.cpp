@@ -18,6 +18,7 @@ NeuralAmp::~NeuralAmp() {
 void NeuralAmp::prepare(uint32_t sampleRate, uint32_t maxBlockSize) {
     sampleRate_ = sampleRate;
     fadeTotal_ = std::max<uint32_t>(1, static_cast<uint32_t>(sampleRate * fadeMs_ * 0.001));
+    holdTotal_ = static_cast<uint32_t>(sampleRate * holdMs_ * 0.001);
     scratchOld_.assign(maxBlockSize, 0.0f);
     scratchNew_.assign(maxBlockSize, 0.0f);
 }
@@ -96,6 +97,15 @@ void NeuralAmp::process(const ConstAudioBlock& input, AudioBlock& output) noexce
             handoff_.retire(active_);
             active_ = incoming_;
             incoming_ = nullptr;
+            fadeDone_ = 0;
+            phase_ = holdTotal_ > 0 ? Phase::Holding : Phase::FadingIn;
+        }
+    } else if (phase_ == Phase::Holding) {
+        // The new model runs (its state follows the input) but is not heard yet
+        active_->process(x, y, frames);
+        std::memset(y, 0, frames * sizeof(float));
+        fadeDone_ += frames;
+        if (fadeDone_ >= holdTotal_) {
             fadeDone_ = 0;
             phase_ = Phase::FadingIn;
         }

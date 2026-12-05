@@ -42,8 +42,11 @@ public:
         if (controls_) controls_->set(values, count);
     }
 
-    // Duration of each fade, applied at the next prepare()
+    // Duration of each fade, and of the silence between the old model's fade-out and the new one's fade-in, applied at the
+    // next prepare(). The new model runs through the silence: on the ESP32-P4 its first blocks are slow (cold caches, up to
+    // 3 blocks of time for a NAM model) and a late block plays silence, which clicked during the fade-in.
     void setFadeMs(double ms) noexcept { fadeMs_ = ms; }
+    void setHoldMs(double ms) noexcept { holdMs_ = ms; }
 
     // Thread-safe: true once a model is active
     bool hasModel() const noexcept { return hasModel_.load(std::memory_order_relaxed); }
@@ -56,14 +59,16 @@ private:
     std::shared_ptr<ModelControls> controls_;  // control thread only
     NeuralModel* active_ = nullptr;    // audio thread only
     NeuralModel* incoming_ = nullptr;  // audio thread only
-    enum class Phase { Idle, Blending, FadingOut, FadingIn };
+    enum class Phase { Idle, Blending, FadingOut, Holding, FadingIn };
     Phase phase_ = Phase::Idle;  // audio thread only
     uint32_t fadeDone_ = 0;
     uint32_t fadeTotal_ = 1;
+    uint32_t holdTotal_ = 0;
     std::atomic<bool> hasModel_{false};
 
     uint32_t sampleRate_ = 0;
     double fadeMs_ = 2.0;
+    double holdMs_ = 10.0;
     std::vector<float> scratchOld_;
     std::vector<float> scratchNew_;
     CostEstimate estimate_;

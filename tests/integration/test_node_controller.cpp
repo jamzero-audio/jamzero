@@ -302,6 +302,13 @@ TEST_CASE("Mode changes carry the user's levels over and never click") {
 
         // Levels differ between modes, but the switch itself must never add a spike
         CHECK(rig.maxStep(at, rig.output.frames()) <= 1.5f * std::max(stepBefore, steadyStep(rig)) + 1e-4f);
+        // Between the fades the output holds 10 ms of silence while the new instance's first (slow) blocks run
+        size_t run = 0, longest = 0;
+        for (size_t i = at; i < rig.output.frames(); ++i) {
+            run = rig.output.channel(0)[i] == 0.0f ? run + 1 : 0;
+            longest = std::max(longest, run);
+        }
+        CHECK(longest >= 480);
         if (mode == DeviceMode::Guitar) rig.controller.submit(Command::setGain(3.0f));  // monitor mode could not keep it
     }
     CHECK(rig.controller.stats().modeChanges == 3);

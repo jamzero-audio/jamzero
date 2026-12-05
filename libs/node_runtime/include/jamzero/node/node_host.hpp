@@ -30,11 +30,14 @@ struct NodeInstance {
 //  - control: activate(), current(), collectRetired()
 //
 // A new instance is fully built and started before activate(). The audio thread fades the output down, adopts
-// the new instance at a block boundary and fades back up, so graph changes never click. Old instances are
+// the new instance at a block boundary, keeps it silent for a hold time and fades back up, so graph changes never click.
+// The hold covers the new instance's first blocks: on the ESP32-P4 they run on cold caches (up to 3 blocks of time each with
+// a NAM model) and a late block plays silence; heard during the fade-in it clicked, in the hold it is silence like the rest. Old instances are
 // released by the control thread once the audio thread has moved on.
 class NodeHost {
 public:
-    NodeHost(IAudioOutput& output, uint32_t maxFrames, uint32_t fadeFrames = 240);
+    // maxFrames: the block length; fadeFrames: each fade; holdFrames: silence between the swap and the fade-in
+    NodeHost(IAudioOutput& output, uint32_t maxFrames, uint32_t fadeFrames = 240, uint32_t holdFrames = 480);
     ~NodeHost();
 
     NodeHost(const NodeHost&) = delete;
@@ -65,6 +68,9 @@ private:
 
     FadingOutput fading_;
     uint32_t fadeFrames_;
+    uint32_t blockFrames_;
+    uint32_t holdFrames_;
+    uint32_t holdLeft_ = 0;  // audio thread only: frames of silence left before the fade-in
 
     std::atomic<NodeInstance*> pending_{nullptr};
     std::atomic<uint64_t> audioSeq_{0};

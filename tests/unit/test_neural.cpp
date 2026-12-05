@@ -259,16 +259,17 @@ TEST_CASE("NeuralAmp switches models through a short fade to silence and lands o
     const Signal ref8 = referenceLstm(fixtureWeights(8), di);
     CHECK(snrDb(Signal(ref8.begin(), ref8.begin() + swapBlock * block), Signal(out.begin(), out.begin() + swapBlock * block)) > 80.0);
 
-    // The 2 ms fades are 96 samples: the old model fades out over two blocks, the new one starts from a cleared state after
-    constexpr size_t fadeBlocks = 2;
+    // The 2 ms fades are 96 samples: the old model fades out over two blocks, then the new one runs from a cleared state,
+    // silent for the 10 ms hold (480 samples: 8 blocks), then fades in
+    constexpr size_t fadeBlocks = 2, holdBlocks = 8;
     const size_t start = (swapBlock + fadeBlocks) * block;
     const Signal tail(di.begin() + static_cast<std::ptrdiff_t>(start), di.end());
     const Signal ref32 = referenceLstm(fixtureWeights(32), tail);
-    const size_t fadeEnd = 2 * block;
+    const size_t fadeEnd = (holdBlocks + 2) * block;
     CHECK(snrDb(Signal(ref32.begin() + fadeEnd, ref32.end()), Signal(out.begin() + start + fadeEnd, out.end())) > 70.0);
 
-    // The fade-out reaches exact silence before the new model fades in
-    for (size_t i = (swapBlock + 1) * block + 40; i < start; ++i) REQUIRE(out[i] == 0.0f);
+    // The fade-out reaches exact silence, held until the new model fades in
+    for (size_t i = (swapBlock + 1) * block + 40; i < start + holdBlocks * block; ++i) REQUIRE(out[i] == 0.0f);
 
     // No click through the switch: steps stay within what the signals and the 96 sample ramps allow
     float refStep = 0.0f;

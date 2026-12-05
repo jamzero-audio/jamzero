@@ -4,8 +4,8 @@
 
 namespace jamzero::node {
 
-NodeHost::NodeHost(IAudioOutput& output, uint32_t maxFrames, uint32_t fadeFrames)
-    : fading_(output, maxFrames), fadeFrames_(fadeFrames) {}
+NodeHost::NodeHost(IAudioOutput& output, uint32_t maxFrames, uint32_t fadeFrames, uint32_t holdFrames)
+    : fading_(output, maxFrames), fadeFrames_(fadeFrames), blockFrames_(std::max<uint32_t>(maxFrames, 1)), holdFrames_(holdFrames) {}
 
 NodeHost::~NodeHost() {
     std::lock_guard<std::mutex> lock(mutex_);
@@ -63,8 +63,12 @@ void NodeHost::processAudioBlock() noexcept {
             active_ = next;
             audioSeq_.store(next->seq, std::memory_order_release);
         }
-        fading_.fadeTo(1.0f, fadeFrames_);
         fadingOut_ = false;
+        holdLeft_ = holdFrames_;
+        if (holdLeft_ == 0) fading_.fadeTo(1.0f, fadeFrames_);
+    } else if (holdLeft_ > 0) {
+        holdLeft_ = holdLeft_ > blockFrames_ ? holdLeft_ - blockFrames_ : 0;
+        if (holdLeft_ == 0) fading_.fadeTo(1.0f, fadeFrames_);
     }
     active_->node->processAudioBlock();
 }

@@ -907,7 +907,10 @@ cd platforms/esp32p4 && ./run_emu.sh   # builds, runs in the emulator, prints JA
   in live mode cycling every preset 20 s each (after the UI redraw fix and the planar NAM kernel): 0 tx underruns while
   playing NAM Lite + cab (62% mean), NAM Lite amp (47%), FIR (46-49%), LSTM 12 (61-72%) and LSTM 8 (49%), blocks up to
   143% included; a change to a NAM preset underruns 4 blocks once (the first block after it takes up to 270-320%), and
-  the switch from LSTM 16 to NAM Lite + cab 71 (with LSTM 16's own). LSTM 16 + cab (95% mean) does not fit: 10-20
+  the switch from LSTM 16 to NAM Lite + cab 65-71 (with LSTM 16's own). Those first blocks now fall in a silence: the
+  amp holds its output at zero for 10 ms between the old model's fade-out and the new one's fade-in, the new model running
+  (`NeuralAmp::setHoldMs`), and `NodeHost` does the same between two instances (a mode change; `holdFrames`, 480). A late
+  block in that silence plays silence; heard during the fade-in it clicked. Not listened to on the board yet. LSTM 16 + cab (95% mean) does not fit: 10-20
   underruns per 5 s (not guarded: see Stage guard).
   The local monitoring latency is that round trip plus the chain's own (FIR amp 3 samples, pitch stages about a period);
   not measured through the whole firmware yet.

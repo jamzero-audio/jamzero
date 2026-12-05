@@ -141,3 +141,45 @@ TEST_CASE("integer WaveNet is reproducible and reset restores the silence state"
     q.process(input.data(), second.data(), static_cast<uint32_t>(input.size()));
     CHECK(first == second);
 }
+
+namespace {
+// Runs the planar and the row layout of the integer engine side by side, in uneven blocks; they must agree sample for sample
+template <int C>
+void checkPlanarMatchesRows(const WaveNetSpec& spec, const std::vector<float>& input) {
+    const WaveNetRanges ranges = calibrateWaveNet<C>(spec, 48000);
+    NativeWaveNetInt16<C, false> rows(spec, ranges);
+    NativeWaveNetInt16<C, true> planar(spec, ranges);
+    std::vector<float> a(input.size()), b(input.size());
+    const uint32_t blocks[] = {64, 17, 128, 1, 64, 33, 7, 200};
+    size_t pos = 0, bi = 0;
+    while (pos < input.size()) {
+        const uint32_t n = static_cast<uint32_t>(std::min<size_t>(blocks[bi++ % 8], input.size() - pos));
+        rows.process(input.data() + pos, a.data() + pos, n);
+        planar.process(input.data() + pos, b.data() + pos, n);
+        pos += n;
+    }
+    size_t differ = 0;
+    for (size_t i = 0; i < a.size(); ++i) differ += a[i] != b[i] ? 1 : 0;
+    CHECK(differ == 0);
+    CHECK(planar.saturations() == rows.saturations());
+    planar.reset();
+    rows.reset();
+    rows.process(input.data(), a.data(), 300);
+    planar.process(input.data(), b.data(), 300);
+    CHECK(std::equal(a.begin(), a.begin() + 300, b.begin()));
+}
+}  // namespace
+
+TEST_CASE("the planar integer WaveNet gives the samples of the row layout, saturations included") {
+    WaveNetSpec spec;
+    NeuralModelInfo info;
+    std::string err;
+    REQUIRE_MESSAGE(parseNamModel(loadFixtureText("nam_a2_lite.nam"), spec, info, &err), err);
+    REQUIRE(spec.channels == 3);
+    std::vector<float> input = makeSweep(80.0, 8000.0, 0.8, 24000, 48000);
+    const auto noise = makeNoise(0.5, 6000, 9);
+    input.insert(input.end(), noise.begin(), noise.end());
+    checkPlanarMatchesRows<3>(spec, input);
+    checkPlanarMatchesRows<3>(randomSpec(3, 9, 4), scaled(makeNoise(1.0, 8000, 2), 4.0));  // driven into saturation
+    checkPlanarMatchesRows<2>(randomSpec(2, 7, 6), makeNoise(0.4, 6000, 3));
+}

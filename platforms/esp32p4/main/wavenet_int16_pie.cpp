@@ -262,6 +262,150 @@ void pieLayer(const WaveNetInt16Layer& L, uint64_t*) {
     }
 }
 
+// Planar kernel, three channels: a vector is 8 samples of one channel. Per group of 8 samples and output channel o: the
+// QACC takes the mixin, the offset and every tap of every input channel (windows loaded unaligned: usar load, aligned load,
+// src.q), then the same saturating extraction, leaky ReLU and head sum as the row kernel; the activations of the group are
+// kept in `pl.a` for the 1x1 convolution and the residual update of each channel.
+struct alignas(16) PlanarScratch {
+    int16_t a[3][8];     // +0  activations of the current group, per channel
+    int16_t limit[8];    // +48 0x7fff in every lane
+};
+
+// PIE_SAT16 with its constant vector at +48 of the scratch block (`lim`) and `ph` as the scalar scratch register
+#define PIE_PSAT16(Y, U, P, M, K)                                                    \
+    "li %[ph], 15\n"                                                                 \
+    "esp.srcmb.s16.qacc " U ", %[ph], 0\n"                                           \
+    "li %[ph], 16\n"                                                                 \
+    "esp.srcmb.s16.qacc " P ", %[ph], 0\n"                                           \
+    "esp.vcmp.eq.s16 " M ", " U ", " P "\n"                                          \
+    "esp.vcmp.lt.s16 " K ", " Y ", q5\n"                                             \
+    "esp.vcmp.eq.s16 " K ", " U ", " K "\n"                                          \
+    "esp.andq " M ", " M ", " K "\n"                                                 \
+    "esp.vcmp.lt.s16 " P ", " P ", q5\n"                                             \
+    "mv %[ph], %[lim]\n"                                                             \
+    "esp.vld.128.ip " K ", %[ph], 0\n"                                               \
+    "esp.xorq " P ", " P ", " K "\n"                                                 \
+    "esp.xorq " Y ", " Y ", " P "\n"                                                 \
+    "esp.andq " Y ", " Y ", " M "\n"                                                 \
+    "esp.xorq " Y ", " Y ", " P "\n"
+
+void piePlanar3(const WaveNetInt16PlanarLayer& L, uint64_t*) {
+    if (L.samples == 0) return;
+    PlanarScratch pl;
+    for (int16_t& v : pl.limit) v = 0x7fff;
+    const uint32_t groups = (L.samples + 7) / 8;
+    const int16_t* const vec = L.vectors;
+    for (uint32_t g = 0; g < groups; ++g) {
+        for (int o = 0; o < 3; ++o) {
+            register const int16_t* w asm("a0") = L.conv + o;
+            register const int16_t* const* tab asm("a1") = L.windows;
+            register const char* ph asm("a2");
+            register const int16_t* const* end asm("a3") = L.windows + L.taps;
+            register const int16_t* cp asm("a4") = L.cond + g * 8;
+            register const int16_t* vo asm("a5") = vec + o;  // vec[i * 8 + o]: 16 bytes per vector index
+            register int16_t* hp asm("t3") = L.head + o * L.actStride + g * 8;
+            register int16_t* ap asm("t4") = pl.a[o];
+            register const int16_t* uv asm("t5") = vec + kVecSlope * 8;  // uniform vectors: slope, then head factor
+            register const int16_t* lim asm("t6") = pl.limit;
+            const uint32_t go = g * 16;
+            const int32_t step = L.planeStride * 2 - 16;
+            const int32_t shConv = L.shConv, slopeSar = L.slopeSar, headSar = L.headSar;
+            asm volatile(
+                "esp.zero.q q5\n"
+                "esp.zero.qacc\n"
+                "esp.vldbc.16.ip q0, %[vo], 16\n"  // mix[o]
+                "esp.vld.128.ip q1, %[cp], 0\n"    // cond of the group
+                "esp.vldbc.16.ip q2, %[vo], 16\n"  // offset c1
+                "esp.vldbc.16.ip q3, %[vo], 0\n"   // offset c2
+                "esp.vmulas.s16.qacc q0, q1\n"
+                "esp.vmulas.s16.qacc q2, q3\n"
+                "1:\n"
+                "lw %[ph], 0(%[tab])\n"
+                "addi %[tab], %[tab], 4\n"
+                "add %[ph], %[ph], %[go]\n"
+                "esp.ld.128.usar.ip q0, %[ph], 16\n"
+                "esp.vld.128.ip q1, %[ph], 0\n"
+                "add %[ph], %[ph], %[step]\n"
+                "esp.src.q q0, q0, q1\n"
+                "esp.ld.128.usar.ip q2, %[ph], 16\n"
+                "esp.vld.128.ip q3, %[ph], 0\n"
+                "add %[ph], %[ph], %[step]\n"
+                "esp.src.q q2, q2, q3\n"
+                "esp.ld.128.usar.ip q4, %[ph], 16\n"
+                "esp.vld.128.ip q6, %[ph], 0\n"
+                "esp.vldbc.16.ip q1, %[w], 16\n"
+                "esp.vldbc.16.ip q3, %[w], 16\n"
+                "esp.src.q q4, q4, q6\n"
+                "esp.vldbc.16.ip q6, %[w], 16\n"
+                "esp.vmulas.s16.qacc q0, q1\n"
+                "esp.vmulas.s16.qacc q2, q3\n"
+                "esp.vmulas.s16.qacc q4, q6\n"
+                "bne %[tab], %[end], 1b\n"
+                // z = sat16(acc >> shConv)
+                "mv %[ph], %[shc]\n"
+                "esp.srcmb.s16.qacc q2, %[ph], 0\n"
+                PIE_PSAT16("q2", "q3", "q4", "q6", "q7")
+                // leaky ReLU and head sum
+                "esp.vmax.s16 q3, q2, q5\n"
+                "esp.vmin.s16 q4, q2, q5\n"
+                "mv %[ph], %[ssl]\n"
+                "esp.movx.w.sar %[ph]\n"
+                "esp.vld.128.ip q6, %[uv], 16\n"
+                "esp.vmul.s16 q4, q4, q6\n"
+                "esp.vadd.s16 q3, q3, q4\n"
+                "mv %[ph], %[shd]\n"
+                "esp.movx.w.sar %[ph]\n"
+                "esp.vld.128.ip q6, %[uv], 0\n"
+                "esp.vmul.s16 q6, q3, q6\n"
+                "esp.vld.128.ip q7, %[hp], 0\n"
+                "esp.vadd.s16 q7, q7, q6\n"
+                "esp.vst.128.ip q7, %[hp], 0\n"
+                "esp.vst.128.ip q3, %[ap], 0\n"
+                : [w] "+r"(w), [tab] "+r"(tab), [ph] "=&r"(ph), [cp] "+r"(cp), [vo] "+r"(vo), [hp] "+r"(hp), [ap] "+r"(ap), [uv] "+r"(uv)
+                : [end] "r"(end), [lim] "r"(lim), [go] "r"(go), [step] "r"(step), [shc] "r"(shConv), [ssl] "r"(slopeSar), [shd] "r"(headSar)
+                : "memory");
+        }
+        if (L.last) continue;
+        for (int o = 0; o < 3; ++o) {
+            register const int16_t* vo asm("a5") = vec + kVecW1 * 8 + o;  // w1[0..2][o], then c1, c2 of the 1x1 offset
+            register const int16_t* ap asm("a4") = pl.a[0];
+            register const char* ph asm("a2");
+            register int16_t* xp asm("t3") = L.act + o * L.actStride + g * 8;
+            register const int16_t* rf asm("t5") = vec + waveNetVecResF(3) * 8;
+            register const int16_t* lim asm("t6") = pl.limit;
+            const int32_t shW1 = L.shW1, resSar = L.resSar;
+            asm volatile(
+                "esp.zero.q q5\n"
+                "esp.zero.qacc\n"
+                "esp.vldbc.16.ip q0, %[vo], 16\n"
+                "esp.vld.128.ip q1, %[ap], 16\n"
+                "esp.vldbc.16.ip q2, %[vo], 16\n"
+                "esp.vld.128.ip q3, %[ap], 16\n"
+                "esp.vmulas.s16.qacc q0, q1\n"
+                "esp.vldbc.16.ip q0, %[vo], 16\n"
+                "esp.vld.128.ip q1, %[ap], 0\n"
+                "esp.vmulas.s16.qacc q2, q3\n"
+                "esp.vldbc.16.ip q2, %[vo], 16\n"
+                "esp.vldbc.16.ip q3, %[vo], 0\n"
+                "esp.vmulas.s16.qacc q0, q1\n"
+                "esp.vmulas.s16.qacc q2, q3\n"
+                "mv %[ph], %[sh1]\n"
+                "esp.srcmb.s16.qacc q4, %[ph], 0\n"
+                PIE_PSAT16("q4", "q0", "q1", "q2", "q3")
+                "mv %[ph], %[srs]\n"
+                "esp.movx.w.sar %[ph]\n"
+                "esp.vld.128.ip q6, %[rf], 0\n"
+                "esp.vld.128.ip q7, %[xp], 0\n"
+                "esp.vmul.s16 q7, q7, q6\n"
+                "esp.vadd.s16 q7, q7, q4\n"
+                "esp.vst.128.ip q7, %[xp], 0\n"
+                : [vo] "+r"(vo), [ap] "+r"(ap), [ph] "=&r"(ph), [xp] "+r"(xp)
+                : [rf] "r"(rf), [lim] "r"(lim), [sh1] "r"(shW1), [srs] "r"(resSar)
+                : "memory");
+        }
+    }
+}
+
 // Head convolution: one 8-lane dot product per tap into the 40-bit XACC, tap windows read through a pointer table
 void pieHead(const WaveNetInt16Head& H) {
     if (H.samples == 0) return;
@@ -311,6 +455,7 @@ namespace jamzero::guitar {
 void registerWaveNetInt16Pie() {
     registerWaveNetInt16Head(&pieHead);
     registerWaveNetInt16Kernel(3, [](const WaveNetInt16Layer& L, uint64_t* s) { L.last ? pieLayer<3, true>(L, s) : pieLayer<3, false>(L, s); });
+    registerWaveNetInt16Planar(3, &piePlanar3);
     registerWaveNetInt16Kernel(8, [](const WaveNetInt16Layer& L, uint64_t* s) { L.last ? pieLayer<8, true>(L, s) : pieLayer<8, false>(L, s); });
 }
 

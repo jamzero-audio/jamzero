@@ -316,6 +316,15 @@ One firmware; the mode is configuration (it selects the audio graph, controls an
  `platforms/esp32p4/probes/wavenet_pie/run.sh` checks the PIE kernels against the portable ones (must print 0 samples differ) and prints cycles;
  the same probe flashed on the board (`idf.py flash` in its folder) is the check that counts, since the emulator differs from silicon (below).
  PIE load/store need 16-byte aligned buffers (`AlignedI16`); avoid double and int64 per sample (no double FPU; 64-bit ops are soft).
+- Planar layout (`NativeWaveNetInt16<C, Planar>`, the default up to 4 channels): the layer histories, the residual stream and
+ the head sums are kept per channel over time, so a vector holds 8 samples of one channel instead of the 3 channels of one
+ sample (5 lanes of 8 were zero for A2 Lite). Same arithmetic and weight layouts; `WaveNetInt16PlanarLayer`, portable
+ reference `waveNetInt16PlanarPortable`, PIE kernel `piePlanar3` (unaligned windows: `esp.ld.128.usar.ip`, aligned load,
+ `esp.src.q`; groups of 8 samples, up to 7 computed into padding). `test_wavenet_int16` checks the planar engine against
+ the row one sample for sample (A2 Lite fixture, saturating random networks, uneven blocks). Board probe: 0 samples differ,
+ Lite shape 330k -> 197k cycles per block (62% -> 37%). Live on the board (NAM A2-Lite + cab preset, screen on): mean
+ 66% (was 109%, and 159% before the UI fix), 0 tx underruns, a few blocks over budget per 5 s (worst 104-141%) absorbed by
+ the DMA margin.
 - PIE on silicon (rev v3.2, measured with throw-away probes): `esp.srcmb.s16.qacc` keeps the low 16 bits instead of saturating (the emulator
  saturates) and shifts the QACC in place; `vadd.s16` and `vmul.s16` saturate. The layer kernel therefore extracts with `PIE_SAT16` (two more
  srcmb give v >> 15 and v >> 31, then a select): before it, a layer that left the int16 range flipped sign at full scale (NAM Lite: 138 of

@@ -151,6 +151,80 @@ inline WaveNetInt16LayerFn waveNetInt16Kernel(int channels) {
     return fn ? fn : &waveNetInt16LayerPortable;
 }
 
+// One layer over a block of samples, vectorised over time: each channel is a plane of consecutive samples, so a vector holds 8
+// samples of one channel (for small channel counts, where rows of 8 channels would leave most lanes zero). Same arithmetic
+// per sample and channel as WaveNetInt16Layer, same weight and vector layouts. Planes are 16-byte aligned; a kernel may compute
+// up to 7 samples past `samples` (into padding) and read up to 16 samples past the end of a window.
+struct WaveNetInt16PlanarLayer {
+    int channels = 0;
+    int taps = 0;
+    int shConv = 0;
+    int shW1 = 0;
+    uint32_t samples = 0;
+    bool last = false;
+    int slopeSar = 14, headSar = 0, resSar = 0;
+    const int16_t* const* windows = nullptr;  // per tap: channel 0, sample 0 (channel j is planeStride further)
+    int planeStride = 0;                      // int16 between two channel planes of a ring
+    const int16_t* conv = nullptr;            // as WaveNetInt16Layer
+    const int16_t* vectors = nullptr;         // as WaveNetInt16Layer
+    const int16_t* cond = nullptr;            // one int16 per sample
+    int16_t* act = nullptr;                   // residual stream planes, updated in place
+    int16_t* head = nullptr;                  // head sum planes, updated in place
+    int actStride = 0;                        // int16 between two planes of act and head
+};
+
+using WaveNetInt16PlanarFn = void (*)(const WaveNetInt16PlanarLayer& layer, uint64_t* saturations);
+
+// Reference planar kernel: plain C++, bit for bit the arithmetic of waveNetInt16LayerPortable on channels below C
+inline void waveNetInt16PlanarPortable(const WaveNetInt16PlanarLayer& L, uint64_t* sat) {
+    constexpr int kLanes = kWaveNetLanes;
+    const int C = L.channels;
+    const int16_t* v = L.vectors;
+    const int16_t slope = v[kVecSlope * kLanes];
+    const int16_t headF = v[kVecHeadF * kLanes];
+    const int16_t resF = v[waveNetVecResF(C) * kLanes];
+    const int stride = waveNetConvStride(C);
+    for (uint32_t f = 0; f < L.samples; ++f) {
+        int16_t a[kLanes];
+        for (int o = 0; o < C; ++o) {
+            int64_t acc = static_cast<int64_t>(v[kVecConvC1 * kLanes + o]) * v[kVecConvC2 * kLanes + o] +
+                          static_cast<int64_t>(v[kVecMix * kLanes + o]) * L.cond[f];
+            for (int k = 0; k < L.taps; ++k) {
+                for (int j = 0; j < C; ++j) {
+                    acc += static_cast<int64_t>(L.conv[(static_cast<size_t>(k) * stride + j) * kLanes + o]) *
+                           L.windows[k][static_cast<size_t>(j) * L.planeStride + f];
+                }
+            }
+            const int16_t z = waveNetSat16(acc >> L.shConv, sat);
+            const int16_t neg = waveNetSat16((static_cast<int32_t>(std::min<int16_t>(z, 0)) * slope) >> L.slopeSar, sat);
+            a[o] = static_cast<int16_t>(std::max<int16_t>(z, 0) + neg);
+            int16_t& h = L.head[static_cast<size_t>(o) * L.actStride + f];
+            h = waveNetSat16(static_cast<int32_t>(h) + waveNetSat16((static_cast<int32_t>(a[o]) * headF) >> L.headSar, sat), sat);
+        }
+        if (L.last) continue;
+        for (int o = 0; o < C; ++o) {
+            int64_t acc1 = static_cast<int64_t>(v[waveNetVecW1C1(C) * kLanes + o]) * v[waveNetVecW1C2(C) * kLanes + o];
+            for (int j = 0; j < C; ++j) acc1 += static_cast<int64_t>(v[(kVecW1 + j) * kLanes + o]) * a[j];
+            int16_t& x = L.act[static_cast<size_t>(o) * L.actStride + f];
+            const int16_t y = waveNetSat16(acc1 >> L.shW1, sat);
+            const int16_t xs = waveNetSat16((static_cast<int32_t>(x) * resF) >> L.resSar, sat);
+            x = waveNetSat16(static_cast<int32_t>(xs) + y, sat);
+        }
+    }
+}
+
+inline WaveNetInt16PlanarFn& waveNetInt16PlanarSlot(int channels) {
+    static WaveNetInt16PlanarFn slots[kWaveNetLanes + 1] = {};
+    return slots[channels];
+}
+
+inline void registerWaveNetInt16Planar(int channels, WaveNetInt16PlanarFn fn) { waveNetInt16PlanarSlot(channels) = fn; }
+
+inline WaveNetInt16PlanarFn waveNetInt16Planar(int channels) {
+    WaveNetInt16PlanarFn fn = waveNetInt16PlanarSlot(channels);
+    return fn ? fn : &waveNetInt16PlanarPortable;
+}
+
 // Head convolution over m samples: per sample, the dot product of every tap's 8-lane row with the head weight rows
 struct WaveNetInt16Head {
     int taps = 0;

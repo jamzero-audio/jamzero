@@ -1,4 +1,5 @@
 // PIE WaveNet int16 kernel: bit-exactness against the portable kernel, and cycles per 64-sample block
+#include <algorithm>
 #include <cstdint>
 #include <cstdio>
 #include <random>
@@ -39,7 +40,7 @@ WaveNetSpec makeSpec(int channels, const std::vector<int>& kernels, const std::v
     return spec;
 }
 
-template <int C>
+template <int C, bool Planar = (C <= 4)>
 void run(const char* name, const std::vector<int>& kernels, const std::vector<int>& dilations) {
     const WaveNetSpec spec = makeSpec(C, kernels, dilations, 7);
     std::vector<float> cal(3000);
@@ -48,25 +49,32 @@ void run(const char* name, const std::vector<int>& kernels, const std::vector<in
     { NativeWaveNet<C> f(spec); f.measureRanges(cal.data(), static_cast<uint32_t>(cal.size()), ranges); }
 
     registerWaveNetInt16Kernel(C, nullptr);
+    registerWaveNetInt16Planar(C, nullptr);
     registerWaveNetInt16Head(nullptr);
-    NativeWaveNetInt16<C> portable(spec, ranges);       // portable kernel
+    NativeWaveNetInt16<C, Planar> portable(spec, ranges);  // portable kernel
     registerWaveNetInt16Pie();
-    NativeWaveNetInt16<C> pie(spec, ranges);
+    NativeWaveNetInt16<C, Planar> pie(spec, ranges);
 
     constexpr int kBlocks = 40;
     std::vector<float> in(kBlocks * 64), a(in.size()), b(in.size());
     std::mt19937 g(5);
     std::normal_distribution<float> n(0.0f, 0.3f);
     for (size_t i = 0; i < in.size(); ++i) in[i] = std::max(-1.0f, std::min(1.0f, n(g)));
-    portable.process(in.data(), a.data(), static_cast<uint32_t>(in.size()));
-    pie.process(in.data(), b.data(), static_cast<uint32_t>(in.size()));
+    // Uneven blocks: a planar kernel computes groups of 8 past the last sample
+    const uint32_t sizes[] = {64, 17, 64, 1, 30, 64, 127};
+    for (size_t pos = 0, i = 0; pos < in.size(); ++i) {
+        const uint32_t n = static_cast<uint32_t>(std::min<size_t>(sizes[i % 7], in.size() - pos));
+        portable.process(in.data() + pos, a.data() + pos, n);
+        pie.process(in.data() + pos, b.data() + pos, n);
+        pos += n;
+    }
     size_t bad = 0;
     double maxDiff = 0.0;
     for (size_t i = 0; i < in.size(); ++i) {
         if (a[i] != b[i]) ++bad;
         maxDiff = std::max(maxDiff, std::fabs(static_cast<double>(a[i]) - b[i]));
     }
-    printf("PIEKERNEL %s C=%d: %zu of %zu samples differ (max %.3g), out[100]=%g/%g\n", name, C, bad, in.size(), maxDiff, a[100], b[100]);
+    printf("PIEKERNEL %s C=%d%s: %zu of %zu samples differ (max %.3g), out[100]=%g/%g\n", name, C, Planar ? " planar" : "", bad, in.size(), maxDiff, a[100], b[100]);
 
     // Timing: whole-engine cycles per 64-sample block (steady state)
     float tmp[64];
@@ -75,7 +83,7 @@ void run(const char* name, const std::vector<int>& kernels, const std::vector<in
     constexpr int kReps = 20;
     for (int i = 0; i < kReps; ++i) pie.process(in.data() + 64 * (i % 20), tmp, 64);
     const uint32_t cyc = (esp_cpu_get_cycle_count() - t0) / kReps;
-    printf("PIEKERNEL %s C=%d: %lu cycles per 64-sample block (%.1f%% of 533k), %lu per sample\n", name, C, static_cast<unsigned long>(cyc), 100.0 * cyc / 533333.0, static_cast<unsigned long>(cyc / 64));
+    printf("PIEKERNEL %s C=%d%s: %lu cycles per 64-sample block (%.1f%% of 533k), %lu per sample\n", name, C, Planar ? " planar" : "", static_cast<unsigned long>(cyc), 100.0 * cyc / 533333.0, static_cast<unsigned long>(cyc / 64));
 }
 
 std::vector<int> liteKernels() {
@@ -99,6 +107,7 @@ extern "C" void app_main(void) {
     run<3>("small", {3, 5, 3, 5}, {1, 2, 4, 8});
     run<8>("small", {3, 5, 3, 5}, {1, 2, 4, 8});
     run<3>("lite-shape", liteKernels(), liteDilations());
+    run<3, false>("lite-shape", liteKernels(), liteDilations());
     run<8>("lite-shape", liteKernels(), liteDilations());
     printf("PROBE_DONE\n");
     fflush(stdout);

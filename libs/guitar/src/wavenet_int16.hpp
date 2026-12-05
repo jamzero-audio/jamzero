@@ -23,7 +23,9 @@ inline int64_t shiftRound(int64_t v, int s) noexcept {
 // shift, so a SIMD kernel can reproduce this arithmetic bit for bit. Scales come from calibration ranges measured on the
 // float engine; each weight tensor absorbs the ratio between its neighbours' scales. Same network and block structure as
 // NativeWaveNet. The head sum of the layer activations is accumulated in 16 bits (saturating).
-template <int C>
+// Planar (the default up to 4 channels): the layer histories, the residual stream and the head sums are kept per channel over
+// time instead of per sample over channels, so a SIMD kernel fills its 8 lanes with 8 samples; outputs are identical.
+template <int C, bool Planar = (C <= 4)>
 class NativeWaveNetInt16 {
 public:
     static constexpr uint32_t kChunk = 64;  // samples per internal block (also the mirrored tail length of every ring)
@@ -40,7 +42,8 @@ public:
         rings_.assign(ringElements_ + kLanes, 0);
         act_.assign(static_cast<size_t>(kChunk) * kLanes + kLanes, 0);
         headAcc_.assign(static_cast<size_t>(kChunk) * kLanes + kLanes, 0);
-        cond_.assign(kChunk, 0);
+        if constexpr (Planar) headRows_.assign(static_cast<size_t>(kChunk) * kLanes, 0);
+        cond_.assign(kChunk + kLanes, 0);
 
         // Silence drives every history to a constant: run it once, keep one column per ring, and reset() replays that state
         steady_.assign((layerCount + 1) * kLanes, 0);
@@ -50,7 +53,7 @@ public:
         for (int done = 0; done < rf + static_cast<int>(kChunk); done += static_cast<int>(kChunk)) {
             processChunk(zeros.data(), sink.data(), kChunk);
         }
-        for (size_t li = 0; li < layerCount; ++li) captureSteady(layers_[li].ring, steady_.data() + li * kLanes);
+        for (size_t li = 0; li < layerCount; ++li) captureLayerSteady(layers_[li].ring, steady_.data() + li * kLanes);
         captureSteady(head_, steady_.data() + layerCount * kLanes);
         reset();
         saturations_ = 0;
@@ -58,7 +61,7 @@ public:
 
     // Restores the state reached after a long silence
     void reset() noexcept {
-        for (size_t li = 0; li < layers_.size(); ++li) fillRing(layers_[li].ring, steady_.data() + li * kLanes);
+        for (size_t li = 0; li < layers_.size(); ++li) fillLayerRing(layers_[li].ring, steady_.data() + li * kLanes);
         fillRing(head_, steady_.data() + layers_.size() * kLanes);
     }
 
@@ -68,7 +71,7 @@ public:
 
     // Bytes of history and scratch memory held by one instance
     uint64_t stateBytes() const noexcept { return rings_.size() * sizeof(int16_t); }
-    uint64_t scratchBytes() const noexcept { return (act_.size() + headAcc_.size()) * 2 + cond_.size() * 2; }
+    uint64_t scratchBytes() const noexcept { return (act_.size() + headAcc_.size() + headRows_.size() + cond_.size()) * 2; }
 
     // Times a value had to be clamped to the 16-bit range since construction (a calibration that is too tight shows up here)
     uint64_t saturations() const noexcept { return saturations_; }
@@ -78,7 +81,10 @@ private:
         int size = 0;       // logical rows
         int pos = 0;        // next row to write
         size_t offset = 0;  // first element inside rings_; storage holds size + kChunk rows (mirrored tail)
+        int plane = 0;      // planar layer rings: int16 per channel plane (size + mirrored tail + read margin, 8-aligned)
     };
+    static constexpr int kActStride = static_cast<int>(kChunk) + kLanes;  // planar act and head: int16 per channel plane
+    static constexpr int kPlanarTail = static_cast<int>(kChunk) + kLanes;  // planar rings mirror this many samples
     struct Layer {
         int kernel = 0, dilation = 0, lookback = 0;
         Ring ring;
@@ -177,7 +183,14 @@ private:
             L.lookback = (L.kernel - 1) * L.dilation;
             L.ring.size = L.lookback + static_cast<int>(kChunk);
             L.ring.offset = ringElements;
-            ringElements += static_cast<size_t>(L.ring.size + kChunk) * kLanes;
+            if constexpr (Planar) {
+                // A group of 8 samples may run past the last one, and an unaligned vector load reads one vector further
+                L.ring.size += kLanes;
+                L.ring.plane = (L.ring.size + kPlanarTail + 2 * kLanes + kLanes - 1) / kLanes * kLanes;
+                ringElements += static_cast<size_t>(L.ring.plane) * C;
+            } else {
+                ringElements += static_cast<size_t>(L.ring.size + kChunk) * kLanes;
+            }
 
             const size_t convCount = static_cast<size_t>(L.kernel) * C * C;
             const float* convW = w;
@@ -305,6 +318,24 @@ private:
         }
     }
 
+    void captureLayerSteady(const Ring& r, int16_t* dst) noexcept {
+        if constexpr (Planar) {
+            const int last = r.pos == 0 ? r.size - 1 : r.pos - 1;
+            for (int c = 0; c < kLanes; ++c) dst[c] = c < C ? ringData(r)[static_cast<size_t>(c) * r.plane + last] : 0;
+        } else {
+            captureSteady(r, dst);
+        }
+    }
+
+    void fillLayerRing(Ring& r, const int16_t* row) noexcept {
+        if constexpr (Planar) {
+            for (int c = 0; c < C; ++c) std::fill_n(ringData(r) + static_cast<size_t>(c) * r.plane, r.plane, row[c]);
+            r.pos = 0;
+        } else {
+            fillRing(r, row);
+        }
+    }
+
     void captureSteady(const Ring& r, int16_t* dst) noexcept {
         const int last = r.pos == 0 ? r.size - 1 : r.pos - 1;
         std::memcpy(dst, ringData(r) + static_cast<size_t>(last) * kLanes, kLanes * sizeof(int16_t));
@@ -317,6 +348,39 @@ private:
         r.pos = 0;
     }
 
+    // Planar ring of a layer: appends m samples of every channel plane of src (kActStride apart), keeps each mirrored tail
+    void writePlanar(Ring& r, const int16_t* src, int m) noexcept {
+        int16_t* base = ringData(r);
+        const int first = std::min(m, r.size - r.pos);
+        for (int c = 0; c < C; ++c) {
+            int16_t* plane = base + static_cast<size_t>(c) * r.plane;
+            const int16_t* from = src + static_cast<size_t>(c) * kActStride;
+            std::memcpy(plane + r.pos, from, static_cast<size_t>(first) * sizeof(int16_t));
+            mirrorPlanar(plane, r.size, r.pos, first);
+            if (first < m) {
+                std::memcpy(plane, from + first, static_cast<size_t>(m - first) * sizeof(int16_t));
+                mirrorPlanar(plane, r.size, 0, m - first);
+            }
+        }
+        r.pos += m;
+        if (r.pos >= r.size) r.pos -= r.size;
+    }
+
+    static void mirrorPlanar(int16_t* plane, int size, int from, int count) noexcept {
+        const int end = std::min(from + count, kPlanarTail);
+        if (from < end) std::memcpy(plane + size + from, plane + from, static_cast<size_t>(end - from) * sizeof(int16_t));
+    }
+
+    void tapWindowsPlanar(const Ring& r, int m, int taps, int dilation, const int16_t** out) noexcept {
+        const int16_t* base = ringData(r);
+        const int start = r.pos - m;
+        for (int k = 0; k < taps; ++k) {
+            int s = start - (taps - 1 - k) * dilation;
+            while (s < 0) s += r.size;
+            out[k] = base + s;
+        }
+    }
+
     void processChunk(const float* in, float* out, uint32_t m) noexcept {
         int16_t* const act = act_.data();
         int16_t* const head = headAcc_.data();
@@ -327,19 +391,35 @@ private:
             scaled = scaled > 32767.0f ? 32767.0f : (scaled >= -32768.0f ? scaled : (scaled != scaled ? 0.0f : -32768.0f));
             const int32_t inq = static_cast<int32_t>(scaled + (scaled >= 0.0f ? 0.5f : -0.5f));  // rounds half away from zero
             cond[f] = static_cast<int16_t>(inq);
-            int16_t* row = act + f * kLanes;
-            for (int c = 0; c < C; ++c) {
-                const int32_t v = (static_cast<int32_t>(rechQ_[c]) * inq) >> shRech_;
-                row[c] = static_cast<int16_t>(v > 32767 ? 32767 : (v < -32768 ? -32768 : v));
+            if constexpr (Planar) {
+                for (int c = 0; c < C; ++c) {
+                    const int32_t v = (static_cast<int32_t>(rechQ_[c]) * inq) >> shRech_;
+                    act[c * kActStride + f] = static_cast<int16_t>(v > 32767 ? 32767 : (v < -32768 ? -32768 : v));
+                    head[c * kActStride + f] = 0;
+                }
+            } else {
+                int16_t* row = act + f * kLanes;
+                for (int c = 0; c < C; ++c) {
+                    const int32_t v = (static_cast<int32_t>(rechQ_[c]) * inq) >> shRech_;
+                    row[c] = static_cast<int16_t>(v > 32767 ? 32767 : (v < -32768 ? -32768 : v));
+                }
+                for (int c = C; c < kLanes; ++c) row[c] = 0;
+                std::memset(head + f * kLanes, 0, kLanes * sizeof(int16_t));
             }
-            for (int c = C; c < kLanes; ++c) row[c] = 0;
-            std::memset(head + f * kLanes, 0, kLanes * sizeof(int16_t));
         }
 
         for (Layer& L : layers_) runLayer(L, m, &L == &layers_.back());
 
         // Head: the sum of activations goes through a 16-bit ring, then a causal convolution with kHeadKernel taps
-        writeRing(head_, head, static_cast<int>(m));
+        if constexpr (Planar) {
+            int16_t* rows = headRows_.data();
+            for (uint32_t f = 0; f < m; ++f) {
+                for (int c = 0; c < C; ++c) rows[f * kLanes + c] = head[c * kActStride + f];
+            }
+            writeRing(head_, rows, static_cast<int>(m));
+        } else {
+            writeRing(head_, head, static_cast<int>(m));
+        }
         const int16_t* win[kWaveNetMaxKernel];
         tapWindows(head_, static_cast<int>(m), headKernel_, 1, win);
         int64_t sums[kChunk];
@@ -360,6 +440,31 @@ private:
 
     // One layer over m samples, by the portable or the platform's kernel
     void runLayer(Layer& L, uint32_t m, bool last) noexcept {
+        if constexpr (Planar) {
+            writePlanar(L.ring, act_.data(), static_cast<int>(m));
+            const int16_t* win[kWaveNetMaxKernel];
+            tapWindowsPlanar(L.ring, static_cast<int>(m), L.kernel, L.dilation, win);
+            WaveNetInt16PlanarLayer args;
+            args.channels = C;
+            args.taps = L.kernel;
+            args.shConv = L.shConv;
+            args.shW1 = L.shW1;
+            args.samples = m;
+            args.last = last;
+            args.slopeSar = slope_.sar;
+            args.headSar = L.head.sar;
+            args.resSar = L.res.sar;
+            args.windows = win;
+            args.planeStride = L.ring.plane;
+            args.conv = L.conv.data();
+            args.vectors = L.vec.data();
+            args.cond = cond_.data();
+            args.act = act_.data();
+            args.head = headAcc_.data();
+            args.actStride = kActStride;
+            planar_(args, &saturations_);
+            return;
+        }
         writeRing(L.ring, act_.data(), static_cast<int>(m));
         const int16_t* win[kWaveNetMaxKernel];
         tapWindows(L.ring, static_cast<int>(m), L.kernel, L.dilation, win);
@@ -392,9 +497,10 @@ private:
     double outScale_ = 1.0, outBias_ = 0.0;
     float inputScale_ = 32767.0f, outScaleF_ = 1.0f, outBiasF_ = 0.0f;
     size_t ringElements_ = 0;
-    AlignedI16 rings_, act_, headAcc_;
-    std::vector<int16_t> steady_, cond_;
+    AlignedI16 rings_, act_, headAcc_, headRows_, cond_;
+    std::vector<int16_t> steady_;
     WaveNetInt16LayerFn kernel_ = waveNetInt16Kernel(C);
+    WaveNetInt16PlanarFn planar_ = waveNetInt16Planar(C);
     WaveNetInt16HeadFn headFn_ = waveNetInt16HeadKernel();
     uint64_t saturations_ = 0;
 };

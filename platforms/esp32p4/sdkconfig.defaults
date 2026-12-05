@@ -29,6 +29,9 @@ CONFIG_ETH_ENABLED=y
 # No DHCP server (a cable between two boards): a 169.254.x.x address after two unanswered DHCP requests
 CONFIG_LWIP_AUTOIP=y
 CONFIG_LWIP_AUTOIP_TRIES=2
+# Datagrams lwIP keeps per UDP socket until the network task reads them: 6 (the default) is 8 ms of a stream at 750 packets/s,
+# so a longer pause of the network task lost packets
+CONFIG_LWIP_UDP_RECVMBOX_SIZE=32
 CONFIG_ETH_USE_ESP32_EMAC=y
 CONFIG_ESP_CONSOLE_UART_CUSTOM=y
 CONFIG_ESP_CONSOLE_UART_BAUDRATE=921600

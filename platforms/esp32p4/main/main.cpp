@@ -182,7 +182,8 @@ struct App {
     uint32_t budgetCycles = 0;  // one block at the real clock
     TaskHandle_t audioTask = nullptr;
     TaskHandle_t netWakeTask = nullptr;  // relays the audio task's wake to the network task
-    std::atomic<bool> netWakeQueued{false};  // a wake datagram waits in the socket (at most one: lwIP queues 6 datagrams per socket)
+    std::atomic<bool> netWakeQueued{false};  // a wake datagram waits in the socket (at most one)
+    std::atomic<uint32_t> netPauseMaxUs{0};  // longest time between two passes of the network task since the last status
     TaskHandle_t playerTask = nullptr;
     SemaphoreHandle_t burstDone = nullptr;
     esp_timer_handle_t pacer = nullptr;
@@ -353,7 +354,7 @@ void handlePing(App& a, const uint8_t* p, uint32_t n, const network::Endpoint& f
 }
 #endif
 
-// Audio task, once per block (UdpSocket::wake): a task notification, which never waits (a send goes through lwIP's locks)
+// Audio task, twice per block (UdpSocket::wake): a task notification, which never waits (a send goes through lwIP's locks)
 void wakeNetwork(void* context) {
     xTaskNotifyGive(static_cast<TaskHandle_t>(context));
 }
@@ -384,13 +385,19 @@ void netWakeTaskMain(void*) {
 }
 
 // Network task: receives datagrams, then pumps and sends the AoO session, as in the simulator. It runs when a datagram
-// arrives, when the audio task has queued a block (so it is sent, and the next received one made, at once) and at least
-// every millisecond.
+// arrives, when the audio task took its received blocks (the next ones are made while it processes) or queued its blocks
+// to send, and at least every millisecond.
 void networkTaskMain(void*) {
     App& a = *app;
     uint8_t packet[1536];
     TickType_t last = xTaskGetTickCount();
+    int64_t lastPassUs = esp_timer_get_time();
     for (;;) {
+        // A pass at least every millisecond while the socket is open: a longer pause means the task could not run
+        const int64_t passUs = esp_timer_get_time();
+        const uint32_t pause = static_cast<uint32_t>(passUs - lastPassUs);
+        lastPassUs = passUs;
+        if (pause > a.netPauseMaxUs.load(std::memory_order_relaxed)) a.netPauseMaxUs.store(pause, std::memory_order_relaxed);
         if (a.transport.isOpen()) {
             // The wait for a datagram (or the audio task's wake) is the loop's pacing; whatever else already arrived is drained
             network::Endpoint from;
@@ -1376,7 +1383,7 @@ void controlTaskMain(void*) {
 #endif
     a.controller = std::make_unique<node::NodeController>(a.host, *a.audioIn, a.transport, a.clock, settings);
 
-    // The network task runs as soon as the audio task has queued a block
+    // The network task runs as soon as the audio task has taken or queued its blocks
     if (xTaskCreatePinnedToCore(netWakeTaskMain, "net-wake", 3072, nullptr, kNetworkPriority + 1, &a.netWakeTask, kControlCore) == pdPASS) {
         a.transport.setWake(wakeNetwork, a.netWakeTask);
     } else {
@@ -1528,10 +1535,10 @@ void controlTaskMain(void*) {
                         static_cast<unsigned long long>(ns.blocksDropped), static_cast<unsigned long long>(ns.blocksResent),
                         static_cast<unsigned long long>(ns.bufferUnderruns));
             std::printf("  handoff: tx mean %.0f us max %.0f us, rx mean %.0f us max %.0f us, rx queue underruns %llu trimmed %llu, "
-                        "jitter buffer overruns %llu\n",
+                        "jitter buffer overruns %llu, network task longest pause %.1f ms\n",
                         ns.txHandoffMeanUs, ns.txHandoffMaxUs, ns.rxHandoffMeanUs, ns.rxHandoffMaxUs,
                         static_cast<unsigned long long>(ns.rxQueueUnderruns), static_cast<unsigned long long>(ns.rxQueueTrimmed),
-                        static_cast<unsigned long long>(ns.bufferOverruns));
+                        static_cast<unsigned long long>(ns.bufferOverruns), a.netPauseMaxUs.exchange(0) * 1e-3);
             const network::ClockSyncStatus cs = a.host.current()->node->clockStatus();
             if (cs.peers > 0) {
                 std::printf("  clock: %s %08x, %s, %.2f ppm, round trip %.2f ms, %u nodes\n", cs.isReference ? "reference (us)" : "following",

@@ -365,6 +365,8 @@ void AudioNode::processAudioBlock() noexcept {
         sendMixGain_[s] = target;
         session_->pushSendBlock(ss.aooStreamId, processed);
     }
+    // The network thread sends these blocks and makes the next received ones now, not at its next poll
+    if (!config_.sendStreams.empty() || !config_.receiveStreams.empty()) transport_.wake();
 
     // 5. Playback
     const uint64_t processEnd = clock_.cycles();

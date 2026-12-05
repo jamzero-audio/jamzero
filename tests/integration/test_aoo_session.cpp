@@ -156,6 +156,34 @@ TEST_CASE("a peer that goes silent is no longer counted") {
     CHECK(rx.activeStreams == 0);
 }
 
+TEST_CASE("a block that was not ready in time leaves no latency behind") {
+    AooSessionConfig cfg;
+    Pair p(cfg, idealLink());
+    p.run(tk::makeSine(440.0, 0.5, kRate, kBlock * 200));
+    const double blockSeconds = static_cast<double>(kBlock) / kRate;
+    testing::Buf rxBuf(1, kBlock);
+    AudioBlock out = rxBuf.block();
+    bool valid = false;
+    double t = 1001.0;
+    auto step = [&] {
+        p.b->popReceiveBlock(1, out, valid);
+        p.b->pump(AooSession::ntpFromSeconds(t += blockSeconds));
+    };
+    step();
+    CHECK(p.b->stats().rxQueueDepth == cfg.rxPrefillBlocks);
+    // The network thread is late: the audio thread asks twice before the next pump, which then makes both blocks
+    CHECK(p.b->popReceiveBlock(1, out, valid));
+    CHECK_FALSE(p.b->popReceiveBlock(1, out, valid));
+    p.b->pump(AooSession::ntpFromSeconds(t += 2 * blockSeconds));
+    CHECK(p.b->stats().rxQueueDepth == cfg.rxPrefillBlocks + 1);
+    // The next pop drops the older one: the queue is back to its depth for good
+    for (int k = 0; k < 20; ++k) step();
+    const NetworkStats rx = p.b->stats();
+    CHECK(rx.rxQueueDepth == cfg.rxPrefillBlocks);
+    CHECK(rx.rxQueueUnderruns == 1);
+    CHECK(rx.rxQueueTrimmed == 1);
+}
+
 TEST_CASE("resend requests recover packets lost on the network") {
     AooSessionConfig cfg;
     cfg.dynamicResampling = false;

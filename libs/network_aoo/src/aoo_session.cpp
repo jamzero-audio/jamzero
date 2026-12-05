@@ -56,6 +56,25 @@ struct RemoteSource {
     bool active = false;
 };
 
+// Time blocks wait between the audio and the network threads: mean and max of the last whole second (published once a second)
+struct HandoffMeter {
+    std::atomic<uint64_t> lastMeanNs{0}, lastMaxNs{0};
+    uint64_t windowStartNs = 0, windowSumNs = 0, windowCount = 0, windowMaxNs = 0;  // writer only
+    void add(uint64_t nowNs, uint64_t waitNs) noexcept {
+        windowSumNs += waitNs;
+        ++windowCount;
+        windowMaxNs = std::max(windowMaxNs, waitNs);
+        if (nowNs - windowStartNs >= 1000000000ull) {
+            lastMeanNs.store(windowSumNs / windowCount, std::memory_order_relaxed);
+            lastMaxNs.store(windowMaxNs, std::memory_order_relaxed);
+            windowSumNs = windowCount = windowMaxNs = 0;
+            windowStartNs = nowNs;
+        }
+    }
+};
+
+constexpr size_t kStampSlots = 64;  // more than any ring holds
+
 struct SendStream {
     uint32_t id = 0;
     uint32_t channels = 0;
@@ -64,6 +83,9 @@ struct SendStream {
     std::vector<float> scratch;
     std::array<float*, kMaxChannels> ptrs{};
     std::atomic<uint64_t> enqueued{0};
+    std::array<std::atomic<uint64_t>, kStampSlots> pushedNs{};  // when each queued block was pushed
+    uint64_t written = 0;  // audio thread
+    uint64_t taken = 0;    // network thread
 };
 
 struct ReceiveStream {
@@ -76,6 +98,9 @@ struct ReceiveStream {
     std::vector<RemoteSource> remotes;
     std::atomic<uint64_t> consumed{0};
     uint64_t produced = 0;
+    std::array<std::atomic<uint64_t>, kStampSlots> producedNs{};  // when each queued block was made (0: prefill)
+    std::array<std::atomic<uint64_t>, kStampSlots> askedNs{};     // when the audio thread asked for each block (0: no clock)
+    uint64_t popped = 0;  // audio thread
 
     // Measured jitter buffer (network side; latency is also read by stats())
     std::atomic<double> latency{0.0};
@@ -111,7 +136,9 @@ struct AooSession::Impl {
 
     Counter packetsSent, packetsReceived, bytesSent, bytesReceived, malformed;
     Counter blocksDropped, blocksResent, blocksXRun, framesResent, bufferOverruns, bufferUnderruns;
-    Counter streamStarts, streamStops, txOverruns, rxUnderruns, rxOverruns;
+    Counter streamStarts, streamStops, txOverruns, rxUnderruns, rxOverruns, rxTrimmed;
+    HandoffMeter txHandoff;  // written by the network thread
+    HandoffMeter rxHandoff;  // written by the audio thread
     std::atomic<double> reportedLoss{0.0};
     std::atomic<uint32_t> latencyChanges{0};
     double nowSeconds = 0.0;  // time of the last pump
@@ -136,6 +163,11 @@ struct AooSession::Impl {
         : config(c), transport(t), trace(tr), clock(cl) {}
 
     uint64_t nowNs() const noexcept { return clock ? clock->nowNs() : 0; }
+    // AoO's time of an audio-thread stamp, from the time of this pump (`fallback` without a stamp)
+    static uint64_t stampTime(uint64_t ntpNow, uint64_t nowNs, uint64_t stampNs, uint64_t fallback) noexcept {
+        if (stampNs == 0 || stampNs > nowNs) return fallback;
+        return ntpNow - static_cast<uint64_t>(static_cast<double>(nowNs - stampNs) * 4.294967296);  // 2^32 per second
+    }
 
     void record(EventType type, uint32_t block, uint32_t stream, uint32_t data) noexcept {
         if (trace) trace->record(type, nowNs(), config.nodeId, block, stream, data);
@@ -324,6 +356,7 @@ bool AooSession::addSendStream(uint32_t streamId, uint32_t channels, std::string
     s->source->setEventHandler(eventCallback, ctx.get(), kAooEventModePoll);
     impl_->eventContexts.push_back(std::move(ctx));
 
+    if (cfg.txRingBlocks > kStampSlots) return fail("txRingBlocks above the stamp slots");
     s->ring.configure(cfg.txRingBlocks, channels, cfg.blockFrames);
     s->scratch.assign(static_cast<size_t>(channels) * cfg.blockFrames, 0.0f);
     for (uint32_t c = 0; c < channels; ++c) s->ptrs[c] = s->scratch.data() + static_cast<size_t>(c) * cfg.blockFrames;
@@ -366,6 +399,7 @@ bool AooSession::addReceiveStream(uint32_t sinkId, uint32_t channels, std::strin
     r->sink->setEventHandler(eventCallback, ctx.get(), kAooEventModePoll);
     impl_->eventContexts.push_back(std::move(ctx));
 
+    if (cfg.rxRingBlocks > kStampSlots) return fail("rxRingBlocks above the stamp slots");
     r->ring.configure(cfg.rxRingBlocks, channels, cfg.blockFrames);
     r->scratch.assign(static_cast<size_t>(channels) * cfg.blockFrames, 0.0f);
     for (uint32_t c = 0; c < channels; ++c) r->ptrs[c] = r->scratch.data() + static_cast<size_t>(c) * cfg.blockFrames;
@@ -416,10 +450,12 @@ bool AooSession::pushSendBlock(uint32_t streamId, const ConstAudioBlock& block) 
     SendStream* s = impl_->findSend(streamId);
     if (!s) return false;
     const uint64_t n = s->enqueued.fetch_add(1, std::memory_order_relaxed);
+    s->pushedNs[s->written % kStampSlots].store(impl_->nowNs(), std::memory_order_relaxed);  // published by the ring's write
     if (!s->ring.tryWrite(block, true)) {
         impl_->txOverruns.add();
         return false;
     }
+    ++s->written;
     impl_->record(EventType::AOO_PACKET_ENQUEUE, static_cast<uint32_t>(n), streamId, s->ring.size());
     return true;
 }
@@ -427,12 +463,27 @@ bool AooSession::pushSendBlock(uint32_t streamId, const ConstAudioBlock& block) 
 bool AooSession::popReceiveBlock(uint32_t sinkId, AudioBlock& out, bool& valid) noexcept {
     ReceiveStream* r = impl_->findReceive(sinkId);
     if (!r) return false;
-    const uint64_t n = r->consumed.fetch_add(1, std::memory_order_relaxed);
+    // The pump makes up for a block that was not ready by queueing one more, which would stay for good: one block of latency
+    // per underrun. Before this pop is counted the queue holds at most the prefill, unless such blocks wait: the oldest go.
+    while (r->ring.size() > impl_->config.rxPrefillBlocks) {
+        bool skippedValid = false;
+        if (!r->ring.tryRead(out, skippedValid)) break;
+        ++r->popped;
+        impl_->rxTrimmed.add();
+    }
+    const uint64_t n = r->consumed.load(std::memory_order_relaxed);
+    r->askedNs[n % kStampSlots].store(impl_->nowNs(), std::memory_order_relaxed);
+    r->consumed.store(n + 1, std::memory_order_release);  // publishes the stamp
     if (!r->ring.tryRead(out, valid)) {
         impl_->rxUnderruns.add();
         impl_->record(EventType::AUDIO_UNDERRUN, static_cast<uint32_t>(n), sinkId, 0);
         valid = false;
         return false;
+    }
+    const uint64_t made = r->producedNs[r->popped++ % kStampSlots].load(std::memory_order_relaxed);
+    if (made != 0) {
+        const uint64_t now = impl_->nowNs();
+        impl_->rxHandoff.add(now, now > made ? now - made : 0);
     }
     impl_->record(EventType::AOO_PACKET_DEQUEUE, static_cast<uint32_t>(n), sinkId, r->ring.size());
     return true;
@@ -471,19 +522,29 @@ void AooSession::pump(uint64_t ntpNow) {
             AudioBlock block{s->ptrs.data(), s->channels, frames, 0};
             bool valid = false;
             if (!s->ring.tryRead(block, valid)) break;
-            const uint64_t t = ntpNow - static_cast<uint64_t>(queued - 1 - k) * impl_->ntpBlockDelta;
+            const uint64_t pushed = s->pushedNs[s->taken++ % kStampSlots].load(std::memory_order_relaxed);
+            const uint64_t now = impl_->nowNs();
+            if (pushed != 0) impl_->txHandoff.add(now, now > pushed ? now - pushed : 0);
+            // AoO sees the time the audio thread queued the block, not the time this thread runs
+            const uint64_t t = Impl::stampTime(ntpNow, now, pushed, ntpNow - static_cast<uint64_t>(queued - 1 - k) * impl_->ntpBlockDelta);
             s->source->process(s->ptrs.data(), static_cast<AooInt32>(block.frames), t);
         }
     }
 
     // Receive direction: produce exactly as many blocks as the audio thread consumed
     for (auto& r : impl_->receives) {
-        const uint64_t target = r->consumed.load(std::memory_order_relaxed) + impl_->config.rxPrefillBlocks;
+        const uint64_t target = r->consumed.load(std::memory_order_acquire) + impl_->config.rxPrefillBlocks;
         const uint64_t missing = target > r->produced ? target - r->produced : 0;
+        const uint64_t now = impl_->nowNs();
         for (uint64_t k = 0; k < missing; ++k) {
-            const uint64_t t = ntpNow - (missing - 1 - k) * impl_->ntpBlockDelta;
+            // AoO sees the time the audio thread asked for the block this one replaces in the queue
+            const uint64_t asked = r->produced >= impl_->config.rxPrefillBlocks
+                                       ? r->askedNs[(r->produced - impl_->config.rxPrefillBlocks) % kStampSlots].load(std::memory_order_relaxed)
+                                       : 0;
+            const uint64_t t = Impl::stampTime(ntpNow, now, asked, ntpNow - (missing - 1 - k) * impl_->ntpBlockDelta);
             const AooError err = r->sink->process(r->ptrs.data(), static_cast<AooInt32>(frames), t, nullptr, nullptr);
             const bool valid = err == kAooOk;
+            r->producedNs[r->produced % kStampSlots].store(impl_->nowNs(), std::memory_order_relaxed);  // published by the write
             AudioBlock produced{r->ptrs.data(), r->channels, frames, 0};
             bool ok = valid ? r->ring.tryWrite(ConstAudioBlock(produced), true) : r->ring.tryWriteSilence(frames, false);
             if (!ok) {
@@ -569,7 +630,14 @@ NetworkStats AooSession::stats() {
     s.txQueueOverruns = i.txOverruns.get();
     s.rxQueueUnderruns = i.rxUnderruns.get();
     s.rxQueueOverruns = i.rxOverruns.get();
+    s.rxQueueTrimmed = i.rxTrimmed.get();
     s.reportedPacketLoss = i.reportedLoss.load();
+    auto meter = [](const HandoffMeter& m, double& mean, double& max) {
+        mean = static_cast<double>(m.lastMeanNs.load(std::memory_order_relaxed)) * 1e-3;
+        max = static_cast<double>(m.lastMaxNs.load(std::memory_order_relaxed)) * 1e-3;
+    };
+    meter(i.txHandoff, s.txHandoffMeanUs, s.txHandoffMaxUs);
+    meter(i.rxHandoff, s.rxHandoffMeanUs, s.rxHandoffMaxUs);
 
     s.activePeers = i.recentPeers.load(std::memory_order_relaxed);
 

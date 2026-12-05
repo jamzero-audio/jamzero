@@ -56,6 +56,14 @@ public:
     bool isOpen() const noexcept { return fd_.load(std::memory_order_acquire) >= 0; }
     bool ready() const noexcept override { return isOpen(); }
     uint16_t port() const noexcept { return port_; }
+    // What wake() calls on the audio thread (it must be real-time safe); nullptr: nothing
+    void setWake(void (*fn)(void*), void* context) noexcept {
+        wakeContext_ = context;
+        wakeFn_.store(fn, std::memory_order_release);
+    }
+    void wake() noexcept override {
+        if (auto* fn = wakeFn_.load(std::memory_order_acquire)) fn(wakeContext_);
+    }
 
     // Waits up to timeoutMs for one datagram; returns its size, 0 on timeout or when closed
     uint32_t receive(uint8_t* buffer, uint32_t capacity, Endpoint& from, uint32_t timeoutMs) noexcept {
@@ -107,6 +115,8 @@ private:
     }
 
     std::atomic<int> fd_{-1};
+    std::atomic<void (*)(void*)> wakeFn_{nullptr};
+    void* wakeContext_ = nullptr;
     uint16_t port_ = 0;
     uint32_t lastTimeoutMs_ = 0xFFFFFFFFu;  // receive thread only
     std::atomic<uint64_t> sent_{0};

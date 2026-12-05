@@ -153,6 +153,22 @@ budget: DSP is sized for it, and latency or capacity claims need a measurement o
   quartz tolerance and the 64 s window are ASSUMED fine for every board; a reference that leaves makes the others run on
   their own clock for about 4 s until they lock on the next. The P4's live log prints the clock line. No blind
   packet duplication.
+- Blocks between the audio and network threads (`AooSession`, measured on two boards over a direct cable, Kemper AC30 FIR
+  preset, 5 ms jitter buffer; the live log's `handoff:` line, mean and max of each second). Receive: the queue holds one
+  block ahead (`rxPrefillBlocks`); when the audio thread found it empty, the pump made up for it by queueing one more,
+  which stayed for good, one block (1.33 ms) more per such underrun for the life of the stream. A stream start had 3 to 6,
+  so a received block was 2.3 and 3.5 ms old when played instead of about 1. The audio thread now drops the older blocks
+  when the queue holds more than the prefill (`rxQueueTrimmed`; `test_aoo_session`). AoO is given the time the audio
+  thread queued the block (send) or asked for it (receive), not the time the network thread runs. The audio thread wakes
+  the network thread once its blocks are queued (`IPacketTransport::wake`): on the P4 a task notification to `net-wake`
+  (core 0, priority 11), which sends one byte to the node's own socket over the loopback interface (at most one waiting:
+  lwIP queues 6 datagrams per UDP socket); the network task waits on its socket as before. Send wait 0.25-0.40 ms mean,
+  0.8-1.2 ms max -> 0.17-0.27 and 0.4-0.5; received block 0.95-1.1 ms old -> 0.77-0.98 (max 1.2); 90 s: 0 lost, 1 jitter
+  buffer underrun, audio 50% unchanged. A select() over the socket and an eventfd was tried first: now and then core 0
+  stopped for 13 ms (a priority-23 task saw it) while the status printed its longest line, the burst that followed overran
+  AoO's jitter buffer (twice per 5 s, then an underrun); not understood, not seen with the loopback wake. Not done: the
+  desktop node still polls; making the received block while the chain runs and mixing it at the end (about 0.6 ms more, a
+  lost block if it is late) needs the bus to take remote inputs after the chain.
 - `config`: versioned JSON (schemas in `schemas/`), packages as plain folders (see Library and preset folders).
 - `ui`: see UI. `metrics`: preallocated trace buffers, the same logical events on every platform (`AUDIO_PROCESS_BEGIN/END`, `AOO_PACKET_*`,
   `AUDIO_UNDERRUN`, `PRESET_CHANGE`, ...), JSON and CSV export; reports give min, mean, p50, p95, p99, p99.9, max, deadline misses, underruns,

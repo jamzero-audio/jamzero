@@ -35,7 +35,7 @@ std::vector<uint8_t> hex(const char* s) {
 }
 
 void check(const char* what, bool ok) {
-    std::printf("CRYPTO known answer %-34s %s\n", what, ok ? "PASS" : "FAIL");
+    std::printf("CRYPTO known answer %-42s %s\n", what, ok ? "PASS" : "FAIL");
     gAllPass = gAllPass && ok;
 }
 
@@ -58,13 +58,19 @@ void knownAnswers() {
     const auto aad = hex("50515253c0c1c2c3c4c5c6c7");
     const auto expected = hex("d31a8d34648e60db7b86afbc53ef7ec2a4aded51296e08fea9e2b5a736ee62d63dbea45e8ca9671282fafb69da92728b1a71de0a9e060b2905d6a5b67ecd3b3692ddbd7f2d778b8c9803aee328091b58fab324e4fad675945585808b4831d7bc3ff4def08e4b7a9de576d26586cec64b6116"
                               "1ae10b594f09e26a7e902ecbd0600691");
-    crypto::Aead aead;
     std::vector<uint8_t> sealed(plain.size() + 16), opened(plain.size());
-    const bool s = aead.setKey(key.data()) && aead.seal(iv.data(), aad.data(), aad.size(), plain.data(), plain.size(), sealed.data());
+    const bool s = crypto::chachaPolySeal(20, key.data(), iv.data(), aad.data(), aad.size(), plain.data(), plain.size(), sealed.data());
     check("ChaCha20-Poly1305 seal (RFC 8439 2.8.2)", s && sealed == expected);
-    check("ChaCha20-Poly1305 open", aead.open(iv.data(), aad.data(), aad.size(), sealed.data(), sealed.size(), opened.data()) && opened == plain);
+    uint8_t zero[32] = {}, block[64];
+    crypto::chachaKeystreamWord(12, zero, zero, 0, block);
+    check("ChaCha12 keystream (zero key)", std::vector<uint8_t>(block, block + 64) ==
+          hex("9bf49a6a0755f953811fce125f2683d50429c3bb49e074147e0089a52eae155f0564f879d27ae3c02ce82834acfa8c793a629f2ca0de6919610be82f411326be"));
+    crypto::Aead aead;
+    aead.setKey(key.data());
+    const bool s12 = aead.seal(iv.data(), aad.data(), aad.size(), plain.data(), plain.size(), sealed.data());
+    check("ChaCha12-Poly1305 round trip", s12 && aead.open(iv.data(), aad.data(), aad.size(), sealed.data(), sealed.size(), opened.data()) && opened == plain);
     sealed[3] ^= 1;
-    check("ChaCha20-Poly1305 refuses a flipped bit", !aead.open(iv.data(), aad.data(), aad.size(), sealed.data(), sealed.size(), opened.data()));
+    check("ChaCha12-Poly1305 refuses a flipped bit", !aead.open(iv.data(), aad.data(), aad.size(), sealed.data(), sealed.size(), opened.data()));
     const auto alice = hex("77076d0a7318a57d3c16c17251b26645df4c2f87ebc0992ab177fba51db92c2a");
     const auto bobPub = hex("de9edb7d7b7dc1b4d35b61c2ece435373f8343c85b78674dadfc7e146f882b4f");
     crypto::x25519(out, alice.data(), bobPub.data());
@@ -119,7 +125,16 @@ void sealOpen(size_t size, int iterations) {
             to.add(c2 - c1);
         }
     }
+    Times t20;
+    for (int i = 0; i < iterations / 4; ++i) {
+        uint8_t nonce[12] = {};
+        uint32_t c0 = esp_cpu_get_cycle_count();
+        crypto::chachaPolySeal(20, key.secret.data(), nonce, nullptr, 0, plain.data(), plain.size(), sealed.data());
+        t20.add(esp_cpu_get_cycle_count() - c0);
+    }
     char what[64];
+    std::snprintf(what, sizeof(what), "(ChaCha20 for comparison) seal %4u bytes", static_cast<unsigned>(size));
+    t20.print(what);
     std::snprintf(what, sizeof(what), "seal %4u bytes", static_cast<unsigned>(size));
     ts.print(what);
     std::snprintf(what, sizeof(what), "open %4u bytes", static_cast<unsigned>(size));
@@ -173,6 +188,18 @@ void timeIt(const char* what, int n, F&& f) {
         t.add(esp_cpu_get_cycle_count() - c0);
     }
     t.print(what);
+}
+
+// The parts of one 448-byte seal: 8 keystream blocks (12 and 20 rounds) and Poly1305 over the same bytes
+extern "C" void crypto_poly1305(uint8_t mac[16], const uint8_t* message, size_t message_size, const uint8_t key[32]);
+void parts() {
+    uint8_t key[32] = {1}, nonce[12] = {2}, block[64], msg[448] = {3}, mac[16];
+    for (int rounds : {12, 20}) {
+        char what[64];
+        std::snprintf(what, sizeof(what), "8 ChaCha%d blocks (448 bytes of keystream)", rounds);
+        timeIt(what, 200, [&] { for (uint32_t c = 0; c < 8; ++c) crypto::chachaKeystreamWord(rounds, key, nonce, c, block); });
+    }
+    timeIt("Poly1305 over 448 bytes", 200, [&] { crypto_poly1305(mac, msg, sizeof(msg), key); });
 }
 
 void handshakeCosts() {
@@ -251,6 +278,7 @@ void probeTask(void*) {
     // Datagram sizes: a clock ping, a mono 24-bit block of 64 frames, a stereo one (with AoO's header), AoO's largest
     for (size_t size : {31u, 256u, 448u, 512u}) sealOpen(size, 2000);
     for (int peers : {1, 3, 8}) roomLoad(peers, 448);
+    parts();
     handshakeCosts();
     memory();
     std::printf("CRYPTO stack of the probe task unused: %u bytes of 32768\n", static_cast<unsigned>(uxTaskGetStackHighWaterMark(nullptr)));

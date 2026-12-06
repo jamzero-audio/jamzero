@@ -194,7 +194,9 @@ struct App {
     TaskHandle_t audioTask = nullptr;
     TaskHandle_t netWakeTask = nullptr;  // relays the audio task's wake to the network task
     std::atomic<bool> netWakeQueued{false};  // a wake datagram waits in the socket (at most one)
-    std::atomic<uint32_t> netWakes{0};       // wakes asked by the audio task (the network task compares it with those it served)
+    std::atomic<uint32_t> netWakes{0};
+    // Network task's work since the last status: passes of its loop, pumps, and the time in networkPump and networkSend (us)
+    std::atomic<uint32_t> netPasses{0}, netPumps{0}, netPumpUs{0}, netSendUs{0}, netDatagrams{0};       // wakes asked by the audio task (the network task compares it with those it served)
     std::atomic<uint32_t> netPauseMaxUs{0};  // longest time between two passes of the network task since the last status
     TaskHandle_t playerTask = nullptr;
     SemaphoreHandle_t burstDone = nullptr;
@@ -422,6 +424,7 @@ void networkTaskMain(void*) {
         lastPassUs = passUs;
         if (pause > a.netPauseMaxUs.load(std::memory_order_relaxed)) a.netPauseMaxUs.store(pause, std::memory_order_relaxed);
         bool woke = false;
+        a.netPasses.fetch_add(1, std::memory_order_relaxed);
         if (a.transport.isOpen()) {
             // The wait for a datagram (or the audio task's wake) is the loop's pacing; whatever else already arrived is drained
             network::Endpoint from;
@@ -449,6 +452,7 @@ void networkTaskMain(void*) {
                     a.pingPeerKnown = true;
                 }
 #endif
+                a.netDatagrams.fetch_add(1, std::memory_order_relaxed);
                 a.host.onPacket(packet, n, from,
                                 network::AooSession::ntpFromSeconds(3.9e9 + static_cast<double>(esp_timer_get_time()) * 1e-6));
                 // The audio task waits for its next received block: make it now, whatever else waits in the socket (its
@@ -475,8 +479,13 @@ void networkTaskMain(void*) {
         if (!woke && esp_timer_get_time() - lastPumpUs < 1000) continue;
         lastPumpUs = esp_timer_get_time();
         const double seconds = 3.9e9 + static_cast<double>(esp_timer_get_time()) * 1e-6;
+        const int64_t t0 = esp_timer_get_time();
         a.host.networkPump(network::AooSession::ntpFromSeconds(seconds));
+        const int64_t t1 = esp_timer_get_time();
         a.host.networkSend();
+        a.netPumps.fetch_add(1, std::memory_order_relaxed);
+        a.netPumpUs.fetch_add(static_cast<uint32_t>(t1 - t0), std::memory_order_relaxed);
+        a.netSendUs.fetch_add(static_cast<uint32_t>(esp_timer_get_time() - t1), std::memory_order_relaxed);
     }
 }
 
@@ -1352,7 +1361,9 @@ void controlTaskMain(void*) {
     settings.securityThread = true;
     network::setSecureRoomThreadHook([] {
         esp_pthread_cfg_t cfg = esp_pthread_get_default_config();
-        cfg.stack_size = 32768;  // ML-KEM-768 keeps its matrix and vectors on the stack (measured: see the live log's stack line)
+        // ML-KEM-768 keeps its matrix and vectors on the stack: 32 KB left 133 bytes unused on a coordinator (live log, "room-sec
+        // stack unused"), so 48 KB, in PSRAM
+        cfg.stack_size = 49152;
         cfg.stack_alloc_caps = MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT;  // never touches the flash: a PSRAM stack is safe
         cfg.prio = 3;
         cfg.pin_to_core = kControlCore;
@@ -1557,6 +1568,77 @@ void controlTaskMain(void*) {
                     static_cast<unsigned>(heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL) / 1024),
                     static_cast<unsigned>(heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL) / 1024),
                     static_cast<unsigned>(heap_caps_get_free_size(MALLOC_CAP_SPIRAM) / 1024));
+        {
+            // Where core 0's time went since the last status, per task (FreeRTOS run-time statistics, microseconds): the screen
+            // (priority 2) gets what the network, control, player and security tasks leave
+            static std::vector<std::pair<TaskHandle_t, uint32_t>> lastRun;
+            static uint32_t lastTotal = 0;
+            UBaseType_t count = uxTaskGetNumberOfTasks();
+            std::vector<TaskStatus_t> tasks(count + 4);
+            configRUN_TIME_COUNTER_TYPE total = 0;
+            count = uxTaskGetSystemState(tasks.data(), static_cast<UBaseType_t>(tasks.size()), &total);
+            const uint32_t window = static_cast<uint32_t>(total) - lastTotal;  // one core's time (the counter runs once for all)
+            std::vector<std::pair<uint32_t, std::string>> core0;
+            std::vector<std::pair<TaskHandle_t, uint32_t>> nowRun;
+            for (UBaseType_t i = 0; i < count; ++i) {
+                const TaskStatus_t& t = tasks[i];
+                const uint32_t run = static_cast<uint32_t>(t.ulRunTimeCounter);
+                nowRun.emplace_back(t.xHandle, run);
+                const BaseType_t core = xTaskGetCoreID(t.xHandle);
+                if (core != 0 && core != tskNO_AFFINITY) continue;  // core 0's tasks, and the unpinned ones (marked *)
+                uint32_t before = 0;
+                for (const auto& [h, r] : lastRun) if (h == t.xHandle) before = r;
+                core0.emplace_back(run - before, std::string(t.pcTaskName) + (core == tskNO_AFFINITY ? "*" : ""));
+            }
+            // Every task whose stack has less than 2 KB left (name, core, bytes never used)
+            std::printf("  stacks under 2 KB unused:");
+            for (UBaseType_t i = 0; i < count; ++i) {
+                if (tasks[i].usStackHighWaterMark < 2048) {
+                    std::printf(" %s(%d) %u", tasks[i].pcTaskName, static_cast<int>(xTaskGetCoreID(tasks[i].xHandle)),
+                                static_cast<unsigned>(tasks[i].usStackHighWaterMark));
+                }
+            }
+            std::printf("\n");
+            lastRun = std::move(nowRun);
+            lastTotal = static_cast<uint32_t>(total);
+            if (window > 0 && lastTotal != window) {
+                std::sort(core0.begin(), core0.end(), [](const auto& x, const auto& y) { return x.first > y.first; });
+                std::printf("  core 0:");
+                for (size_t i = 0; i < core0.size() && i < 12; ++i) {
+                    if (core0[i].first * 1000ull / window < 2) break;  // under 0.2%
+                    std::printf(" %s %.1f%%", core0[i].second.c_str(), core0[i].first * 100.0 / window);
+                }
+                std::printf("\n");
+            }
+            // Inside the sends: datagrams and time in sendto, and the room encryption's seals and opens (deltas over the window)
+            {
+                static uint64_t lastSent = 0, lastSendNs = 0, lastSealNs = 0, lastSealed = 0, lastOpenNs = 0, lastOpened = 0;
+                const uint64_t sent = a.transport.sent(), sendNs = a.transport.sendNs();
+                network::SecureRoomStatus sec;
+                const bool secure = a.host.current() && a.host.current()->node->securityStatus(sec);
+                const uint64_t dSent = sent - lastSent;
+                std::printf("  sends: %llu datagrams, sendto %.1f us each", static_cast<unsigned long long>(dSent),
+                            dSent ? (sendNs - lastSendNs) / 1000.0 / dSent : 0.0);
+                if (secure) {
+                    const uint64_t dSealed = sec.sealed - lastSealed, dOpened = sec.security.memberId ? sec.openedCount - lastOpened : 0;
+                    std::printf("; sealed %llu, %.1f us each; opened %llu, %.1f us each (time per opened, all attempts)",
+                                static_cast<unsigned long long>(dSealed), dSealed ? (sec.sealNs - lastSealNs) / 1000.0 / dSealed : 0.0,
+                                static_cast<unsigned long long>(dOpened), dOpened ? (sec.openNs - lastOpenNs) / 1000.0 / dOpened : 0.0);
+                    lastSealed = sec.sealed;
+                    lastSealNs = sec.sealNs;
+                    lastOpened = sec.openedCount;
+                    lastOpenNs = sec.openNs;
+                }
+                std::printf("\n");
+                lastSent = sent;
+                lastSendNs = sendNs;
+            }
+            const uint32_t pumps = a.netPumps.exchange(0);
+            std::printf("  net task: %u passes, %u datagrams, %u pumps in the window; pump %.0f us, send %.0f us mean\n",
+                        static_cast<unsigned>(a.netPasses.exchange(0)), static_cast<unsigned>(a.netDatagrams.exchange(0)),
+                        static_cast<unsigned>(pumps), pumps ? a.netPumpUs.exchange(0) / static_cast<double>(pumps) : 0.0,
+                        pumps ? a.netSendUs.exchange(0) / static_cast<double>(pumps) : 0.0);
+        }
         {
             // Bytes never used by each control-side stack since boot
             const auto spare = [](const char* name) {

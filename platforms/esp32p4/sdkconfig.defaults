@@ -40,3 +40,6 @@ CONFIG_ESP_CONSOLE_UART_BAUDRATE=921600
 # every 5 s, 1.2 KB at 921600 baud with interrupts off, which stopped the network task for 13.5 ms (64 ms the first time).
 # Core 1 (the audio) stays watched.
 CONFIG_ESP_TASK_WDT_CHECK_IDLE_TASK_CPU0=n
+# Per-task CPU time in the live log (the "core 0:" line): which task leaves the screen without time
+CONFIG_FREERTOS_USE_TRACE_FACILITY=y
+CONFIG_FREERTOS_GENERATE_RUN_TIME_STATS=y

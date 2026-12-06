@@ -1,6 +1,7 @@
 #include "jamzero/network/secure_room.hpp"
 
 #include <chrono>
+#include <cstring>
 
 namespace jamzero::network {
 
@@ -8,6 +9,8 @@ namespace {
 
 void (*gThreadHook)() = nullptr;
 constexpr size_t kMaxQueued = 64;
+constexpr uint8_t kSharedMagic[3] = {'J', 'Z', 'M'};
+constexpr uint8_t kSharedVersion = 1;
 
 uint64_t steadyNs() {
     return static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch()).count());
@@ -24,7 +27,11 @@ void keepMax(std::atomic<uint64_t>& max, uint64_t v) {
 void setSecureRoomThreadHook(void (*hook)()) { gThreadHook = hook; }
 
 SecureRoom::SecureRoom(const RoomSecurityConfig& config, IPacketTransport& inner, bool threaded)
-    : inner_(inner), threaded_(threaded), engine_(std::make_unique<RoomSecurity>(config)) {
+    : inner_(inner),
+      threaded_(threaded),
+      engine_(std::make_unique<RoomSecurity>(config)),
+      memberId_(config.memberId),
+      held_(std::make_unique<std::array<Held, kMaxBatch>>()) {
     valid_ = engine_->valid();
     if (valid_ && threaded_) {
         if (gThreadHook) gThreadHook();
@@ -41,7 +48,129 @@ SecureRoom::~SecureRoom() {
     if (thread_.joinable()) thread_.join();
 }
 
-void SecureRoom::sendPacket(const uint8_t* data, uint32_t size, const Endpoint& to) noexcept { sendToAll(data, size, &to, 1); }
+void SecureRoom::sendPacket(const uint8_t* data, uint32_t size, const Endpoint& to) noexcept {
+    if (batching_ && size <= kMaxBatchBytes) {
+        if (heldCount_ == kMaxBatch) endBatch(), batching_ = true;
+        Held& h = (*held_)[heldCount_++];
+        h.to = to;
+        h.size = size;
+        h.member = memberAt(to);
+        h.sent = false;
+        std::memcpy(h.bytes, data, size);
+        return;
+    }
+    sendToAll(data, size, &to, 1);
+}
+
+uint64_t SecureRoom::memberAt(const Endpoint& ep) const noexcept {
+    for (size_t i = 0; i < memberCount_; ++i) {
+        if (members_[i].endpoint == ep) return members_[i].id;
+    }
+    return 0;
+}
+
+void SecureRoom::endBatch() noexcept {
+    batching_ = false;
+    auto& held = *held_;
+    const size_t count = heldCount_;
+    heldCount_ = 0;
+    for (size_t i = 0; i < count; ++i) {
+        Held& a = held[i];
+        if (a.sent) continue;
+        a.sent = true;
+        // The datagrams like this one, to other members: one envelope for all
+        Endpoint to[kMaxBatch];
+        size_t n = 0;
+        size_t w = 5;  // "JZM", version, count
+        bool fits = a.member != 0;
+        if (fits) {
+            to[n++] = a.to;
+            for (int b = 0; b < 8; ++b) shared_[w + b] = static_cast<uint8_t>(a.member >> (56 - 8 * b));
+            shared_[w + 8] = 0;
+            w += 9;
+        }
+        for (size_t j = i + 1; fits && j < count; ++j) {
+            Held& b = held[j];
+            if (b.sent || b.member == 0 || b.size != a.size) continue;
+            bool duplicate = false;
+            for (size_t k = 0; k < n; ++k) duplicate = duplicate || to[k] == b.to;
+            if (duplicate) continue;
+            // Compared 16 bytes at a time (a byte loop cost more than the seal it saves on the P4); the bytes that differ
+            // are written as patches straight after the entry
+            const size_t entry = w;
+            size_t diffs = 0;
+            w += 9;
+            for (uint32_t o = 0; o < a.size && diffs <= kMaxPatches; o += 16) {
+                const uint32_t len = a.size - o < 16 ? a.size - o : 16;
+                if (std::memcmp(a.bytes + o, b.bytes + o, len) == 0) continue;
+                for (uint32_t k = o; k < o + len; ++k) {
+                    if (a.bytes[k] == b.bytes[k]) continue;
+                    if (++diffs > kMaxPatches) break;
+                    shared_[w++] = static_cast<uint8_t>(k >> 8);
+                    shared_[w++] = static_cast<uint8_t>(k);
+                    shared_[w++] = b.bytes[k];
+                }
+            }
+            if (diffs > kMaxPatches || w + a.size > kEnvelopeMaxBytes - kEnvelopeOverhead) {
+                w = entry;
+                continue;
+            }
+            for (int k = 0; k < 8; ++k) shared_[entry + k] = static_cast<uint8_t>(b.member >> (56 - 8 * k));
+            shared_[entry + 8] = static_cast<uint8_t>(diffs);
+            b.sent = true;
+            to[n++] = b.to;
+        }
+        if (n < 2) {
+            sendToAll(a.bytes, a.size, &a.to, 1);
+            continue;
+        }
+        std::memcpy(shared_, kSharedMagic, 3);
+        shared_[3] = kSharedVersion;
+        shared_[4] = static_cast<uint8_t>(n);
+        std::memcpy(shared_ + w, a.bytes, a.size);
+        w += a.size;
+        sharedEnvelopes_.fetch_add(1, std::memory_order_relaxed);
+        sharedSends_.fetch_add(n, std::memory_order_relaxed);
+        sendToAll(shared_, static_cast<uint32_t>(w), to, n);
+    }
+}
+
+// A shared envelope's plaintext in `data` -> the datagram meant for this member, in place; false if it holds none
+bool SecureRoom::unshare(uint8_t* data, size_t& size) noexcept {
+    if (size < 5 || data[3] != kSharedVersion) return false;
+    const size_t count = data[4];
+    size_t r = 5;
+    size_t mine = 0;
+    bool found = false;
+    for (size_t e = 0; e < count; ++e) {
+        if (r + 9 > size) return false;
+        uint64_t id = 0;
+        for (int b = 0; b < 8; ++b) id = (id << 8) | data[r + b];
+        const size_t patches = data[r + 8];
+        if (id == memberId_ && !found) {
+            found = true;
+            mine = r;
+        }
+        r += 9 + 3 * patches;
+        if (r > size) return false;
+    }
+    if (!found) {
+        sharedNotForUs_.fetch_add(1, std::memory_order_relaxed);
+        return false;
+    }
+    const size_t length = size - r;
+    const size_t patches = data[mine + 8];
+    uint8_t patch[3 * 255];
+    std::memcpy(patch, data + mine + 9, 3 * patches);
+    std::memmove(data, data + r, length);
+    for (size_t p = 0; p < patches; ++p) {
+        const size_t o = (static_cast<size_t>(patch[3 * p]) << 8) | patch[3 * p + 1];
+        if (o >= length) return false;
+        data[o] = patch[3 * p + 2];
+    }
+    size = length;
+    return true;
+}
 
 void SecureRoom::sendToAll(const uint8_t* data, uint32_t size, const Endpoint* to, size_t count) noexcept {
     const uint64_t t0 = steadyNs();
@@ -65,11 +194,14 @@ SecureRoom::Inbound SecureRoom::receive(const uint8_t* data, uint32_t size, cons
         const EnvelopeOpener::Result r = opener_.open(data, size, out, capacity, outSize, nowMs);
         const uint64_t dt = steadyNs() - t0;
         openNs_.fetch_add(dt, std::memory_order_relaxed);
-        if (r == EnvelopeOpener::Result::Ok) {
-            keepMax(openMaxNs_, dt);
-            opened_.fetch_add(1, std::memory_order_relaxed);
+        if (r != EnvelopeOpener::Result::Ok) return Inbound::Dropped;
+        keepMax(openMaxNs_, dt);
+        opened_.fetch_add(1, std::memory_order_relaxed);
+        if (outSize >= 3 && std::memcmp(out, kSharedMagic, 3) == 0 && !unshare(out, outSize)) {
+            outSize = 0;
+            return Inbound::Dropped;
         }
-        return r == EnvelopeOpener::Result::Ok ? Inbound::Opened : Inbound::Dropped;
+        return Inbound::Opened;
     }
     if (isSecurityDatagram(data, size)) {
         if (!threaded_) {
@@ -104,6 +236,8 @@ void SecureRoom::drainEngine() {
 void SecureRoom::applyKeys(const RoomKeys& keys) {
     keysVersion_ = keys.version;
     opener_.setKeys(keys.open.data(), keys.openCount);
+    members_ = keys.members;
+    memberCount_ = keys.memberCount;
     if (keys.send.id == 0) sealer_.clear();
     else if (keys.send.id != sealer_.keyId()) sealer_.setKey(keys.send);  // a new random sender under the new key
     sendKeyId_.store(sealer_.keyId(), std::memory_order_relaxed);
@@ -122,7 +256,7 @@ void SecureRoom::pump(uint64_t nowMs, const Endpoint* members, size_t count) {
         {
             std::lock_guard<std::mutex> lock(mutex_);
             nowMs_ = nowMs;
-            members_.assign(members, members + count);
+            beaconTo_.assign(members, members + count);
             out.swap(out_);
             if (keys_.version != keysVersion_) {
                 keys = keys_;
@@ -144,7 +278,7 @@ void SecureRoom::threadMain() {
         std::deque<Datagram> in;
         in.swap(in_);
         const uint64_t now = nowMs_;
-        const std::vector<Endpoint> members = members_;
+        const std::vector<Endpoint> members = beaconTo_;
         lock.unlock();
         // The engine is this thread's alone; only the queues and the published keys are shared
         for (const Datagram& d : in) engine_->onDatagram(d.bytes.data(), d.bytes.size(), d.peer, d.nowMs);
@@ -184,6 +318,9 @@ SecureRoomStatus SecureRoom::status() const {
     s.sealNs = sealNs_.load(std::memory_order_relaxed);
     s.openNs = openNs_.load(std::memory_order_relaxed);
     s.openedCount = opened_.load(std::memory_order_relaxed);
+    s.shared = sharedEnvelopes_.load(std::memory_order_relaxed);
+    s.sharedSends = sharedSends_.load(std::memory_order_relaxed);
+    s.sharedNotForUs = sharedNotForUs_.load(std::memory_order_relaxed);
     return s;
 }
 

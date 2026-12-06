@@ -189,6 +189,11 @@ Pump parts on board 1 (us per pump, two pumps a block): clock 14.6, AoO session 
 std::deque made at every call), room server 4.3, discovery 4.6. With the housekeeping at most every 2 ms: clock 12.2 (its
 time stamp still at every pump), session 91.9, security 7.7, room server 1.4, discovery 1.4; network task 55 -> 51.7% of core
 0 (board 2: 46.5 -> 43.9%), idle 3.5%.
+Shared envelopes (one seal per block for every member), emulator room bench, the same build with and without, us per
+block and member: 3 members 496 -> 463 (send 183 -> 143, receive 147 -> 153), 4 members 693 -> 629 (send 259 -> 174, of
+which seals 150 -> 57; receive 222 -> 242, opens 155 -> 172: about 77 bytes of entries more per datagram). A first version
+compared the datagrams byte by byte: 4 members 673 us, the loop costing most of what the seals saved; 16-byte memcmp first.
+Two boards (a room of two: nothing shared) unchanged: network task 53.1% (A), 46.0% (B).
 On the host the same bench gives 3.2 us (2 members) and 6.8 us (4 members), the seals and opens over half of it: its
 proportions do not say what costs on the P4.
 

@@ -140,6 +140,13 @@ settings); the figures behind it, and what was tried and dropped, are in [doc/ME
     per sender (16 senders cached, new ones derived at most 20 times a second). Anything else on the socket (a plain AoO
     packet, an announce) is dropped and counted, except the room server's own datagrams. The format does not depend on the
     path, so forwarding, redundancy or multipath could carry it unchanged (none is built).
+  - Shared envelopes (`SecureRoom::endBatch`): AoO sends a block to every sink in datagrams that differ only in their
+    header (sink id, the stream id it gave that sink). The session wraps each source's `send` in
+    `IPacketTransport::beginBatch`/`endBatch`; datagrams of the same size, to members whose address the engine publishes
+    (`RoomKeys::members`), differing in at most 16 bytes, leave as one envelope: "JZM" | version | per member its id and
+    its patches (offset, byte) | the datagram. Each member applies its own patches and gets exactly its datagram; anything
+    else leaves alone. One seal per block instead of one per member; sendto stays per member. Nothing changes in a room of
+    two. Emulator, 4 members, per member and block: 693 -> 629 us (seals 150 -> 57 us, opens +17 us: the larger plaintext).
   - Threads: the handshakes (X25519 6 ms, ML-KEM 4 ms per operation on the P4) run on a thread of their own
     (`SecureRoom`, `ControllerSettings::securityThread`; the P4: `room-sec`, core 0, priority 3, 48 KB stack in PSRAM, about 19 KB used);
     the network thread only seals, opens and swaps the published keys. The simulators run it inline.

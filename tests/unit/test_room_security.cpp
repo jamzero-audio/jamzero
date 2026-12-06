@@ -515,3 +515,88 @@ TEST_CASE("secure room, threaded: two nodes admit each other on their security t
     CHECK(s.open.replayed >= 1);
     CHECK(s.security.handshakesOk == 1);
 }
+
+TEST_CASE("secure room: datagrams that differ in a few bytes leave as one envelope, each member gets its own") {
+    struct Wire final : IPacketTransport {
+        std::vector<std::pair<Endpoint, std::vector<uint8_t>>> sent;
+        void sendPacket(const uint8_t* data, uint32_t size, const Endpoint& to) noexcept override {
+            sent.emplace_back(to, std::vector<uint8_t>(data, data + size));
+        }
+    };
+    constexpr size_t kNodes = 3;
+    Wire wire[kNodes];
+    std::vector<std::unique_ptr<SecureRoom>> room;
+    Endpoint at[kNodes];
+    for (size_t i = 0; i < kNodes; ++i) {
+        RoomSecurityConfig c;
+        c.code = kCode;
+        c.port = kPort;
+        c.memberId = 100 + i;
+        at[i] = Endpoint::make(10, 0, 0, static_cast<uint8_t>(i + 1), kPort);
+        room.push_back(std::make_unique<SecureRoom>(c, wire[i], false));
+    }
+    std::vector<std::vector<uint8_t>> heard[kNodes];
+    uint8_t out[kEnvelopeMaxBytes];
+    uint64_t nowMs = 1000;
+    auto exchange = [&] {
+        for (size_t i = 0; i < kNodes; ++i) room[i]->pump(nowMs, nullptr, 0);
+        for (size_t i = 0; i < kNodes; ++i) {
+            auto sent = std::move(wire[i].sent);
+            wire[i].sent.clear();
+            for (auto& [to, d] : sent) {
+                for (size_t j = 0; j < kNodes; ++j) {
+                    if (j == i || !(to == at[j] || (to.ipv4 == 0xFFFFFFFFu && to.port == kPort))) continue;
+                    size_t n = 0;
+                    if (room[j]->receive(d.data(), static_cast<uint32_t>(d.size()), at[i], nowMs, out, sizeof(out), n) ==
+                        SecureRoom::Inbound::Opened) {
+                        heard[j].emplace_back(out, out + n);
+                    }
+                }
+            }
+        }
+        nowMs += 10;
+    };
+    for (int k = 0; k < 400; ++k) exchange();
+    for (auto& r : room) REQUIRE(r->hasSendKey());
+    for (auto& h : heard) h.clear();
+    // AoO's block to two sinks: the same bytes but for the header; and a datagram to an address no member has
+    std::vector<uint8_t> toB(300), toC;
+    for (size_t i = 0; i < toB.size(); ++i) toB[i] = static_cast<uint8_t>(i * 7);
+    toC = toB;
+    toC[2] = 9;
+    toC[4] ^= 0x55;
+    toC[12] = 1;
+    const std::vector<uint8_t> other = {1, 2, 3};
+    const Endpoint stranger = Endpoint::make(10, 0, 0, 99, kPort);
+    room[0]->beginBatch();
+    room[0]->sendPacket(toB.data(), static_cast<uint32_t>(toB.size()), at[1]);
+    room[0]->sendPacket(other.data(), static_cast<uint32_t>(other.size()), stranger);
+    room[0]->sendPacket(toC.data(), static_cast<uint32_t>(toC.size()), at[2]);
+    CHECK(wire[0].sent.empty());  // held until the batch ends
+    room[0]->endBatch();
+    REQUIRE(wire[0].sent.size() == 3);
+    CHECK(wire[0].sent[0].second == wire[0].sent[1].second);  // one envelope for both members
+    CHECK(wire[0].sent[0].first == at[1]);
+    CHECK(wire[0].sent[1].first == at[2]);
+    CHECK(wire[0].sent[2].first == stranger);
+    exchange();
+    REQUIRE(heard[1].size() == 1);
+    REQUIRE(heard[2].size() == 1);
+    CHECK(heard[1][0] == toB);
+    CHECK(heard[2][0] == toC);
+    const SecureRoomStatus s = room[0]->status();
+    CHECK(s.shared == 1);
+    CHECK(s.sharedSends == 2);
+    // Datagrams that differ too much leave apart
+    std::vector<uint8_t> far = toB;
+    for (size_t i = 0; i < 40; ++i) far[100 + i] ^= 0xFF;
+    room[0]->beginBatch();
+    room[0]->sendPacket(toB.data(), static_cast<uint32_t>(toB.size()), at[1]);
+    room[0]->sendPacket(far.data(), static_cast<uint32_t>(far.size()), at[2]);
+    room[0]->endBatch();
+    REQUIRE(wire[0].sent.size() == 2);
+    CHECK(wire[0].sent[0].second != wire[0].sent[1].second);
+    exchange();
+    REQUIRE(heard[2].size() == 2);
+    CHECK(heard[2][1] == far);
+}

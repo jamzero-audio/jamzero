@@ -19,6 +19,10 @@ public:
     // Audio thread, after it took its received blocks and after it queued its blocks to send: the network thread may run
     // now (real-time safe; a transport whose network thread polls does nothing)
     virtual void wake() noexcept {}
+    // Network thread: the datagrams sent between the two may leave together, once both calls are made (an encrypted room
+    // seals datagrams that differ in a few bytes once for all their recipients); without them each one leaves at once
+    virtual void beginBatch() noexcept {}
+    virtual void endBatch() noexcept {}
 };
 
 }  // namespace jamzero::network

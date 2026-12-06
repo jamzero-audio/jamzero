@@ -71,12 +71,21 @@ struct RoomSecurityConfig {
     uint32_t admissionRefillMs = 6000;    // then one per this many ms (ASSUMED: see doc/MEASUREMENTS.md, Room encryption)
 };
 
+// A member this node holds a channel with, and where it was last heard from
+struct RoomMember {
+    uint64_t id = 0;
+    Endpoint endpoint;
+};
+
 // What the data plane needs; `version` changes whenever any of it does
 struct RoomKeys {
+    static constexpr size_t kMaxMembers = 16;
     uint64_t version = 0;
     RoomKey send;                                        // id 0: nothing may be sent yet
     std::array<RoomKey, EnvelopeOpener::kMaxKeys> open;  // keys whose envelopes are accepted
     size_t openCount = 0;
+    std::array<RoomMember, kMaxMembers> members;         // the established members (one envelope for several of them)
+    size_t memberCount = 0;
 };
 
 struct RoomSecurityStatus {

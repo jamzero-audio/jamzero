@@ -555,6 +555,7 @@ size_t AooSession::heardPeers(Endpoint* out, size_t max) const {
 
 void AooSession::pump(uint64_t ntpNow) {
     if (!impl_->started) return;
+    const uint64_t pumpStart = Impl::steadyNs();
     const uint32_t frames = impl_->config.blockFrames;
     impl_->nowSeconds = secondsFromNtp(ntpNow);
     // A peer that has sent nothing for kPeerTimeoutSeconds is no longer counted (a cable pulled, a node gone)
@@ -603,7 +604,11 @@ void AooSession::pump(uint64_t ntpNow) {
             }
             ++r->produced;
         }
-        if (missing > 0) impl_->recenter(*r, missing);
+        if (missing > 0) {
+            const uint64_t p0 = Impl::steadyNs();
+            impl_->recenter(*r, missing);
+            impl_->prof(AooSessionProfile::PumpRecenter, p0);
+        }
     }
 
     // Send direction: queued audio blocks enter the AoO sources
@@ -630,12 +635,15 @@ void AooSession::pump(uint64_t ntpNow) {
     }
 
     // Diagnostics
+    const uint64_t eventsStart = Impl::steadyNs();
     for (auto& s : impl_->sends) {
         if (s->source->eventsAvailable()) s->source->pollEvents();
     }
     for (auto& r : impl_->receives) {
         if (r->sink->eventsAvailable()) r->sink->pollEvents();
     }
+    impl_->prof(AooSessionProfile::PumpEvents, eventsStart);
+    impl_->prof(AooSessionProfile::PumpTotal, pumpStart);
 }
 
 // Network thread, after the sink made `blocks` blocks: averages its fill and (when enabled) sets the rate that brings it
@@ -724,7 +732,9 @@ void AooSession::sendPending() {
     impl_->lastSendAt = impl_->nowSeconds;
     for (auto& s : impl_->sends) {
         const uint64_t p0 = Impl::steadyNs();
+        impl_->transport.beginBatch();  // a block goes to every sink in datagrams that differ in their header only
         s->source->send(&Impl::sendCallback, impl_.get());
+        impl_->transport.endBatch();
         impl_->prof(AooSessionProfile::SourceSend, p0);
     }
     for (auto& r : impl_->receives) {

@@ -146,7 +146,7 @@ bool runRoomBench(int members, double seconds, int bitDepth) {
     const double blocks = static_cast<double>(block - first);
 
     static const char* const kNames[] = {"sink heard", "sink idle", "source", "source send", "sink send heard", "sink send idle",
-                                         "source msg", "sink msg"};
+                                         "source msg", "sink msg", "recenter", "events", "session pump"};
     std::printf("ROOMBENCH %d members, %d-bit, %.0f blocks; us per block and member (one block = %.0f us)\n", members, bitDepth, blocks, blockNs / 1000.0);
     for (size_t i = 0; i < m.size(); ++i) {
         const Totals a = before[i], b = totals(*m[i]);

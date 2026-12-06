@@ -60,6 +60,9 @@ struct AooSessionProfile {
         SinkSendIdle,      // a sink's send in an empty slot
         SourceMessage,     // a source handling a received message
         SinkMessage,       // a sink handling a received message (audio data)
+        PumpRecenter,      // the recentering's fill sampling and rate (per stream and pump)
+        PumpEvents,        // the sources' and sinks' events, polled at the end of a pump
+        PumpTotal,         // the whole pump (the parts above that run in it, and the rest)
         kParts
     };
     uint64_t ns[kParts] = {};

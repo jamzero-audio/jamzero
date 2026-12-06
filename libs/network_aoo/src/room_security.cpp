@@ -669,8 +669,14 @@ void RoomSecurity::publishKeys() {
     for (const auto& k : known_) {
         if (next.openCount < next.open.size()) next.open[next.openCount++] = k->key;
     }
-    bool same = next.send.id == keys_.send.id && next.openCount == keys_.openCount;
+    for (const auto& p : peers_) {
+        if (p->established && next.memberCount < next.members.size()) next.members[next.memberCount++] = {p->id, p->endpoint};
+    }
+    bool same = next.send.id == keys_.send.id && next.openCount == keys_.openCount && next.memberCount == keys_.memberCount;
     for (size_t i = 0; same && i < next.openCount; ++i) same = next.open[i].id == keys_.open[i].id;
+    for (size_t i = 0; same && i < next.memberCount; ++i) {
+        same = next.members[i].id == keys_.members[i].id && next.members[i].endpoint == keys_.members[i].endpoint;
+    }
     if (same) return;
     next.version = keys_.version + 1;
     keys_ = next;
@@ -836,6 +842,7 @@ void RoomSecurity::tick(uint64_t nowMs, const Endpoint* extra, size_t extraCount
     coordinate(nowMs);
     relayKeys(nowMs);
     retireKeys(nowMs);
+    publishKeys();  // the members and their addresses
 }
 
 RoomSecurityStatus RoomSecurity::status() const {

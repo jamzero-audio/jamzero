@@ -1638,7 +1638,7 @@ void controlTaskMain(void*) {
                 static network::AooSessionProfile last;
                 const auto prof = a.host.current()->node->session().profile();
                 static const char* const kNames[] = {"sink heard", "sink idle", "source", "source send", "sink send heard",
-                                                     "sink send idle", "source msg", "sink msg"};
+                                                     "sink send idle", "source msg", "sink msg", "recenter", "events", "session pump"};
                 {
                     // The parts of the network pump (us per pump, mean over the window)
                     static jamzero::node::AudioNode::PumpProfile lastPump;
@@ -1711,7 +1711,7 @@ void controlTaskMain(void*) {
             if (a.host.current()->node->securityStatus(sec)) {
                 std::printf("  security: member %016llx, coordinator %016llx%s, %u members, key %08x epoch %u, handshakes ok %llu failed %llu "
                             "timed out %llu refused %llu, rotations %llu; envelopes sealed %llu opened %llu, not sent %llu, forged %llu, "
-                            "replayed %llu, unknown key %llu, plain dropped %llu; slowest seal %.1f us open %.1f us; room-sec stack unused %d\n",
+                            "replayed %llu, unknown key %llu, plain dropped %llu; shared %llu (%llu sends, %llu not for us); slowest seal %.1f us open %.1f us; room-sec stack unused %d\n",
                             static_cast<unsigned long long>(sec.security.memberId), static_cast<unsigned long long>(sec.security.coordinator),
                             sec.security.isCoordinator ? " (us)" : "", static_cast<unsigned>(sec.security.members),
                             static_cast<unsigned>(sec.sendKey), static_cast<unsigned>(sec.security.epoch),
@@ -1721,7 +1721,8 @@ void controlTaskMain(void*) {
                             static_cast<unsigned long long>(sec.open.opened), static_cast<unsigned long long>(sec.unsealed),
                             static_cast<unsigned long long>(sec.open.forged), static_cast<unsigned long long>(sec.open.replayed),
                             static_cast<unsigned long long>(sec.open.unknownKey), static_cast<unsigned long long>(sec.plaintextDropped),
-                            sec.sealMaxUs, sec.openMaxUs, [] {
+                            static_cast<unsigned long long>(sec.shared), static_cast<unsigned long long>(sec.sharedSends),
+                            static_cast<unsigned long long>(sec.sharedNotForUs), sec.sealMaxUs, sec.openMaxUs, [] {
                                 const TaskHandle_t t = xTaskGetHandle("room-sec");
                                 return t ? static_cast<int>(uxTaskGetStackHighWaterMark(t)) : -1;
                             }());

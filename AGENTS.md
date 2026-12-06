@@ -168,11 +168,12 @@ settings); the figures behind it, and what was tried and dropped, are in [doc/ME
     (`AooSession::profile()`), seals and opens. `build/host/tests/bench/room_bench [members] [seconds] [bit depth]` on the
     host (its proportions are not the P4's: double arithmetic costs nothing there), `platforms/esp32p4/probes/room_bench/run.sh`
     in the emulator (within a few percent of the board for this code) or `run.sh flash` on a board. lwIP is not in it.
-  - Capacity (P4, two boards measured, before the single precision patch): in a room of two, core 0 is full (the network task 61-68%, lwIP 13-17%, the screen
-    left with 4-8%, hence a sluggish screen redrawn band by band). AoO itself is about half of core 0 (its pump and its
-    sends), the encryption about 10%, sendto 5%. Each more musician would add about 20-25% (ASSUMED): a room of three or
-    four does not fit until AoO's cost per block comes down (not done). Live log: `core 0:` (per-task time), `net task:`,
-    `sends:` and the tasks with under 2 KB of stack left.
+  - Capacity (P4, two boards measured in a room of two): core 0 without the screen 76% (A) and 62% (B) at first, now
+    41% and 39% (AoO in single precision, the pump's housekeeping every 2 ms, raw UDP, time stamps in integers, profiling
+    off; doc/MEASUREMENTS.md). Each more musician adds about 210 us per block (opening 55, AoO's sink 65 and message 20,
+    the send 32, the Ethernet receive 50; ASSUMED from the parts measured): a room of four about 72% of core 0 on board A
+    (ASSUMED, not measured: only two boards; a desktop `jamzero` on the boards' network would make the third and fourth).
+    Live log: `core 0:` (per-task time), `net task:`, `sends:` and the tasks with under 2 KB of stack left.
   - What it claims: confidentiality and integrity of everything a member sends, against the network and the room server;
     no offline test of the code; forward and backward secrecy at membership changes; recorded traffic stays secret against
     a future quantum computer (ML-KEM). Not claimed: post-quantum authentication (a quantum attacker during a handshake

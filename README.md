@@ -22,13 +22,14 @@ player and a recorder. It also puts you in a room with your bandmates over the n
 - 💻 **At home, as an app.** Plug in your audio interface and play, or join a jam room.
 
 Same engine, same screens, same preset files everywhere: build a sound on one and take it to the others, because it is the same code.
-No subscription, no account, no cloud: rooms run on your local network without any server.
+No subscription, no account: rooms run on your local network without any server, and across the Internet through a small room server
+(NAT traversal only: the audio goes straight from player to player).
 
 ### Where each one stands
 
 | Product | What it is | Status |
 | --- | --- | --- |
-| **ESP32-P4 device** | A standalone pedal and network node: Waveshare ESP32-P4-ETH, custom ES8388 audio shield, touchscreen, Ethernet, microSD. No computer needed. | Firmware builds and passes the ESP32-P4 emulator; live I2S audio has not run on the board yet. |
+| **ESP32-P4 device** | A standalone pedal and network node: Waveshare ESP32-P4-ETH, custom ES8388 audio shield, touchscreen, Ethernet, microSD. No computer needed. | Runs on the board: live guitar through the shield, touchscreen, recording to microSD, rooms between boards on a cable, a LAN or across the Internet. |
 | **Plugin** | CLAP, VST3 and Audio Unit for your DAW, with the same touch UI as its editor. | Validated with `auval` and the VST3 validator on macOS; Windows not verified. |
 | **Standalone app** | The node and its UI on your computer's audio interface, with real UDP networking. | macOS; Windows not started. |
 
@@ -53,8 +54,9 @@ No subscription, no account, no cloud: rooms run on your local network without a
 - Chromatic tuner.
 - MP3 and WAV player (loop, heard by the room too) and recording of what you hear to WAV.
 - Three modes: Guitar, Audio and Monitor.
-- Rooms over [AoO](https://aoo.iem.sh/) (Audio over OSC) on the local network: make one and share its 8-character code, up to four
-  musicians seen by their player name, per-stream levels and local monitoring that never goes through the network.
+- Rooms over [AoO](https://aoo.iem.sh/) (Audio over OSC), on the local network or across the Internet: make one and share its
+  8-character code, up to four musicians seen by their player name, stereo streams, per-stream levels and local monitoring that never
+  goes through the network.
 
 **Presets and library**
 - Presets are plain JSON files in a folder: edit, save and clone them on the device or on the computer.

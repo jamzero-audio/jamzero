@@ -1,0 +1,564 @@
+# Measurements
+
+The figures behind the design in [AGENTS.md](../AGENTS.md): what was measured, where (host, emulator, board), on what, and what
+was tried and dropped. Sections follow the parts of AGENTS.md. A figure that is not measured is marked ASSUMED. Newer
+measurements go under the heading of the part they measure, with the date when it matters.
+
+## Network and rooms
+
+### Rooms across networks, on the boards
+
+Checked on the boards: B behind the home router (192.168.1.x), A and a Mac behind a second router under it (192.168.2.x, A seen as
+a symmetric NAT); B did not advertise its local address until the lwIP fix (P4 section), and the home router does not loop back to
+its public address; after it A's guitar reached B, 750 packets/s, 0 lost. Not tested: two members in different homes (only the
+hole punching then), a symmetric NAT on both sides (no relay fallback).
+
+### Clock drift
+
+Clock drift (`clock_sync.hpp`, `ClockSync`, `NodeConfig::clockSync`, on by default): AoO compensates drift between two sample
+clocks by resampling, but only from the stamps it is given, and every node stamps with a clock from the same quartz as its audio
+(the P4: `esp_timer`), so each alone saw 0 ppm. Measured between the P4 in Paris and a Linux node in Nantes (one endurance
+session, on a temporary branch): about 30 ppm, the jitter buffer fill sliding 4.6 ms in 140 s, an underrun and a
+stream reset every 2-3 min one way. The relayed clock: every node pings (datagrams "JZCLK", 31 bytes, 20 per second per peer,
+never handed to AoO) the nodes whose AoO packets it hears and those that ping it, takes each second the offset of the shortest
+round trip to the reference (the smallest instance heard: the discovery instance, else random), fits a line through the last 128
+(`ReferenceFit`; with 5 pings per second and 64 s the rate it followed wandered 13 to 44 ppm where the probes of the endurance
+session saw 25 to 36, and the buffer drifted into an underrun; with 20 and 128 s, 23 to 35 and no underrun past the start in 5
+min) and stamps AoO at the reference's rate: only the rate, never the time, so a lock or a new reference never makes the stamps
+jump (a first version stepped to the reference's time and the stream did not start again). No server: it works on a direct cable
+as through the room server's punched paths. AoO's sources and sinks are now set up with `kAooFixedBlockSize`: without it AoO's
+dynamic resampling never ran (`dynamicResampling` was on, but did nothing). Same session after both: 0 underruns either way,
+latency within 12-13 ms and 16.6-18.1 ms over 5 min (each direction kept the fill it started with: see the recentering below).
+`test_clock_sync` (fit, election, malformed datagrams) and `test_simulation` (two nodes whose clocks are their sample clocks,
+`"sample_clock": true`, 200 ppm apart, 5 ms buffer, 40 s: the stream breaks without, 0 underruns with). The 20 ppm quartz
+tolerance and the 64 s window are ASSUMED fine for every board; a reference that leaves makes the others run on their own clock
+for about 4 s until they lock on the next. The P4's live log prints the clock line. No blind packet duplication.
+
+### Blocks between the audio and network threads
+
+Blocks between the audio and network threads (`AooSession`, measured on two boards over a direct cable, Kemper AC30 FIR preset, 5
+ms jitter buffer; the live log's `handoff:` line, mean and max of each second). Receive: the queue holds one block ahead
+(`rxPrefillBlocks`); when the audio thread found it empty, the pump made up for it by queueing one more, which stayed for good,
+one block (1.33 ms) more per such underrun for the life of the stream. A stream start had 3 to 6, so a received block was 2.3 and
+3.5 ms old when played instead of about 1. The audio thread now drops the older blocks when the queue holds more than the prefill
+(`rxQueueTrimmed`; `test_aoo_session`). AoO is given the time the audio thread queued the block (send) or asked for it (receive),
+not the time the network thread runs. The audio thread wakes the network thread after it took its received blocks (so the next
+ones are made while the chain runs) and after it queued its blocks to send (`IPacketTransport::wake`): on the P4 a task
+notification to `net-wake` (core 0, priority 11), which sends one byte to the node's own socket over the loopback interface (at
+most one waiting); the network task waits on its socket as before, and makes the received blocks before it sends. Waking only
+after the block left the received block what the block left of its period minus the wake: 0.5 ms at 50% load, and in some phases
+between the two boards about 2 blocks a second came too late (silence) for a minute. Without any wake (blocks made when packets
+arrive, or after the 1 ms wait) 15 and 292 came late in 3 min on the two boards, depending on the phase between them: the blocks
+the receive queue used to keep for good had hidden it, and one more block ahead would cost 1.33 ms. Send wait 0.25-0.40 ms mean,
+0.8-1.2 ms max -> 0.17 and 0.25-0.43; received block 0.95-1.1 ms old -> 1.02-1.07 (max 1.1-1.3); 3 min: 0 late, 0 lost, 0 jitter
+buffer underruns, network task never paused over 1.2 ms (live log: `network task longest pause`), audio 50% unchanged, also with
+120 `describe` replies (15 KB each) on the serial link. A select() over the socket and an eventfd was tried first and again later:
+with a 1 ms timeout it did not sleep, and the network task took all of core 0.
+
+### Pauses of the network task
+
+Pauses of the network task (measured with a task holding core 0 for 15 ms every 2 s, 55 s): AoO's jitter buffer held twice the
+latency, so the packets that arrived at once overran it and the stream restarted (101-105 overruns, 30-35 underruns); its room is
+now the configured latency plus `AooSessionConfig::sinkBurstSeconds` (30 ms, adds no latency; AoO's fill ratio is of that room, so
+the live log's fill reads lower) and lwIP keeps 32 datagrams per UDP socket instead of 6 (8 ms of a stream; `sdkconfig.defaults`,
+a build folder made before keeps its own value): 6-8 overruns, 6-10 underruns. A pause still plays as silence for its length. Not
+done: the desktop node still polls; the received block could be made later and mixed after the chain (less age, a lost block if
+late).
+
+### Core 0 in a room
+
+Core 0 in a room (P4, FreeRTOS run-time statistics, throw-away build): the network task pumped AoO after every datagram, about
+2,450 passes a second of about 230 us, 57% of core 0; with lwIP (15%), the screen (19%, it takes what is left by design) and the
+wake relay (5%), core 0's idle task ran under 20 ms in 5 s, the task watchdog fired every 5 s, and its interrupt printed a
+register dump (1.2 KB at 921600 baud, interrupts off) that stopped core 0 for 13.5 ms (64 ms the first time). That was the "13 ms
+stall" seen before: the packets held back then reached the other board at once (overruns, the fill jumping). Now the network task
+hands each datagram to AoO and pumps only on the audio task's wake or after 1 ms, and `AooSession::sendPending` does nothing until
+a source has a new block or 1 ms passed: 45-50% of core 0, idle task 80-350 ms in 5 s. Still thin, so the watchdog no longer
+watches core 0's idle task (`sdkconfig.defaults`; core 1, the audio, stays watched). Tried and dropped: skipping the AoO sinks of
+empty slots (60 us each a pass, but a stream then started later with a fuller buffer, and a guitar test over AoO came out
+resampled), lwIP's task on core 1 (core 0 idle 1.3 s in 5 s, but blocks over budget on the audio core at every boot). Three boots,
+90 s each, room server on: 0 watchdog, longest network pause 1.4-1.5 ms, 0 lost, 0 underruns, audio 50-52% mean, 64-69% worst, 0
+blocks over.
+
+### Jitter buffer recentering
+
+Jitter buffer recentering (`AooSessionConfig::recenter`, on): the fill a stream settles at depends on how it started (the two
+boards: 0.5 to 0.9 of the depth by session; the Paris - Nantes session kept 12-13 and 16.6-18.1 ms), and nothing else moved it.
+The pump averages each received stream's fill over 1 s (AoO's fill ratio times its room, read every 8 blocks), and when it is more
+than 0.5 ms from the stream's depth (until it is back within 0.15 ms) stamps that sink's clock (only the sink's) 50 ppm fast or
+slow per ms of error, at most 300 ppm (0.5 cent, ASSUMED inaudible), so AoO's resampler drains or fills it without a gap. Nothing
+for 1 s after a stream starts or the depth changes. The gain: AoO's rate estimate lags 3-4 s, and 80 ppm per ms or more oscillated
+in the simulator. `test_aoo_session`: the path's delay steps by 4 ms, the fill stays 4 ms off without, comes back within 0.6 ms
+with, no underrun; in `test_simulation` (200 ppm, no relayed clock) it carries the drift on its own (a standing error of 4 ms at
+its limit), with the relayed clock it has nothing to do. Live log: `fill`, `min`, `depth`, `recentering`. Boards (direct cable):
+the fill within 0.5 ms of the depth on both sides, 0 to 57 ppm. A -> B through the cable (the probe of the live I2S paragraph,
+three boots, a throw-away build): 109-126 samples after the cable, against 80-89 in that paragraph (depths not compared run for
+run; not explained yet). The live log's `min` is the lowest fill of the last whole 5 s window, computed by the network thread: it
+used to be reset by every `stats()`, and with three readers (the status line, the screen, the control protocol) the status line
+often found nothing (it printed -1000).
+
+### AoO called from one thread only
+
+Only the network thread calls into AoO; `AooSession::stats()` (any thread) reads what that thread publishes (active streams, fill
+ratio, drift). It used to ask AoO for each sink's fill: on ESP-IDF a sink's per-source lock is a pthread rwlock whose try-lock
+fails while another thread is inside it, even a reader, and AoO's process then leaves that block silent and skips the next one to
+catch up, counting nothing. A player heard it as small clicks on loud attacks (a song sent by B in Audio mode, board A receiving
+through the room server, every 5-20 s); a recording on A held 64-sample blocks of exact zeros on both channels while every counter
+stood still. Turning off AoO's resampling on A changed nothing; after the fix the same song played clean by ear, and 30 min on A:
+about 440,000 packets, 0 lost, 0 jitter buffer underruns, 0 late blocks. The live log adds `xrun blocks` (AoO's empty blocks) and
+`sink silent` (a sink with a stream that made no block); neither has moved since.
+
+## ESP32-P4 board
+
+### Display
+
+A first version drew the whole 32-bit frame (1.2 MB of PSRAM) and copied it by CPU: the audio went from 49% to 87% mean with about
+1,300 blocks over budget per 5 s (the shared L2 cache, ASSUMED); the panel refreshing alone costs nothing measurable (49.3%).
+Measured with the bands (Marshall 1959 FIR preset, no guitar): audio 49-50% mean, worst 56-90% while the screen redraws, 0 blocks
+over after the first; a full screen takes 100-140 ms to draw (slow), a tab or button 12-40 ms; internal RAM 80 KiB free at worst
+(the LVGL pool, 500 KiB, is in PSRAM through `jamzero_lvgl_pool_alloc`). Commands from the screen run on the control task (see P4
+threads): flash reads and writes switch the cache off, which a task with a PSRAM stack must not be running (a flash write from the
+UI task reset the board in a loop). LVGL at -O3 draws a full screen in about 103 ms, at -Os in 112 ms: the time is not in LVGL's
+code generation (the waits for the 2D DMA per band, or the widget rebuild, not measured apart yet).
+
+### Touch
+
+does not match its axes: x runs along the 640-pixel side, both reversed, scales 1.36 and 0.70. The mapping is a fixed affine fit
+per way up, measured on the first panel (ASSUMED the same for every panel of the model): the normal way up, five targets, 9.9 px
+at worst; turned, 9 targets tapped 8 times, mean error per target 0-13 px. Turning the normal fit by 180 degrees instead put every
+tap 26-38 px too low: a fit holds where a finger lands against what it aims at, which does not turn with the panel. Turned, the
+raw y stops at 639, which is screen y = 451: the lowest 29 lines all read as 451 (a control there must be taller than that); the
+normal way up loses the same edge of the glass.
+
+### AoO's 64-bit atomics
+
+Checked: 10 leave and join cycles then 2 min, no watchdog, both boards connected. Audio in a two-board room (Marshall 1959 FIR)
+54-59% mean, 71-90% worst, 0 blocks over; an A/B with the spinlock build was not read (the boards' logs came back empty after the
+flashes), so the cost of the change is not measured.
+
+### Cache arbiter livelock
+
+At boot it hit the ROM memset of `prvInitialiseNewTask` on 28 of 60 resets (two v3.2 boards). `esp_platform.cpp` sets the L1
+D-cache back to round-robin in a constructor (Espressif's recommendation; L2 unchanged): 0 of 160 resets. Cost measured on the
+board: `nam-lite-cab` mean +2.7% (p99 97% -> 101%, 7 blocks over budget), the paced LSTM run p99 86% -> 96%; the other presets
+within 0.5%. Drop the constructor once ESP-IDF ships its fix.
+
+### Control stacks
+
+In live mode every command (screen, USB cable, TCP) runs on the control task (`esp_commands.hpp`: the others hand it over and
+wait), the only task with a large internal stack (48 KB; 22 KB never used after mode and preset changes). The serial and TCP
+control threads keep 16 KB (12-15 KB never used), the screen has no worker of its own. It used to be three 48 KB internal stacks:
+the screen's worker, created on the first tap, failed once internal RAM was fragmented (largest block 45 KiB), and every command
+from the screen then answered "Cannot ..." without a reason. The live status prints every control-side stack's unused bytes.
+
+### Internal RAM and mode changes
+
+Internal RAM and mode changes: blocks under `CONFIG_SPIRAM_MALLOC_ALWAYSINTERNAL` go to internal RAM first. At 4096 one node
+instance (Jam, a FIR amp preset) took about 100 KB of it (graph 30, preset parse 25, chain 46), and the controller freed an old
+instance only after the next build, so a second mode change held three: internal RAM reached 23 bytes and FreeRTOS could not
+create the new device's mutex (a crash in `Device::addListener`, every second change, already in the firmware before the screen).
+`NodeController::build` now frees retired instances first and the live loop does it every 5 s. Measured on the board (6 changes,
+then 30 s): at 4096 internal RAM was still 5-26 KiB free with a minimum of 0; at 1024 (the setting now) 150-184 KiB, audio mean
+50.1% -> 50.7%, worst block 58-79% -> 63-89%; at 512, 175 KiB and 51.5%. The first blocks after a change are late in all three
+(7-16 per change, cold caches). AoO allocates its blocks one by one, under that threshold, so they went to internal RAM too: with
+stereo streams a room took it from about 148 to 42 KiB free (largest block 31 KiB), and a change to Monitor crashed the board
+(`pthread: Failed to create task`; once a load fault in the network task, likely the same shortage). The P4 now builds AoO with
+`AOO_CUSTOM_ALLOCATOR` and gives it a PSRAM allocator (`aooPsramAlloc`, `initAooRuntime`): in a room 122 KiB free in Audio, 97 KiB
+in Guitar, at least 61 KiB through Audio, Monitor and Guitar changes; the network task's longest pause stayed 1.4-1.5 ms. Its cost
+on core 0 is not measured (with stereo streams, before this change, the network task took 59% of core 0 and its idle task did not
+run in 5 s).
+
+### Audio path latency
+
+Audio path latency (`probes/loopback_latency`: a cable from the shield's output to its input, the input copied to the output and
+an impulse every second; the echo's distance in samples is the whole path: output DMA queue, DAC, cable, ADC, input DMA; no
+processing): with 4 DMA buffers of 64 frames 278.3 samples (5.80 ms), 3: 215.3 (4.49 ms), 2: 151.2 (3.15 ms), identical over 8
+impulses; line and instrument inputs within 1.2 samples. Each output buffer is one block; the rest is one block in, one block out
+and about 23 samples (0.48 ms) of codec filters and analog path. `EspI2sPort` now uses 2 (`setDmaBuffers`), with `auto_clear` (a
+late block plays silence, not the previous block again) and a count of those (`I2sStats::txUnderruns`, "tx underruns" in the live
+log). The margin is about one block: checked on the board in live mode cycling every preset 20 s each (after the UI redraw fix and
+the planar NAM kernel): 0 tx underruns while playing NAM Lite + cab (62% mean), NAM Lite amp (47%), FIR (46-49%), LSTM 12 (61-72%)
+and LSTM 8 (49%), blocks up to 143% included; a change to a NAM preset underruns 4 blocks once (the first block after it takes up
+to 270-320%), and the switch from LSTM 16 to NAM Lite + cab 65-71 (with LSTM 16's own). Those first blocks now fall in a silence:
+the amp holds its output at zero for 10 ms between the old model's fade-out and the new one's fade-in, the new model running
+(`NeuralAmp::setHoldMs`), and `NodeHost` does the same between two instances (a mode change; `holdFrames`, 480). A late block in
+that silence plays silence; heard during the fade-in it clicked. Not listened to on the board yet. LSTM 16 + cab (95% mean) does
+not fit: 10-20 underruns per 5 s (not guarded: see Stage guard). The local monitoring latency is that round trip plus the chain's
+own (FIR amp 3 samples, pitch stages about a period); not measured through the whole firmware yet.
+
+### Live I2S
+
+Live I2S audio is behind `CONFIG_JAMZERO_REAL_I2S` (default off). First run on the board (shield fitted, a passive guitar on the
+Hi-Z input, nothing on the output, preset lstm12-cab, volume -20 dB): the codec starts in 768 ms (input settle included), 48 kHz
+in and out, 0 rx overruns and 0 tx timeouts once the audio runs, 0 clipped samples. Guitar on the left input: strings muted -80 to
+-83 dBFS RMS (peak -66 to -71), played hard peaks of -16 to -22 dBFS (RMS -34 to -43): at least 16 dB of headroom, so +6 to +9 dB
+of PGA could be used (tried, not kept: below). Input noise, Hi-Z, nothing in the jack or a guitar plugged in: -86.6 to -86.8 dBFS
+RMS (peak -73), the converter's own: a +9 dB PGA (throw-away build) raised it to -85.7 dBFS only, about 8 dB of signal-to-noise,
+but a player's guitar with a treble booster then peaked at 0 dBFS. So instrument mode runs the PGA at +3 dB and the ADC's digital
+volume at -3 dB (`AudioShieldConfig::instrumentPgaDb`, applied while the ADC is muted around a mode change): the same level, about
+3 dB less noise, heard as slightly less hiss in an A/B on the board; that guitar peaked at -3.2 dBFS at 0 dB, so +6 would clip. A
+high-gain model brings that floor up to an audible hiss between notes: its preset needs the gate. Both shields, screen on: -86.8
+dBFS RMS with nothing in the jack, a guitar at volume 0 or at full volume strings muted (-86.6). Processing per block (the I2S
+read and write waits subtracted, `MeterInput` / `MeterOutput`): mean 68%, worst 73%, against 72% p99 in the synthetic bench. The
+DMA runs during the package import before the audio task reads, so about 9900 rx overruns are counted at start (reported apart).
+
+### Live I2S: listening, two boards, latency with real audio
+
+Listened on the board (a user's preset: pitch sequencer + a Kemper FIR profile + gate, at 0 dB): sounds right; output peaks about
+-13.5 dBFS, processing 60% mean and 72% worst, 0 clipped, 0 overruns over 3 min; the gate gives exact silence when not playing.
+Two boards with shields in Jam (room `lan` with an `auto` peer, a Kemper Marshall 1959 profile, direct cable with AutoIP): the
+guitar on board A is heard on board B; both report one stream, a measured jitter buffer of 3.1-3.9 ms, about 30,000 packets each
+way in 45 s, 0 lost, 0 resent, 0 underruns; processing 48-49% mean, 54-62% worst (first block after start excepted). Latency with
+real audio (throw-away probe, after the handoff work; a cable from A's output to B's input, Kemper AC30
+FIR preset, 5 ms jitter buffer, 2 DMA buffers): each board adds a click to its input every 200 ms; B finds A's click on its input
+(through the cable) and in the stream it receives (not played, so nothing loops back), both on B's sample count. The stream came
+80-89 samples (median 84, 1.75 ms) after the cable, over 206 clicks. With the loopback figure below (151 samples from an output
+write to the input, ASSUMED the same on both boards), A's guitar to B's ear is about 151 + 84 + 151 = 386 samples (8.0 ms), of
+which the network from block to block about 4.9 ms. One direction and 40 s only.
+
+### microSD card and recording
+
+Measured on a 16 GB FAT32 card: mounted in 43 ms (4-bit, 20 MHz), read 6.9 MB/s, write 3.2 MB/s, rename and read-back correct, a 5
+MB package imported in 82 ms. The normal firmware still loads its package from flash: booting from the card (with the flash
+package as fallback, and presets saved to the card) is not built yet. Live mode mounts the card and takes its audio files and
+recordings from `/JamZero` (`PosixFileSource(root, writable)`: writes go through a temp file and fsync, folders are created, a
+file being streamed is closed before it is renamed or deleted); without a card there is no file and no recording. At boot it
+creates `JamZero/`, `JamZero/tracks/` and `JamZero/recordings/` on the card (the desktop package gets `recordings/` too), and an
+empty Player screen says where files go. Recording on the board (Marshall 1959 FIR preset, 24-bit stereo, the same 16 GB no-name
+card): at the default 20 MHz the card lost a command response after 2-3 min twice (`SD_TRANS ... unhandled: 00000100`, a response
+timeout), then stayed in its receive state and every write failed; ESP-IDF's wait for the card (`sdmmc_wait_for_idle`) polls it
+for 5 s with few yields, which starved core 0 (task watchdog) and made the audio core late (28-42 blocks over budget per 5 s, up
+to 160%). the bus was then run at 10 MHz: 6 min recorded, 0 errors, 0 ms lost, 0 blocks over budget and 0 rx overruns (processing
+mean 50%, worst 70%), slowest card write 420 ms (over 100 ms in 27 of 75 windows of 5 s; the 2.7 s ring covers it). One run each
+way, one card: not yet proof. Recordings are written by their own task (`recorderTaskMain`, core 0, priority 6, every 20 ms;
+`ControllerSettings::recorderThread`), so a card that hangs stalls the recording, not the track or the tuner. The same failure
+came back at 10 MHz, every time within 2 s of starting a recording while the Player screen rescanned the card every 2 s (the 6 min
+run had no rescan), so `RescanLibrary` now leaves the card alone while it records or plays (the stop reads the list again). In a
+scripted run (no window, a rescan request every 2 s, rescans skipped while recording) the card failed at the start of a recording
+that followed 36 s of rescans (the first start was lost in a reset), and a run without any scan (recordings of 20 s, nothing else
+on the card) failed 11-16 s into the third recording: the scan is not the trigger. Writes were then made easier on the card (the
+WAV header padded with a JUNK chunk so the audio starts at byte 4096, whole chunks of 16384 frames = 96 KiB, unbuffered on the P4,
+sizes and sync every 10 s instead of 2 s; a recovery keeps whole 12 KiB blocks so later writes stay aligned): the card still
+failed 1 s into a recording (before the first sync), so the write pattern is not the cause either. The audio stayed clean
+throughout (worst 75%, 0 blocks over). A remount does not bring that card back (it fails again within a second, then reads fail
+too); only a reset does, so the remount does not cut the card's power. A second card of the same brand and model (QUMOX 16 GB, CID
+name "asdfg") failed the same way 2.5 s into its first full recording. The same card on a MacBook's reader took the same pattern
+(10 files of 30 s, 96 KiB uncached writes at real-time pace, header and fsync every 10 s, a throw-away script) without an error
+and read back intact, with write stalls of up to 530 ms: the card copes, the board side does not. On the board the first error is
+a response timeout reported while the driver is idle (the controller's automatic stop after a multi-block write, ASSUMED), then
+the card sits in its receive state. `mountSdCard` now runs the bus at 5 MHz: the same card, 9 recordings of 30 s in a row (the
+tenth start was lost to boot log lines), 0 card errors, 0 ms lost, slowest write 496 ms, audio mean 50%, worst 80%, 0 blocks over
+budget. (The lines have the board's 51 kohm pull-ups besides the internal ones.) Then, at 5 MHz, a recording made by hand (guitar
+played, remote window open) failed 6 s in the same way, and the remount did not hold: 5 MHz makes it rarer at best, the cause is
+not found. The remount had only switched the LDO (the IO bank) off, never the card: `remountSdCard` now powers the card off
+through GPIO45 for 300 ms (lines held low so they do not feed it; ASSUMED long enough for the 10 uF to drain) before mounting it
+again. The next run (9 recordings of 30 s) had no failure; in later live runs the card came back after the power cycle and failed
+again at its first write. A throw-away firmware writing like the recorder (padded header, 96 KiB chunks from PSRAM at real-time
+pace, sync every 10 s, 5 MHz, 10 files of 30 s) with chosen parts of the firmware running: alone, with the shield (ES8388 over
+I2C, I2S full duplex on core 1), with Ethernet started, with an 8 KB JSON-like line on the console UART every 100 ms, and with all
+of these plus the round-robin L1 D-cache setting and a PSRAM copy load on core 1, the same card passed 10 of 10 files every time
+(slowest write 68-127 ms, one 0.5 s stall). So the card, the board, the shield, Ethernet and the serial traffic are not the
+trigger on their own: what is left is the firmware's own use of the card (several tasks, the recorder's write path, the work
+around a recording start). The JSON of the control protocol now lives in PSRAM on the P4 (`control::setJsonHeap`): a remote window
+had taken internal RAM to 0 bytes free (and a crash in the serial control task followed); with it the minimum stayed at 78-83 KiB.
+The SD driver's bounce buffer is preallocated (8 KiB internal) instead of allocated per write. After a write error the recorder
+calls `ControllerSettings::recoverMedia` (the P4 remounts the card under `PosixFileSource::remount`, which every card access waits
+for: a remount during a scan crashed the board) and goes on in the same file (`IFileSource::reopen`), the unsynced audio counted
+as lost; the ring is 10.9 s on the P4 (4 MiB of PSRAM) to cover the driver's 5 s wait. Remount measured once: 91 ms. Card trace
+(`esp::dumpCardTrace`, `esp_platform.cpp`): the P4 file source times every access to the card (task, operation, file, offset,
+size) in a ring of 64 and prints it when a write of the recording fails or a remount fails. It showed the cause: nothing else
+touched the card; the recorder's own multi-block writes failed, at the second to the fourteenth 96 KiB chunk (the response to the
+controller's automatic stop timed out, then the card stayed silent), also with 4 KiB writes, with the screen not started and with
+the chunk copied to internal RAM first (so not the screen nor the SDMMC DMA reading PSRAM). The recording is now written one
+512-byte sector at a time (single-block writes, no stop command): 3 x 25 s, 2 x 30 s and 90 s without an error or a lost
+millisecond. The cost: a 96 KiB chunk takes 0.3 to 2 s (the 10.9 s ring covers it; 90 s kept up), and the audio mean rose from
+50.7% to 54.8% while recording (not explained). This is a workaround for cheap cards: why their multi-block writes fail on this
+board and not on a MacBook's reader is not known, possibly a power limitation of the card supply (ASSUMED, not measured). The
+remount still does not bring the card back after such a failure (only a reset does).
+
+### Internet rooms test
+
+Measured on a board behind a home router (the server on Fly.io, from the separate `jamzero-relay` repository): DNS 12 ms,
+connected in 123 ms, room joined. The lease took 22 s: AutoIP gives 169.254 after two DHCP requests and DHCP then retries more
+slowly behind it (`CONFIG_LWIP_AUTOIP_TRIES=2`, chosen for the direct cable). Not tested: a second member meeting the board
+through NAT, and the node itself (in a room) using the client.
+
+### Two boards (pair test)
+
+Measured on two Waveshare boards over a direct cable (synthetic audio, no shield, preset lstm12-cab, `bit_depth` 24): 169.254
+address after 11-13 s (two unanswered DHCP requests, `CONFIG_LWIP_AUTOIP_TRIES=2`; the same address at every boot), the other
+board's stream within about 1 s, each heard the other's tone, about 22,600 packets each way, 0 lost, 0 resent, at most 1 jitter
+buffer underrun (at start), p99 76% of a block, 0 blocks over budget once the first blocks after the mode change are past (those
+reach 120-225%: cold caches with a new graph). Latency (same test, after the tone phase): each board sends a 1 ms click at every
+multiple of 200 ms of its own clock; the clocks are related by NTP-style UDP pings every 50 ms (offset from the shortest round
+trip within 1 s, which follows crystal drift); the receiver times the onsets on its output with its own input muted. Times run
+from the block read (input) to the block write (output): no codec, no I2S. Measured (lstm12-cab, Jam: 5 ms AoO jitter buffer,
+64-frame blocks): B -> A 13.8 ms (13.79-13.95), A -> B 10.9 ms (10.84-10.96, one outlier at 109.7 ms not explained), the same
+board's input to its own output 0.97 ms (block processing and the detection), ping round trip 0.29 ms. The two directions differ
+by the jitter buffer fill each session settled at (A 0.75-0.88, B 0.50-0.63) and the receive queue; how a session starts decided
+it (now re-centered: see network_aoo). The converters and I2S at both ends add about 3.2 ms (measured later with a cable: see the
+live I2S paragraph). With the measured jitter buffer (same test, audio running without a pause between the phases): the depth
+dropped from 5 ms to 3.90 / 3.68 ms after the 2 s probe, 0 underruns and 0 losses after that; latency 7.55 ms (B -> A) and 9.19 ms
+(A -> B). A fixed 2 ms depth gave 6.7-7.4 ms on the same cable. The two directions differed by the fill each session settled at.
+
+## Neural models
+
+### Load-time cache
+
+Measured on the board (a package of 21 presets: 9 NAM, 12 FIR): import 54.7 s -> 3.9 s; choosing a preset the first time is
+unchanged (FIR about 0.5 s, of which 425-458 ms the filter design; NAM about 5.9 s, of which 5.3-5.8 s the calibration), again 57
+ms (FIR) and 181 ms (NAM), the serial command's own round trip included. Not kept across a reset yet (the first choice of each
+preset after boot pays it again).
+
+### FIR amp design on the ESP32-P4
+
+FIR amp design on the ESP32-P4 (`fir_amp_design.cpp`, board, per filter): it was 150 ms of iterative design (about 220 rounds of a
+512-point FFT each way) and 60 ms of rate conversion, which recomputed about 10,000 double precision sines (software on the P4) at
+every call. The conversion's grid (unit steps and band limit per bin) and the FFT twiddles are now computed once per rate and size
+(same results): 13 ms (256 taps) and 25 ms (512). The design's transforms of real signals go through a 256-point complex FFT and a
+split step (`RealFft`): 100 ms, rounding differences only (-70.6 and -70.9 dB against the reference, was -70.7 and -70.8). A
+profile now takes about 240 ms instead of 425-458 (a cab knob, the output filter alone: about 125 ms, ASSUMED from these figures);
+the package import 3.9 -> 2.7 s.
+
+### NAM int16 engine
+
+On the ESP32-P4 the PIE kernels (`platforms/esp32p4/main/wavenet_int16_pie.cpp`, 3 and 8 channels, registered in `app_main`)
+measured on the emulator: Lite (3ch) about 40% and Standard-shape (8ch) about 61% of the budget in the engine probe, against about
+59% / about 375% for float (see silicon below). `platforms/esp32p4/probes/wavenet_pie/run.sh` checks the PIE kernels against the
+portable ones (must print 0 samples differ) and prints cycles; the same probe flashed on the board (`idf.py flash` in its folder)
+is the check that counts, since the emulator differs from silicon (below). PIE load/store need 16-byte aligned buffers
+(`AlignedI16`); avoid double and int64 per sample (no double FPU; 64-bit ops are soft). Precision on a real capture (an A2 amp +
+cab model from TONE3000, its Lite submodel, the `di_pluck` fixture, host): int16 against float 32 dB SNR at a 0.03 peak, 40 dB at
+0.1, 46 dB at 0.3, 35 dB at 1.0 (60 saturations). The same model on the float engine on the board (amp only, live, throw-away
+build): 76% mean, 23-38 blocks over budget per 5 s absorbed by the DMA margin, 0 tx underruns, the package imported in 2.7 s
+instead of 18 s (no int16 calibration); the hiss a player heard was the same on both, so it was not the int16 engine (see the
+input noise in the live I2S paragraph).
+
+### Planar layout
+
+Board probe: 0 samples differ, Lite shape 330k -> 197k cycles per block (62% -> 37%). Live on the board (NAM A2-Lite + cab preset,
+screen on): mean 66% (was 109%, and 159% before the UI fix), 0 tx underruns, a few blocks over budget per 5 s (worst 104-141%)
+absorbed by the DMA margin. With srcmb's `sat` (below): 62% mean, worst 98-126%, 0 tx underruns.
+
+### PIE on silicon
+
+PIE on silicon (rev v3.2, measured with throw-away probes): the last operand of `esp.srcmb.s16.qacc` is its `sat` field (ESP32-P4
+TRM v1.0, 4.7.2.331): 1 clamps the shifted value to int16, 0 keeps its low 16 bits; either way the QACC is shifted in place. The
+kernels passed 0 and the emulator clamps regardless, so on the board a layer that left the int16 range flipped sign at full scale
+(NAM Lite: 138 of 2560 probe samples wrong, up to 0.49); this was first read as a silicon fault and worked around with two more
+srcmb and a select per extraction (`PIE_SAT16`). With `sat` = 1 the workaround is gone: bit-exact on the board with a hot input
+(3035 clamps in the Lite shape), Lite planar 197k -> 179k cycles, Standard shape (8ch) 517k -> 470k (97% -> 88%). `vadd.s16` and
+`vmul.s16` saturate. Cost per instruction is not one cycle there: a dependent load adds about 2 cycles, srcmb about 2.5, vmul.s16
+about 2.9, a taken loop branch about 5. Board figures (probe, everything in internal RAM, before the planar layout and `sat`):
+Lite shape (3ch) 329k cycles per 64-frame block (62%), Standard shape (8ch) 517k (97%); now Lite 179k (34%), Standard 470k (88%).
+
+### L2 cache
+
+L2 cache: it caches both the flash code and the PSRAM data. At 128 KiB the NAM history (about 110 KiB in PSRAM) evicted the code:
+in the firmware the model took 419k cycles instead of the probe's 329k and slowed the rest of the block from 42k to 116k.
+`sdkconfig.defaults` sets 256 KiB (128 KiB less internal RAM; minimum free internal heap over the whole `run_emu.sh` sequence on
+the board: 167 KiB with the Ethernet link down, 73 KiB when the network phase runs a Jam session over a live link). Measured on
+the board (p99 of a 64-frame block): `nam-lite-amp` 71% (was 107%), `nam-lite-cab` 96% (was 182%), 0 blocks over budget; LSTM and
+FIR presets unchanged; paced run with live changes 82% (was 102%), with an MP3 playing 79% (was 158%). Both NAM presets are above
+the 60% target: they fit, without margin for stages.
+
+### Code from PSRAM
+
+Code from PSRAM (`CONFIG_SPIRAM_XIP_FROM_PSRAM`): the firmware is copied from the flash to PSRAM at boot (0.4 s, about 3 MB of
+PSRAM) and runs from there. The flash is DIO at 80 MHz, so a code line missing from L2 cost far more than a PSRAM one, and a chain
+whose PSRAM data evicts the code paid it at every block. Measured on the board (Marshall 1959 FIR profile + Reverb + TwoTap delay,
+the guitar at rest): from flash 92.4% of a block, about 1,050 blocks over per 5 s, the amp alone slowed from 38.7% to 43%, the
+reverb from 13% to 20.6% and the rest of the node from 9% to 16%; from PSRAM 68.4%, 0 over, each stage at its own cost. The screen
+draws faster too (a few redraws, mean 85 -> 68 ms). Tried in the same session and dropped, as they gained nothing once the code
+ran from PSRAM: the stages' code in IRAM, the FIR amp's taps and histories in internal RAM.
+
+### FIR amp knobs
+
+Measured at 48 kHz: a knob turned while playing ends within -82 dB of a model loaded with that setting (identical samples for the
+EQ, the gate, DirectMix and the cab knobs), the largest step during a 12 dB Volume change is 0.8 of the wave's own.
+
+### FIR amp kernel
+
+Measured on the ESP32-P4 silicon (throw-away probe, 592 taps): one running sum 7.05 cycles per tap (multiply-add latency; PSRAM or
+internal RAM made no difference), this kernel 1.97. Outputs differ from one running sum by rounding only (4e-7).
+
+### FIR amp cost
+
+Cost: 1093 multiply-accumulates per sample for the crunch fixture (the two FIR are 904 of them), host p50 7.4 us per 64-sample
+block. Measured on the ESP32-P4 board (rev v3.2, 400 MHz, `p4bench` presets `fir-crunch`, `fir-lead`, `fir-clean`, synthetic
+audio, no shield): p99 46-48% of a 64-frame block, mean 238-252k cycles, 0 blocks over budget; with one running sum per output it
+was 102-105%. `estimateCost` (ASSUMED) still says 32%: below what the board measures.
+
+## Effect stages
+
+### Pitch: quality and latency
+
+Measured (host, 48 kHz, 64-frame blocks, `test_stages`): a pure tone lands within 0.017 cent with -67 to -120 dB elsewhere, also
+at -70 dBFS; a steady E2+B2 fifth has -55.0 to -57.8 dB outside its partials (1.2 % + 3 Hz bands) and a six-string E major -35.8
+to -39.5 dB, from an octave down to an octave up; a note after a pause comes out after 0.4 to 2.1 ms whatever the length of the
+pause, a hard attack over a ringing note after 0.7 to 8.6 ms; a ringing note is one period plus 0.1 to 0.2 ms late at every
+interval (E2 12.2 to 12.3 ms, G3 5.2 to 5.3 ms). The tracker is within 1.1 samples of the period, has the note 21 ms after a pick
+attack over a ringing one and 8 to 16 ms after a 20 ms slur. The dry path has no latency.
+
+### Pitch: cost
+
+Cost on the host (Apple silicon, one voice on 10 s of recorded DI guitar at 44.1 kHz, 1451 us blocks, throw-away harness): median
+1.9 to 2.1 us, p99 3.1 to 4.0 us, worst 13 to 20 us; with a search at every jump it was median 0.5 us, p99 25 to 32 us, worst 49
+to 126 us. At 48 kHz a voice holds a 4096-sample delay line and two match windows (20 KB), the tracker 5 KB. - ESP32-P4 emulator
+(400 MHz as modelled, 533k cycles per 64-frame block, about one cycle per instruction: not silicon timing; a throw-away harness,
+not `run_emu.sh`; 0.5 s decaying E2, G3, A5 and E2+B2): the stage with one voice takes 10.1 to 11.6% of the block on average and
+15.4% at worst; with two voices 12.5 to 16.2% on average, p99 15.6 to 23.1%, 23.1% at worst once it runs and 28.5% in its very
+first block (both voices jump twice into the empty line). On their own: the tracker 6.5% on E2, 4.2% on G3, 2.3% on A5 on average
+(a measurement ends early on a short period) and 7.2% at worst; a voice 2.1% at unison and 2.9% an octave up between jumps; a jump
+about 4.7%. With a search of every period at every jump the same emulator gave 11.8% without a jump and 111% with one. What it
+took: the search spread over blocks and shared, windows copied out of the ring before the dot products (12 cycles per term in the
+ring, 3.75 on a plain array with four running sums), and no 64-bit to float conversion nor division per sample in the read (531 to
+196 cycles per sample at unison). Not measured on silicon; the stages are not in the P4 build yet.
+
+### Pitch sequencer
+
+Measured (host, `test_stages`): steps land on the tempo at any block size, unison (when mixed) and mix 0 are transparent to 1e-5,
+no allocation. Clicks: the shifter's input low-pass followed the ratio and rang at every step change (heard a few ms later through
+the delay line); the sequencer now sets it once for its highest step (`PitchShifter::setFilterFloor`), and fully wet it keeps the
+shifted signal on unison steps instead of switching to the dry one. On a sustained E3 through the Map of the Problematique pattern
+at 124 BPM the largest second difference fell from 0.22 to 0.0027 (a clean tone: 0.00037; the test bounds it at 0.006). Missing
+octaves: a fade sized for the step before (at unison the head does not move, so it lasts 100 ms) kept the head from jumping and it
+ran into the write head, playing the note unshifted; each step now restarts the head next to the write head with the shortest fade
+(`PitchShifter::restart`). On a recorded DI (drop C, 30 s, 247 played steps) the steps heard at another interval than their own
+fell from 22 to 6 (the 6 are pick attacks inside a step, which the spectral check cannot tell), and the worst delay of a -12 step
+from 54 to 17 ms; `test_stages` checks every octave step of the pattern on a sustained 66 Hz note. Not measured on the ESP32-P4
+(one pitch voice: see the pitch figures).
+
+### Delays
+
+Measured (host, Apple silicon, 64-frame blocks): about 0.7-0.8 us mean per block plain and 1.0-1.3 us with modulation, flutter,
+grit, ducking and reverse on, p99 under 1.4 us per 1333 us block. On the board 5.4 to 7.8% of a block (see the table of stage
+costs); `estimateStageCost` is ASSUMED. Per-block cost does not depend on the delay time.
+
+### Fuzz Factory
+
+Measured (host, Apple silicon, 64-frame blocks, `FuzzFactoryEffect` alone, 220 Hz tone at 0.02 to 0.4, all drive and stab settings
+tried): mean 33-46 us per 1333 us block (about 2.6%), worst 154 us (11.5%), no solver failure. ESP32-P4 emulator figures come from
+the fuzz-factory project, not from this repository (400 MHz as modelled, about one cycle per instruction: not silicon timing): 95
+to 114 % of a block on average and 185 % worst for the committed solver, so the stage does NOT fit one core of the P4 yet and
+`estimateCost` (ASSUMED 9000 cycles per sample) says so; its uncommitted "light" solver mode was not taken. Not run on the P4
+firmware or the board. About 31 KB of state.
+
+### Reverb and Ambience
+
+Measured (host, 48 kHz, `test_stages`): the decay within 4% from 0.5 to 8 s, 17 s for 20 s; nothing before the pre-delay; mix 0
+transparent; no allocation. Cost on the host (Apple silicon, 64-frame stereo blocks, throw-away harness): Reverb mean 1.8 us,
+Ambience 2.4 us per 1333 us block. State 125 KB (Reverb) and 90 KB (Ambience). Not built: freeze, plate or shimmer models.
+
+### Reverb loop in chunks
+
+On the P4 (an in-order core: a dependent float result waits 4 to 7 cycles, a taken branch about 5) the lines side by side give the
+FPU independent work: board probe, warm cache, 1,337 -> 830 cycles per sample (16.0% -> 10.0% of a 64-frame block); the same
+chunks with one line at a time gave 1,107.
+
+### Spring reverb
+
+Measured (host, 48 kHz, `test_stages`): at 0.95 fC an echo arrives more than 20 ms after its lows; the echo period follows Size
+within 8%; the low-band decay within 25%; noise at full mix comes out within 2 dB of the input on each side from 0.5 to 6 s; L/R
+correlation 0.06; mix 0 transparent; no allocation. The spectrogram of the impulse response (throw-away harness) has the shape of
+the paper's figure 9(b). A one-channel output is the mean of the two springs, about 3 dB under one side. Known: the crossover
+leaves the small notch at fC/2 that the paper describes. - Cost: host (Apple silicon, 64-frame stereo blocks, throw-away harness)
+mean 5.2 us, p99 6.6 us per 1333 us block, about three times the Reverb. ESP32-P4: 17.8% of a block measured (see the table
+below); `estimateCost` (ASSUMED) gives about 220 multiply-adds per sample, 6% by the cost model. The three full-rate order 8
+low-passes (60) and the Chf chain (48) are the largest parts. State about 20 KB.
+
+### Stereo room streams
+
+It was mono in Guitar, and a device room's slots were mono too: AoO's sink keeps the channels it has and drops the others without
+a word, so a song played into the line input of Audio mode lost its right side at the receiver (a band's second guitar, panned
+right, was gone). A slot now has two channels and a mono stream (an older node, a one-channel line input) is copied to both
+(`AooSession`, from AoO's format event), so it sits in the middle (`test_aoo_session`). The cost: twice the PCM on the wire, about
+2.3 Mbit/s of audio per stream at 24 bits (plus about 0.4 of headers), and twice each slot's jitter buffer memory; the packet
+count does not change.
+
+### Stages on the board
+
+Cost of each stage (rev v3.2, code from PSRAM, after the Marshall 1959 FIR profile, the guitar at rest, the time of its slot in the
+chain, % of a 64-frame block). The pitch stages cost more while notes are played (a jump per period).
+
+| Stage | % of a block |
+| --- | --- |
+| Pitch | 6.7 |
+| Pitch sequencer | 6.3 |
+| Single delay | 5.4 |
+| Dual delay | 7.7 |
+| TwoTap delay | 6.1 |
+| Serial TwoTap delay | 7.8 |
+| Rhythm delay | 7.5 |
+| Reverb | 11.7 |
+| Ambience | 18.5 |
+| Spring | 17.8 |
+
+Pitch sequencer (silicon, synthetic 220 Hz input, 384 blocks, i.e. about 4 of the 16 steps): alone on the chain 23.0% p99 of a
+64-frame block (the bare chain 8.7%), so about 10% on average and 15% at p99 for the stage; a user's "Map of the Problematique"
+preset (sequencer + a FIR amp profile from a Kemper + gate) 63.5% p99 from flash and 62.9% from the SD card, 0 blocks over budget;
+sequencer + FIR crunch + a convolution cab 73.5%; sequencer + NAM Lite + cab 133% (does not fit). Not measured on a real guitar
+signal (pick attacks make the shifter jump, which costs more) nor over a whole pattern.
+
+Fuzz Factory: 95 to 114% of a core on the P4 (emulator figures of the fuzz-factory project); preparing it puts about 20 KB on the
+stack in `CircuitT::dc_point()` (`Static` 2.9 KB, a `LinT<double>` 8.8 KB, the matrices of `build_base`), which overflowed the
+control task.
+
+### Stage guard
+
+Checked on the board: Marshall + Reverb + TwoTap at 68.8%, an Ambience refused, a single delay accepted (74.3% expected, 74.4%
+measured). Not guarded: a preset whose stages do not fit (selected as saved), a model or cab change (`SetModel`, `SetCabinet`).
+
+## Audio files
+
+### Track player on the emulator
+
+ESP32-P4 emulator (`run_emu.sh`, "Track player" phase), 400 MHz as modelled: decode about 2.7-3.3% of one core (scalar minimp3, no
+SIMD), 44.1 -> 48 kHz resampling 1.3% with the PIE kernel (`platforms/esp32p4/main/resample_pie.cpp`, 6.2% portable) and about 0%
+at 48 kHz (bypass). The kernel must stay bit-exact: `platforms/esp32p4/probes/resample_pie/run.sh` must print 0 samples differ.
+Emulator numbers, not silicon timing.
+
+## Tuner
+
+### Cost
+
+Cost: about 37 us per analysis on the host (Apple silicon, vectorized; 0.09% of one core at 23 analyses/s); silence skips the
+search. Not measured on the ESP32-P4: about 330k multiply-adds per analysis, ASSUMED 2-3 cycles each when scalar, so 5-6% of one
+400 MHz core. On the P4 live mode starts the service task (`playerTaskMain`: `NodeController::service()`, core 0, priority 8, 5
+ms), which runs the analysis; not measured there yet.
+
+## Control protocol
+
+### On the board
+
+Measured on the board (Jam, Marshall 1959 FIR profile, no Ethernet): the window shows the board's state and health; a full state
+is 5.6 KB; audio 47.8% mean, 49.3% worst, 0 blocks over budget while connected. Commands run on the control task (see P4 threads).
+Live mode starts the audio before the network, which comes up in a task of its own (`net-up`, core 0, priority 3): measured on the
+board without a cable, the sound and the status lines start 3 s after reset (the network search used to hold them for 60 s). The
+serial thread writes each JSON line in one `uart_write_bytes` call (the driver holds the UART for the whole line), so a log line
+of another task cannot cut a long reply (a 15 KB `describe` takes 0.16 s at 921600 baud). Not measured: TCP on the board, the cost
+of a notification burst on the audio, the stack high water of the two control threads.
+
+## Desktop
+
+### Callback timing
+
+Measured on macOS with BlackHole (virtual, so timing says nothing about hardware): 64-frame buffers, callback mean 13-23 us, worst
+43-64 us. The latency printed at startup is computed from buffer sizes (ASSUMED).
+
+### Rate adapter
+
+Measured on the host for 44.1/48/88.2/96/176.4/192 kHz in every direction: tone SNR 79-94 dB, flat within 0.03 dB up to 18 kHz,
+images and aliases above the lower Nyquist under -60 dB, about 0.5 ms per direction (0.25 ms between the high rates), 0.03-0.13%
+of one Apple-silicon core per direction. The adapter adds a 4-frame FIFO (rounding of the two converters); `jamzero` prints the
+computed round trip (1.19 ms at 44.1 kHz). Measured on the MacBook Pro speakers (44.1 kHz): 0 frames starved, callback mean 18-26
+us.
+
+## UI
+
+### Late-block indicator and redraws
+
+it used to follow the live total, so an overloaded node (NAM Lite + cab, every block late) changed the text at every frame and the
+P4 redrew 35-45 times per second, which through the shared L2 cache doubled the audio core's costs (NAM 74 -> 113%, cab 14 -> 27%
+of a block; whole block about 101% without the UI task, 159% with it). Now 2-4 redraws per second there and 109%. The panel's own
+refresh costs nothing measurable.

@@ -14,7 +14,7 @@ reverb, anything that sounds good.
    your change (a dry DI plus the processed result is ideal), and say what you listened for. Numbers in a test are not enough: an effect
    can pass every check and still sound wrong.
 3. **Honest numbers.** Any cost, latency or quality figure says where it comes from (your machine, the ESP32-P4 emulator, or an estimate,
-   marked ASSUMED in the code).
+   marked ASSUMED in the code) and goes into `doc/MEASUREMENTS.md`.
 4. **The real-time rules.** Nothing in the audio path allocates, locks, logs, touches files or sockets, or waits on another thread
    (see "Real-time" in AGENTS.md).
 
@@ -39,6 +39,7 @@ JAMZERO_UPDATE_GOLDEN=1 build/host/tests/integration/test_ui_screens
 
 - **In your DAW:** put the JamZero plugin on a track with a dry guitar recording and bounce it before and after your change.
 - **Live:** run the standalone app with your audio interface (`open build/host/apps/desktop/JamZero.app`) and record its output.
+- **On the pedal:** use Record in the Player tab to write what you hear to a WAV file on the microSD card (`/JamZero/recordings`).
 - **Without a guitar at hand:** `ui-sim --audio --input-wav your-di.wav` plays a recording through the simulated node (window mode).
 
 ## Adding an effect
@@ -52,7 +53,7 @@ An effect is a stage that can sit before or after the amp. Adding one means:
    model name in the same file;
 5. its keys in `schemas/preset.schema.json`;
 6. tests in `tests/unit/test_stages.cpp` (what it does to a signal, no allocation, bounded output, transparent when its mix is at zero);
-7. a short section in AGENTS.md (what it does, what was measured, what is ASSUMED).
+7. a short section in AGENTS.md (what it does, what is ASSUMED) and its figures in `doc/MEASUREMENTS.md` (what was measured, where).
 
 The effects already there (`delay_effect.cpp`, `reverb_effect.cpp`, `spring_reverb_effect.cpp`) are good models to start from. A stereo
 effect returns `true` from `stereoOutput()`.

@@ -17,6 +17,7 @@ endfunction()
 
 add_subdirectory(unit)
 add_subdirectory(integration)
+add_subdirectory(bench)
 
 # The command line tool must run the shipped scenarios end to end
 if(TARGET jamzero-sim)

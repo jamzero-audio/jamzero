@@ -150,7 +150,18 @@ settings); the figures behind it, and what was tried and dropped, are in [doc/ME
     AES-256-GCM on the P4's AES engine was measured first and dropped: 166 us per stereo block through PSA, 61 us for
     Monocypher's ChaCha20-Poly1305, 51 us for ChaCha12-Poly1305 (`doc/MEASUREMENTS.md`, Room encryption). `test_crypto`
     checks the construction against RFC 8439 with 20 rounds and the 12-round keystream against its published zero-key block.
-  - Capacity (P4, two boards measured): in a room of two, core 0 is full (the network task 61-68%, lwIP 13-17%, the screen
+  - AoO in single precision (`third_party/patches/aoo`, `JAMZERO_AOO_SINGLE_PRECISION`, on): its resampler moved its read
+    position in double at every frame and its int24 encoder scaled every sample in double, library calls on the P4. The
+    loops now use an integer index and a float fraction (the double position still once per block) and an exact 2^23
+    scale: the same output within one float rounding step, at most 1 LSB of 24 bits. Sent to AoO as an issue (it takes
+    issues, not merge requests). Room bench in the emulator, per member and block: 2 members 499 -> 301 us, 4 members
+    1013 -> 695 us; on the boards in a room of two the network task went from 61-68% to 46-55% of core 0 (`doc/MEASUREMENTS.md`).
+  - Room bench (`tests/bench/room_bench.cpp`): an encrypted room of 2 to 4 members in one process on the simulated network,
+    per member and block the time in the pump, the send and the received datagrams, AoO's parts
+    (`AooSession::profile()`), seals and opens. `build/host/tests/bench/room_bench [members] [seconds] [bit depth]` on the
+    host (its proportions are not the P4's: double arithmetic costs nothing there), `platforms/esp32p4/probes/room_bench/run.sh`
+    in the emulator (within a few percent of the board for this code) or `run.sh flash` on a board. lwIP is not in it.
+  - Capacity (P4, two boards measured, before the single precision patch): in a room of two, core 0 is full (the network task 61-68%, lwIP 13-17%, the screen
     left with 4-8%, hence a sluggish screen redrawn band by band). AoO itself is about half of core 0 (its pump and its
     sends), the encryption about 10%, sendto 5%. Each more musician would add about 20-25% (ASSUMED): a room of three or
     four does not fit until AoO's cost per block comes down (not done). Live log: `core 0:` (per-task time), `net task:`,
@@ -349,7 +360,9 @@ One firmware; the mode is configuration (it selects the audio graph, controls an
 - `platforms/plugin/`: the CLAP / VST3 / AU plugin (see Plugin).
 - `apps/`: `node_sim` (scenario simulator), `ui_sim` (touchscreen UI controlling a simulated node), `desktop` (`jamzero`: the standalone node), `udp_peer` (remote node process, the room peers of `run_emu.sh`).
 - `tests/`: `unit`, `integration`, `scenarios` (JSON for the simulator), `fixtures`.
-- `third_party/`: AoO (develop branch), RTNeural, etc. Do not edit.
+- `third_party/`: AoO (develop branch), RTNeural, etc. Do not edit. A change AoO needs lives in `third_party/patches/aoo` (the
+  patch, as sent upstream, and the patched files, which `cmake/ThirdParty.cmake` compiles in place of AoO's own); `JAMZERO_AOO_DIR`
+  builds another AoO checkout instead of the vendored one.
 
 
 ## Neural models

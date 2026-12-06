@@ -146,6 +146,7 @@ public:
     domain::Device& device() { return *device_; }
     audiobus::AudioBus& bus() { return bus_; }
     network::AooSession& session() { return *session_; }
+    bool hasSession() const { return session_ != nullptr; }
     // Local-network presence (null without "auto" peers); network thread only
     const network::LanDiscovery* discovery() const { return discovery_.get(); }
     // The room server client (Off without a server or an "auto" room); any thread

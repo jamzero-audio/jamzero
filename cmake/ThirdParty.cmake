@@ -23,7 +23,21 @@ set(AOO_LOG_LEVEL "Warning" CACHE STRING "" FORCE)
 # Host libs must be built as static libraries
 set(BUILD_SHARED_LIBS OFF)
 
-add_subdirectory(${JAMZERO_ROOT}/third_party/aoo ${CMAKE_BINARY_DIR}/third_party/aoo EXCLUDE_FROM_ALL)
+# Another AoO checkout can be built instead of the vendored one, to try a change to AoO before proposing it upstream
+set(JAMZERO_AOO_DIR "${JAMZERO_ROOT}/third_party/aoo" CACHE PATH "AoO source folder")
+add_subdirectory(${JAMZERO_AOO_DIR} ${CMAKE_BINARY_DIR}/third_party/aoo EXCLUDE_FROM_ALL)
+# Single precision in AoO's resampler and int24 encoder (third_party/patches/aoo): the two patched files replace AoO's own,
+# third_party/aoo stays untouched. Only for the vendored AoO (another checkout carries its own changes).
+option(JAMZERO_AOO_SINGLE_PRECISION "Build AoO's resampler and int24 encoder without double arithmetic per sample" ON)
+if(JAMZERO_AOO_SINGLE_PRECISION AND JAMZERO_AOO_DIR STREQUAL "${JAMZERO_ROOT}/third_party/aoo")
+    set(_aoo_patched ${JAMZERO_ROOT}/third_party/patches/aoo/src)
+    get_target_property(_aoo_sources aoo SOURCES)
+    list(TRANSFORM _aoo_sources REPLACE "^src/resampler\\.cpp$" "${_aoo_patched}/resampler.cpp")
+    list(TRANSFORM _aoo_sources REPLACE "^src/codec/pcm\\.cpp$" "${_aoo_patched}/codec/pcm.cpp")
+    set_target_properties(aoo PROPERTIES SOURCES "${_aoo_sources}")
+    # Their includes are relative to AoO's src and src/codec folders
+    target_include_directories(aoo PRIVATE ${JAMZERO_AOO_DIR}/aoo/src ${JAMZERO_AOO_DIR}/aoo/src/codec)
+endif()
 
 # Header-only third-party libraries
 add_library(jamzero_doctest INTERFACE)

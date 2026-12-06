@@ -1,0 +1,8 @@
+# Benchmarks: built with the tests, run by hand (not by ctest)
+add_library(jamzero_room_bench STATIC room_bench.cpp)
+target_include_directories(jamzero_room_bench PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
+target_link_libraries(jamzero_room_bench PUBLIC jamzero::node_runtime jamzero::sim_platform jamzero::config)
+jamzero_target_defaults(jamzero_room_bench)
+add_executable(room_bench room_bench_main.cpp)
+target_link_libraries(room_bench PRIVATE jamzero_room_bench)
+jamzero_target_defaults(room_bench)

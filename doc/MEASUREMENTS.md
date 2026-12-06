@@ -169,6 +169,25 @@ the wake relay took the work, idle unchanged at 22%). The security thread's stac
 coordinator once (32 and 48 KB), 29732 of 48 KB after a reboot and about 13 KB of 32 KB in the first session; the list of every
 task's stack never showed it under 2 KB: the reading by name most likely found another task (not proven). 48 KB in PSRAM kept.
 
+Room bench in the ESP32-P4 emulator (`probes/room_bench`, 400 MHz, AoO in PSRAM as in the firmware, Audio
+mode, 48 kHz, 64-frame stereo blocks, 24-bit on the wire; lwIP not included), us per block and member: 2 members 499 (pump
+175, send 250, receive 74), 3 members 754, 4 members 1013. Inside, for 4 members: three sinks with a stream 303 (101 each),
+the source's send 382 of which the seals 150, the opens 155. The emulator's seal (50 us) and the board's (50 us) agree.
+Without AoO's dynamic resampling (an experiment, not kept) the three sinks took 60 us: the resampler was 81 us per stream.
+16-bit on the wire: 807 us (the source's own send 102 instead of 231, smaller datagrams to seal); 32-bit float: 1161 us
+(two datagrams per block). The cause: AoO's resampler and int24 encoder in double precision, which the P4 does in software.
+With the single precision patch (`third_party/patches/aoo`): 2 members 301, 3 members 496, 4 members 695; a sink with a
+stream 41 us, the source's own send about 50 us. Output against the unpatched AoO (host, one minute of two sines through the
+cubic resampler at 0, 20, -150, 300 and 5000 ppm): at most 6e-8 apart, 146 to 157 dB below the signal; the int24 encoder over
+33.5 million samples from -1.2 to 1.2: 89.6% identical, at most 1 LSB apart (AoO scaled by INT32_MAX, not 2^31).
+On the two boards (encrypted room of two, same presets as the core 0 figures above): board 1 network task 68 -> 55%, the
+screen 5 -> 17%, idle 0.6%; board 2 network task 61.5 -> 46.5%, idle 10 -> 25.5%; no underrun while playing. Less than in the
+emulator: a sink with a stream takes 64-69 us there (41 in the emulator), and on board 1 (its audio core at 54%, the screen
+drawing) a seal 75-85 us against 50 on board 2: PSRAM and the shared cache, which the emulator does not model (ASSUMED cause).
+Board 1 per block: the two pumps 296 us, of which AoO about 113; the sends 284 (seals 85, sendto 60, AoO about 110).
+On the host the same bench gives 3.2 us (2 members) and 6.8 us (4 members), the seals and opens over half of it: its
+proportions do not say what costs on the P4.
+
 Receive underruns in the encrypted room: the network task, woken by the audio task, first drained what waited in the socket
 (up to 16 datagrams, each now opened, about 60 us) before making the block. Same firmware, 60 s: plain room (`lan`) 1 and 0,
 encrypted room 911 (about 15 a second, each a missed block, faded out) and 0, depending on the phase between the two boards.

@@ -6,6 +6,7 @@
 #include <cstdio>
 #include <cstring>
 #include <atomic>
+#include <chrono>
 #include <map>
 #include <vector>
 
@@ -165,6 +166,16 @@ struct AooSession::Impl {
     std::atomic<uint32_t> latencyChanges{0};
     double nowSeconds = 0.0;  // time of the last pump
     bool sourcesFed = false;  // a block entered a source since the last send
+    std::atomic<uint64_t> profNs[AooSessionProfile::kParts] = {};
+    std::atomic<uint64_t> profCalls[AooSessionProfile::kParts] = {};
+    static uint64_t steadyNs() noexcept {
+        return static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch()).count());
+    }
+    // Counts one call of a part that started at t0
+    void prof(uint32_t part, uint64_t t0) noexcept {
+        profNs[part].fetch_add(steadyNs() - t0, std::memory_order_relaxed);
+        profCalls[part].fetch_add(1, std::memory_order_relaxed);
+    }
     double lastSendAt = -1.0;
 
     LatencyPolicy latencyPolicy() const noexcept {
@@ -574,7 +585,9 @@ void AooSession::pump(uint64_t ntpNow) {
             // The recentering's rate, on this sink's clock only (its sources and the other sinks keep the node's)
             r->warpTicks += r->warpPpm * 1e-6 * static_cast<double>(impl_->ntpBlockDelta);
             t += static_cast<uint64_t>(static_cast<int64_t>(r->warpTicks));
+            const uint64_t p0 = Impl::steadyNs();
             const AooError err = r->sink->process(r->ptrs.data(), static_cast<AooInt32>(frames), t, nullptr, nullptr);
+            impl_->prof(r->heard.load(std::memory_order_relaxed) ? AooSessionProfile::SinkProcessHeard : AooSessionProfile::SinkProcessIdle, p0);
             const bool valid = err == kAooOk;
             if (!valid && !r->remotes.empty()) impl_->sinkSilent.add();
             // A mono stream into a stereo slot: in the middle, not on the left alone (AoO leaves the other channels silent)
@@ -605,7 +618,9 @@ void AooSession::pump(uint64_t ntpNow) {
             if (pushed != 0) impl_->txHandoff.add(now, now > pushed ? now - pushed : 0);
             // AoO sees the time the audio thread queued the block, not the time this thread runs
             const uint64_t t = Impl::stampTime(ntpNow, now, pushed, ntpNow - static_cast<uint64_t>(queued - 1 - k) * impl_->ntpBlockDelta);
+            const uint64_t p0 = Impl::steadyNs();
             s->source->process(s->ptrs.data(), static_cast<AooInt32>(block.frames), t);
+            impl_->prof(AooSessionProfile::SourceProcess, p0);
             impl_->sourcesFed = true;
         }
         double sr = 0.0;
@@ -691,6 +706,15 @@ void AooSession::Impl::recenter(ReceiveStream& r, uint64_t blocks) {
     r.ppmOut.store(r.warpPpm, std::memory_order_relaxed);
 }
 
+AooSessionProfile AooSession::profile() const {
+    AooSessionProfile p;
+    for (uint32_t i = 0; i < AooSessionProfile::kParts; ++i) {
+        p.ns[i] = impl_->profNs[i].load(std::memory_order_relaxed);
+        p.calls[i] = impl_->profCalls[i].load(std::memory_order_relaxed);
+    }
+    return p;
+}
+
 void AooSession::sendPending() {
     // AoO's send() of every source and sink is costly (on the P4 about 100 us for four): it runs when a block was fed, else
     // at most every millisecond for the sinks' and sources' own messages (pings, resend requests, replies)
@@ -698,8 +722,16 @@ void AooSession::sendPending() {
     if (!impl_->sourcesFed && impl_->nowSeconds - impl_->lastSendAt < kIdleSendSeconds) return;
     impl_->sourcesFed = false;
     impl_->lastSendAt = impl_->nowSeconds;
-    for (auto& s : impl_->sends) s->source->send(&Impl::sendCallback, impl_.get());
-    for (auto& r : impl_->receives) r->sink->send(&Impl::sendCallback, impl_.get());
+    for (auto& s : impl_->sends) {
+        const uint64_t p0 = Impl::steadyNs();
+        s->source->send(&Impl::sendCallback, impl_.get());
+        impl_->prof(AooSessionProfile::SourceSend, p0);
+    }
+    for (auto& r : impl_->receives) {
+        const uint64_t p0 = Impl::steadyNs();
+        r->sink->send(&Impl::sendCallback, impl_.get());
+        impl_->prof(r->heard.load(std::memory_order_relaxed) ? AooSessionProfile::SinkSendHeard : AooSessionProfile::SinkSendIdle, p0);
+    }
 }
 
 void AooSession::onPacket(const uint8_t* data, uint32_t size, const Endpoint& from) {
@@ -726,18 +758,22 @@ void AooSession::onPacket(const uint8_t* data, uint32_t size, const Endpoint& fr
         // Messages addressed to a source (requests/pings coming from a sink)
         for (auto& s : impl_->sends) {
             if (id < 0 || static_cast<uint32_t>(id) == s->id) {
+                const uint64_t p0 = Impl::steadyNs();
                 handled = s->source->handleMessage(data, static_cast<AooInt32>(size), addr->bytes, addr->length) ==
                               kAooOk ||
                           handled;
+                impl_->prof(AooSessionProfile::SourceMessage, p0);
             }
         }
     } else if (type == kAooMsgTypeSink) {
         // Messages addressed to a sink (data, format, start/stop from a source)
         for (auto& r : impl_->receives) {
             if (id < 0 || static_cast<uint32_t>(id) == r->id) {
+                const uint64_t p0 = Impl::steadyNs();
                 handled = r->sink->handleMessage(data, static_cast<AooInt32>(size), addr->bytes, addr->length) ==
                               kAooOk ||
                           handled;
+                impl_->prof(AooSessionProfile::SinkMessage, p0);
             }
         }
     }

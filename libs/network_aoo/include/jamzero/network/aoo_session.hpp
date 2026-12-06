@@ -49,6 +49,23 @@ struct AooSessionConfig {
 // Threading contract:
 //  - pushSendBlock()/popReceiveBlock(): audio thread, real-time safe.
 //  - everything else: one network-side thread (or externally serialized); never the audio thread.
+// Time spent inside AoO by the network thread, per kind of call (steady clock, since the session started)
+struct AooSessionProfile {
+    enum Part : uint32_t {
+        SinkProcessHeard,  // a sink making a block while a source sends to it
+        SinkProcessIdle,   // a sink of an empty slot making its block
+        SourceProcess,     // a source taking a block
+        SourceSend,        // a source's send (its packets, sealed and sent through the callback)
+        SinkSendHeard,     // a sink's send while a source sends to it (pings, resend requests)
+        SinkSendIdle,      // a sink's send in an empty slot
+        SourceMessage,     // a source handling a received message
+        SinkMessage,       // a sink handling a received message (audio data)
+        kParts
+    };
+    uint64_t ns[kParts] = {};
+    uint64_t calls[kParts] = {};
+};
+
 class AooSession {
 public:
     // A remote endpoint silent this long no longer counts as a peer (the same delay as a LAN room member leaving)
@@ -73,6 +90,9 @@ public:
     bool removeDestination(uint32_t sendStreamId, const Endpoint& peer, uint32_t remoteSinkId);
 
     bool start();
+
+    // Any thread: the time spent inside AoO so far
+    AooSessionProfile profile() const;
     void stop();
     bool isStarted() const noexcept;
 

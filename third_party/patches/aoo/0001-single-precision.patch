@@ -1,0 +1,198 @@
+From 9ea81e4b6663b81a86f09c7f5500c5892078a962 Mon Sep 17 00:00:00 2001
+From: Baptiste Jamin <baptiste@crisp.chat>
+Date: Mon, 7 Dec 2026 12:28:32 +0100
+Subject: [PATCH] Avoid double precision arithmetic per sample in the resampler
+ and the int24 encoder
+
+On CPUs without a double precision FPU (ESP32-P4, many microcontrollers) every double
+operation is a library call. The dynamic resampler moved its read position in double at
+every frame, and sample_to_int24() scaled every sample in double.
+
+- dynamic_resampler::read() (cubic, linear, hold): the position is split into an integer
+  index and a fraction in AooSample precision inside the loop; the double position is
+  still computed once per block, so the rounding of the fraction cannot accumulate.
+  Output differs from before by at most one float rounding step (about 150 dB below
+  the signal, measured on sines at 0, 20, -150, 300 and 5000 ppm over a minute).
+- sample_to_int24(): scaling by 2^23 in AooSample precision is exact; rounding down
+  gives the highest 3 bytes of the 32 bit value as before. At most 1 LSB of difference
+  (the old code scaled by INT32_MAX, not 2^31).
+
+Measured in Espressif's ESP32-P4 emulator (400 MHz, 48 kHz, 64-frame stereo blocks):
+a sink's process() 101 -> 41 us per block, a source's send() of one stream about
+190 -> 50 us per block (without the send callback's own work).
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_011obUb67pPARsWoZg7CmSjJ
+---
+ aoo/src/codec/pcm.cpp | 21 ++++++++-----
+ aoo/src/resampler.cpp | 72 ++++++++++++++++++++++++++++++-------------
+ 2 files changed, 65 insertions(+), 28 deletions(-)
+
+diff --git a/aoo/src/codec/pcm.cpp b/aoo/src/codec/pcm.cpp
+index 7dac308..50fc0a2 100644
+--- a/aoo/src/codec/pcm.cpp
++++ b/aoo/src/codec/pcm.cpp
+@@ -82,16 +82,23 @@ void sample_to_int16(AooSample in, AooByte *out)
+ 
+ void sample_to_int24(AooSample in, AooByte *out)
+ {
++    // 24 bit range, maximum (2^23 - 1) and minimum (-2^23)
++    constexpr int32_t int24_max = 8388607;
++    constexpr int32_t int24_min = -8388608;
+     convert c;
+-    // convert to 32 bit range
+-    double temp = std::rint(in * (double)INT32_MAX);
++    // Convert to 24 bit range in AooSample precision, without double arithmetic
++    // (each double operation is a library call on CPUs without a double precision
++    // FPU). Scaling by 2^23 is exact, and rounding down gives the same value as
++    // rounding at the 32 bit scale and keeping the highest 3 bytes.
++    AooSample temp = std::floor(in * (AooSample)8388608.0);
+     // check for overflow!
+-    if (temp > INT32_MAX){
+-        temp = INT32_MAX;
+-    } else if (temp < INT32_MIN){
+-        temp = INT32_MIN;
++    if (temp > (AooSample)int24_max){
++        temp = (AooSample)int24_max;
++    } else if (temp < (AooSample)int24_min){
++        temp = (AooSample)int24_min;
+     }
+-    c.i32 = (int32_t)temp;
++    // shift into the highest 3 bytes
++    c.i32 = (int32_t)((uint32_t)(int32_t)temp << 8);
+     // only copy the highest 3 bytes!
+ #if BYTE_ORDER == BIG_ENDIAN
+     out[0] = c.b[0];
+diff --git a/aoo/src/resampler.cpp b/aoo/src/resampler.cpp
+index c3cac9c..3c45d99 100644
+--- a/aoo/src/resampler.cpp
++++ b/aoo/src/resampler.cpp
+@@ -197,15 +197,21 @@ bool dynamic_resampler::read(AooSample *data, int32_t nframes) {
+         }
+         auto size = size_;
+         auto nchannels = (int32_t)nchannels_;
+-        auto pos = rdpos_;
+-        auto start = pos;
++        auto start = rdpos_;
+         auto limit = (double)size;
+         auto nsamples = nframes * nchannels;
+         const AooSample one_over_six = 1./6.;
++        // The read position is split into an integer index and a fraction in
++        // AooSample precision, so the loop has no double arithmetic: on CPUs
++        // without a double precision FPU each double operation is a library
++        // call. The double position is still updated once per block below,
++        // so the fraction's rounding error cannot accumulate.
++        auto ipos = (int32_t)start;
++        auto fract = (AooSample)(start - (double)ipos);
++        auto iadvance = (int32_t)advance_;
++        auto fadvance_fract = (AooSample)(advance_ - (double)iadvance);
+ 
+         for (int i = 0; i < nsamples; i += nchannels) {
+-            auto ipos = (int32_t)pos;
+-            auto fract = (AooSample)(pos - (double)ipos);
+             auto ia = (ipos - 1) * nchannels;
+             auto ib = (ipos) * nchannels;
+             auto ic = (ipos + 1) * nchannels;
+@@ -224,11 +230,17 @@ bool dynamic_resampler::read(AooSample *data, int32_t nframes) {
+                     )
+                 );
+             }
+-            pos += fadvance;
+-            if (pos >= limit) {
+-                pos -= limit;
++            ipos += iadvance;
++            fract += fadvance_fract;
++            if (fract >= (AooSample)1.0) {
++                fract -= (AooSample)1.0;
++                ipos += 1;
++            }
++            if (ipos >= size) {
++                ipos -= size;
+             }
+         }
++        double pos;
+ #if 1
+         // avoid cumulative floating point error
+         pos = start + readframes;
+@@ -250,13 +262,15 @@ bool dynamic_resampler::read(AooSample *data, int32_t nframes) {
+         }
+         auto size = size_;
+         auto nchannels = (int32_t)nchannels_;
+-        auto pos = rdpos_;
+-        auto start = pos;
++        auto start = rdpos_;
+         auto limit = (double)size;
+         auto nsamples = nframes * nchannels;
++        // integer index and fraction, no double arithmetic in the loop (see cubic)
++        auto ipos = (int32_t)start;
++        auto fract = (AooSample)(start - (double)ipos);
++        auto iadvance = (int32_t)advance_;
++        auto fadvance_fract = (AooSample)(advance_ - (double)iadvance);
+         for (int i = 0; i < nsamples; i += nchannels) {
+-            auto ipos = (int32_t)pos;
+-            auto fract = (AooSample)(pos - (double)ipos);
+             auto index0 = ipos * nchannels;
+             auto index1 = (ipos + 1) * nchannels;
+             for (int j = 0; j < nchannels; ++j) {
+@@ -264,11 +278,17 @@ bool dynamic_resampler::read(AooSample *data, int32_t nframes) {
+                 auto b = buffer_[index1 + j];
+                 data[i + j] = a + (b - a) * fract;
+             }
+-            pos += fadvance;
+-            if (pos >= limit) {
+-                pos -= limit;
++            ipos += iadvance;
++            fract += fadvance_fract;
++            if (fract >= (AooSample)1.0) {
++                fract -= (AooSample)1.0;
++                ipos += 1;
++            }
++            if (ipos >= size) {
++                ipos -= size;
+             }
+         }
++        double pos;
+     #if 1
+         // avoid cumulative floating point error
+         pos = start + readframes;
+@@ -289,20 +309,30 @@ bool dynamic_resampler::read(AooSample *data, int32_t nframes) {
+             return false;
+         }
+         auto nchannels = (int32_t)nchannels_;
+-        auto pos = rdpos_;
+-        auto start = pos;
+-        auto limit = (double)size_;
++        auto start = rdpos_;
++        auto size = size_;
++        auto limit = (double)size;
+         auto nsamples = nframes * nchannels;
++        // integer index and fraction, no double arithmetic in the loop (see cubic)
++        auto ipos = (int32_t)start;
++        auto fract = (AooSample)(start - (double)ipos);
++        auto iadvance = (int32_t)advance_;
++        auto fadvance_fract = (AooSample)(advance_ - (double)iadvance);
+         for (int i = 0; i < nsamples; i += nchannels) {
+-            auto ipos = (int32_t)pos;
+             for (int j = 0; j < nchannels; ++j) {
+                 data[i + j] = buffer_[ipos * nchannels + j];
+             }
+-            pos += fadvance;
+-            if (pos >= limit) {
+-                pos -= limit;
++            ipos += iadvance;
++            fract += fadvance_fract;
++            if (fract >= (AooSample)1.0) {
++                fract -= (AooSample)1.0;
++                ipos += 1;
++            }
++            if (ipos >= size) {
++                ipos -= size;
+             }
+         }
++        double pos;
+     #if 1
+         // avoid cumulative floating point error
+         pos = start + readframes;
+-- 
+2.54.0 (Apple Git-157)
+

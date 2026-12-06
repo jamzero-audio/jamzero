@@ -2,6 +2,7 @@
 
 #include "jamzero/crypto/crypto.hpp"
 
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 
@@ -9,6 +10,12 @@
 #include <cstring>
 
 namespace jamzero::node {
+
+namespace {
+uint64_t steadyNowNs() {
+    return static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch()).count());
+}
+}  // namespace
 
 using metrics::EventType;
 
@@ -444,22 +451,41 @@ void AudioNode::networkPump(uint64_t ntpNow) {
     if (!session_) return;
     lastNtp_ = ntpNow;
     uint64_t aooNow = ntpNow;
+    pumpCalls_.fetch_add(1, std::memory_order_relaxed);
+    uint64_t t0 = steadyNowNs();
+    // Adds the time since t0 to a part and starts the next one
+    auto lap = [&](PumpPart part) {
+        const uint64_t t = steadyNowNs();
+        pumpNs_[part].fetch_add(t - t0, std::memory_order_relaxed);
+        t0 = t;
+    };
+    // Housekeeping (clock pings, security, room server, discovery, connection state) at most every 2 ms: their deadlines are tens
+    // of milliseconds or more, and the network thread pumps twice a block (on the P4 they cost about 50 us per pump)
+    constexpr uint64_t kHousekeepingNtp = static_cast<uint64_t>(0.002 * 4294967296.0);
+    const bool housekeeping = ntpNow - lastHousekeepingNtp_ >= kHousekeepingNtp || lastHousekeepingNtp_ == 0;
+    if (housekeeping) lastHousekeepingNtp_ = ntpNow;
     if (clockSync_) {
-        // Pings go to every node whose audio we hear (local network, room server, fixed addresses alike)
-        network::Endpoint peers[network::ClockSync::kMaxPeers];
-        const size_t count = session_->heardPeers(peers, network::ClockSync::kMaxPeers);
         const int64_t now = clockUs(ntpNow);
-        clockSync_->pump(now, peers, count, netTransport());
+        if (housekeeping) {
+            // Pings go to every node whose audio we hear (local network, room server, fixed addresses alike)
+            network::Endpoint peers[network::ClockSync::kMaxPeers];
+            const size_t count = session_->heardPeers(peers, network::ClockSync::kMaxPeers);
+            clockSync_->pump(now, peers, count, netTransport());
+            if (std::unique_lock<std::mutex> lock(clockStatusMutex_, std::try_to_lock); lock.owns_lock()) clockStatus_ = clockSync_->status();
+        }
         aooNow = network::AooSession::ntpFromSeconds(clockBaseSeconds_ + static_cast<double>(clockSync_->aooTimeUs(now)) * 1e-6);
-        if (std::unique_lock<std::mutex> lock(clockStatusMutex_, std::try_to_lock); lock.owns_lock()) clockStatus_ = clockSync_->status();
     }
+    lap(PumpClock);
     session_->pump(aooNow);
+    lap(PumpSession);
+    if (!housekeeping) return;
     if (secure_) {
         // Handshakes, keys and beacons; beacons also go to the members met through the room server
         network::Endpoint members[8];
         const size_t count = roomServer_ ? roomServer_->members(members, 8) : 0;
         secure_->pump(static_cast<uint64_t>(network::AooSession::secondsFromNtp(ntpNow) * 1000.0), members, count);
     }
+    lap(PumpSecurity);
     if (roomServer_) {
         // Started here, not in start(), once the node's socket is open: the client opens sockets of its own, and on the P4 the
         // audio starts before the network stack (a socket opened before lwIP is initialized asserts)
@@ -469,6 +495,7 @@ void AudioNode::networkPump(uint64_t ntpNow) {
         }
         roomServer_->pump(network::AooSession::secondsFromNtp(ntpNow));
     }
+    lap(PumpRoomServer);
     if (discovery_) {
         if (nameChanged_.exchange(false, std::memory_order_acquire)) {
             std::lock_guard<std::mutex> lock(nameMutex_);
@@ -493,8 +520,8 @@ void AudioNode::networkPump(uint64_t ntpNow) {
         while (discovery_->expire(nowMs, event)) applyDiscovery(event);
     }
 
-    // Connection state is derived from the AoO session at a low rate
-    if (++pumpsSinceConnectionCheck_ >= 64) {
+    // Connection state is derived from the AoO session at a low rate (about every 100 ms)
+    if (++pumpsSinceConnectionCheck_ >= 40) {
         pumpsSinceConnectionCheck_ = 0;
         const network::NetworkStats s = session_->stats();
         domain::ConnectionState state = domain::ConnectionState::Disconnected;
@@ -504,6 +531,14 @@ void AudioNode::networkPump(uint64_t ntpNow) {
         }
         device_->setConnectionState(state);
     }
+    lap(PumpDiscovery);
+}
+
+AudioNode::PumpProfile AudioNode::pumpProfile() const {
+    PumpProfile p;
+    for (uint32_t i = 0; i < kPumpParts; ++i) p.ns[i] = pumpNs_[i].load(std::memory_order_relaxed);
+    p.calls = pumpCalls_.load(std::memory_order_relaxed);
+    return p;
 }
 
 void AudioNode::networkSend() {

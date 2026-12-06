@@ -185,6 +185,10 @@ screen 5 -> 17%, idle 0.6%; board 2 network task 61.5 -> 46.5%, idle 10 -> 25.5%
 emulator: a sink with a stream takes 64-69 us there (41 in the emulator), and on board 1 (its audio core at 54%, the screen
 drawing) a seal 75-85 us against 50 on board 2: PSRAM and the shared cache, which the emulator does not model (ASSUMED cause).
 Board 1 per block: the two pumps 296 us, of which AoO about 113; the sends 284 (seals 85, sendto 60, AoO about 110).
+Pump parts on board 1 (us per pump, two pumps a block): clock 14.6, AoO session 91.2, security 26.8 (two mutexes and a
+std::deque made at every call), room server 4.3, discovery 4.6. With the housekeeping at most every 2 ms: clock 12.2 (its
+time stamp still at every pump), session 91.9, security 7.7, room server 1.4, discovery 1.4; network task 55 -> 51.7% of core
+0 (board 2: 46.5 -> 43.9%), idle 3.5%.
 On the host the same bench gives 3.2 us (2 members) and 6.8 us (4 members), the seals and opens over half of it: its
 proportions do not say what costs on the P4.
 

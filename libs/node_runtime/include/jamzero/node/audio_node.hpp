@@ -155,6 +155,14 @@ public:
     network::ClockSyncStatus clockStatus() const;
     // The room's encryption (admission, keys, envelopes); any thread. False: a plain room or none
     bool securityStatus(network::SecureRoomStatus& out) const;
+
+    // Time spent in each part of networkPump since the start (steady clock), any thread
+    enum PumpPart : uint32_t { PumpClock, PumpSession, PumpSecurity, PumpRoomServer, PumpDiscovery, kPumpParts };
+    struct PumpProfile {
+        uint64_t ns[kPumpParts] = {};
+        uint64_t calls = 0;
+    };
+    PumpProfile pumpProfile() const;
     const NodeConfig& config() const { return config_; }
     uint64_t blocksProcessed() const noexcept { return blockIndex_; }
     uint64_t deadlineMisses() const noexcept { return deadlineMisses_.get(); }
@@ -207,6 +215,9 @@ private:
     metrics::Counter deadlineMisses_;
     uint64_t blockIndex_ = 0;
     uint32_t pumpsSinceConnectionCheck_ = 0;
+    uint64_t lastHousekeepingNtp_ = 0;  // the last pump that ran the clock pings, security, room server and discovery
+    std::atomic<uint64_t> pumpNs_[kPumpParts] = {};
+    std::atomic<uint64_t> pumpCalls_{0};
     std::function<bool()> linkUp_;
     std::unique_ptr<network::LanDiscovery> discovery_;
     std::unique_ptr<network::RoomServerClient> roomServer_;  // members across networks, met through the room server

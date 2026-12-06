@@ -240,6 +240,7 @@ bool RoomSecurity::admit(uint64_t nowMs) {
 void RoomSecurity::refund() { tokens_ = std::min<double>(config_.admissionBurst, tokens_ + 1.0); }
 
 void RoomSecurity::onDatagram(const uint8_t* data, size_t size, const Endpoint& from, uint64_t nowMs) {
+    nowMs = monotonic(nowMs);
     if (!valid_ || !isSecurityDatagram(data, size) || data[3] != kVersion) {
         ++stats_.malformed;
         return;
@@ -788,6 +789,7 @@ void RoomSecurity::relayKeys(uint64_t nowMs) {
 }
 
 void RoomSecurity::tick(uint64_t nowMs, const Endpoint* extra, size_t extraCount) {
+    nowMs = monotonic(nowMs);
     if (!valid_) return;
     lastTickMs_ = nowMs;
     if (!beaconSent_ || nowMs - lastBeaconMs_ >= config_.beaconMs) {

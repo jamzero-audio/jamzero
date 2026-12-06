@@ -47,6 +47,7 @@ struct Mesh {
     std::mt19937 rng{7};
     double loss = 0.0;
     uint64_t now = 1000;
+    uint64_t tickLag = 0;  // ticks see an older time than the datagrams (a caller that pumps less often than it receives)
     std::vector<std::vector<uint8_t>> captured;
 
     size_t add(uint64_t memberId, const std::string& code = kCode) {
@@ -79,7 +80,7 @@ struct Mesh {
         now += ms;
         for (size_t i = 0; i < members.size(); ++i) {
             if (!members[i].online) continue;
-            members[i].engine->tick(now);
+            members[i].engine->tick(now - tickLag);
             RoomSecurity::Outgoing o;
             while (members[i].engine->popOutgoing(o)) deliver(i, o);
         }
@@ -278,6 +279,20 @@ TEST_CASE("room security: two members with the code meet, share a key and hear e
         CHECK(std::search(d.begin(), d.end(), tail.begin(), tail.end()) == d.end());
         CHECK(std::search(d.begin(), d.end(), secret.begin(), secret.end()) == d.end());
     }
+}
+
+TEST_CASE("room security: ticks older than the last datagram do not time a handshake out") {
+    // The threaded wrapper stamps each datagram when it arrives and ticks with the time of the network thread's last pump:
+    // the handshake started at a datagram's time used to time out at once on an older tick (an unsigned difference)
+    Mesh mesh;
+    mesh.tickLag = 5;
+    const size_t a = mesh.add(100), b = mesh.add(200);
+    mesh.run(1500);
+    CHECK(mesh.status(a).handshakesOk == 1);
+    CHECK(mesh.status(b).handshakesOk == 1);
+    CHECK(mesh.status(a).handshakesTimedOut == 0);
+    CHECK(mesh.status(b).handshakesTimedOut == 0);
+    CHECK(allHearEachOther(mesh, {a, b}));
 }
 
 TEST_CASE("room security: a wrong code (same tag) is refused on both sides; another tag is ignored") {

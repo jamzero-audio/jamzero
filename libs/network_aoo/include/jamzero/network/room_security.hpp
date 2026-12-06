@@ -158,6 +158,13 @@ private:
     bool beaconSent_ = false;
     double tokens_ = 0.0;
     uint64_t tokensAtMs_ = 0;
+    // The engine's time never goes back: a datagram is stamped when it arrived, a tick with the caller's last pump, which can
+    // be older (a handshake started at a datagram's time then timed out at once on an older tick: unsigned differences)
+    uint64_t latestMs_ = 0;
+    uint64_t monotonic(uint64_t nowMs) {
+        if (nowMs > latestMs_) latestMs_ = nowMs;
+        return latestMs_;
+    }
     std::vector<std::unique_ptr<Peer>> peers_;
     std::vector<std::unique_ptr<Known>> known_;
     uint32_t sendKey_ = 0;

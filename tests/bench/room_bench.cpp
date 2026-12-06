@@ -73,10 +73,11 @@ struct Member {
 struct Totals {
     uint64_t pumpNs, sendNs, receiveNs, datagrams, sealNs, sealed, openNs, opened;
     network::AooSessionProfile aoo;
+    node::AudioNode::PumpProfile pump;
 };
 
 Totals totals(Member& m) {
-    Totals t{m.pumpNs, m.sendNs, m.receiveNs, m.datagrams, 0, 0, 0, 0, {}};
+    Totals t{m.pumpNs, m.sendNs, m.receiveNs, m.datagrams, 0, 0, 0, 0, {}, {}};
     auto& node = *m.host.current()->node;
     network::SecureRoomStatus sec;
     if (node.securityStatus(sec)) {
@@ -86,6 +87,7 @@ Totals totals(Member& m) {
         t.opened = sec.openedCount;
     }
     if (node.hasSession()) t.aoo = node.session().profile();
+    t.pump = node.pumpProfile();
     return t;
 }
 
@@ -156,6 +158,10 @@ bool runRoomBench(int members, double seconds, int bitDepth) {
                     us(a.pumpNs + a.sendNs + a.receiveNs, b.pumpNs + b.sendNs + b.receiveNs),
                     static_cast<double>(b.datagrams - a.datagrams) / blocks, static_cast<double>(b.sealed - a.sealed) / blocks,
                     us(a.sealNs, b.sealNs), static_cast<double>(b.opened - a.opened) / blocks, us(a.openNs, b.openNs));
+        static const char* const kPump[] = {"clock", "session", "security", "room server", "discovery"};
+        std::printf("ROOMBENCH    pump:");
+        for (uint32_t p = 0; p < node::AudioNode::kPumpParts; ++p) std::printf(" %s %.2f us;", kPump[p], us(a.pump.ns[p], b.pump.ns[p]));
+        std::printf("\n");
         std::printf("ROOMBENCH    aoo:");
         for (uint32_t p = 0; p < network::AooSessionProfile::kParts; ++p) {
             const uint64_t n = b.aoo.calls[p] - a.aoo.calls[p];

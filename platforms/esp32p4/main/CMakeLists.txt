@@ -50,7 +50,7 @@ if(NOT CMAKE_BUILD_EARLY_EXPANSION)
         # SHELL: keeps "-include file" together (CMake merges repeated options, which would split it from the lwIP one above)
         target_compile_options(aoo PRIVATE "SHELL:-include ${CMAKE_CURRENT_LIST_DIR}/../compat/aoo_osc_int_compat.hpp")
         # client.cpp converts an int-returning function to AooSendFunc (long); same size and ABI here, see the header
-        set_source_files_properties(${JAMZERO_ROOT}/third_party/aoo/aoo/src/net/client.cpp TARGET_DIRECTORY aoo PROPERTIES COMPILE_OPTIONS -fpermissive)
+        set_source_files_properties(${JAMZERO_AOO_DIR}/aoo/src/net/client.cpp TARGET_DIRECTORY aoo PROPERTIES COMPILE_OPTIONS -fpermissive)
         get_target_property(aoo_sources aoo SOURCES)
         list(FILTER aoo_sources EXCLUDE REGEX "src/net/(server|tcp_server)\\.cpp$")
         set_target_properties(aoo PROPERTIES SOURCES "${aoo_sources}")

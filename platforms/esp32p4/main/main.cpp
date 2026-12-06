@@ -1633,6 +1633,20 @@ void controlTaskMain(void*) {
                 lastSent = sent;
                 lastSendNs = sendNs;
             }
+            // Inside AoO: calls and mean time per kind over the window
+            if (a.host.current() && a.host.current()->node->hasSession()) {
+                static network::AooSessionProfile last;
+                const auto prof = a.host.current()->node->session().profile();
+                static const char* const kNames[] = {"sink heard", "sink idle", "source", "source send", "sink send heard",
+                                                     "sink send idle", "source msg", "sink msg"};
+                std::printf("  aoo:");
+                for (uint32_t i = 0; i < network::AooSessionProfile::kParts; ++i) {
+                    const uint64_t n = prof.calls[i] - last.calls[i];
+                    if (n) std::printf(" %s %llu x %.1f us;", kNames[i], static_cast<unsigned long long>(n), (prof.ns[i] - last.ns[i]) / 1000.0 / n);
+                }
+                std::printf("\n");
+                last = prof;
+            }
             const uint32_t pumps = a.netPumps.exchange(0);
             std::printf("  net task: %u passes, %u datagrams, %u pumps in the window; pump %.0f us, send %.0f us mean\n",
                         static_cast<unsigned>(a.netPasses.exchange(0)), static_cast<unsigned>(a.netDatagrams.exchange(0)),

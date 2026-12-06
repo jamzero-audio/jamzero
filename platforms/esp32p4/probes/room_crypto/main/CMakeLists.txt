@@ -1,0 +1,16 @@
+# Room encryption on the ESP32-P4: known answers of the primitives through PSA (the AES and SHA accelerators), then the cost
+# of sealing and opening AoO-sized datagrams for 1 to 8 peers, of a handshake, and the memory (see run.sh)
+get_filename_component(FW ${CMAKE_CURRENT_LIST_DIR}/../../../../.. ABSOLUTE)
+if(NOT CMAKE_BUILD_EARLY_EXPANSION)
+    set(JAMZERO_ROOT ${FW})
+    set(CMAKE_CXX_STANDARD 17)
+    add_compile_options(-O3 -DNDEBUG)
+    include(${FW}/cmake/JamZeroOptions.cmake)
+    add_subdirectory(${FW}/libs/crypto ${CMAKE_BINARY_DIR}/jamzero/crypto)
+endif()
+idf_component_register(SRCS "main.cpp" "${FW}/libs/network_aoo/src/secure_envelope.cpp" "${FW}/libs/network_aoo/src/room_security.cpp"
+    INCLUDE_DIRS "." "${FW}/libs/network_aoo/include" REQUIRES esp_hw_support esp_timer freertos heap mbedtls)
+if(NOT CMAKE_BUILD_EARLY_EXPANSION)
+    target_link_libraries(jamzero_crypto PRIVATE idf::mbedtls)
+    target_link_libraries(${COMPONENT_LIB} PRIVATE jamzero::crypto)
+endif()

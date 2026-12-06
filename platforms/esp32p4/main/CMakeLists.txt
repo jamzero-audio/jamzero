@@ -25,7 +25,7 @@ if(NOT CMAKE_BUILD_EARLY_EXPANSION)
 
     include(${JAMZERO_ROOT}/cmake/JamZeroOptions.cmake)
     include(${JAMZERO_ROOT}/cmake/ThirdParty.cmake)
-    foreach(lib audio_core metrics domain dsp guitar config player tuner audiobus audio_device network_aoo node_runtime control ui)
+    foreach(lib audio_core metrics crypto domain dsp guitar config player tuner audiobus audio_device network_aoo node_runtime control ui)
         add_subdirectory(${JAMZERO_ROOT}/libs/${lib} ${CMAKE_BINARY_DIR}/jamzero/${lib})
     endforeach()
 endif()
@@ -62,6 +62,9 @@ if(NOT CMAKE_BUILD_EARLY_EXPANSION)
     target_link_libraries(jamzero_control PRIVATE idf::lwip)
     # So does the room server client (network::RoomServerClient)
     target_link_libraries(jamzero_network_aoo PRIVATE idf::lwip)
+    # The room encryption's SHA-256, HMAC, HKDF and random numbers: PSA Crypto (the SHA engine, the TRNG)
+    target_link_libraries(jamzero_crypto PRIVATE idf::mbedtls)
+    target_link_libraries(jamzero_crypto_vendor PRIVATE idf::esp_system)
 endif()
 
 # The package is a plain directory of files; here it is baked into a read-only FAT partition (-DJAMZERO_P4_PACKAGE=<folder>

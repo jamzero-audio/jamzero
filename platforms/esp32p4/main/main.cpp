@@ -194,6 +194,7 @@ struct App {
     TaskHandle_t audioTask = nullptr;
     TaskHandle_t netWakeTask = nullptr;  // relays the audio task's wake to the network task
     std::atomic<bool> netWakeQueued{false};  // a wake datagram waits in the socket (at most one)
+    std::atomic<uint32_t> netWakes{0};       // wakes asked by the audio task (the network task compares it with those it served)
     std::atomic<uint32_t> netPauseMaxUs{0};  // longest time between two passes of the network task since the last status
     TaskHandle_t playerTask = nullptr;
     SemaphoreHandle_t burstDone = nullptr;
@@ -382,6 +383,7 @@ void netWakeTaskMain(void*) {
     int fd = -1;
     for (;;) {
         ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
+        a.netWakes.fetch_add(1, std::memory_order_release);  // seen by a network task busy draining, before the datagram
         const uint16_t port = a.transport.port();
         if (!a.transport.isOpen() || port == 0) continue;
         if (fd < 0) fd = ::socket(AF_INET, SOCK_DGRAM, IPPROTO_IP);  // once the stack is up
@@ -405,6 +407,14 @@ void networkTaskMain(void*) {
     TickType_t last = xTaskGetTickCount();
     int64_t lastPassUs = esp_timer_get_time();
     int64_t lastPumpUs = 0;
+    uint32_t wakesServed = 0;
+    // A wake asked since the last pump: make the received blocks before anything else
+    const auto wakePending = [&] {
+        const uint32_t w = a.netWakes.load(std::memory_order_acquire);
+        if (w == wakesServed) return false;
+        wakesServed = w;
+        return true;
+    };
     for (;;) {
         // A pass at least every millisecond while the socket is open: a longer pause means the task could not run
         const int64_t passUs = esp_timer_get_time();
@@ -418,8 +428,11 @@ void networkTaskMain(void*) {
             uint32_t n = a.transport.receive(packet, sizeof(packet), from, 1);
             for (int drained = 0; n > 0 && drained < 16; ++drained) {
                 if (isWake(packet, n, from)) {
-                    woke = true;
                     a.netWakeQueued.store(false, std::memory_order_release);
+                    if (wakePending()) {
+                        woke = true;
+                        break;
+                    }
                     n = a.transport.receive(packet, sizeof(packet), from, 0);
                     continue;
                 }
@@ -438,6 +451,13 @@ void networkTaskMain(void*) {
 #endif
                 a.host.onPacket(packet, n, from,
                                 network::AooSession::ntpFromSeconds(3.9e9 + static_cast<double>(esp_timer_get_time()) * 1e-6));
+                // The audio task waits for its next received block: make it now, whatever else waits in the socket (its
+                // wake datagram included) goes to the next pass. In an encrypted room each datagram costs about 60 us to
+                // open: draining them first made a block late about 15 times a second on one of two boards
+                if (wakePending()) {
+                    woke = true;
+                    break;
+                }
                 n = a.transport.receive(packet, sizeof(packet), from, 0);
             }
         } else {
@@ -449,6 +469,7 @@ void networkTaskMain(void*) {
             sendPing(a, 0, esp_timer_get_time(), 0, a.pingPeer);
         }
 #endif
+        if (!woke && wakePending()) woke = true;  // asked while the last datagram was handled
         // A pass that only handed packets to AoO has nothing to make or send: the pump runs on a wake from the audio task (its
         // blocks), else every millisecond (with it on every packet the task took 57% of core 0 and starved its idle task)
         if (!woke && esp_timer_get_time() - lastPumpUs < 1000) continue;
@@ -1327,6 +1348,17 @@ void controlTaskMain(void*) {
     settings.random = [] { return static_cast<uint32_t>(esp_random()); };  // codes of the rooms made on this board
     settings.linkUp = esp::ethernetLinkUp;  // a room shows "Cable unplugged" instead of connecting
     settings.roomServer = CONFIG_JAMZERO_ROOM_SERVER;  // rooms also meet across networks
+    // Room encryption: the handshakes (X25519, ML-KEM-768) run on a thread of their own, never on the network task
+    settings.securityThread = true;
+    network::setSecureRoomThreadHook([] {
+        esp_pthread_cfg_t cfg = esp_pthread_get_default_config();
+        cfg.stack_size = 32768;  // ML-KEM-768 keeps its matrix and vectors on the stack (measured: see the live log's stack line)
+        cfg.stack_alloc_caps = MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT;  // never touches the flash: a PSRAM stack is safe
+        cfg.prio = 3;
+        cfg.pin_to_core = kControlCore;
+        cfg.thread_name = "room-sec";
+        esp_pthread_set_cfg(&cfg);
+    });
     // The room server client's thread (DNS, TCP to the server): core 0, below the network task; AoO puts 4 KB buffers on its stack
     network::setRoomServerThreadHook([] {
         esp_pthread_cfg_t cfg = esp_pthread_get_default_config();
@@ -1565,6 +1597,25 @@ void controlTaskMain(void*) {
                 std::printf("  clock: %s %08x, %s, %.2f ppm, round trip %.2f ms, %u nodes\n", cs.isReference ? "reference (us)" : "following",
                             static_cast<unsigned>(cs.reference), cs.locked ? "locked" : (cs.isReference ? "-" : "measuring"), cs.ppm,
                             static_cast<double>(cs.rttUs) * 1e-3, static_cast<unsigned>(cs.peers));
+            }
+            network::SecureRoomStatus sec;
+            if (a.host.current()->node->securityStatus(sec)) {
+                std::printf("  security: member %016llx, coordinator %016llx%s, %u members, key %08x epoch %u, handshakes ok %llu failed %llu "
+                            "timed out %llu refused %llu, rotations %llu; envelopes sealed %llu opened %llu, not sent %llu, forged %llu, "
+                            "replayed %llu, unknown key %llu, plain dropped %llu; slowest seal %.1f us open %.1f us; room-sec stack unused %d\n",
+                            static_cast<unsigned long long>(sec.security.memberId), static_cast<unsigned long long>(sec.security.coordinator),
+                            sec.security.isCoordinator ? " (us)" : "", static_cast<unsigned>(sec.security.members),
+                            static_cast<unsigned>(sec.sendKey), static_cast<unsigned>(sec.security.epoch),
+                            static_cast<unsigned long long>(sec.security.handshakesOk), static_cast<unsigned long long>(sec.security.handshakesFailed),
+                            static_cast<unsigned long long>(sec.security.handshakesTimedOut), static_cast<unsigned long long>(sec.security.admissionRefused),
+                            static_cast<unsigned long long>(sec.security.rotations), static_cast<unsigned long long>(sec.sealed),
+                            static_cast<unsigned long long>(sec.open.opened), static_cast<unsigned long long>(sec.unsealed),
+                            static_cast<unsigned long long>(sec.open.forged), static_cast<unsigned long long>(sec.open.replayed),
+                            static_cast<unsigned long long>(sec.open.unknownKey), static_cast<unsigned long long>(sec.plaintextDropped),
+                            sec.sealMaxUs, sec.openMaxUs, [] {
+                                const TaskHandle_t t = xTaskGetHandle("room-sec");
+                                return t ? static_cast<int>(uxTaskGetStackHighWaterMark(t)) : -1;
+                            }());
             }
             const network::RoomServerStatus rs = a.host.current()->node->roomServerStatus();
             if (rs.state != network::RoomServerStatus::State::Off) {

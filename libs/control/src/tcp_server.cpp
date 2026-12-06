@@ -9,6 +9,7 @@
 #include <unistd.h>
 
 #include <cerrno>
+#include <thread>
 #include <chrono>
 #include <cstring>
 #include <vector>
@@ -92,13 +93,21 @@ void ControlServer::run() {
         fds.clear();
         fds.push_back({listen_, POLLIN, 0});
         for (const Client& c : clients) fds.push_back({c.fd, static_cast<short>(POLLIN | (c.pending.empty() ? 0 : POLLOUT)), 0});
-        poll(fds.data(), static_cast<nfds_t>(fds.size()), 20);
+        const int polled = poll(fds.data(), static_cast<nfds_t>(fds.size()), 20);
         const double now = secondsNow();
+        passes_.fetch_add(1, std::memory_order_relaxed);
+        // poll() that does not wait (an error, the listening socket in error) must not turn the loop into a spin
+        const bool listenError = (fds[0].revents & (POLLERR | POLLNVAL | POLLHUP)) != 0;
+        if (polled < 0 || listenError) {
+            (polled < 0 ? pollErrors_ : listenErrors_).fetch_add(1, std::memory_order_relaxed);
+            std::this_thread::sleep_for(std::chrono::milliseconds(20));
+        }
 
         if (fds[0].revents & POLLIN) {
             sockaddr_in peer{};
             socklen_t len = sizeof(peer);
             const int fd = accept(listen_, reinterpret_cast<sockaddr*>(&peer), &len);
+            if (fd < 0) acceptErrors_.fetch_add(1, std::memory_order_relaxed);
             if (fd >= 0) {
                 auto session = std::make_unique<Session>(api_, config_, guard_, ntohl(peer.sin_addr.s_addr));
                 if (clients.size() >= kMaxClients || !session->admitted(now)) {

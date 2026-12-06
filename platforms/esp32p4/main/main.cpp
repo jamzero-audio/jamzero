@@ -1699,6 +1699,12 @@ void controlTaskMain(void*) {
                 const TaskHandle_t t = xTaskGetHandle(name);
                 return t ? static_cast<int>(uxTaskGetStackHighWaterMark(t)) : -1;
             };
+            {
+                const control::ControlServer::LoopStats t = esp::tcpControlStats();
+                std::printf("  control tcp loop: %llu passes, poll errors %llu, listening socket errors %llu, accept errors %llu\n",
+                            static_cast<unsigned long long>(t.passes), static_cast<unsigned long long>(t.pollErrors),
+                            static_cast<unsigned long long>(t.listenErrors), static_cast<unsigned long long>(t.acceptErrors));
+            }
             std::printf("  stacks unused (bytes): control %u, ctl-serial %d, ctl-tcp %d, ui %d, player %d, recorder %d\n",
                         static_cast<unsigned>(uxTaskGetStackHighWaterMark(nullptr)), spare("ctl-serial"), spare("ctl-tcp"), spare("ui"),
                         spare("player"), spare("recorder"));

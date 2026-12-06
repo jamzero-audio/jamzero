@@ -67,6 +67,12 @@ void startSerialControl(control::Api& api, const control::SessionConfig& config)
     xTaskCreatePinnedToCore(serialTaskMain, "ctl-serial", kStackBytes, s, kPriority, nullptr, kCore);
 }
 
+namespace {
+control::ControlServer* gTcpServer = nullptr;
+}
+
+control::ControlServer::LoopStats tcpControlStats() { return gTcpServer ? gTcpServer->loopStats() : control::ControlServer::LoopStats{}; }
+
 bool startTcpControl(control::Api& api, const control::SessionConfig& config, uint16_t port, std::string* error) {
     // ESP-IDF's default std::thread stack is 3 KB
     esp_pthread_cfg_t cfg = esp_pthread_get_default_config();
@@ -83,6 +89,7 @@ bool startTcpControl(control::Api& api, const control::SessionConfig& config, ui
         return false;
     }
     server = candidate;
+    gTcpServer = candidate;
     return true;
 }
 

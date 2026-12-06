@@ -28,6 +28,13 @@ public:
     uint16_t port() const noexcept { return port_; }
     size_t clients() const noexcept { return clients_.load(); }
     uint64_t refused() const noexcept { return refused_.load(); }  // connections turned away (full, not local, locked)
+    // The loop's passes, poll() failures, passes where the listening socket reported an error, failed accept() calls
+    struct LoopStats {
+        uint64_t passes = 0, pollErrors = 0, listenErrors = 0, acceptErrors = 0;
+    };
+    LoopStats loopStats() const noexcept {
+        return {passes_.load(), pollErrors_.load(), listenErrors_.load(), acceptErrors_.load()};
+    }
 
 private:
     void run();
@@ -40,6 +47,7 @@ private:
     std::atomic<bool> running_{false};
     std::atomic<size_t> clients_{0};
     std::atomic<uint64_t> refused_{0};
+    std::atomic<uint64_t> passes_{0}, pollErrors_{0}, listenErrors_{0}, acceptErrors_{0};
     std::thread thread_;
 };
 

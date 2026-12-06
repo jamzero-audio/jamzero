@@ -189,6 +189,12 @@ Pump parts on board 1 (us per pump, two pumps a block): clock 14.6, AoO session 
 std::deque made at every call), room server 4.3, discovery 4.6. With the housekeeping at most every 2 ms: clock 12.2 (its
 time stamp still at every pump), session 91.9, security 7.7, room server 1.4, discovery 1.4; network task 55 -> 51.7% of core
 0 (board 2: 46.5 -> 43.9%), idle 3.5%.
+Raw UDP (lwIP's raw API under its core lock instead of a socket and the loopback wake), two boards in a room of two, 5 s
+windows, core 0: board A net 53.1% + tcpip 14.2% + net-wake 5.1% + emac_rx 3.8% = 76.2% -> net 44.7% + emac_rx 4.1% =
+48.8%, idle 1.4 -> 30.0%; board B 62.3% -> 48.2%, idle 26.1 -> 40.1%. A send (udp_sendto under the lock) 60 -> 32 us, a
+received datagram 3.3-3.6 us in the receive callback (copy into the ring). No drop, underruns 0 and 1. The wake datagrams
+(two per block through the loopback interface, sent by net-wake and processed by tcpip) were a large part of what the
+tcpip task did.
 Shared envelopes (one seal per block for every member), emulator room bench, the same build with and without, us per
 block and member: 3 members 496 -> 463 (send 183 -> 143, receive 147 -> 153), 4 members 693 -> 629 (send 259 -> 174, of
 which seals 150 -> 57; receive 222 -> 242, opens 155 -> 172: about 77 bytes of entries more per datagram). A first version

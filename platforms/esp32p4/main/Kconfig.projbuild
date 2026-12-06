@@ -14,6 +14,15 @@ menu "JamZero"
             With 1 or 2 the firmware skips the benchmark phases and runs a Jam session with the other board over a direct
             Ethernet cable: fixed addresses 10.0.0.1 (A) and 10.0.0.2 (B), rooms pair-a / pair-b of the package.
 
+    config JAMZERO_RAW_UDP
+        bool "The node's UDP port on lwIP's raw API (no socket, no wake datagram)"
+        default y
+        select LWIP_TCPIP_CORE_LOCKING
+        help
+            Sends run udp_sendto under lwIP's core lock in the network task; received datagrams are copied into a ring by
+            lwIP's receive callback; the audio task wakes the network task with a notification. Off: a BSD socket and the
+            net-wake task, which sends one byte through the loopback interface.
+
     config JAMZERO_LIVE_PRESET
         string "Live audio: preset to start on (part of its name; empty: the package's preset)"
         default ""

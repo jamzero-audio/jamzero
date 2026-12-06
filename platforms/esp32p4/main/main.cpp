@@ -28,6 +28,7 @@
 #include "esp_display.hpp"
 #include "esp_ui.hpp"
 #include "esp_platform.hpp"
+#include "esp_raw_udp.hpp"
 #include "esp_shield.hpp"
 #include "esp_random.h"
 #include "esp_system.h"
@@ -163,7 +164,11 @@ struct PingSample {
 
 struct App {
     esp::EspClock clock;
+#if CONFIG_JAMZERO_RAW_UDP
+    esp::RawUdp transport;  // opened once the Ethernet interface has an address (lwIP's raw API)
+#else
     network::UdpSocket transport;  // opened once the Ethernet interface has an address
+#endif
     // A different tone per board in the two-board test, so each one can tell the other's stream from its own
 #if CONFIG_JAMZERO_PAIR_ROLE
     PairInput input{CONFIG_JAMZERO_PAIR_ROLE == 2 ? 330.0f : 220.0f};
@@ -372,6 +377,9 @@ void handlePing(App& a, const uint8_t* p, uint32_t n, const network::Endpoint& f
 void wakeNetwork(void* context) {
     xTaskNotifyGive(static_cast<TaskHandle_t>(context));
 }
+
+// Raw UDP: the audio task's wake counted, then the network task notified by the transport itself
+void countWake(void*) { app->netWakes.fetch_add(1, std::memory_order_release); }
 
 // Relays the audio task's wake to the network task: one byte to the node's own socket through the loopback interface, so the
 // network task's wait for a datagram ends. A select() over the socket and an eventfd did not sleep with a 1 ms timeout: the
@@ -1446,14 +1454,23 @@ void controlTaskMain(void*) {
     a.controller = std::make_unique<node::NodeController>(a.host, *a.audioIn, a.transport, a.clock, settings);
 
     // The network task runs as soon as the audio task has taken or queued its blocks
+#if CONFIG_JAMZERO_RAW_UDP
+    a.transport.setWake(countWake, nullptr);
+    if (false) {
+#else
     if (xTaskCreatePinnedToCore(netWakeTaskMain, "net-wake", 3072, nullptr, kNetworkPriority + 1, &a.netWakeTask, kControlCore) == pdPASS) {
         a.transport.setWake(wakeNetwork, a.netWakeTask);
+#endif
     } else {
         std::printf("network wake unavailable: the network task polls every millisecond\n");
     }
     xTaskCreatePinnedToCore(audioTaskMain, "audio", 12288, nullptr, kAudioPriority, &a.audioTask, kAudioCore);
     // 16 KB: with AoO's network client built in, AoO keeps larger packet buffers on the stack when it sends (8 KB overflowed in send_ping)
-    xTaskCreatePinnedToCore(networkTaskMain, "net", 16384, nullptr, kNetworkPriority, nullptr, kControlCore);
+    TaskHandle_t netTask = nullptr;
+    xTaskCreatePinnedToCore(networkTaskMain, "net", 16384, nullptr, kNetworkPriority, &netTask, kControlCore);
+#if CONFIG_JAMZERO_RAW_UDP
+    a.transport.setReceiver(netTask);
+#endif
 
     const int64_t importStart = esp_timer_get_time();
     std::string error;
@@ -1619,6 +1636,16 @@ void controlTaskMain(void*) {
                 const uint64_t dSent = sent - lastSent;
                 std::printf("  sends: %llu datagrams, sendto %.1f us each", static_cast<unsigned long long>(dSent),
                             dSent ? (sendNs - lastSendNs) / 1000.0 / dSent : 0.0);
+#if CONFIG_JAMZERO_RAW_UDP
+                {
+                    static uint64_t lastIn = 0, lastInNs = 0;
+                    const uint64_t in = a.transport.received(), inNs = a.transport.inputNs();
+                    std::printf("; raw input %.1f us each (lwIP's task), ring full %llu", in > lastIn ? (inNs - lastInNs) / 1000.0 / (in - lastIn) : 0.0,
+                                static_cast<unsigned long long>(a.transport.ringFull()));
+                    lastIn = in;
+                    lastInNs = inNs;
+                }
+#endif
                 if (secure) {
                     const uint64_t dSealed = sec.sealed - lastSealed, dOpened = sec.security.memberId ? sec.openedCount - lastOpened : 0;
                     std::printf("; sealed %llu, %.1f us each; opened %llu, %.1f us each (time per opened, all attempts)",

@@ -43,3 +43,7 @@ CONFIG_ESP_TASK_WDT_CHECK_IDLE_TASK_CPU0=n
 # Per-task CPU time in the live log (the "core 0:" line): which task leaves the screen without time
 CONFIG_FREERTOS_USE_TRACE_FACILITY=y
 CONFIG_FREERTOS_GENERATE_RUN_TIME_STATS=y
+# The node's UDP port on lwIP's raw API (CONFIG_JAMZERO_RAW_UDP): lwIP called under its core lock, input processed by the
+# Ethernet receive task without a message to the tcpip task
+CONFIG_LWIP_TCPIP_CORE_LOCKING=y
+CONFIG_LWIP_TCPIP_CORE_LOCKING_INPUT=y

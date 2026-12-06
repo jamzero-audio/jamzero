@@ -30,7 +30,7 @@ if(NOT CMAKE_BUILD_EARLY_EXPANSION)
     endforeach()
 endif()
 
-idf_component_register(SRCS "main.cpp" "esp_platform.cpp" "esp_shield.cpp" "wavenet_int16_pie.cpp" "resample_pie.cpp" "esp_control.cpp" "esp_commands.cpp" "esp_display.cpp" "esp_ui.cpp" INCLUDE_DIRS "." "${CMAKE_CURRENT_LIST_DIR}/../../../libs/guitar/src" REQUIRES lwip esp_eth esp_netif esp_event pthread esp_timer esp_hw_support esp_system fatfs heap esp_driver_i2c esp_driver_i2s esp_driver_gpio sdmmc esp_driver_sdmmc esp_driver_uart esp_lcd esp_mm nvs_flash)
+idf_component_register(SRCS "main.cpp" "esp_platform.cpp" "esp_shield.cpp" "wavenet_int16_pie.cpp" "resample_pie.cpp" "esp_control.cpp" "esp_raw_udp.cpp" "esp_commands.cpp" "esp_display.cpp" "esp_ui.cpp" INCLUDE_DIRS "." "${CMAKE_CURRENT_LIST_DIR}/../../../libs/guitar/src" REQUIRES lwip esp_eth esp_netif esp_event pthread esp_timer esp_hw_support esp_system fatfs heap esp_driver_i2c esp_driver_i2s esp_driver_gpio sdmmc esp_driver_sdmmc esp_driver_uart esp_lcd esp_mm nvs_flash)
 
 if(NOT CMAKE_BUILD_EARLY_EXPANSION)
     # AoO includes the BSD socket headers (for address types); lwIP provides them on the target

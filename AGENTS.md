@@ -209,13 +209,21 @@ settings); the figures behind it, and what was tried and dropped, are in [doc/ME
   the audio thread drops the older blocks beyond it (`rxQueueTrimmed`; `test_aoo_session`). AoO is given the time the audio
   thread queued the block (send) or asked for it (receive), not the time the network thread runs. The audio thread wakes the
   network thread after it took its received blocks and after it queued its blocks to send (`IPacketTransport::wake`): on the
-  P4 a task notification to `net-wake` (core 0, priority 11), which sends one byte to the node's own socket over the loopback
-  interface (at most one waiting); the network task waits on its socket and makes the received blocks before it sends. A
+  P4 a task notification of the network task, which waits on it while the receive ring is empty (raw UDP, below); with
+  `CONFIG_JAMZERO_RAW_UDP` off, a notification to `net-wake` (core 0, priority 11), which sends one byte to the node's own
+  socket over the loopback interface (at most one waiting). The network task makes the received blocks before it sends. A
   wake also bumps a counter (`netWakes`) the network task reads after each datagram: it then makes the received blocks at
   once and leaves the rest of the socket for its next pass (draining up to 16 datagrams first, each opened in an encrypted
   room, made a block late about 15 times a second on one of two boards). Receive underruns count only while a source sends
   to the sink (`ReceiveStream::heard`): an empty slot, or a P4 before its address, counted every block. Live
   log: `handoff:`. Not a select() over the socket and an eventfd: with a 1 ms timeout the network task took all of core 0.
+- Raw UDP on the P4 (`esp_raw_udp.hpp`, `CONFIG_JAMZERO_RAW_UDP`, on): the node's port is a pcb of lwIP's raw API, not a
+  socket. A send runs `udp_sendto` under lwIP's core lock in the network task (`CONFIG_LWIP_TCPIP_CORE_LOCKING`); a datagram
+  received is processed by the Ethernet receive task under the same lock (`..._CORE_LOCKING_INPUT`), whose callback copies
+  it into a ring of 32 slots in internal RAM and notifies the network task. No message to the tcpip task and back, no socket
+  mailbox, no second copy, no wake datagram. Room of two, two boards: core 0 without the screen 76 -> 49% (A), 62 -> 48%
+  (B); a send 60 -> 32 us; idle 1.4 -> 30% (A). Live log: `sends:` (`raw input`, `ring full`). Other sockets (control
+  TCP, the room server's TCP) are unchanged.
 - Bursts after a pause of the network task: AoO's jitter buffer room is the configured latency plus
   `AooSessionConfig::sinkBurstSeconds` (30 ms, adds no latency; AoO's fill ratio is of that room, so the live log's fill
   reads lower) and lwIP keeps 32 datagrams per UDP socket (`sdkconfig.defaults`; a build folder made before keeps its own

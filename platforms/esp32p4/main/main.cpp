@@ -1639,6 +1639,19 @@ void controlTaskMain(void*) {
                 const auto prof = a.host.current()->node->session().profile();
                 static const char* const kNames[] = {"sink heard", "sink idle", "source", "source send", "sink send heard",
                                                      "sink send idle", "source msg", "sink msg"};
+                {
+                    // The parts of the network pump (us per pump, mean over the window)
+                    static jamzero::node::AudioNode::PumpProfile lastPump;
+                    const auto pp = a.host.current()->node->pumpProfile();
+                    static const char* const kPump[] = {"clock", "session", "security", "room server", "discovery"};
+                    const uint64_t calls = pp.calls - lastPump.calls;
+                    std::printf("  pump parts (us per pump):");
+                    for (uint32_t i = 0; i < jamzero::node::AudioNode::kPumpParts; ++i) {
+                        std::printf(" %s %.1f;", kPump[i], calls ? (pp.ns[i] - lastPump.ns[i]) / 1000.0 / calls : 0.0);
+                    }
+                    std::printf("\n");
+                    lastPump = pp;
+                }
                 std::printf("  aoo:");
                 for (uint32_t i = 0; i < network::AooSessionProfile::kParts; ++i) {
                     const uint64_t n = prof.calls[i] - last.calls[i];

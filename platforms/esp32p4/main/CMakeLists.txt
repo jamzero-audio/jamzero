@@ -7,11 +7,6 @@ if(NOT CMAKE_BUILD_EARLY_EXPANSION)
     set(JAMZERO_WAVENET_INT16 ON CACHE BOOL "" FORCE)
     # AoO's client: rooms on an AoO server over the Internet (relay.jamzero.audio)
     set(JAMZERO_AOO_NET ON CACHE BOOL "" FORCE)
-    # 64-bit atomics come from ESP-IDF (esp_libc's stdatomic.c: a critical section with interrupts off). AoO's own fallback,
-    # a global spinlock that spins without yielding, deadlocked a board: the network task (priority 10) spun on it forever
-    # while a lower-priority task on the same core held it (task watchdog in aoo::source_desc::try_decode_block).
-    set(AOO_HAVE_ATOMIC_DOUBLE TRUE CACHE INTERNAL "" FORCE)
-    set(AOO_HAVE_ATOMIC_INT64 TRUE CACHE INTERNAL "" FORCE)
     # Every AoO allocation goes to PSRAM (aooPsramAlloc in main.cpp): its blocks are under the 1024-byte threshold of
     # CONFIG_SPIRAM_MALLOC_ALWAYSINTERNAL, so a stereo stream took about 100 KiB of internal RAM and a mode change ran it out
     set(AOO_CUSTOM_ALLOCATOR ON CACHE BOOL "" FORCE)
@@ -39,18 +34,14 @@ if(NOT CMAKE_BUILD_EARLY_EXPANSION)
             get_target_property(type ${t} TYPE)
             if(NOT type STREQUAL "INTERFACE_LIBRARY")
                 target_link_libraries(${t} PRIVATE idf::lwip idf::esp_system)
-                # AoO's own ESP-IDF branches (esp_random for ids, std::atomic for 64-bit values: see AOO_HAVE_ATOMIC_* above)
+                # AoO's own ESP-IDF branches (esp_random for ids; the 64-bit atomics come from ESP-IDF, patch 0002)
                 target_compile_definitions(${t} PRIVATE ESP_PLATFORM)
                 target_compile_options(${t} PRIVATE -include ${CMAKE_CURRENT_LIST_DIR}/../compat/aoo_lwip_compat.h)
             endif()
         endif()
     endforeach()
     if(JAMZERO_AOO_NET)
-        # AoO's network client: oscpack's int overloads (see the header), and no AoO server on the board
-        # SHELL: keeps "-include file" together (CMake merges repeated options, which would split it from the lwIP one above)
-        target_compile_options(aoo PRIVATE "SHELL:-include ${CMAKE_CURRENT_LIST_DIR}/../compat/aoo_osc_int_compat.hpp")
-        # client.cpp converts an int-returning function to AooSendFunc (long); same size and ABI here, see the header
-        set_source_files_properties(${JAMZERO_AOO_DIR}/aoo/src/net/client.cpp TARGET_DIRECTORY aoo PROPERTIES COMPILE_OPTIONS -fpermissive)
+        # No AoO server on the board
         get_target_property(aoo_sources aoo SOURCES)
         list(FILTER aoo_sources EXCLUDE REGEX "src/net/(server|tcp_server)\\.cpp$")
         set_target_properties(aoo PROPERTIES SOURCES "${aoo_sources}")

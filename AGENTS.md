@@ -157,7 +157,7 @@ settings); the figures behind it, and what was tried and dropped, are in [doc/ME
     AES-256-GCM on the P4's AES engine was measured first and dropped: 166 us per stereo block through PSA, 61 us for
     Monocypher's ChaCha20-Poly1305, 51 us for ChaCha12-Poly1305 (`doc/MEASUREMENTS.md`, Room encryption). `test_crypto`
     checks the construction against RFC 8439 with 20 rounds and the 12-round keystream against its published zero-key block.
-  - AoO in single precision (`third_party/patches/aoo`, `JAMZERO_AOO_SINGLE_PRECISION`, on): its resampler moved its read
+  - AoO in single precision (patch 0001 of `third_party/patches/aoo`): its resampler moved its read
     position in double at every frame and its int24 encoder scaled every sample in double, library calls on the P4. The
     loops now use an integer index and a float fraction (the double position still once per block) and an exact 2^23
     scale: the same output within one float rounding step, at most 1 LSB of 24 bits. Sent to AoO as an issue (it takes
@@ -296,8 +296,10 @@ settings); the figures behind it, and what was tried and dropped, are in [doc/ME
 - AoO's 64-bit atomics: by default AoO emulates `double` and `int64` atomics with a global spinlock that spins without
   yielding. On a board in a room the network task (priority 10, core 0) spun on it for good while a lower-priority task of
   the same core held it (task watchdog, `aoo::source_desc::try_decode_block`, after joining a room). The P4 build sets
-  `AOO_HAVE_ATOMIC_DOUBLE` / `INT64` and `ESP_PLATFORM` for AoO, so they go through ESP-IDF's `__atomic_*_8` (a critical
-  section with interrupts off: the holder cannot be preempted); no call to AoO's spinlock is left.
+  `ESP_PLATFORM` for AoO, and AoO's CMake then takes ESP-IDF's `__atomic_*_8` (a critical section with interrupts off:
+  the holder cannot be preempted; patch 0002, its own test linked without ESP-IDF's libraries and failed); no call to
+  AoO's spinlock is left. Patch 0003 makes that spinlock a critical section on FreeRTOS and a priority-inheritance mutex
+  on POSIX, for the platforms that still emulate the atomics.
 - Cache arbiter livelock (all P4 revisions, confirmed by Espressif in esp-idf#19369, not fixed in IDF 6.1): with the L1 D-cache
   preload arbitration that `cache_hal_init()` sets ("arbitrary"), one core spinning on a cached address while the other misses can
   livelock, seen as a store/load access fault at a valid address (at boot, in the ROM memset of `prvInitialiseNewTask`).
@@ -384,9 +386,14 @@ One firmware; the mode is configuration (it selects the audio graph, controls an
 - `platforms/plugin/`: the CLAP / VST3 / AU plugin (see Plugin).
 - `apps/`: `node_sim` (scenario simulator), `ui_sim` (touchscreen UI controlling a simulated node), `desktop` (`jamzero`: the standalone node), `udp_peer` (remote node process, the room peers of `run_emu.sh`).
 - `tests/`: `unit`, `integration`, `scenarios` (JSON for the simulator), `fixtures`.
-- `third_party/`: AoO (develop branch), RTNeural, etc. Do not edit. A change AoO needs lives in `third_party/patches/aoo` (the
-  patch, as sent upstream, and the patched files, which `cmake/ThirdParty.cmake` compiles in place of AoO's own); `JAMZERO_AOO_DIR`
-  builds another AoO checkout instead of the vendored one.
+- `third_party/`: AoO (develop branch), RTNeural, etc. Do not edit. The changes AoO needs are `third_party/patches/aoo/*.patch`,
+  as sent upstream (AoO takes issues with a patch, not merge requests; each patch is also a branch of the AoO clone they were
+  made in): `cmake/ThirdParty.cmake` copies `third_party/aoo` into the build folder (`third_party/aoo-src`), applies them in
+  order with `git apply` and builds the copy, again when a patch or `VERSIONS.txt` changes; a patch that no longer applies
+  stops the configure. Once AoO merges one, update the vendored AoO and delete the patch. `JAMZERO_AOO_DIR` builds another
+  AoO checkout as it is, without the patches. The series: 0001 single precision (resampler, int24 encoder), 0002 ESP-IDF's
+  64-bit atomics, 0003 no busy-waiting lock for the emulated atomics, 0004 builds where int32_t is `long`, 0005
+  `addInterfaceAddress` (rejected every address; not called by the node).
 
 
 ## Neural models
@@ -955,10 +962,10 @@ cd platforms/esp32p4 && ./run_emu.sh   # builds, runs in the emulator, prints JA
   on by default; the host also builds AoO's server, which `test_room_server` runs). `compat/aoo_lwip_compat.h` (forced into
   AoO's sources) makes `getsockname` report the interface's address for a socket bound to 0.0.0.0: AoO finds its local
   address from a UDP socket connected to 8.8.8.8, and lwIP reported 0.0.0.0, so the board announced only its public
-  address. The room server client's thread: core 0, priority 4, 16 KB stack (`setRoomServerThreadHook`). Also on the P4:
-  `compat/aoo_osc_int_compat.hpp` adds an `int` overload to oscpack's stream operators (int32_t is `long` on this
-  toolchain, which made them ambiguous), `client.cpp` is built with `-fpermissive` for one int/long function-pointer
-  conversion (same size and ABI here, guarded by a static_assert), and AoO's server sources are left out. The app partition
+  address. The room server client's thread: core 0, priority 4, 16 KB stack (`setRoomServerThreadHook`). int32_t is
+  `long` on this toolchain: patch 0004 gives oscpack's stream an `int` overload (`msg << 1` was ambiguous) and AoO's send
+  functions the `AooInt32` return of `AooSendFunc` (the same machine code on macOS). AoO's server sources are left out of
+  the firmware. The app partition
   is 8 MB minus 64 KB and the package is at 0x800000 (1 MB). The board's flash is 32 MB (a GigaDevice chip, detected at
   boot), which `sdkconfig.defaults` now says; it said 4 MB, and the firmware with LVGL (2.97 MB, of which LVGL 435 KB, the
   package JSON code 282 KB, the guitar engine 253 KB, AoO 212 KB, libstdc++ 200 KB, the control protocol 200 KB) no longer

@@ -13,3 +13,6 @@ clap      1.2.10  https://github.com/free-audio/clap  (MIT; include/ only; the v
 clap-wrapper  main c3a2531a5e66572b4246fc64271e2103d0de37bb (2026-11-19)  https://github.com/free-audio/clap-wrapper  (MIT; without tests/ and docs/; one comment in src/detail/standalone/standalone_host.h reworded locally)
 vst3sdk   v3.8.0_build_66  https://github.com/steinbergmedia/vst3sdk  (MIT since 3.8; base, pluginterfaces, public.sdk and cmake only, without samples, vstgui4, doc, tutorials and the AU/AAX/VST2/inter-app wrappers)
 AudioUnitSDK  AudioUnitSDK-1.1.0  https://github.com/apple/AudioUnitSDK  (Apache 2.0; the newer releases need C++20)
+monocypher  4.0.2  0d85f98c  https://github.com/LoupVaillant/Monocypher  (CC0 or BSD-2; monocypher.c/.h only, LICENCE.md; ChaCha20-Poly1305, X25519, Elligator 2 for the room encryption)
+mlkem-native  v2.1.0  4d69d6b0  https://github.com/pq-code-package/mlkem-native  (Apache 2.0, ISC or MIT; mlkem/ only, without the native backends (aarch64, ppc64le, riscv64, x86_64, fips202 native) and mlkem_native_asm.S: the portable C code; configured by libs/crypto/src/mlkem_config.h)
+bearssl  master 7bea48e5 (2026-04-06)  https://bearssl.org/git/BearSSL  (MIT; inc/ and the sources of SHA-256, HMAC and HKDF with their codecs only: the computer backend of libs/crypto; the P4 uses ESP-IDF's PSA Crypto instead)

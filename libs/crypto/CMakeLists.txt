@@ -1,5 +1,5 @@
 # Cryptographic primitives of the room encryption: PSA Crypto on ESP-IDF (hardware SHA, TRNG), BearSSL elsewhere (SHA-256,
-# HMAC, HKDF); Monocypher (ChaCha20-Poly1305, X25519, Elligator 2) and mlkem-native (ML-KEM-768) on both. Versions in third_party/VERSIONS.txt.
+# HMAC, HKDF); Monocypher (Poly1305, X25519, Elligator 2), ChaCha12 written here and mlkem-native (ML-KEM-768) on both. Versions in third_party/VERSIONS.txt.
 set(JZ_TP ${JAMZERO_ROOT}/third_party)
 if(ESP_PLATFORM)
     set(JAMZERO_CRYPTO_BACKEND src/backend_psa.cpp)
@@ -30,7 +30,7 @@ if(CMAKE_C_COMPILER_ID MATCHES "Clang|GNU")
 endif()
 set_target_properties(jamzero_crypto_vendor PROPERTIES POSITION_INDEPENDENT_CODE ON)
 
-add_library(jamzero_crypto STATIC src/common.cpp ${JAMZERO_CRYPTO_BACKEND})
+add_library(jamzero_crypto STATIC src/common.cpp src/chacha_poly.cpp ${JAMZERO_CRYPTO_BACKEND})
 add_library(jamzero::crypto ALIAS jamzero_crypto)
 target_include_directories(jamzero_crypto PUBLIC include)
 target_link_libraries(jamzero_crypto PRIVATE jamzero_crypto_vendor)

@@ -7,7 +7,7 @@ namespace jamzero::crypto {
 
 // The primitives of the room encryption (network/room_security.hpp). SHA-256, HMAC, HKDF and random numbers have two
 // backends: ESP-IDF's PSA Crypto (the ESP32-P4's SHA engine and TRNG) and a vendored BearSSL subset on computers.
-// ChaCha20-Poly1305, X25519 and Elligator 2 come from Monocypher, ML-KEM-768 from mlkem-native, on every platform.
+// ChaCha12-Poly1305 (ChaCha here, Poly1305 from Monocypher), X25519 and Elligator 2 from Monocypher, ML-KEM-768 from mlkem-native, on every platform.
 // Nothing here allocates; none of it may run on the audio thread.
 
 constexpr size_t kKeyBytes = 32;
@@ -36,10 +36,22 @@ bool hkdfSha256(const uint8_t* salt, size_t saltSize, const uint8_t* ikm, size_t
 bool equal(const uint8_t* a, const uint8_t* b, size_t size) noexcept;
 void wipe(void* data, size_t size) noexcept;
 
-// ChaCha20-Poly1305 (RFC 8439): 96-bit nonce, 128-bit tag, Monocypher's constant-time code on every platform. Chosen over
-// AES-256-GCM after measuring both on the ESP32-P4 (doc/MEASUREMENTS.md, Room encryption): its AES engine through PSA cost
-// 166 us per stereo block, a fixed cost per call that small datagrams cannot amortize. Output of seal and input of open:
-// ciphertext followed by the tag (size + kTagBytes). `out` may equal `in`.
+// The room encryption's AEAD: ChaCha12-Poly1305, RFC 8439's ChaCha20-Poly1305 construction with 12 rounds of ChaCha instead
+// of 20 (96-bit nonce, 128-bit tag). The best known attacks reach 7 rounds; 12 is the margin chosen for live music (40% less
+// work than 20). AES-256-GCM on the ESP32-P4's AES engine was measured first and dropped (doc/MEASUREMENTS.md, Room
+// encryption): its fixed cost per call is too high for small datagrams. Output of seal and input of open: ciphertext followed
+// by the tag (size + kTagBytes). `out` may equal `in`.
+constexpr int kAeadRounds = 12;
+
+// The construction with any even number of rounds (20: RFC 8439 exactly; the tests check both)
+bool chachaPolySeal(int rounds, const uint8_t key[kKeyBytes], const uint8_t nonce[kNonceBytes], const uint8_t* aad,
+                    size_t aadSize, const uint8_t* in, size_t size, uint8_t* out) noexcept;
+bool chachaPolyOpen(int rounds, const uint8_t key[kKeyBytes], const uint8_t nonce[kNonceBytes], const uint8_t* aad,
+                    size_t aadSize, const uint8_t* in, size_t sizeWithTag, uint8_t* out) noexcept;
+// One keystream block at a given counter (tests: published ChaCha keystreams); returns its first word
+uint32_t chachaKeystreamWord(int rounds, const uint8_t key[kKeyBytes], const uint8_t nonce[kNonceBytes], uint32_t counter,
+                             uint8_t out[64]) noexcept;
+
 class Aead {
 public:
     Aead() noexcept = default;

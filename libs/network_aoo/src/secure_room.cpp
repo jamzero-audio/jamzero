@@ -50,7 +50,9 @@ void SecureRoom::sendToAll(const uint8_t* data, uint32_t size, const Endpoint* t
         unsealed_.fetch_add(1, std::memory_order_relaxed);
         return;
     }
-    keepMax(sealMaxNs_, steadyNs() - t0);
+    const uint64_t dt = steadyNs() - t0;
+    keepMax(sealMaxNs_, dt);
+    sealNs_.fetch_add(dt, std::memory_order_relaxed);
     sealed_.fetch_add(1, std::memory_order_relaxed);
     for (size_t i = 0; i < count; ++i) inner_.sendPacket(buffer_, static_cast<uint32_t>(n), to[i]);
 }
@@ -61,7 +63,12 @@ SecureRoom::Inbound SecureRoom::receive(const uint8_t* data, uint32_t size, cons
     if (isEnvelope(data, size)) {
         const uint64_t t0 = steadyNs();
         const EnvelopeOpener::Result r = opener_.open(data, size, out, capacity, outSize, nowMs);
-        if (r == EnvelopeOpener::Result::Ok) keepMax(openMaxNs_, steadyNs() - t0);
+        const uint64_t dt = steadyNs() - t0;
+        openNs_.fetch_add(dt, std::memory_order_relaxed);
+        if (r == EnvelopeOpener::Result::Ok) {
+            keepMax(openMaxNs_, dt);
+            opened_.fetch_add(1, std::memory_order_relaxed);
+        }
         return r == EnvelopeOpener::Result::Ok ? Inbound::Opened : Inbound::Dropped;
     }
     if (isSecurityDatagram(data, size)) {
@@ -174,6 +181,9 @@ SecureRoomStatus SecureRoom::status() const {
     s.sendKey = sendKeyId_.load(std::memory_order_relaxed);
     s.sealMaxUs = static_cast<double>(sealMaxNs_.load(std::memory_order_relaxed)) / 1000.0;
     s.openMaxUs = static_cast<double>(openMaxNs_.load(std::memory_order_relaxed)) / 1000.0;
+    s.sealNs = sealNs_.load(std::memory_order_relaxed);
+    s.openNs = openNs_.load(std::memory_order_relaxed);
+    s.openedCount = opened_.load(std::memory_order_relaxed);
     return s;
 }
 

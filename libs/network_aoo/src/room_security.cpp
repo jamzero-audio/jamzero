@@ -10,7 +10,7 @@ namespace jamzero::network {
 namespace {
 
 constexpr uint8_t kMagic[3] = {'J', 'Z', 'S'};
-constexpr uint8_t kVersion = 1;
+constexpr uint8_t kVersion = 2;  // 2: channels in ChaCha12-Poly1305 (1 was ChaCha20)
 constexpr size_t kHeader = 5;  // magic, version, type
 constexpr size_t kMaxPeers = 16;
 constexpr size_t kMaxMembersPerKey = 8;

@@ -33,25 +33,12 @@ void Aead::clear() noexcept {
 
 bool Aead::seal(const uint8_t nonce[kNonceBytes], const uint8_t* aad, size_t aadSize, const uint8_t* in, size_t size,
                 uint8_t* out) noexcept {
-    if (!hasKey_) return false;
-    crypto_aead_ctx ctx;
-    crypto_aead_init_ietf(&ctx, key_, nonce);
-    crypto_aead_write(&ctx, out, out + size, aad, aadSize, in, size);
-    crypto_wipe(&ctx, sizeof(ctx));
-    return true;
+    return hasKey_ && chachaPolySeal(kAeadRounds, key_, nonce, aad, aadSize, in, size, out);
 }
 
 bool Aead::open(const uint8_t nonce[kNonceBytes], const uint8_t* aad, size_t aadSize, const uint8_t* in, size_t sizeWithTag,
                 uint8_t* out) noexcept {
-    if (!hasKey_ || sizeWithTag < kTagBytes) return false;
-    const size_t size = sizeWithTag - kTagBytes;
-    uint8_t tag[kTagBytes];
-    std::memcpy(tag, in + size, kTagBytes);  // `out` may overwrite `in`
-    crypto_aead_ctx ctx;
-    crypto_aead_init_ietf(&ctx, key_, nonce);
-    const int r = crypto_aead_read(&ctx, out, tag, aad, aadSize, in, size);
-    crypto_wipe(&ctx, sizeof(ctx));
-    return r == 0;
+    return hasKey_ && chachaPolyOpen(kAeadRounds, key_, nonce, aad, aadSize, in, sizeWithTag, out);
 }
 
 void x25519(uint8_t out[32], const uint8_t scalar[32], const uint8_t point[32]) noexcept { crypto_x25519(out, scalar, point); }

@@ -7,6 +7,7 @@
 #include <unistd.h>
 
 #include <atomic>
+#include <chrono>
 #include <cstdint>
 #include <cstring>
 #include <string>
@@ -99,11 +100,16 @@ public:
         dst.sin_family = AF_INET;
         dst.sin_addr.s_addr = htonl(to.ipv4);
         dst.sin_port = htons(to.port);
+        const auto t0 = std::chrono::steady_clock::now();
         const auto n = ::sendto(fd, data, size, 0, reinterpret_cast<sockaddr*>(&dst), sizeof(dst));
+        sendNs_.fetch_add(static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - t0).count()),
+                          std::memory_order_relaxed);
         (n == static_cast<ssize_t>(size) ? sent_ : dropped_).fetch_add(1, std::memory_order_relaxed);
     }
 
     uint64_t sent() const noexcept { return sent_.load(std::memory_order_relaxed); }
+    // Time spent in sendto since the socket was made (steady clock)
+    uint64_t sendNs() const noexcept { return sendNs_.load(std::memory_order_relaxed); }
     uint64_t received() const noexcept { return received_.load(std::memory_order_relaxed); }
     // Datagrams that could not be sent (socket closed or the stack refused them)
     uint64_t dropped() const noexcept { return dropped_.load(std::memory_order_relaxed); }
@@ -120,6 +126,7 @@ private:
     uint16_t port_ = 0;
     uint32_t lastTimeoutMs_ = 0xFFFFFFFFu;  // receive thread only
     std::atomic<uint64_t> sent_{0};
+    std::atomic<uint64_t> sendNs_{0};
     std::atomic<uint64_t> received_{0};
     std::atomic<uint64_t> dropped_{0};
 };

@@ -149,6 +149,26 @@ task preempted included): seal 192-311 us, open 494-588 us (a new sender's key d
 left 13.3-14.3 KB of its 32 KB unused. The jitter buffer measured 4.08 and 4.48 ms (Guitar, and Audio once every mode got the
 short buffer; it had kept the package's 10 ms).
 
+ChaCha12-Poly1305 (same probe, the ChaCha core written in `libs/crypto/src/chacha_poly.cpp`, Poly1305 from
+Monocypher): seal 31 B 14.5 us, 256 B 33.4, 448 B 51.2 (open 52.3), 512 B 57.1; the same code with 20 rounds 54.0 us at 448 B
+(Monocypher's ChaCha20 61.5). In tight loops, 448 bytes of keystream take 23.0 us at 12 rounds and 36.0 at 20, Poly1305 over
+them 14.3 us; the loops of the probe alternating seal and open (code in PSRAM, the cache differs) show less of that. Per block,
+448 B: 1 peer 103.4 us (7.8% of a core, against 124.7 with Monocypher's ChaCha20), 3 peers 310.2 (23.3%, against 28.1%), 8 peers
+827.4 (62.1%). Known answers on the board: RFC 8439 2.8.2 with 20 rounds, the ChaCha12 zero-key keystream block.
+
+Core 0 in an encrypted room of two boards (FreeRTOS run-time statistics in the live log, LSTM 12 + cab, the
+counters over 5 s): board 1 network task 68%, lwIP's tcpip 13%, emac_rx 3.5%, wake relay 5%, screen 5%, idle 0; board 2
+network task 61.5%, idle 10%. Alone (no room) the screen has 12% and core 0 is 81% idle. Inside board 1's network task, per
+second: about 1600 pumps of 178 us (28.7% of the core: AoO's blocks, its three sinks and its source), AoO's sends 189 us per pump
+of which the encryption and sendto are part (AoO's own share about 20.6%), 900 datagrams opened at 64 us (5.8%), 900 sent through
+sendto at 60 us (5.4%), 900 sealed at 50 us (4.5%). The package's `lan` room (one slot, plain, alone): network task 17%, idle 52%;
+`net` (three fixed slots, plain, peers unreachable): 41%, idle 21%. Tried and dropped: sending AoO's idle messages only after 1.5
+blocks (the two wakes of a block are 1 ms apart, the first 0.33 ms after the previous send: there was one send per block
+already), lwIP core locking (`CONFIG_LWIP_TCPIP_CORE_LOCKING` and its input variant: tcpip 15 -> 7%, the network task and
+the wake relay took the work, idle unchanged at 22%). The security thread's stack read 133 and 297 bytes unused on a
+coordinator once (32 and 48 KB), 29732 of 48 KB after a reboot and about 13 KB of 32 KB in the first session; the list of every
+task's stack never showed it under 2 KB: the reading by name most likely found another task (not proven). 48 KB in PSRAM kept.
+
 Receive underruns in the encrypted room: the network task, woken by the audio task, first drained what waited in the socket
 (up to 16 datagrams, each now opened, about 60 us) before making the block. Same firmware, 60 s: plain room (`lan`) 1 and 0,
 encrypted room 911 (about 15 a second, each a missed block, faded out) and 0, depending on the phase between the two boards.

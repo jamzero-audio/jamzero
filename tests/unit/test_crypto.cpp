@@ -40,19 +40,51 @@ TEST_CASE("crypto: HKDF-SHA256 (RFC 5869 test case 1)") {
           hex("3cb25f25faacd57a90434f64d0362f2a2d2d0a90cf1a5a4c5db02d56ecc4c5bf34007208d5b887185865"));
 }
 
-TEST_CASE("crypto: ChaCha20-Poly1305 (RFC 8439 section 2.8.2), tamper and in place") {
+TEST_CASE("crypto: ChaCha keystream (RFC 8439 A.1 for 20 rounds, the published zero-key block for 12)") {
+    const uint8_t key[32] = {};
+    const uint8_t nonce[12] = {};
+    uint8_t block[64];
+    crypto::chachaKeystreamWord(20, key, nonce, 0, block);
+    CHECK(std::vector<uint8_t>(block, block + 64) ==
+          hex("76b8e0ada0f13d90405d6ae55386bd28bdd219b8a08ded1aa836efcc8b770dc7da41597c5157488d7724e03fb8d84a376a43b8f41518a11cc387b669b2ee6586"));
+    crypto::chachaKeystreamWord(12, key, nonce, 0, block);
+    CHECK(std::vector<uint8_t>(block, block + 64) ==
+          hex("9bf49a6a0755f953811fce125f2683d50429c3bb49e074147e0089a52eae155f0564f879d27ae3c02ce82834acfa8c793a629f2ca0de6919610be82f411326be"));
+}
+
+TEST_CASE("crypto: ChaCha20-Poly1305 construction (RFC 8439 section 2.8.2)") {
     const auto key = hex("808182838485868788898a8b8c8d8e8f909192939495969798999a9b9c9d9e9f");
     const auto iv = hex("070000004041424344454647");
-    const auto plain = hex("4c616469657320616e642047656e746c656d656e206f662074686520636c617373206f66202739393a204966204920636f756c64206f6666657220796f75206f6e6c79206f6e652074697020666f7220746865206675747572652c2073756e73637265656e20776f756c642062652069742e");
+    const std::string text = "Ladies and Gentlemen of the class of '99: If I could offer you only one tip for the future, sunscreen would be it.";
+    const std::vector<uint8_t> plain(text.begin(), text.end());
     const auto aad = hex("50515253c0c1c2c3c4c5c6c7");
     const auto expected = hex("d31a8d34648e60db7b86afbc53ef7ec2a4aded51296e08fea9e2b5a736ee62d63dbea45e8ca9671282fafb69da92728b1a71de0a9e060b2905d6a5b67ecd3b3692ddbd7f2d778b8c9803aee328091b58fab324e4fad675945585808b4831d7bc3ff4def08e4b7a9de576d26586cec64b6116"
                               "1ae10b594f09e26a7e902ecbd0600691");
+    std::vector<uint8_t> sealed(plain.size() + crypto::kTagBytes), opened(plain.size());
+    REQUIRE(crypto::chachaPolySeal(20, key.data(), iv.data(), aad.data(), aad.size(), plain.data(), plain.size(), sealed.data()));
+    CHECK(sealed == expected);
+    CHECK(crypto::chachaPolyOpen(20, key.data(), iv.data(), aad.data(), aad.size(), sealed.data(), sealed.size(), opened.data()));
+    CHECK(opened == plain);
+    CHECK_FALSE(crypto::chachaPolySeal(11, key.data(), iv.data(), nullptr, 0, plain.data(), plain.size(), sealed.data()));  // odd
+}
+
+TEST_CASE("crypto: the room AEAD (ChaCha12-Poly1305), tamper and in place") {
+    const auto key = hex("808182838485868788898a8b8c8d8e8f909192939495969798999a9b9c9d9e9f");
+    const auto iv = hex("070000004041424344454647");
+    std::vector<uint8_t> plain(200);
+    for (size_t i = 0; i < plain.size(); ++i) plain[i] = static_cast<uint8_t>(i * 7 + 1);
+    const auto aad = hex("50515253c0c1c2c3c4c5c6c7");
     crypto::Aead aead;
     CHECK_FALSE(aead.seal(iv.data(), nullptr, 0, plain.data(), plain.size(), nullptr));  // no key yet
     REQUIRE(aead.setKey(key.data()));
     std::vector<uint8_t> sealed(plain.size() + crypto::kTagBytes);
     REQUIRE(aead.seal(iv.data(), aad.data(), aad.size(), plain.data(), plain.size(), sealed.data()));
-    CHECK(sealed == expected);
+    // The same as the construction with 12 rounds, and not the one with 20
+    std::vector<uint8_t> ref(sealed.size());
+    REQUIRE(crypto::chachaPolySeal(12, key.data(), iv.data(), aad.data(), aad.size(), plain.data(), plain.size(), ref.data()));
+    CHECK(sealed == ref);
+    REQUIRE(crypto::chachaPolySeal(20, key.data(), iv.data(), aad.data(), aad.size(), plain.data(), plain.size(), ref.data()));
+    CHECK(sealed != ref);
 
     std::vector<uint8_t> opened(plain.size());
     CHECK(aead.open(iv.data(), aad.data(), aad.size(), sealed.data(), sealed.size(), opened.data()));
@@ -62,12 +94,12 @@ TEST_CASE("crypto: ChaCha20-Poly1305 (RFC 8439 section 2.8.2), tamper and in pla
     std::vector<uint8_t> buf = plain;
     buf.resize(plain.size() + crypto::kTagBytes);
     REQUIRE(aead.seal(iv.data(), aad.data(), aad.size(), buf.data(), plain.size(), buf.data()));
-    CHECK(buf == expected);
+    CHECK(buf == sealed);
     REQUIRE(aead.open(iv.data(), aad.data(), aad.size(), buf.data(), buf.size(), buf.data()));
     CHECK(std::equal(plain.begin(), plain.end(), buf.begin()));
 
     // Any flipped bit of the ciphertext, the tag, the data or the nonce is refused
-    for (size_t bit : {0u, 100u, 8u * 120u + 3u}) {
+    for (size_t bit : {0u, 100u, 8u * 205u + 3u}) {
         auto bad = sealed;
         bad[bit / 8] ^= static_cast<uint8_t>(1u << (bit % 8));
         CHECK_FALSE(aead.open(iv.data(), aad.data(), aad.size(), bad.data(), bad.size(), opened.data()));
@@ -79,6 +111,10 @@ TEST_CASE("crypto: ChaCha20-Poly1305 (RFC 8439 section 2.8.2), tamper and in pla
     badIv[11] ^= 1;
     CHECK_FALSE(aead.open(badIv.data(), aad.data(), aad.size(), sealed.data(), sealed.size(), opened.data()));
     CHECK_FALSE(aead.open(iv.data(), aad.data(), aad.size(), sealed.data(), crypto::kTagBytes - 1, opened.data()));
+    // Empty message: a tag alone
+    std::vector<uint8_t> tagOnly(crypto::kTagBytes);
+    REQUIRE(aead.seal(iv.data(), aad.data(), aad.size(), nullptr, 0, tagOnly.data()));
+    CHECK(aead.open(iv.data(), aad.data(), aad.size(), tagOnly.data(), tagOnly.size(), nullptr));
 }
 
 TEST_CASE("crypto: X25519 (RFC 7748 section 6.1)") {

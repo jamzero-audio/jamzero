@@ -25,7 +25,7 @@ namespace jamzero::network {
 //   answers. The same handshake carries an ML-KEM-768 encapsulation; the pairwise keys come from both secrets (HKDF over
 //   the transcript), so recorded traffic stays secret against a future quantum computer. Authentication itself is
 //   classical (an attacker with a quantum computer during the handshake could test guesses of the code).
-// - Pairwise channels (ChaCha20-Poly1305, one key per direction) carry the room keys. The coordinator is the member with the
+// - Pairwise channels (ChaCha12-Poly1305, one key per direction) carry the room keys. The coordinator is the member with the
 //   smallest member id among those this node holds a channel with (and itself): nobody has to stay online for the room
 //   to go on. When the members it sees change (a join, a leave, a reboot), and every kRotationMs, it draws a new room
 //   secret (256 bits, RAM only), offers it to every member, and once they hold it (or kOfferTimeoutMs) tells them to send
@@ -40,7 +40,7 @@ namespace jamzero::network {
 //   Hello1 (2):  tag | initiator (8) | responder (8) | nonce (16) | Ya (32) | ML-KEM encapsulation key (1184)
 //   Hello2 (3):  tag | responder | initiator | nonce | Yb (32) | ML-KEM ciphertext (1088) | MAC (32)
 //   Hello3 (4):  tag | initiator | responder | nonce | MAC (32)
-//   Channel (5): from (8) | to (8) | sequence (8) | ChaCha20-Poly1305(body) | tag (16); the header is the additional data
+//   Channel (5): from (8) | to (8) | sequence (8) | ChaCha12-Poly1305(body) | tag (16); the header is the additional data
 // Integers big endian. The member with the smaller id starts the handshake.
 //
 // Not thread safe: one thread drives it (SecureRoom does, on a thread of its own or on the network thread).

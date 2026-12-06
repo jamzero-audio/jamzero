@@ -18,7 +18,7 @@ namespace jamzero::network {
 // HKDF-SHA256(salt = "JamZero room v1" | key id, secret = the room secret of that key, info = "sender" | sender), and the
 // sender is drawn at random each time a node starts sending under a key, so a sequence never restarts under a key that
 // was used (a node that reboots, or takes the same room key again, sends as a new sender). Nonce = 6 zero bytes | sequence.
-constexpr uint8_t kEnvelopeVersion = 1;
+constexpr uint8_t kEnvelopeVersion = 2;  // 2: ChaCha12-Poly1305 (1 was ChaCha20)
 constexpr size_t kEnvelopeHeaderBytes = 22;
 constexpr size_t kEnvelopeOverhead = kEnvelopeHeaderBytes + crypto::kTagBytes;
 constexpr size_t kEnvelopeMaxBytes = 2048;  // a sealed datagram (AoO's are about 450 bytes with stereo 24-bit blocks of 64)

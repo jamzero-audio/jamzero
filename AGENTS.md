@@ -125,7 +125,7 @@ settings); the figures behind it, and what was tried and dropped, are in [doc/ME
     most 8 at once, then one every 6 s (counting those it starts and answers; refunded on success). The member with the
     smaller id starts. Member id = HMAC(device secret, "member" | code), 8 bytes: stable across reboots, unlinkable between
     rooms. The device secret (32 random bytes) is made at the first boot and saved (`device_secret=` line).
-  - Pairwise channels (ChaCha20-Poly1305, one key and sequence per direction, replay window) carry the room keys and a 1 s
+  - Pairwise channels (ChaCha12-Poly1305, one key and sequence per direction, replay window) carry the room keys and a 1 s
     ping (authenticated liveness; beacons themselves are not authenticated). The coordinator is the smallest member id among
     the members this node holds a channel with and itself: nobody has to stay online. After a change of the members it sees
     (held still 250 ms, so simultaneous joins make one key) and every 10 min, it draws a room key (id, epoch, 256-bit
@@ -134,19 +134,27 @@ settings); the figures behind it, and what was tried and dropped, are in [doc/ME
     coordinator insisted for the peer timeout). Old keys still open for 5 s. A key reaches only the members it was made for:
     a newcomer cannot read what was said before it joined, a member who left cannot read what follows the next key.
   - Data plane: every datagram the node sends (AoO, clock pings, room announces) is sealed once, whatever the number of
-    recipients: "JZE" | version | key id (4) | sender (8) | sequence (6) | ChaCha20-Poly1305 | tag (16), 38 bytes more; the
+    recipients: "JZE" | version | key id (4) | sender (8) | sequence (6) | ChaCha12-Poly1305 | tag (16), 38 bytes more; the
     22-byte header is the additional data, nothing in it is secret. Sender key = HKDF(room secret, key id, sender); the
     sender id is random at each key adoption, so a reboot never reuses a nonce. Receivers keep a 1024-packet replay window
     per sender (16 senders cached, new ones derived at most 20 times a second). Anything else on the socket (a plain AoO
     packet, an announce) is dropped and counted, except the room server's own datagrams. The format does not depend on the
     path, so forwarding, redundancy or multipath could carry it unchanged (none is built).
   - Threads: the handshakes (X25519 6 ms, ML-KEM 4 ms per operation on the P4) run on a thread of their own
-    (`SecureRoom`, `ControllerSettings::securityThread`; the P4: `room-sec`, core 0, priority 3, 32 KB stack in PSRAM);
+    (`SecureRoom`, `ControllerSettings::securityThread`; the P4: `room-sec`, core 0, priority 3, 48 KB stack in PSRAM, about 19 KB used);
     the network thread only seals, opens and swaps the published keys. The simulators run it inline.
-  - Primitives (`libs/crypto`): ChaCha20-Poly1305, X25519 and Elligator 2 from Monocypher, ML-KEM-768 from mlkem-native,
+  - Primitives (`libs/crypto`): ChaCha12-Poly1305 (`chacha_poly.cpp`: RFC 8439's construction with 12 rounds instead of 20,
+    a choice for live music: the best known attacks reach 7 rounds; envelope and channel version 2, a ChaCha20 node is
+    refused), Poly1305, X25519 and Elligator 2 from Monocypher, ML-KEM-768 from mlkem-native,
     SHA-256/HMAC/HKDF and random numbers from PSA Crypto on the P4 (SHA engine, TRNG) and a BearSSL subset elsewhere.
     AES-256-GCM on the P4's AES engine was measured first and dropped: 166 us per stereo block through PSA, 61 us for
-    ChaCha20-Poly1305 in software (`doc/MEASUREMENTS.md`, Room encryption).
+    Monocypher's ChaCha20-Poly1305, 51 us for ChaCha12-Poly1305 (`doc/MEASUREMENTS.md`, Room encryption). `test_crypto`
+    checks the construction against RFC 8439 with 20 rounds and the 12-round keystream against its published zero-key block.
+  - Capacity (P4, two boards measured): in a room of two, core 0 is full (the network task 61-68%, lwIP 13-17%, the screen
+    left with 4-8%, hence a sluggish screen redrawn band by band). AoO itself is about half of core 0 (its pump and its
+    sends), the encryption about 10%, sendto 5%. Each more musician would add about 20-25% (ASSUMED): a room of three or
+    four does not fit until AoO's cost per block comes down (not done). Live log: `core 0:` (per-task time), `net task:`,
+    `sends:` and the tasks with under 2 KB of stack left.
   - What it claims: confidentiality and integrity of everything a member sends, against the network and the room server;
     no offline test of the code; forward and backward secrecy at membership changes; recorded traffic stays secret against
     a future quantum computer (ML-KEM). Not claimed: post-quantum authentication (a quantum attacker during a handshake

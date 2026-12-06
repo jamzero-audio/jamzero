@@ -361,9 +361,9 @@ TEST_CASE("An encrypted room: the wire carries only envelopes and handshakes, ne
     Tap tapB(lan.net.transport(network::Endpoint::make(10, 0, 0, 5, 9000)));
     Device a(lan.net, lan.clock, 1, 220.0, std::make_shared<node::MemorySettingsStore>(), 0, &tapA);
     Device b(lan.net, lan.clock, 5, 330.0, std::make_shared<node::MemorySettingsStore>(), 50, &tapB);
-    REQUIRE(a.submit(Command::setPlayerName("Alice")) == CommandStatus::Ok);
-    REQUIRE(b.submit(Command::setPlayerName("Bob")) == CommandStatus::Ok);
-    REQUIRE(a.submit(Command::createRoom("Friday")) == CommandStatus::Ok);
+    REQUIRE(a.submit(Command::setPlayerName("Alice Martin")) == CommandStatus::Ok);
+    REQUIRE(b.submit(Command::setPlayerName("Bob Durand")) == CommandStatus::Ok);
+    REQUIRE(a.submit(Command::createRoom("Friday night")) == CommandStatus::Ok);
     const std::string code = a.state()->rooms[static_cast<size_t>(a.state()->roomIndex)].code;
     REQUIRE(code.size() == 12);
     REQUIRE(b.submit(Command::joinRoom(code)) == CommandStatus::Ok);
@@ -371,7 +371,7 @@ TEST_CASE("An encrypted room: the wire carries only envelopes and handshakes, ne
     tapB.sent.clear();
     lan.run({&a, &b}, 3.0);
     REQUIRE(a.slot(0)->present);
-    CHECK(a.slot(0)->name == "Bob");
+    CHECK(a.slot(0)->name == "Bob Durand");
     CHECK(a.host.current()->node->session().stats().activeStreams == 1);  // the audio arrives, decrypted
     CHECK(b.host.current()->node->session().stats().activeStreams == 1);
 
@@ -383,7 +383,8 @@ TEST_CASE("An encrypted room: the wire carries only envelopes and handshakes, ne
             CHECK((envelope || handshake));
             envelopes += envelope;
             handshakes += handshake;
-            for (const char* clear : {"JZLAN", "JZCLK", "/aoo", "Alice", "Bob", "Friday"}) CHECK_FALSE(contains(d, clear));
+            // Strings long enough that random ciphertext does not hold them by chance (3 bytes did, about once in 50 runs)
+            for (const char* clear : {"JZLAN", "JZCLK", "/aoo/", "Alice Martin", "Bob Durand", "Friday night"}) CHECK_FALSE(contains(d, clear));
             CHECK_FALSE(contains(d, code));
             CHECK_FALSE(contains(d, code.substr(4)));  // the secret part of the code, in any form an observer could read
         }

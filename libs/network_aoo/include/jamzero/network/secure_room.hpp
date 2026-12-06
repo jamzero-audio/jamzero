@@ -24,6 +24,7 @@ struct SecureRoomStatus {
     uint64_t controlDropped = 0;    // security datagrams dropped because the queue to the security thread was full
     uint32_t sendKey = 0;
     double sealMaxUs = 0.0, openMaxUs = 0.0;  // the slowest seal and open since the start (steady clock)
+    uint64_t sealNs = 0, openNs = 0, openedCount = 0;  // time spent sealing and opening since the start, envelopes opened
 };
 
 // Called on the thread that is about to start the security thread (a platform sets its stack and core there)
@@ -101,6 +102,7 @@ private:
     std::atomic<uint32_t> sendKeyId_{0};
     std::atomic<uint64_t> sealed_{0}, unsealed_{0}, plaintextDropped_{0}, controlDropped_{0};
     std::atomic<uint64_t> sealMaxNs_{0}, openMaxNs_{0};
+    std::atomic<uint64_t> sealNs_{0}, openNs_{0}, opened_{0};  // time spent sealing and opening, envelopes opened
     mutable std::mutex statsMutex_;
     EnvelopeOpener::Stats openStats_;
 };

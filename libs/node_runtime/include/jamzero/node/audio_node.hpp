@@ -224,7 +224,7 @@ private:
     bool roomServerStarted_ = false;                          // network thread
     uint64_t lastNtp_ = 0;  // time of the last pump, for announces received in between
     std::unique_ptr<network::ClockSync> clockSync_;  // network thread
-    double clockBaseSeconds_ = -1.0;                 // the clock's microseconds count from here (network thread)
+    uint64_t clockBaseNtp_ = 0;                      // the clock's microseconds count from here, a whole second (network thread)
     int64_t clockUs(uint64_t ntp);
     mutable std::mutex clockStatusMutex_;
     network::ClockSyncStatus clockStatus_;

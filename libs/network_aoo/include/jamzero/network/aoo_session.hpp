@@ -122,6 +122,13 @@ public:
 
     static uint64_t ntpFromSeconds(double seconds);
     static double secondsFromNtp(uint64_t ntp);
+    // The same in integers (microseconds), for the network thread's every pump and datagram: no double arithmetic
+    static uint64_t ntpFromMicros(uint64_t us) noexcept {
+        return ((us / 1000000) << 32) + (((us % 1000000) << 32) + 500000) / 1000000;  // to the nearest
+    }
+    static uint64_t microsFromNtp(uint64_t ntp) noexcept {
+        return (ntp >> 32) * 1000000 + (((ntp & 0xFFFFFFFFu) * 1000000 + 0x80000000u) >> 32);  // to the nearest
+    }
 
     // Implementation detail (public only so the .cpp helpers can name it)
     struct Impl;

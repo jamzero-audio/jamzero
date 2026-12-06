@@ -437,9 +437,9 @@ void AudioNode::setPlayerName(const std::string& name) {
 }
 
 int64_t AudioNode::clockUs(uint64_t ntp) {
-    const double seconds = network::AooSession::secondsFromNtp(ntp);
-    if (clockBaseSeconds_ < 0.0) clockBaseSeconds_ = std::floor(seconds);
-    return static_cast<int64_t>(std::llround((seconds - clockBaseSeconds_) * 1e6));
+    if (clockBaseNtp_ == 0) clockBaseNtp_ = ntp & ~uint64_t(0xFFFFFFFFu);
+    if (ntp >= clockBaseNtp_) return static_cast<int64_t>(network::AooSession::microsFromNtp(ntp - clockBaseNtp_));
+    return -static_cast<int64_t>(network::AooSession::microsFromNtp(clockBaseNtp_ - ntp));
 }
 
 network::ClockSyncStatus AudioNode::clockStatus() const {
@@ -473,7 +473,8 @@ void AudioNode::networkPump(uint64_t ntpNow) {
             clockSync_->pump(now, peers, count, netTransport());
             if (std::unique_lock<std::mutex> lock(clockStatusMutex_, std::try_to_lock); lock.owns_lock()) clockStatus_ = clockSync_->status();
         }
-        aooNow = network::AooSession::ntpFromSeconds(clockBaseSeconds_ + static_cast<double>(clockSync_->aooTimeUs(now)) * 1e-6);
+        const int64_t aooUs = clockSync_->aooTimeUs(now);
+        aooNow = clockBaseNtp_ + network::AooSession::ntpFromMicros(static_cast<uint64_t>(aooUs > 0 ? aooUs : 0));
     }
     lap(PumpClock);
     session_->pump(aooNow);
@@ -483,7 +484,7 @@ void AudioNode::networkPump(uint64_t ntpNow) {
         // Handshakes, keys and beacons; beacons also go to the members met through the room server
         network::Endpoint members[8];
         const size_t count = roomServer_ ? roomServer_->members(members, 8) : 0;
-        secure_->pump(static_cast<uint64_t>(network::AooSession::secondsFromNtp(ntpNow) * 1000.0), members, count);
+        secure_->pump(network::AooSession::microsFromNtp(ntpNow) / 1000, members, count);
     }
     lap(PumpSecurity);
     if (roomServer_) {
@@ -501,7 +502,7 @@ void AudioNode::networkPump(uint64_t ntpNow) {
             std::lock_guard<std::mutex> lock(nameMutex_);
             discovery_->setName(pendingName_);
         }
-        const uint64_t nowMs = static_cast<uint64_t>(network::AooSession::secondsFromNtp(ntpNow) * 1000.0);
+        const uint64_t nowMs = network::AooSession::microsFromNtp(ntpNow) / 1000;
         uint8_t announce[network::kLanAnnounceMaxBytes];
         const size_t n = discovery_->announceDue(nowMs, announce, sizeof(announce));
         if (n > 0) {
@@ -552,7 +553,7 @@ void AudioNode::onPacket(const uint8_t* data, uint32_t size, const network::Endp
         if (network::isEnvelope(data, size) || network::isSecurityDatagram(data, size)) {
             const uint64_t at = ntpNow != 0 ? ntpNow : lastNtp_;
             size_t n = 0;
-            const auto r = secure_->receive(data, size, from, static_cast<uint64_t>(network::AooSession::secondsFromNtp(at) * 1000.0),
+            const auto r = secure_->receive(data, size, from, network::AooSession::microsFromNtp(at) / 1000,
                                             opened_, sizeof(opened_), n);
             if (r == network::SecureRoom::Inbound::Opened && !network::isEnvelope(opened_, n) && !network::isSecurityDatagram(opened_, n)) {
                 dispatch(opened_, static_cast<uint32_t>(n), from, ntpNow);
@@ -578,7 +579,7 @@ void AudioNode::dispatch(const uint8_t* data, uint32_t size, const network::Endp
         network::LanAnnounce announce;
         network::LanDiscovery::Event events[network::LanDiscovery::kMaxEventsPerAnnounce];
         if (discovery_ && network::decodeLanAnnounce(data, size, announce)) {
-            const uint64_t nowMs = static_cast<uint64_t>(network::AooSession::secondsFromNtp(lastNtp_) * 1000.0);
+            const uint64_t nowMs = network::AooSession::microsFromNtp(lastNtp_) / 1000;
             const size_t n = discovery_->onAnnounce(announce, from, nowMs, events);
             for (size_t i = 0; i < n; ++i) applyDiscovery(events[i]);
         }

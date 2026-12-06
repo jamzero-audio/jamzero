@@ -408,6 +408,11 @@ void netWakeTaskMain(void*) {
     }
 }
 
+// The network task's NTP time: esp_timer from an arbitrary epoch, in integers (double arithmetic is a library call here)
+uint64_t netNtpNow() {
+    return network::AooSession::ntpFromMicros(3900000000ULL * 1000000ULL + static_cast<uint64_t>(esp_timer_get_time()));
+}
+
 // Network task: receives datagrams, then pumps and sends the AoO session, as in the simulator. It runs when a datagram
 // arrives, when the audio task took its received blocks (the next ones are made while it processes) or queued its blocks
 // to send, and at least every millisecond.
@@ -462,7 +467,7 @@ void networkTaskMain(void*) {
 #endif
                 a.netDatagrams.fetch_add(1, std::memory_order_relaxed);
                 a.host.onPacket(packet, n, from,
-                                network::AooSession::ntpFromSeconds(3.9e9 + static_cast<double>(esp_timer_get_time()) * 1e-6));
+                                netNtpNow());
                 // The audio task waits for its next received block: make it now, whatever else waits in the socket (its
                 // wake datagram included) goes to the next pass. In an encrypted room each datagram costs about 60 us to
                 // open: draining them first made a block late about 15 times a second on one of two boards
@@ -486,9 +491,8 @@ void networkTaskMain(void*) {
         // blocks), else every millisecond (with it on every packet the task took 57% of core 0 and starved its idle task)
         if (!woke && esp_timer_get_time() - lastPumpUs < 1000) continue;
         lastPumpUs = esp_timer_get_time();
-        const double seconds = 3.9e9 + static_cast<double>(esp_timer_get_time()) * 1e-6;
         const int64_t t0 = esp_timer_get_time();
-        a.host.networkPump(network::AooSession::ntpFromSeconds(seconds));
+        a.host.networkPump(netNtpNow());
         const int64_t t1 = esp_timer_get_time();
         a.host.networkSend();
         a.netPumps.fetch_add(1, std::memory_order_relaxed);

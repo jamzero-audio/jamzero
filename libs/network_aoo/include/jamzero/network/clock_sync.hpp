@@ -107,8 +107,12 @@ private:
     int64_t lastRttUs_ = 0;
     uint64_t referenceChanges_ = 0;
     ReferenceFit fit_;
+    // The AoO time in integers (no double arithmetic at every pump: a library call each on the ESP32-P4): whole
+    // microseconds and the parts per billion not yet carried; the rate is set once a second, when the fit changes
     int64_t aooLastLocal_ = 0;
-    double aooTime_ = 0.0;
+    int64_t aooTimeUs_ = 0;
+    int64_t aooCarry_ = 0;
+    int64_t ratePpb_ = 0;
 };
 
 }  // namespace jamzero::network

@@ -195,17 +195,22 @@ void ClockSync::pump(int64_t nowUs, const Endpoint* audioPeers, size_t count, IP
         }
         p.bestRtt = -1;
     }
+    ratePpb_ = reference_ != 0 && fit_.locked() ? std::llround(fit_.ppm() * 1000.0) : 0;
 }
 
 int64_t ClockSync::aooTimeUs(int64_t localUs) noexcept {
     if (aooLastLocal_ == 0) {
-        aooTime_ = static_cast<double>(localUs);
+        aooTimeUs_ = localUs;
+        aooCarry_ = 0;
     } else if (localUs > aooLastLocal_) {
-        const double rate = reference_ != 0 && fit_.locked() ? 1.0 + fit_.ppm() * 1e-6 : 1.0;
-        aooTime_ += static_cast<double>(localUs - aooLastLocal_) * rate;
+        const int64_t delta = localUs - aooLastLocal_;
+        aooCarry_ += delta * ratePpb_;  // a pump's delta (ms) times at most 500000 ppb: far from overflowing
+        const int64_t whole = aooCarry_ / 1000000000;
+        aooCarry_ -= whole * 1000000000;
+        aooTimeUs_ += delta + whole;
     }
     if (localUs > aooLastLocal_) aooLastLocal_ = localUs;
-    return static_cast<int64_t>(std::llround(aooTime_));
+    return aooTimeUs_;
 }
 
 ClockSyncStatus ClockSync::status() const noexcept {

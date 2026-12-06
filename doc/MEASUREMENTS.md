@@ -195,6 +195,11 @@ windows, core 0: board A net 53.1% + tcpip 14.2% + net-wake 5.1% + emac_rx 3.8% 
 received datagram 3.3-3.6 us in the receive callback (copy into the ring). No drop, underruns 0 and 1. The wake datagrams
 (two per block through the loopback interface, sent by net-wake and processed by tcpip) were a large part of what the
 tcpip task did.
+Time stamps in integers (the clock's AoO time, NTP to microseconds and back, the P4's esp_timer to NTP: double arithmetic
+is a library call on the P4): clock part of the pump 13 -> 7 us per pump, network task 44.9 -> 42.9% (A), 43.0 -> 41.6% (B).
+Rounding to the nearest microsecond matters: truncating took the 200 ppm drift test's tone measure from 0.458 to 0.445.
+lwIP and the Ethernet driver in IRAM (CONFIG_LWIP_IRAM_OPTIMIZATION, ..._EXTRA_..., CONFIG_ETH_IRAM_OPTIMIZATION): no
+measurable change (emac_rx 4.0-4.8%, a send 31-34 us), dropped.
 Shared envelopes (one seal per block for every member), emulator room bench, the same build with and without, us per
 block and member: 3 members 496 -> 463 (send 183 -> 143, receive 147 -> 153), 4 members 693 -> 629 (send 259 -> 174, of
 which seals 150 -> 57; receive 222 -> 242, opens 155 -> 172: about 77 bytes of entries more per datagram). A first version

@@ -30,6 +30,7 @@ std::vector<domain::RoomInfo> roomList(const config::DeviceConfig& cfg, const st
 config::RoomConfig makeDeviceRoom(const SavedRoom& room, uint16_t port) {
     config::RoomConfig r;
     r.id = domain::roomIdForCode(room.code);
+    r.code = room.code;
     r.name = room.name.empty() ? domain::formatRoomCode(room.code) : room.name;
     for (size_t i = 0; i < kRoomSlots; ++i) {
         config::PeerConfig p;
@@ -87,14 +88,12 @@ bool buildModePlan(const config::LoadedPackage& package, const ModeOptions& opti
     nc.aoo.bitDepth = wireDepth(cfg.audio.bitDepth);
     nc.aoo.sinkLatencySeconds = cfg.aoo.latencyMs * 1e-3;
     nc.aoo.resendEnabled = cfg.aoo.resend;
-    if (guitar) {
-        // Playing in a room trades robustness for latency: shallow jitter buffer and a short retransmission window (it only
-        // matters while streams are received: without a room nothing goes through the network)
-        nc.aoo.sinkLatencySeconds = std::min(nc.aoo.sinkLatencySeconds, 0.005);
-        nc.aoo.resendBufferSeconds = 0.1;
-        // ... and lower still when the measured link allows it (5 ms is the start value and the ceiling)
-        nc.aoo.adaptiveLatency = true;
-    }
+    // Every mode plays live with the room (Audio and Monitor too): a shallow jitter buffer and a short retransmission window
+    // (it only matters while streams are received: without a room nothing goes through the network)
+    nc.aoo.sinkLatencySeconds = std::min(nc.aoo.sinkLatencySeconds, 0.005);
+    nc.aoo.resendBufferSeconds = 0.1;
+    // ... and lower still when the measured link allows it (5 ms is the start value and the ceiling)
+    nc.aoo.adaptiveLatency = options.adaptiveLatency;
 
     // Local input
     const bool hasLocal = mode != domain::DeviceMode::Monitor;
@@ -170,6 +169,9 @@ bool buildModePlan(const config::LoadedPackage& package, const ModeOptions& opti
         nc.discovery.sendStreamId = hasLocal ? kLocalSendStreamId : 0;
         nc.discovery.playerName = options.playerName;
         nc.discovery.server = cfg.aoo.serverSet ? cfg.aoo.server : options.roomServer;
+        nc.discovery.code = room->code;
+        nc.discovery.deviceSecret = options.deviceSecret;
+        nc.discovery.securityThread = options.securityThread;
         nc.discovery.localSinks.push_back(p.hasReceive ? p.receiveSink : 0);
         nc.discovery.slotInputs.push_back(p.hasReceive ? kFirstPeerInputId + static_cast<audiobus::StreamId>(i) : 0);
     }

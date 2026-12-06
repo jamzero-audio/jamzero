@@ -35,7 +35,7 @@ bool normalizeRoomCode(std::string_view in, std::string& out) {
 
 std::string formatRoomCode(std::string_view code) {
     if (code.size() != kRoomCodeLength) return std::string(code);
-    return std::string(code.substr(0, 4)) + "-" + std::string(code.substr(4));
+    return std::string(code.substr(0, 4)) + "-" + std::string(code.substr(4, 4)) + "-" + std::string(code.substr(8));
 }
 
 std::string roomIdForCode(std::string_view code) {

@@ -1,5 +1,6 @@
 #pragma once
 
+#include <array>
 #include <string>
 
 #include "jamzero/config/package.hpp"
@@ -44,6 +45,9 @@ struct ModeOptions {
     bool roomsEditable = false;      // the device can make and join rooms (it has a network)
     std::string playerName = "JamZero";
     std::string roomServer;          // host[:port] where "auto" rooms also meet across networks; empty: local network only
+    std::array<uint8_t, 32> deviceSecret{};  // see DiscoveryConfig
+    bool securityThread = false;
+    bool adaptiveLatency = true;     // see ControllerSettings::adaptiveLatency
 };
 
 // Audio graph of one operating mode derived from validated configuration

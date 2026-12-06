@@ -1,5 +1,6 @@
 #pragma once
 
+#include <array>
 #include <functional>
 #include <memory>
 #include <mutex>
@@ -46,7 +47,13 @@ struct ControllerSettings {
     // Room server (host[:port], jamzero-relay) where rooms also meet across networks, unless the package names one;
     // empty: local network only (the simulators)
     std::string roomServer;
-    // Random numbers for new room codes; empty: std::random_device
+    // Handshakes of encrypted rooms on a thread of their own (devices and computers); false: on the network thread (the
+    // deterministic simulator)
+    bool securityThread = false;
+    // The jitter buffer's depth measured on the link (AooSessionConfig::adaptiveLatency). AoO stamps its pings with the
+    // computer's clock, not the simulated one: the simulator turns it off so a run gives the same output every time
+    bool adaptiveLatency = true;
+    // Random numbers for new room codes; empty: the platform's cryptographic random source
     std::function<uint32_t()> random;
     // Whether the network link is up (any thread; called from the network thread): down, a node in a room reports NoLink
     // instead of Connecting. Empty: the link is not known (the desktop).
@@ -189,6 +196,8 @@ private:
     domain::DeviceMode mode_ = domain::DeviceMode::Guitar;
     std::string room_;
     std::vector<SavedRoom> deviceRooms_;  // rooms made or joined on the device, most recent first
+    std::array<uint8_t, 32> deviceSecret_{};  // drawn once and saved with the settings (member ids in encrypted rooms)
+    bool deviceSecretSet_ = false;
     std::string playerName_ = "JamZero";
     bool screenTurned_ = false;
     bool settingsLoaded_ = false;  // the store was read (first import)

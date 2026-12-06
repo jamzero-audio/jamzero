@@ -53,6 +53,7 @@ struct PeerConfig {
 struct RoomConfig {
     std::string id;
     std::string name;
+    std::string code;  // a room made or joined on the device: its code, the key of its encryption (empty: a package room, plain)
     std::vector<PeerConfig> peers;
 };
 

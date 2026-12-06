@@ -1610,7 +1610,7 @@ domain::DeviceState roomsState() {
     domain::DeviceState s = testing::makeUiDeviceState();
     s.roomsEditable = true;
     s.playerName = "Alice";
-    s.rooms = {{"studio", "Studio", "", ""}, {"ab23cd45", "Friday", "AB23CD45", "Friday"}, {"7e1f2a9c", "7E1F-2A9C", "7E1F2A9C", ""}};
+    s.rooms = {{"studio", "Studio", "", ""}, {"ab23cd45ef01", "Friday", "AB23CD45EF01", "Friday"}, {"7e1f2a9c11b0", "7E1F-2A9C-11B0", "7E1F2A9C11B0", ""}};
     s.roomIndex = 2;
     s.streams = {{1, "Guitar", 0.0f, false, false, true}, {100, "Bob", 0.0f, false, true, true}, {101, "Player 3", 0.0f, false, true, false}};
     return s;
@@ -1627,11 +1627,11 @@ TEST_CASE("a node that makes rooms shows the code of the active room, its member
     CHECK(v.roomsEditable);
     CHECK(v.roomActive);
     CHECK(v.roomManaged);
-    CHECK(v.roomCode == "7E1F-2A9C");
+    CHECK(v.roomCode == "7E1F-2A9C-11B0");
     REQUIRE(v.rooms.size() == 3);
     CHECK(v.rooms[0].detail.empty());          // a package room
     CHECK(v.rooms[1].text == "Friday");
-    CHECK(v.rooms[1].detail == "AB23-CD45");   // a named room shows its code
+    CHECK(v.rooms[1].detail == "AB23-CD45-EF01");   // a named room shows its code
     CHECK(v.rooms[2].active);
     CHECK(v.rooms[2].detail == "Connected");
     // Only the member who is there is listed
@@ -1673,16 +1673,16 @@ TEST_CASE("room intents send their commands; the dialogs check what is typed") {
     p.requestJoinRoom();
     CHECK(p.view().saveDialog == SaveDialog::RoomCode);
     CHECK(p.view().saveDialogButton == "Join");
-    p.setCloneName("7e1f-2a9");
+    p.setCloneName("7e1f-2a9c-11b");
     CHECK_FALSE(p.view().cloneNameValid);
     const int before = backend.submitted;
     p.confirmSave();
     CHECK(backend.submitted == before);  // nothing sent for 7 characters
-    p.setCloneName("ab23 cd45");
+    p.setCloneName("ab23 cd45 ef01");
     CHECK(p.view().cloneNameValid);
     p.confirmSave();
     CHECK(backend.last.type == domain::CommandType::JoinRoom);
-    CHECK(backend.last.text == "AB23CD45");
+    CHECK(backend.last.text == "AB23CD45EF01");
     CHECK(p.view().saveDialog == SaveDialog::None);
 
     p.requestRoomRename();
@@ -1697,7 +1697,7 @@ TEST_CASE("room intents send their commands; the dialogs check what is typed") {
 
     p.requestRoomForget();
     CHECK(p.view().saveDialog == SaveDialog::ConfirmForget);
-    CHECK(p.view().saveDialogText == "Forget 7E1F-2A9C?");
+    CHECK(p.view().saveDialogText == "Forget 7E1F-2A9C-11B0?");
     p.confirmSave();
     CHECK(backend.last.type == domain::CommandType::ForgetRoom);
     CHECK(backend.last.index == 2);

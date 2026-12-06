@@ -92,6 +92,7 @@ bool DesktopNode::start(std::string* error) {
     settings.rooms = config_.network;
     if (config_.network) settings.roomPort = socket_.port();
     if (config_.network) settings.roomServer = config_.roomServer;
+    settings.securityThread = true;  // room handshakes (X25519, ML-KEM) off the network thread
     if (config_.forceGuitarMode) {
         settings.overrideMode = true;
         settings.mode = domain::DeviceMode::Guitar;

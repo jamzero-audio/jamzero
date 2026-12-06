@@ -1,5 +1,6 @@
 #include <doctest.h>
 
+#include <algorithm>
 #include <atomic>
 #include <memory>
 #include <string>
@@ -44,7 +45,8 @@ struct Device {
     network::Endpoint ep;
     std::shared_ptr<std::atomic<bool>> link = std::make_shared<std::atomic<bool>>(true);  // the platform's network link
 
-    Device(sim::SimNetwork& net, const IClock& clock, uint8_t hostId, double hz, std::shared_ptr<node::ISettingsStore> store, uint32_t codeSeed)
+    Device(sim::SimNetwork& net, const IClock& clock, uint8_t hostId, double hz, std::shared_ptr<node::ISettingsStore> store, uint32_t codeSeed,
+           network::IPacketTransport* transport = nullptr)
         : input(1, hz, 0.3, kRate), ep(network::Endpoint::make(10, 0, 0, hostId, 9000)) {
         testing::PackageBuilder pkg;
         testing::makeStandardPackage(pkg);
@@ -57,7 +59,7 @@ struct Device {
         s.store = std::move(store);
         s.random = counter(codeSeed);
         s.linkUp = [l = link] { return l->load(); };
-        controller = std::make_unique<node::NodeController>(host, input, net.transport(ep), clock, s);
+        controller = std::make_unique<node::NodeController>(host, input, transport ? *transport : net.transport(ep), clock, s);
         net.attach(ep, [this](const uint8_t* d, uint32_t n, const network::Endpoint& from) {
             if (auto c = host.current()) c->node->onPacket(d, n, from);
         });
@@ -78,6 +80,19 @@ struct Device {
         return &copy;
     }
 };
+
+// Keeps a copy of every datagram a device sends (what anyone on the path, or a relay, would see)
+struct Tap final : network::IPacketTransport {
+    explicit Tap(network::IPacketTransport& inner) : inner(inner) {}
+    void sendPacket(const uint8_t* data, uint32_t size, const network::Endpoint& to) noexcept override {
+        sent.emplace_back(data, data + size);
+        inner.sendPacket(data, size, to);
+    }
+    network::IPacketTransport& inner;
+    std::vector<std::vector<uint8_t>> sent;
+};
+
+bool contains(const std::vector<uint8_t>& d, const std::string& s) { return std::search(d.begin(), d.end(), s.begin(), s.end()) != d.end(); }
 
 struct Lan {
     sim::VirtualScheduler sched;
@@ -111,18 +126,19 @@ struct Lan {
 
 }  // namespace
 
-TEST_CASE("Room codes: eight hexadecimal digits, typed loosely, shown in two groups") {
+TEST_CASE("Room codes: twelve hexadecimal digits, typed loosely, shown in three groups") {
     const std::string code = domain::generateRoomCode(counter(0));
-    CHECK(code == "01234567");
+    CHECK(code == "0123456789AB");
     std::string out;
-    CHECK(domain::normalizeRoomCode("7e1f-2a9c", out));
-    CHECK(out == "7E1F2A9C");
-    CHECK(domain::normalizeRoomCode(" 7E1F 2A9C ", out));
-    CHECK_FALSE(domain::normalizeRoomCode("7E1F2A9", out));    // 7 digits
-    CHECK_FALSE(domain::normalizeRoomCode("7E1F2A9CB", out));  // 9
-    CHECK_FALSE(domain::normalizeRoomCode("7E1F2A9G", out));   // not hexadecimal
-    CHECK(domain::formatRoomCode("7E1F2A9C") == "7E1F-2A9C");
-    CHECK(domain::roomIdForCode("7E1F2A9C") == "7e1f2a9c");
+    CHECK(domain::normalizeRoomCode("7e1f-2a9c-11b0", out));
+    CHECK(out == "7E1F2A9C11B0");
+    CHECK(domain::normalizeRoomCode(" 7E1F 2A9C 11B0 ", out));
+    CHECK_FALSE(domain::normalizeRoomCode("7E1F2A9C", out));           // the 8-digit codes of before
+    CHECK_FALSE(domain::normalizeRoomCode("7E1F2A9C11B", out));    // 11 digits
+    CHECK_FALSE(domain::normalizeRoomCode("7E1F2A9C11B00", out));  // 13
+    CHECK_FALSE(domain::normalizeRoomCode("7E1F2A9C11BG", out));   // not hexadecimal
+    CHECK(domain::formatRoomCode("7E1F2A9C11B0") == "7E1F-2A9C-11B0");
+    CHECK(domain::roomIdForCode("7E1F2A9C11B0") == "7e1f2a9c11b0");
     CHECK(domain::normalizePlayerName("  Baptiste ", out));
     CHECK(out == "Baptiste");
     CHECK_FALSE(domain::normalizePlayerName("   ", out));
@@ -147,9 +163,9 @@ TEST_CASE("A room made on the device is joined, renamed, left and forgotten, and
     s = a->state();
     REQUIRE(s->rooms.size() == 2);
     const domain::RoomInfo made = s->rooms[1];
-    CHECK(made.code == "01234567");
-    CHECK(made.id == "01234567");
-    CHECK(made.name == "0123-4567");  // no local name: the code
+    CHECK(made.code == "0123456789AB");
+    CHECK(made.id == "0123456789ab");
+    CHECK(made.name == "0123-4567-89AB");  // no local name: the code
     CHECK(s->roomIndex == 1);
     // Three slots wait for members, none present yet
     for (size_t i = 0; i < node::kRoomSlots; ++i) {
@@ -172,14 +188,14 @@ TEST_CASE("A room made on the device is joined, renamed, left and forgotten, and
     CHECK(a->submit(Command::setPlayerName("  ")) == CommandStatus::InvalidArgument);
 
     // A code from someone else: remembered first among the device's rooms and joined
-    CHECK(a->submit(Command::joinRoom("0123456G")) == CommandStatus::InvalidArgument);
-    REQUIRE(a->submit(Command::joinRoom("ab23-cd45")) == CommandStatus::Ok);
+    CHECK(a->submit(Command::joinRoom("0123456789AG")) == CommandStatus::InvalidArgument);
+    REQUIRE(a->submit(Command::joinRoom("ab23-cd45-ef01")) == CommandStatus::Ok);
     s = a->state();
     REQUIRE(s->rooms.size() == 3);
-    CHECK(s->rooms[1].code == "AB23CD45");
-    CHECK(s->rooms[2].code == "01234567");
+    CHECK(s->rooms[1].code == "AB23CD45EF01");
+    CHECK(s->rooms[2].code == "0123456789AB");
     CHECK(s->roomIndex == 1);
-    REQUIRE(a->submit(Command::joinRoom("AB23CD45")) == CommandStatus::Ok);  // again: nothing added
+    REQUIRE(a->submit(Command::joinRoom("AB23CD45EF01")) == CommandStatus::Ok);  // again: nothing added
     CHECK(a->state()->rooms.size() == 3);
 
     // Forgetting the active room leaves it
@@ -202,7 +218,7 @@ TEST_CASE("A room made on the device is joined, renamed, left and forgotten, and
     s = again.state();
     CHECK(s->playerName == "Alice");
     REQUIRE(s->rooms.size() == 2);
-    CHECK(s->rooms[1].code == "01234567");
+    CHECK(s->rooms[1].code == "0123456789AB");
     CHECK(s->rooms[1].name == "Rehearsal");
     CHECK(s->roomIndex == 1);
 }
@@ -220,7 +236,7 @@ TEST_CASE("A device that cannot make rooms refuses the room commands") {
     REQUIRE(controller.importPackage(std::make_shared<config::MemoryFileSource>(pkg.source)));
     CHECK_FALSE(host.current()->node->device().snapshot()->roomsEditable);
     CHECK(controller.submit(Command::createRoom()) == CommandStatus::Unsupported);
-    CHECK(controller.submit(Command::joinRoom("AB23CD45")) == CommandStatus::Unsupported);
+    CHECK(controller.submit(Command::joinRoom("AB23CD45EF01")) == CommandStatus::Unsupported);
     CHECK(controller.submit(Command::setPlayerName("Bob")) == CommandStatus::Unsupported);
 }
 
@@ -337,4 +353,69 @@ TEST_CASE("The screen of a device can be turned upside down, and stays so after 
     REQUIRE(node::decodeSettings(node::encodeSettings(saved), decoded));
     CHECK(decoded.screenTurned);
     CHECK(node::encodeSettings(saved).find("screen=turned\n") != std::string::npos);
+}
+
+TEST_CASE("An encrypted room: the wire carries only envelopes and handshakes, never the code, the names or the audio") {
+    Lan lan;
+    Tap tapA(lan.net.transport(network::Endpoint::make(10, 0, 0, 1, 9000)));
+    Tap tapB(lan.net.transport(network::Endpoint::make(10, 0, 0, 5, 9000)));
+    Device a(lan.net, lan.clock, 1, 220.0, std::make_shared<node::MemorySettingsStore>(), 0, &tapA);
+    Device b(lan.net, lan.clock, 5, 330.0, std::make_shared<node::MemorySettingsStore>(), 50, &tapB);
+    REQUIRE(a.submit(Command::setPlayerName("Alice")) == CommandStatus::Ok);
+    REQUIRE(b.submit(Command::setPlayerName("Bob")) == CommandStatus::Ok);
+    REQUIRE(a.submit(Command::createRoom("Friday")) == CommandStatus::Ok);
+    const std::string code = a.state()->rooms[static_cast<size_t>(a.state()->roomIndex)].code;
+    REQUIRE(code.size() == 12);
+    REQUIRE(b.submit(Command::joinRoom(code)) == CommandStatus::Ok);
+    tapA.sent.clear();
+    tapB.sent.clear();
+    lan.run({&a, &b}, 3.0);
+    REQUIRE(a.slot(0)->present);
+    CHECK(a.slot(0)->name == "Bob");
+    CHECK(a.host.current()->node->session().stats().activeStreams == 1);  // the audio arrives, decrypted
+    CHECK(b.host.current()->node->session().stats().activeStreams == 1);
+
+    size_t envelopes = 0, handshakes = 0;
+    for (const Tap* t : {&tapA, &tapB}) {
+        for (const auto& d : t->sent) {
+            const bool envelope = network::isEnvelope(d.data(), d.size());
+            const bool handshake = network::isSecurityDatagram(d.data(), d.size());
+            CHECK((envelope || handshake));
+            envelopes += envelope;
+            handshakes += handshake;
+            for (const char* clear : {"JZLAN", "JZCLK", "/aoo", "Alice", "Bob", "Friday"}) CHECK_FALSE(contains(d, clear));
+            CHECK_FALSE(contains(d, code));
+            CHECK_FALSE(contains(d, code.substr(4)));  // the secret part of the code, in any form an observer could read
+        }
+    }
+    CHECK(envelopes > 1000);  // AoO blocks, announces and clock pings
+    CHECK(handshakes > 0);
+    network::SecureRoomStatus sa;
+    REQUIRE(a.host.current()->node->securityStatus(sa));
+    CHECK(sa.security.members == 1);
+    CHECK(sa.sendKey != 0);
+    CHECK(sa.open.forged == 0);
+    CHECK(sa.open.replayed == 0);
+}
+
+TEST_CASE("A device with a wrong code (same tag) gets no slot, hears nothing and is heard by nobody") {
+    Lan lan;
+    Device a(lan.net, lan.clock, 1, 220.0, std::make_shared<node::MemorySettingsStore>(), 0);
+    Device b(lan.net, lan.clock, 5, 330.0, std::make_shared<node::MemorySettingsStore>(), 50);
+    Device c(lan.net, lan.clock, 9, 440.0, std::make_shared<node::MemorySettingsStore>(), 90);
+    REQUIRE(a.submit(Command::createRoom("")) == CommandStatus::Ok);
+    const std::string code = a.state()->rooms[static_cast<size_t>(a.state()->roomIndex)].code;
+    REQUIRE(b.submit(Command::joinRoom(code)) == CommandStatus::Ok);
+    REQUIRE(c.submit(Command::joinRoom(code.substr(0, 4) + "FFFFFFFF")) == CommandStatus::Ok);
+    lan.run({&a, &b, &c}, 5.0);
+    CHECK(a.slot(0)->present);       // b
+    CHECK_FALSE(a.slot(1)->present);  // c never took a slot
+    CHECK(a.host.current()->node->session().stats().activeStreams == 1);
+    CHECK(c.host.current()->node->session().stats().activeStreams == 0);
+    CHECK_FALSE(c.slot(0)->present);
+    network::SecureRoomStatus sc;
+    REQUIRE(c.host.current()->node->securityStatus(sc));
+    CHECK(sc.security.members == 0);
+    CHECK(sc.sendKey == 0);
+    CHECK(sc.security.handshakesFailed + sc.security.handshakesTimedOut > 0);
 }

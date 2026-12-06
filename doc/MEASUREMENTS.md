@@ -108,6 +108,56 @@ stood still. Turning off AoO's resampling on A changed nothing; after the fix th
 about 440,000 packets, 0 lost, 0 jitter buffer underruns, 0 late blocks. The live log adds `xrun blocks` (AoO's empty blocks) and
 `sink silent` (a sink with a stream that made no block); neither has moved since.
 
+### Room encryption
+
+Measured on an ESP32-P4 rev v3.2 at 400 MHz (Waveshare ESP32-P4-ETH), ESP-IDF 6.1, the firmware's memory setup (code and data
+in PSRAM, 256 KiB L2), probe `platforms/esp32p4/probes/room_crypto` (`./run.sh flash`) on core 0 at the network task's
+priority, 2000 datagrams per size (seal and open), 10 s of 64-frame blocks per room size. Known answers of every primitive
+pass on the board (SHA-256, HMAC, HKDF, ChaCha20-Poly1305 RFC 8439, X25519 RFC 7748, ML-KEM-768 round trip, random source).
+
+AES-256-GCM through PSA Crypto (the AES engine; one-shot `psa_aead_encrypt`), tried first and dropped:
+
+| datagram | seal mean / max | open mean / max |
+|---|---|---|
+| 31 B (clock ping) | 58.1 / 64.6 us | 59.0 / 66.0 us |
+| 448 B (stereo 24-bit block) | 165.9 / 172.8 us | 166.1 / 172.4 us |
+| 512 B (AoO's largest) | 181.7 / 187.6 us | 182.6 / 188.7 us |
+
+A fixed cost of about 50 us per call (key, lock, DMA and cache sync of the buffers), then about 0.27 us per byte: a room of 4
+(3 peers: 3 seals and 3 opens per block) took 74% of core 0, 8 peers 198%. ChaCha20-Poly1305 in software (Monocypher):
+
+| datagram | seal mean / p99 / max | open mean / p99 / max |
+|---|---|---|
+| 31 B | 21.2 / 25.9 / 26.6 us | 22.6 / 27.4 / 28.8 us |
+| 256 B | 41.1 / 45.8 / 46.7 us | 42.6 / 47.3 / 48.0 us |
+| 448 B | 61.5 / 66.1 / 67.7 us | 63.2 / 67.7 / 68.2 us |
+| 512 B | 68.4 / 73.0 / 73.9 us | 70.1 / 74.6 / 75.6 us |
+
+Per block (each peer's datagram sealed and one from each opened, 448 B): 1 peer 124.7 us mean, 130.3 max (9.4% of core 0); 3
+peers 374.3 / 377.8 us (28.1%); 8 peers 998.5 / 999.6 us (74.9%, a stress figure, not a P4 capacity). Seal plus open of one
+block is 125 us, over the 100 us asked: met for one side (61-63 us), not for both. Handshake costs: X25519 5.81 ms, Elligator
+2 0.44 ms, ML-KEM-768 keypair 4.01 ms, encapsulation 3.82 ms, decapsulation 4.07 ms, a new sender's key (HKDF) 0.14 ms; the
+admission of a member with its first room key took 22.8 ms on the initiator and 17.6 ms on the responder (both engines in one
+task), at most 8.9 KB of heap. Memory: `EnvelopeOpener` 3960 bytes (16 senders), `EnvelopeSealer` 56 bytes; the probe task
+used 20.5 of its 32 KB of stack.
+
+Two boards on a direct cable (link-local addresses, no room server reachable), firmware in live mode (LSTM 12 + cab), a room
+made on one (`room.create` over the USB cable), joined by code on the other (`room.join`): one handshake each, the smaller
+member id coordinator, one room key shared; about 15000 envelopes each way in 20 s with 0 forged, 0 replayed, 0 unknown key, 0
+plain datagrams accepted; streams 1 each way, 0 lost, 0 jitter buffer underruns, clocks locked. Live log maxima (the network
+task preempted included): seal 192-311 us, open 494-588 us (a new sender's key derivation included). The `room-sec` thread
+left 13.3-14.3 KB of its 32 KB unused. The jitter buffer measured 4.08 and 4.48 ms (Guitar, and Audio once every mode got the
+short buffer; it had kept the package's 10 ms).
+
+Receive underruns in the encrypted room: the network task, woken by the audio task, first drained what waited in the socket
+(up to 16 datagrams, each now opened, about 60 us) before making the block. Same firmware, 60 s: plain room (`lan`) 1 and 0,
+encrypted room 911 (about 15 a second, each a missed block, faded out) and 0, depending on the phase between the two boards.
+Making the block as soon as the wake is seen in the socket: 27 and 0 in 120 s; also reading the wake counter after each
+datagram: 0 and 0 in 3 min, the received block's age back to the plain room's (rx handoff mean 828 us against 831). The
+startup count (about 8000 per boot) was each empty slot counting every block before the board had its address (11 s of
+AutoIP on the direct cable; a device room has 3 slots, the package's `lan` 1, hence 8334 against 2853); counted only while a
+source sends, it is 0.
+
 ## ESP32-P4 board
 
 ### Display

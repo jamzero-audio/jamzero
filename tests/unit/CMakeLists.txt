@@ -15,6 +15,8 @@ jamzero_add_test(test_sim_network SOURCES test_sim_network.cpp LIBS jamzero::sim
 jamzero_add_test(test_lan_discovery SOURCES test_lan_discovery.cpp LIBS jamzero::network_aoo)
 jamzero_add_test(test_latency_policy SOURCES test_latency_policy.cpp LIBS jamzero::network_aoo)
 jamzero_add_test(test_clock_sync SOURCES test_clock_sync.cpp LIBS jamzero::network_aoo)
+jamzero_add_test(test_crypto SOURCES test_crypto.cpp LIBS jamzero::crypto)
+jamzero_add_test(test_room_security SOURCES test_room_security.cpp LIBS jamzero::network_aoo)
 jamzero_add_test(test_live_audio SOURCES test_live_audio.cpp LIBS jamzero::desktop_io)
 if(TARGET jamzero::desktop)
     jamzero_add_test(test_duplex_bridge SOURCES test_duplex_bridge.cpp LIBS jamzero::desktop)

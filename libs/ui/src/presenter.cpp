@@ -640,7 +640,7 @@ void UiPresenter::rebuild() {
         v.cloneNameValid = domain::normalizePlayerName(cloneName_, cleanName);
     } else if (saveDialog_ == SaveDialog::RoomCode) {
         v.saveDialogText = "Join a room";
-        v.saveDialogCaption = "CODE OF THE ROOM (8 DIGITS, 0-9 AND A-F)";
+        v.saveDialogCaption = "CODE OF THE ROOM (12 DIGITS, 0-9 AND A-F)";
         v.saveDialogButton = "Join";
         v.cloneNameValid = domain::normalizeRoomCode(cloneName_, cleanName);
     } else if (saveDialog_ == SaveDialog::RoomName) {

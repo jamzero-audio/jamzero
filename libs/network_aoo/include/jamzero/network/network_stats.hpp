@@ -25,7 +25,7 @@ struct NetworkStats {
 
     // Bounded queues between the audio thread and AoO
     uint64_t txQueueOverruns = 0;   // audio blocks that could not be queued for sending
-    uint64_t rxQueueUnderruns = 0;  // audio blocks that were not ready when the audio thread asked
+    uint64_t rxQueueUnderruns = 0;  // audio blocks that were not ready when the audio thread asked (while a source sends)
     uint64_t rxQueueOverruns = 0;
     uint64_t rxQueueTrimmed = 0;    // late blocks dropped so the queue keeps its depth (each would have added a block of latency)
     uint32_t txQueueDepth = 0;      // current queued blocks (max over send streams)

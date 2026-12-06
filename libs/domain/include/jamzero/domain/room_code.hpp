@@ -7,9 +7,11 @@
 
 namespace jamzero::domain {
 
-// A room created on a device is known by a code of 8 hexadecimal digits that the other musicians type to join it (32 bits:
-// a pad of 16 large keys on the touch screen). Canonical form: 8 upper-case digits.
-constexpr size_t kRoomCodeLength = 8;
+// A room created on a device is known by a code of 12 hexadecimal digits that the other musicians type to join it (48 bits:
+// a pad of 16 large keys on the touch screen). It is the room's only credential: its first 4 digits are public (the tag the
+// members find each other by), the other 32 are the secret of the room's encryption (network/room_security.hpp), which an
+// attacker can only guess online, a few guesses a minute. Canonical form: 12 upper-case digits.
+constexpr size_t kRoomCodeLength = 12;
 constexpr std::string_view kRoomCodeAlphabet = "0123456789ABCDEF";
 constexpr size_t kMaxPlayerNameLength = 24;
 constexpr size_t kMaxRoomNameLength = 32;
@@ -22,11 +24,12 @@ std::string generateRoomCode(Random&& random) {
     return code;
 }
 
-// Reads a typed code: spaces and dashes are ignored, lower case is accepted; false unless 8 characters of the alphabet remain
+// Reads a typed code: spaces and dashes are ignored, lower case is accepted; false unless 12 characters of the alphabet remain
 bool normalizeRoomCode(std::string_view in, std::string& out);
-// "7E1F2A9C" -> "7E1F-2A9C", as the screen shows it
+// "7E1F2A9C11B0" -> "7E1F-2A9C-11B0", as the screen shows it
 std::string formatRoomCode(std::string_view code);
-// The room id a code has on the network and in the device state: the code in lower case ("7e1f2a9c")
+// The room id a code has in the device state, the settings and the control protocol: the code in lower case ("7e1f2a9c11b0");
+// never sent over the network (the room's tag is: network::roomTagForCode)
 std::string roomIdForCode(std::string_view code);
 // Trims a player name and checks it: printable ASCII, 1 to kMaxPlayerNameLength characters
 bool normalizePlayerName(std::string_view in, std::string& out);

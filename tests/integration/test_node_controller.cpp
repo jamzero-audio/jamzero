@@ -209,7 +209,8 @@ TEST_CASE("Each operating mode is a different audio graph built from the same pa
         Rig audio(quiet, forcedMode(DeviceMode::Audio));
         REQUIRE_MESSAGE(audio.import(), audio.error);
         CHECK_FALSE(audio.host.current()->node->config().routing.inputs[0].monitor);
-        CHECK(audio.host.current()->node->config().aoo.sinkLatencySeconds == doctest::Approx(0.010));
+        CHECK(audio.host.current()->node->config().aoo.sinkLatencySeconds == doctest::Approx(0.005));  // every mode plays live
+        CHECK(audio.host.current()->node->config().aoo.adaptiveLatency);
     }
 }
 
@@ -500,10 +501,10 @@ TEST_CASE("The last mode, preset and room come back at the next boot without a s
     {
         Rig rig(b, settings);
         REQUIRE_MESSAGE(rig.import(), rig.error);
-        CHECK(store->saves == 0);  // booting changes nothing to remember
+        CHECK(store->saves == 1);  // the first boot only remembers the device secret it drew (rooms: member ids)
         CHECK(rig.controller.submit(Command::selectPreset(1)) == CommandStatus::Ok);
         CHECK(rig.controller.submit(Command::changeMode(DeviceMode::Audio)) == CommandStatus::Ok);
-        CHECK(store->saves == 2);
+        CHECK(store->saves == 3);
         node::SavedSettings saved;
         REQUIRE(store->load(saved));
         CHECK(saved.mode == DeviceMode::Audio);

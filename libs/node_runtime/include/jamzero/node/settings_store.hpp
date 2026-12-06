@@ -26,6 +26,7 @@ struct SavedSettings {
     std::string playerName;        // empty = none saved
     bool screenTurned = false;     // the screen is shown the other way up
     std::vector<SavedRoom> rooms;  // most recent first
+    std::string deviceSecret;      // 64 hexadecimal digits, drawn once per device (member ids in rooms); empty = none yet
 };
 
 // Writable storage for SavedSettings (the package itself is read-only); called from the control thread only

@@ -265,6 +265,7 @@ bool Simulator::build(std::string* error) {
             settings.mode = ns.mode;
             settings.roomPort = ns.endpoint.port;
             settings.instanceId = 1000u + sn->id;  // deterministic: the first node is the clock reference
+            settings.adaptiveLatency = false;      // measured on the computer's clock: not deterministic
             sn->controller = std::make_unique<node::NodeController>(*sn->host, *deviceIn, network_->transport(ns.endpoint),
                                                                     *sn->clock, settings, &trace_);
             if (!sn->controller->importPackage(std::make_shared<desktop::DirectoryFileSource>(ns.packageDir), &nerr)) {

@@ -1,3 +1,4 @@
+#include "jamzero/domain/room_code.hpp"
 #include "jamzero/ui/ui_view.hpp"
 
 #include <algorithm>
@@ -1630,7 +1631,7 @@ struct UiView::Impl {
                 // A room code takes hexadecimal digits from the pad, in large type; every other field is free text
                 keyboardDialog = v.saveDialog;
                 lv_textarea_set_accepted_chars(cloneTextArea, code ? "0123456789ABCDEFabcdef" : nullptr);
-                lv_textarea_set_max_length(cloneTextArea, code ? 8 : 64);
+                lv_textarea_set_max_length(cloneTextArea, code ? static_cast<uint32_t>(domain::kRoomCodeLength) : 64);
                 lv_obj_set_style_text_font(cloneTextArea, code ? &lv_font_montserrat_40 : &lv_font_montserrat_20, 0);
                 lv_obj_set_height(keyboard, code ? 270 : 230);
                 lv_keyboard_set_mode(keyboard, code ? LV_KEYBOARD_MODE_USER_1 : LV_KEYBOARD_MODE_TEXT_LOWER);

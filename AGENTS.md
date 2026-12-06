@@ -81,7 +81,8 @@ settings); the figures behind it, and what was tried and dropped, are in [doc/ME
   member holds it, and the screens hide the others).
 - Rooms across networks (`room_server.hpp`, `RoomServerClient`): a node in a room with `auto` slots also joins the AoO group
   `jamzero-<room id>` on the room server (jamzero-relay: rooms and NAT traversal over TCP and UDP, its relay off, never the
-  audio) as `<player name>-<instance>`. The client is AoO's, on the node's own UDP socket (external socket), so the paths its
+  audio) as `<player name>-<instance>`; in an encrypted room the group is `jamzero-z<tag>` and the name `member-<instance>`
+  (see Room encryption: the server learns neither the code nor the player names). The client is AoO's, on the node's own UDP socket (external socket), so the paths its
   handshake opens through the routers (hole punching) are the ones the room then uses: the node sends its room announces
   directly to every member reached, and the slots, sinks and names work as on a local network (both run side by side). Its
   own thread connects (DNS, TCP), joins and retries every 5 s; the network thread hands it the server and peer datagrams and
@@ -102,7 +103,7 @@ settings); the figures behind it, and what was tried and dropped, are in [doc/ME
   "Cable unplugged"; the desktop does not report its link. Live mode on the P4 waits for an
   address as long as it takes, so a cable plugged in after boot brings the room up.
 - Rooms of the device (`domain/room_code.hpp`, `NodeController` room commands): a room is made on the device
-  (`CreateRoom`: a random code of 8 hexadecimal digits, 32 bits, shown "7E1F-2A9C", its id the code in lower case) or
+  (`CreateRoom`: a random code of 12 hexadecimal digits, 48 bits, shown "7E1F-2A9C-11B0", its id the code in lower case) or
   joined with a code (`JoinRoom`, dashes, spaces and case ignored; typed on a pad of 16 large keys, Backspace and OK, since
   the full keyboard was too small to type on); its name (at most 32 characters) is
   optional and local, never sent (`RenameRoom`); `ForgetRoom` drops one (leaving it when active), `LeaveRoom` plays alone.
@@ -112,12 +113,57 @@ settings); the figures behind it, and what was tried and dropped, are in [doc/ME
   name are saved with the other settings (`known_room=CODE name` and `player=` lines) and the last room is joined again
   at boot. The package's `rooms` (fixed addresses) are still read, for the simulators, benches and tests; `device.name` is
   only a label in reports, never shown. `test_device_rooms`: codes, lifecycle and restart, two devices meeting by code.
-  Measured jitter buffer (`latency_policy.hpp`, `AooSessionConfig::adaptiveLatency`, on in Guitar): a stream starts at the
-  configured depth (Guitar: at most 5 ms), the sink pings each new source every 50 ms for 2 s, then the depth drops to
+  Rooms saved with 8-digit codes (before encryption) are dropped at load: they have to be made again.
+- Room encryption (`room_security.hpp`, `secure_envelope.hpp`, `secure_room.hpp`, `libs/crypto`): every device room is
+  end-to-end encrypted, its code the only credential. Package rooms without a code (fixed addresses, `lan`) stay in clear.
+  - Code: 12 hexadecimal digits. The first 4 are the room's public tag (LAN beacons, the room server's group `z<tag>`, the
+    discovery room id): members find each other by it. The other 32 bits are never sent in a form an observer could test.
+  - Admission: CPace on Curve25519 (generator = Elligator 2 of SHA-256 of the code, the tag, the two member ids and a fresh
+    nonce; Monocypher) and ML-KEM-768 (mlkem-native) in the same three messages (Hello1-3); the pair's keys come from both
+    secrets through HKDF-SHA256 over the transcript, confirmed both ways by HMAC. A recorded handshake gives no way to test
+    a code offline; an active attacker (the room server included) tests one guess per handshake, and each node admits at
+    most 8 at once, then one every 6 s (counting those it starts and answers; refunded on success). The member with the
+    smaller id starts. Member id = HMAC(device secret, "member" | code), 8 bytes: stable across reboots, unlinkable between
+    rooms. The device secret (32 random bytes) is made at the first boot and saved (`device_secret=` line).
+  - Pairwise channels (ChaCha20-Poly1305, one key and sequence per direction, replay window) carry the room keys and a 1 s
+    ping (authenticated liveness; beacons themselves are not authenticated). The coordinator is the smallest member id among
+    the members this node holds a channel with and itself: nobody has to stay online. After a change of the members it sees
+    (held still 250 ms, so simultaneous joins make one key) and every 10 min, it draws a room key (id, epoch, 256-bit
+    secret, RAM only), offers it to those members, and once they acknowledged (or 1.5 s) tells them to send with it. A
+    member takes it only from its own coordinator, and only if its member list covers the members it hears (or after the
+    coordinator insisted for the peer timeout). Old keys still open for 5 s. A key reaches only the members it was made for:
+    a newcomer cannot read what was said before it joined, a member who left cannot read what follows the next key.
+  - Data plane: every datagram the node sends (AoO, clock pings, room announces) is sealed once, whatever the number of
+    recipients: "JZE" | version | key id (4) | sender (8) | sequence (6) | ChaCha20-Poly1305 | tag (16), 38 bytes more; the
+    22-byte header is the additional data, nothing in it is secret. Sender key = HKDF(room secret, key id, sender); the
+    sender id is random at each key adoption, so a reboot never reuses a nonce. Receivers keep a 1024-packet replay window
+    per sender (16 senders cached, new ones derived at most 20 times a second). Anything else on the socket (a plain AoO
+    packet, an announce) is dropped and counted, except the room server's own datagrams. The format does not depend on the
+    path, so forwarding, redundancy or multipath could carry it unchanged (none is built).
+  - Threads: the handshakes (X25519 6 ms, ML-KEM 4 ms per operation on the P4) run on a thread of their own
+    (`SecureRoom`, `ControllerSettings::securityThread`; the P4: `room-sec`, core 0, priority 3, 32 KB stack in PSRAM);
+    the network thread only seals, opens and swaps the published keys. The simulators run it inline.
+  - Primitives (`libs/crypto`): ChaCha20-Poly1305, X25519 and Elligator 2 from Monocypher, ML-KEM-768 from mlkem-native,
+    SHA-256/HMAC/HKDF and random numbers from PSA Crypto on the P4 (SHA engine, TRNG) and a BearSSL subset elsewhere.
+    AES-256-GCM on the P4's AES engine was measured first and dropped: 166 us per stereo block through PSA, 61 us for
+    ChaCha20-Poly1305 in software (`doc/MEASUREMENTS.md`, Room encryption).
+  - What it claims: confidentiality and integrity of everything a member sends, against the network and the room server;
+    no offline test of the code; forward and backward secrecy at membership changes; recorded traffic stays secret against
+    a future quantum computer (ML-KEM). Not claimed: post-quantum authentication (a quantum attacker during a handshake
+    could test codes), anonymity (the tag, member ids, sizes and timing are visible), denial of service (forged beacons
+    spend admission tokens; a full mesh is assumed, a member that cannot reach another is not relayed). The online guess
+    rate is ASSUMED enough for amateur music: one guess per 6 s per member, about 400 years on average for 32 bits.
+  - Tests: `test_crypto` (known answers of every primitive), `test_room_security` (envelopes, replay and reordering,
+    admission with a wrong code, rate limit, joins, leaves, coordinator failure, reboot, loss, rotation, the threaded
+    wrapper), `test_device_rooms` (only sealed datagrams on the wire, a device with the wrong code gets no slot). Checked on
+    two boards: a room made on one, joined by code on the other, audio both ways (`doc/MEASUREMENTS.md`).
+  Measured jitter buffer (`latency_policy.hpp`, `AooSessionConfig::adaptiveLatency`, on in every mode): a stream starts at the
+  configured depth (at most 5 ms), the sink pings each new source every 50 ms for 2 s, then the depth drops to
   (p95 - min of the round trips + one block) x 2, at least one block (the factor 2 and the block are ASSUMED margins); an
   underrun later raises it (x1.5 + one block, up to the configured depth) and nothing lowers it again until a new source
   appears. A change resets the AoO stream (a short gap); underruns within 0.5 s of a change are not counted against it.
-  AoO stamps its pings with the system clock, so the simulator checks the mechanism, not the depth. The network thread never
+  AoO stamps its pings with the computer's clock, not the simulated one: the simulator turns the measure off
+  (`ControllerSettings::adaptiveLatency`) so a run gives the same output every time; `test_aoo_session` checks it. The network thread never
   calls the DSP graph: bounded queues in both directions. LAN without any Internet server; WAN through a configurable AoO server, without
   assuming NAT traversal works everywhere. Metrics: packets sent, received, lost, late, sequence gaps, resend requests, jitter buffer and queue
   depths, drift, active streams and peers (a peer counts while it was heard in the last 3 s,
@@ -138,7 +184,11 @@ settings); the figures behind it, and what was tried and dropped, are in [doc/ME
   thread queued the block (send) or asked for it (receive), not the time the network thread runs. The audio thread wakes the
   network thread after it took its received blocks and after it queued its blocks to send (`IPacketTransport::wake`): on the
   P4 a task notification to `net-wake` (core 0, priority 11), which sends one byte to the node's own socket over the loopback
-  interface (at most one waiting); the network task waits on its socket and makes the received blocks before it sends. Live
+  interface (at most one waiting); the network task waits on its socket and makes the received blocks before it sends. A
+  wake also bumps a counter (`netWakes`) the network task reads after each datagram: it then makes the received blocks at
+  once and leaves the rest of the socket for its next pass (draining up to 16 datagrams first, each opened in an encrypted
+  room, made a block late about 15 times a second on one of two boards). Receive underruns count only while a source sends
+  to the sink (`ReceiveStream::heard`): an empty slot, or a P4 before its address, counted every block. Live
   log: `handoff:`. Not a select() over the socket and an eventfd: with a 1 ms timeout the network task took all of core 0.
 - Bursts after a pause of the network task: AoO's jitter buffer room is the configured latency plus
   `AooSessionConfig::sinkBurstSeconds` (30 ms, adds no latency; AoO's fill ratio is of that room, so the live log's fill
@@ -243,11 +293,13 @@ settings); the figures behind it, and what was tried and dropped, are in [doc/ME
 One firmware; the mode is configuration (it selects the audio graph, controls and UI), never a different build.
 
 - Guitar: guitar input -> chain -> output and the room stream, local monitoring with no network round trip, the room always
-  heard, a short jitter buffer (at most 5 ms, then measured) and a 0.1 s resend window. The settings only matter in a room:
-  alone, nothing goes through the network. It replaces the former Jam mode: `"jam"` in a package or saved settings reads as
+  heard. It replaces the former Jam mode: `"jam"` in a package or saved settings reads as
   guitar, and `monitor.remote` is ignored.
 - Audio: transparent line in/out over AoO, stereo, no neural processing required.
 - Monitor: receives several streams, per-stream levels, stereo mix, master and mute, connection health.
+- In a room every mode plays live: a short jitter buffer (at most 5 ms, then measured; the package's `aoo.latency_ms` only
+  lowers it) and a 0.1 s resend window. Audio and Monitor used to keep the package's 10 ms. The settings only matter in a
+  room: alone, nothing goes through the network.
 
 ## Security and stability
 
@@ -256,7 +308,7 @@ One firmware; the mode is configuration (it selects the audio graph, controls an
 - Bound stream counts, buffers, model sizes, IR lengths, total memory and configuration size (`limits` in the package).
 - Remote control is open to the local network by default (private, link-local and loopback addresses only) and behind a password when
   the package sets one (see Control protocol). Room credentials are provisioned,
-  not stored in shared presets.
+  not stored in shared presets. Device rooms are end-to-end encrypted (see Room encryption).
 
 ## Simulation and performance
 
@@ -279,7 +331,7 @@ One firmware; the mode is configuration (it selects the audio graph, controls an
 ## Layout
 
 - `libs/`: portable libraries (no platform includes). `audio_core` (audio interfaces), `audio_device` (ES8388 driver, shield, I2S adapter),
-  `audiobus`, `dsp`, `guitar`, `player` (MP3 and WAV playback, recording), `tuner` (pitch detector and note logic), `domain`, `config`, `metrics`, `network_aoo`, `node_runtime`,
+  `audiobus`, `dsp`, `guitar`, `player` (MP3 and WAV playback, recording), `tuner` (pitch detector and note logic), `domain`, `config`, `metrics`, `crypto` (the room encryption's primitives), `network_aoo`, `node_runtime`,
   `control` (the control model every controller drives a node through: stable identifiers, describe; see Control protocol), `testkit`,
   `ui` (`ui_core`: presenter and view model without LVGL; `ui`: LVGL 9 screens rendered into a framebuffer).
 - `platforms/sim/`: simulation only, no real I/O (virtual audio devices, virtual time, simulated network, ES8388 + analog board model in `board/`); namespace `jamzero::sim`, target `jamzero::sim_platform`.

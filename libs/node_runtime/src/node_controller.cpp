@@ -10,6 +10,7 @@
 #include "jamzero/config/paths.hpp"
 #include "jamzero/config/prepared_preset.hpp"
 #include "jamzero/domain/preset_name.hpp"
+#include "jamzero/crypto/crypto.hpp"
 #include "jamzero/domain/room_code.hpp"
 #include "jamzero/guitar/effect_table.hpp"
 
@@ -276,6 +277,9 @@ std::shared_ptr<NodeInstance> NodeController::build(const config::LoadedPackage&
     options.roomServer = settings_.roomServer;
     options.roomsEditable = settings_.rooms;
     options.playerName = playerName_;
+    options.deviceSecret = deviceSecret_;
+    options.securityThread = settings_.securityThread;
+    options.adaptiveLatency = settings_.adaptiveLatency;
     ModePlan plan;
     if (!buildModePlan(package, options, plan, error)) return nullptr;
     if (presetIndex >= 0) plan.config.presetIndex = presetIndex;
@@ -370,6 +374,10 @@ bool NodeController::importPackage(std::shared_ptr<config::IFileSource> source, 
             std::string name;
             if (domain::normalizePlayerName(saved.playerName, name)) playerName_ = name;
             screenTurned_ = saved.screenTurned;
+            if (saved.deviceSecret.size() == 64) {
+                for (size_t i = 0; i < 32; ++i) deviceSecret_[i] = static_cast<uint8_t>(std::stoul(saved.deviceSecret.substr(i * 2, 2), nullptr, 16));
+                deviceSecretSet_ = true;
+            }
             deviceRooms_.clear();
             for (const SavedRoom& r : saved.rooms) {
                 SavedRoom known;
@@ -394,6 +402,10 @@ bool NodeController::importPackage(std::shared_ptr<config::IFileSource> source, 
             restored = true;
         }
     }
+
+    // The device's identity in encrypted rooms: drawn once, then kept with the settings (never in a package or a preset)
+    bool newSecret = false;
+    if (!deviceSecretSet_ && crypto::randomBytes(deviceSecret_.data(), deviceSecret_.size())) deviceSecretSet_ = newSecret = true;
 
     // build() reads preset files through source_, so the candidate source is installed first and restored on failure
     std::shared_ptr<config::IFileSource> previousSource = source_;
@@ -469,6 +481,7 @@ bool NodeController::importPackage(std::shared_ptr<config::IFileSource> source, 
     host_.activate(instance);
     host_.collectRetired();
     if (settings_.onModeActive) settings_.onModeActive(instance->mode);
+    if (newSecret) saveSettings();
     return true;
 }
 
@@ -984,9 +997,15 @@ CommandStatus NodeController::roomCommand(const Command& command, const std::sha
         case CommandType::CreateRoom: {
             SavedRoom room;
             if (!domain::normalizeRoomName(command.text, room.name)) return CommandStatus::InvalidArgument;
+            // The code is the room's credential: drawn from the platform's cryptographic random source unless a test sets one
             std::function<uint32_t()> random = settings_.random;
-            std::mt19937 fallback{std::random_device{}()};
-            if (!random) random = [&] { return static_cast<uint32_t>(fallback()); };
+            if (!random) {
+                random = [] {
+                    uint8_t b[4] = {};
+                    crypto::randomBytes(b, sizeof(b));
+                    return (uint32_t(b[0]) << 24) | (uint32_t(b[1]) << 16) | (uint32_t(b[2]) << 8) | b[3];
+                };
+            }
             do {
                 room.code = domain::generateRoomCode(random);
             } while (std::any_of(deviceRooms_.begin(), deviceRooms_.end(), [&](const SavedRoom& r) { return r.code == room.code; }));
@@ -1063,6 +1082,13 @@ void NodeController::saveSettings() {
     s.playerName = playerName_;
     s.screenTurned = screenTurned_;
     s.rooms = deviceRooms_;
+    if (deviceSecretSet_) {
+        static const char* hex = "0123456789abcdef";
+        for (uint8_t b : deviceSecret_) {
+            s.deviceSecret += hex[b >> 4];
+            s.deviceSecret += hex[b & 15];
+        }
+    }
     if (state->presetIndex >= 0 && static_cast<size_t>(state->presetIndex) < state->presets.size()) {
         s.presetId = state->presets[static_cast<size_t>(state->presetIndex)].id;
     }

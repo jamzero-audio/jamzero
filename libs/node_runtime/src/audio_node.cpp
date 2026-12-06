@@ -1,5 +1,7 @@
 #include "jamzero/node/audio_node.hpp"
 
+#include "jamzero/crypto/crypto.hpp"
+
 #include <cmath>
 #include <cstdio>
 
@@ -81,11 +83,31 @@ bool AudioNode::prepare(std::string* error) {
         }
     }
 
+    // A room with a code is encrypted end to end: only its members (who hold the code) can read or inject anything, the room
+    // server and relays included. The members find each other by the code's public tag, never by the code.
+    std::string networkRoom = config_.discovery.room;
+    if (!config_.discovery.room.empty() && !config_.discovery.code.empty()) {
+        network::RoomSecurityConfig sc;
+        sc.code = config_.discovery.code;
+        sc.port = config_.discovery.port;
+        std::array<uint8_t, 32> secret = config_.discovery.deviceSecret;
+        if (std::all_of(secret.begin(), secret.end(), [](uint8_t b) { return b == 0; })) crypto::randomBytes(secret.data(), secret.size());
+        sc.memberId = network::memberIdFor(secret.data(), sc.code);
+        crypto::wipe(secret.data(), secret.size());
+        uint16_t tag = 0;
+        if (!network::roomTagForCode(sc.code, tag)) return fail("room code: 12 hexadecimal digits");
+        secure_ = std::make_unique<network::SecureRoom>(sc, transport_, config_.discovery.securityThread);
+        if (!secure_->valid()) return fail("room security could not start");
+        char name[16];
+        std::snprintf(name, sizeof(name), "z%04x", static_cast<unsigned>(tag));
+        networkRoom = name;
+    }
+
     network::AooSessionConfig aoo = config_.aoo;
     aoo.nodeId = config_.nodeId;
     aoo.sampleRate = config_.sampleRate;
     aoo.blockFrames = config_.blockFrames;
-    session_ = std::make_unique<network::AooSession>(aoo, transport_, trace_, &clock_);
+    session_ = std::make_unique<network::AooSession>(aoo, netTransport(), trace_, &clock_);
 
     std::string sessionError;
     for (const auto& ss : config_.sendStreams) {
@@ -105,7 +127,7 @@ bool AudioNode::prepare(std::string* error) {
         clockStatus_ = clockSync_->status();
     }
     if (!config_.discovery.room.empty()) {
-        discovery_ = std::make_unique<network::LanDiscovery>(instance, config_.discovery.room, config_.discovery.localSinks, 1000, 3000,
+        discovery_ = std::make_unique<network::LanDiscovery>(instance, networkRoom, config_.discovery.localSinks, 1000, 3000,
                                                              config_.discovery.playerName);
         // Across networks: the room's AoO group on the room server; the name in the group only has to be unique there
         network::RoomServerConfig rs;
@@ -113,8 +135,9 @@ bool AudioNode::prepare(std::string* error) {
             network::parseRoomServer(config_.discovery.server, rs.host, rs.port)) {
             char suffix[16];
             std::snprintf(suffix, sizeof(suffix), "-%08x", static_cast<unsigned>(instance));
-            rs.room = "jamzero-" + config_.discovery.room;
-            rs.user = config_.discovery.playerName + suffix;
+            rs.room = "jamzero-" + networkRoom;
+            // In an encrypted room the server learns the tag and an instance, nothing else (the name travels encrypted)
+            rs.user = secure_ ? std::string("member") + suffix : config_.discovery.playerName + suffix;
             rs.localPort = config_.discovery.port;
             roomServer_ = std::make_unique<network::RoomServerClient>(rs, transport_);
         }
@@ -426,11 +449,17 @@ void AudioNode::networkPump(uint64_t ntpNow) {
         network::Endpoint peers[network::ClockSync::kMaxPeers];
         const size_t count = session_->heardPeers(peers, network::ClockSync::kMaxPeers);
         const int64_t now = clockUs(ntpNow);
-        clockSync_->pump(now, peers, count, transport_);
+        clockSync_->pump(now, peers, count, netTransport());
         aooNow = network::AooSession::ntpFromSeconds(clockBaseSeconds_ + static_cast<double>(clockSync_->aooTimeUs(now)) * 1e-6);
         if (std::unique_lock<std::mutex> lock(clockStatusMutex_, std::try_to_lock); lock.owns_lock()) clockStatus_ = clockSync_->status();
     }
     session_->pump(aooNow);
+    if (secure_) {
+        // Handshakes, keys and beacons; beacons also go to the members met through the room server
+        network::Endpoint members[8];
+        const size_t count = roomServer_ ? roomServer_->members(members, 8) : 0;
+        secure_->pump(static_cast<uint64_t>(network::AooSession::secondsFromNtp(ntpNow) * 1000.0), members, count);
+    }
     if (roomServer_) {
         // Started here, not in start(), once the node's socket is open: the client opens sockets of its own, and on the P4 the
         // audio starts before the network stack (a socket opened before lwIP is initialized asserts)
@@ -449,12 +478,15 @@ void AudioNode::networkPump(uint64_t ntpNow) {
         uint8_t announce[network::kLanAnnounceMaxBytes];
         const size_t n = discovery_->announceDue(nowMs, announce, sizeof(announce));
         if (n > 0) {
-            transport_.sendPacket(announce, static_cast<uint32_t>(n), network::Endpoint{0xFFFFFFFFu, config_.discovery.port});
-            // Members met through the room server get it directly, through the path its handshake opened
-            if (roomServer_) {
-                network::Endpoint members[8];
-                const size_t count = roomServer_->members(members, 8);
-                for (size_t i = 0; i < count; ++i) transport_.sendPacket(announce, static_cast<uint32_t>(n), members[i]);
+            // To the local network, and to the members met through the room server directly, through the path its handshake
+            // opened; encrypted once for all of them in an encrypted room
+            network::Endpoint to[9];
+            to[0] = network::Endpoint{0xFFFFFFFFu, config_.discovery.port};
+            const size_t count = 1 + (roomServer_ ? roomServer_->members(to + 1, 8) : 0);
+            if (secure_) {
+                secure_->sendToAll(announce, static_cast<uint32_t>(n), to, count);
+            } else {
+                for (size_t i = 0; i < count; ++i) transport_.sendPacket(announce, static_cast<uint32_t>(n), to[i]);
             }
         }
         network::LanDiscovery::Event event;
@@ -479,9 +511,32 @@ void AudioNode::networkSend() {
 }
 
 void AudioNode::onPacket(const uint8_t* data, uint32_t size, const network::Endpoint& from, uint64_t ntpNow) {
+    if (secure_) {
+        // Encrypted room: envelopes are opened and dispatched, security datagrams go to the engine, the room server's own
+        // messages to its client, and nothing else gets in (a plain AoO packet, an announce or a clock ping is dropped)
+        if (network::isEnvelope(data, size) || network::isSecurityDatagram(data, size)) {
+            const uint64_t at = ntpNow != 0 ? ntpNow : lastNtp_;
+            size_t n = 0;
+            const auto r = secure_->receive(data, size, from, static_cast<uint64_t>(network::AooSession::secondsFromNtp(at) * 1000.0),
+                                            opened_, sizeof(opened_), n);
+            if (r == network::SecureRoom::Inbound::Opened && !network::isEnvelope(opened_, n) && !network::isSecurityDatagram(opened_, n)) {
+                dispatch(opened_, static_cast<uint32_t>(n), from, ntpNow);
+            }
+            return;
+        }
+        if (roomServer_ && roomServer_->handlePacket(data, size, from)) return;
+        size_t n = 0;
+        secure_->receive(data, size, from, 0, opened_, 0, n);  // counted as dropped plaintext
+        return;
+    }
+    dispatch(data, size, from, ntpNow);
+}
+
+// A datagram from a member (opened if the room is encrypted): the clock, the room announces or AoO
+void AudioNode::dispatch(const uint8_t* data, uint32_t size, const network::Endpoint& from, uint64_t ntpNow) {
     if (network::isClockDatagram(data, size)) {
         const uint64_t at = ntpNow != 0 ? ntpNow : lastNtp_;
-        if (clockSync_ && at != 0) clockSync_->onDatagram(data, size, from, clockUs(at), transport_);
+        if (clockSync_ && at != 0) clockSync_->onDatagram(data, size, from, clockUs(at), netTransport());
         return;
     }
     if (network::isLanAnnounce(data, size)) {
@@ -494,8 +549,14 @@ void AudioNode::onPacket(const uint8_t* data, uint32_t size, const network::Endp
         }
         return;  // never handed to AoO
     }
-    if (roomServer_ && roomServer_->handlePacket(data, size, from)) return;  // the room server and its peers
+    if (!secure_ && roomServer_ && roomServer_->handlePacket(data, size, from)) return;  // the room server and its peers
     if (session_) session_->onPacket(data, size, from);
+}
+
+bool AudioNode::securityStatus(network::SecureRoomStatus& out) const {
+    if (!secure_) return false;
+    out = secure_->status();
+    return true;
 }
 
 // Our stream follows the sink each member reserved for us (receiving needs nothing: an AoO sink takes any source)

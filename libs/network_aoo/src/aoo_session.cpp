@@ -100,6 +100,7 @@ struct ReceiveStream {
     std::vector<float> scratch;
     std::array<float*, kMaxChannels> ptrs{};
     std::vector<RemoteSource> remotes;
+    std::atomic<bool> heard{false};  // a source sends to this sink (remotes not empty), for the audio thread's counters
     std::atomic<uint64_t> consumed{0};
     uint64_t produced = 0;
     std::array<std::atomic<uint64_t>, kStampSlots> producedNs{};  // when each queued block was made (0: prefill)
@@ -285,6 +286,7 @@ void AooSession::Impl::handleEvent(ReceiveStream* sink, SendStream*, const AooEv
             if (sink && !findRemote(e.sourceAdd.endpoint)) {
                 if (const PeerAddr* peer = peerFor(e.sourceAdd.endpoint.address, e.sourceAdd.endpoint.addrlen)) {
                     sink->remotes.push_back(RemoteSource{peer, e.sourceAdd.endpoint.id, false});
+                    sink->heard.store(true, std::memory_order_relaxed);
                 }
                 // A new source: measure the link from the safe depth
                 if (config.adaptiveLatency) {
@@ -307,6 +309,7 @@ void AooSession::Impl::handleEvent(ReceiveStream* sink, SendStream*, const AooEv
             if (sink) {
                 auto* r = findRemote(e.sourceRemove.endpoint);
                 if (r) sink->remotes.erase(sink->remotes.begin() + (r - sink->remotes.data()));
+                sink->heard.store(!sink->remotes.empty(), std::memory_order_relaxed);
             }
             break;
         case kAooEventStreamState:
@@ -499,20 +502,25 @@ bool AooSession::pushSendBlock(uint32_t streamId, const ConstAudioBlock& block) 
 bool AooSession::popReceiveBlock(uint32_t sinkId, AudioBlock& out, bool& valid) noexcept {
     ReceiveStream* r = impl_->findReceive(sinkId);
     if (!r) return false;
+    // Missed blocks count only while a source sends here: an empty slot, or a node whose network is not up yet (the P4 starts
+    // its audio before Ethernet), has nothing to lose (it counted about 8000 at each boot of a board)
+    const bool heard = r->heard.load(std::memory_order_relaxed);
     // The pump makes up for a block that was not ready by queueing one more, which would stay for good: one block of latency
     // per underrun. Before this pop is counted the queue holds at most the prefill, unless such blocks wait: the oldest go.
     while (r->ring.size() > impl_->config.rxPrefillBlocks) {
         bool skippedValid = false;
         if (!r->ring.tryRead(out, skippedValid)) break;
         ++r->popped;
-        impl_->rxTrimmed.add();
+        if (heard) impl_->rxTrimmed.add();
     }
     const uint64_t n = r->consumed.load(std::memory_order_relaxed);
     r->askedNs[n % kStampSlots].store(impl_->nowNs(), std::memory_order_relaxed);
     r->consumed.store(n + 1, std::memory_order_release);  // publishes the stamp
     if (!r->ring.tryRead(out, valid)) {
-        impl_->rxUnderruns.add();
-        impl_->record(EventType::AUDIO_UNDERRUN, static_cast<uint32_t>(n), sinkId, 0);
+        if (heard) {
+            impl_->rxUnderruns.add();
+            impl_->record(EventType::AUDIO_UNDERRUN, static_cast<uint32_t>(n), sinkId, 0);
+        }
         valid = false;
         return false;
     }

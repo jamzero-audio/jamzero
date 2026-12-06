@@ -1,5 +1,6 @@
 #pragma once
 
+#include <array>
 #include <atomic>
 #include <mutex>
 #include <cstdint>
@@ -19,6 +20,7 @@
 #include "jamzero/network/clock_sync.hpp"
 #include "jamzero/network/lan_discovery.hpp"
 #include "jamzero/network/room_server.hpp"
+#include "jamzero/network/secure_room.hpp"
 #include "jamzero/tuner/tuner_engine.hpp"
 
 namespace jamzero::node {
@@ -61,6 +63,11 @@ struct DiscoveryConfig {
     std::vector<audiobus::StreamId> slotInputs;  // per slot: the bus input of that member's stream (0: none); named after the member
     std::string playerName;            // what our announces call us
     std::string server;                // room server (host[:port]) where the room also meets across networks; empty: none
+    // The room's code (12 digits): every datagram between members is encrypted and only holders of the code are admitted
+    // (network::SecureRoom). Empty: a plain room (the package rooms of the simulators and benches).
+    std::string code;
+    std::array<uint8_t, 32> deviceSecret{};  // persistent per device: our member id in each room (all zero: random per node)
+    bool securityThread = false;             // handshakes on a thread of their own (devices); false: on the network thread
 };
 
 struct NodeConfig {
@@ -145,6 +152,8 @@ public:
     network::RoomServerStatus roomServerStatus() const;
     // The relayed clock (reference, rate followed); any thread, updated by the network thread
     network::ClockSyncStatus clockStatus() const;
+    // The room's encryption (admission, keys, envelopes); any thread. False: a plain room or none
+    bool securityStatus(network::SecureRoomStatus& out) const;
     const NodeConfig& config() const { return config_; }
     uint64_t blocksProcessed() const noexcept { return blockIndex_; }
     uint64_t deadlineMisses() const noexcept { return deadlineMisses_.get(); }
@@ -164,6 +173,12 @@ private:
 
     std::unique_ptr<domain::Device> device_;
     audiobus::AudioBus bus_;
+    // Encrypted room (a code): everything the node sends to the members goes through it; declared before the session, which
+    // sends through it, so it outlives it
+    std::unique_ptr<network::SecureRoom> secure_;
+    network::IPacketTransport& netTransport() { return secure_ ? static_cast<network::IPacketTransport&>(*secure_) : transport_; }
+    void dispatch(const uint8_t* data, uint32_t size, const network::Endpoint& from, uint64_t ntpNow);
+    uint8_t opened_[network::kEnvelopeMaxBytes];  // network thread: the plaintext of the last envelope
     std::unique_ptr<network::AooSession> session_;
 
     // Preallocated audio scratch (planar)

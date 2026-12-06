@@ -1,5 +1,7 @@
 #include "jamzero/node/audio_node.hpp"
 
+#include "jamzero/network/profiling.hpp"
+
 #include "jamzero/crypto/crypto.hpp"
 
 #include <chrono>
@@ -452,9 +454,11 @@ void AudioNode::networkPump(uint64_t ntpNow) {
     lastNtp_ = ntpNow;
     uint64_t aooNow = ntpNow;
     pumpCalls_.fetch_add(1, std::memory_order_relaxed);
-    uint64_t t0 = steadyNowNs();
+    const bool profiled = network::profiling();
+    uint64_t t0 = profiled ? steadyNowNs() : 0;
     // Adds the time since t0 to a part and starts the next one
     auto lap = [&](PumpPart part) {
+        if (!profiled) return;
         const uint64_t t = steadyNowNs();
         pumpNs_[part].fetch_add(t - t0, std::memory_order_relaxed);
         t0 = t;

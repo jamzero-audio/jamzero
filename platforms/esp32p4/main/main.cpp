@@ -29,6 +29,7 @@
 #include "esp_ui.hpp"
 #include "esp_platform.hpp"
 #include "esp_raw_udp.hpp"
+#include "jamzero/network/profiling.hpp"
 #include "esp_shield.hpp"
 #include "esp_random.h"
 #include "esp_system.h"
@@ -1665,7 +1666,7 @@ void controlTaskMain(void*) {
                 lastSendNs = sendNs;
             }
             // Inside AoO: calls and mean time per kind over the window
-            if (a.host.current() && a.host.current()->node->hasSession()) {
+            if (network::profiling() && a.host.current() && a.host.current()->node->hasSession()) {
                 static network::AooSessionProfile last;
                 const auto prof = a.host.current()->node->session().profile();
                 static const char* const kNames[] = {"sink heard", "sink idle", "source", "source send", "sink send heard",
@@ -1873,6 +1874,11 @@ constexpr uint32_t kControlStackBytes = 49152;
 
 extern "C" void app_main(void) {
     jamzero::guitar::registerWaveNetInt16Pie();  // before any model is built
+#if CONFIG_JAMZERO_NET_PROFILE
+    jamzero::network::setProfiling(true);
+#else
+    jamzero::network::setProfiling(false);  // the network thread's clock reads and 64-bit atomics cost about 6% of core 0
+#endif
     jamzero::esp::registerResamplePie();         // before any track is opened
     // The control protocol's JSON documents (thousands of small blocks) go to PSRAM: in internal RAM a remote window's
     // describe and state took it to 0 bytes free

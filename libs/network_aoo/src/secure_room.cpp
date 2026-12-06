@@ -1,5 +1,7 @@
 #include "jamzero/network/secure_room.hpp"
 
+#include "jamzero/network/profiling.hpp"
+
 #include <chrono>
 #include <cstring>
 
@@ -13,6 +15,7 @@ constexpr uint8_t kSharedMagic[3] = {'J', 'Z', 'M'};
 constexpr uint8_t kSharedVersion = 1;
 
 uint64_t steadyNs() {
+    if (!profiling()) return 0;
     return static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch()).count());
 }
 
@@ -179,9 +182,11 @@ void SecureRoom::sendToAll(const uint8_t* data, uint32_t size, const Endpoint* t
         unsealed_.fetch_add(1, std::memory_order_relaxed);
         return;
     }
-    const uint64_t dt = steadyNs() - t0;
-    keepMax(sealMaxNs_, dt);
-    sealNs_.fetch_add(dt, std::memory_order_relaxed);
+    if (t0 != 0) {
+        const uint64_t dt = steadyNs() - t0;
+        keepMax(sealMaxNs_, dt);
+        sealNs_.fetch_add(dt, std::memory_order_relaxed);
+    }
     sealed_.fetch_add(1, std::memory_order_relaxed);
     for (size_t i = 0; i < count; ++i) inner_.sendPacket(buffer_, static_cast<uint32_t>(n), to[i]);
 }
@@ -192,10 +197,10 @@ SecureRoom::Inbound SecureRoom::receive(const uint8_t* data, uint32_t size, cons
     if (isEnvelope(data, size)) {
         const uint64_t t0 = steadyNs();
         const EnvelopeOpener::Result r = opener_.open(data, size, out, capacity, outSize, nowMs);
-        const uint64_t dt = steadyNs() - t0;
-        openNs_.fetch_add(dt, std::memory_order_relaxed);
+        const uint64_t dt = t0 != 0 ? steadyNs() - t0 : 0;
+        if (t0 != 0) openNs_.fetch_add(dt, std::memory_order_relaxed);
         if (r != EnvelopeOpener::Result::Ok) return Inbound::Dropped;
-        keepMax(openMaxNs_, dt);
+        if (t0 != 0) keepMax(openMaxNs_, dt);
         opened_.fetch_add(1, std::memory_order_relaxed);
         if (outSize >= 3 && std::memcmp(out, kSharedMagic, 3) == 0 && !unshare(out, outSize)) {
             outSize = 0;

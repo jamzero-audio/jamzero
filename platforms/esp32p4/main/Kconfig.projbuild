@@ -23,6 +23,13 @@ menu "JamZero"
             lwIP's receive callback; the audio task wakes the network task with a notification. Off: a BSD socket and the
             net-wake task, which sends one byte through the loopback interface.
 
+    config JAMZERO_NET_PROFILE
+        bool "Time the parts of the network task (pump parts, AoO calls, seals, opens, sends in the live log)"
+        default n
+        help
+            The clock reads and the 64-bit atomics (emulated with a critical section on this core) cost about 6% of core 0
+            in a room of two. Packet counts are kept either way.
+
     config JAMZERO_LIVE_PRESET
         string "Live audio: preset to start on (part of its name; empty: the package's preset)"
         default ""

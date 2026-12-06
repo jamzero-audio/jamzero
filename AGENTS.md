@@ -231,7 +231,10 @@ settings); the figures behind it, and what was tried and dropped, are in [doc/ME
   made later and mixed after the chain (less age, a lost block if late).
 - Housekeeping of the pump (`AudioNode::networkPump`): the clock pings, the security engine, the room server and the discovery
   run at most every 2 ms (their deadlines are tens of milliseconds or more), the AoO session and its time stamp at every pump.
-  The parts' time is `AudioNode::pumpProfile()` (live log: `pump parts`, room bench). The security engine's time never goes
+  The parts' time is `AudioNode::pumpProfile()` (live log: `pump parts`, room bench). Every time per part (the pump's, AoO's
+  calls, seals, opens, the transport's sends) is behind `network::setProfiling` (`profiling.hpp`): on by default, off on the
+  P4 unless `CONFIG_JAMZERO_NET_PROFILE` (the clock reads and the 64-bit atomics, emulated there with a critical section,
+  cost about 6% of core 0 in a room of two). Packet counts stay. The security engine's time never goes
   back (`RoomSecurity::monotonic`): its thread ticks with the time of the last pump and stamps datagrams when they arrive, and
   a handshake started at a datagram's time timed out at once on an older tick (seen once the pump ran less often).
 - Core 0 in a room (P4): the network task hands each datagram to AoO and pumps only on the audio task's wake or after 1 ms, and

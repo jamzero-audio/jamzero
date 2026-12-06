@@ -1,5 +1,7 @@
 #include "esp_raw_udp.hpp"
 
+#include "jamzero/network/profiling.hpp"
+
 #include <cstring>
 
 #include "esp_heap_caps.h"
@@ -76,7 +78,7 @@ void RawUdp::onReceive(void* arg, udp_pcb*, pbuf* p, const void* addr, uint16_t 
 }
 
 void RawUdp::push(pbuf* p, uint32_t ipv4, uint16_t port) {
-    const int64_t t0 = esp_timer_get_time();
+    const int64_t t0 = network::profiling() ? esp_timer_get_time() : 0;
     const uint32_t head = head_.load(std::memory_order_relaxed);
     if (head - tail_.load(std::memory_order_acquire) >= kSlots || p->tot_len > kSlotBytes) {
         ringFull_.fetch_add(1, std::memory_order_relaxed);
@@ -88,7 +90,7 @@ void RawUdp::push(pbuf* p, uint32_t ipv4, uint16_t port) {
     s.from.port = port;
     head_.store(head + 1, std::memory_order_release);
     if (TaskHandle_t t = receiver_.load(std::memory_order_acquire)) xTaskNotifyGive(t);
-    inputNs_.fetch_add(static_cast<uint64_t>(esp_timer_get_time() - t0) * 1000, std::memory_order_relaxed);
+    if (t0 != 0) inputNs_.fetch_add(static_cast<uint64_t>(esp_timer_get_time() - t0) * 1000, std::memory_order_relaxed);
 }
 
 uint32_t RawUdp::receive(uint8_t* buffer, uint32_t capacity, network::Endpoint& from, uint32_t timeoutMs) noexcept {
@@ -114,7 +116,7 @@ void RawUdp::sendPacket(const uint8_t* data, uint32_t size, const network::Endpo
         dropped_.fetch_add(1, std::memory_order_relaxed);
         return;
     }
-    const int64_t t0 = esp_timer_get_time();
+    const int64_t t0 = network::profiling() ? esp_timer_get_time() : 0;
     ip_addr_t ip;
     IP_ADDR4(&ip, (to.ipv4 >> 24) & 0xFF, (to.ipv4 >> 16) & 0xFF, (to.ipv4 >> 8) & 0xFF, to.ipv4 & 0xFF);
     err_t err = ERR_MEM;
@@ -125,7 +127,7 @@ void RawUdp::sendPacket(const uint8_t* data, uint32_t size, const network::Endpo
         pbuf_free(p);
     }
     UNLOCK_TCPIP_CORE();
-    sendNs_.fetch_add(static_cast<uint64_t>(esp_timer_get_time() - t0) * 1000, std::memory_order_relaxed);
+    if (t0 != 0) sendNs_.fetch_add(static_cast<uint64_t>(esp_timer_get_time() - t0) * 1000, std::memory_order_relaxed);
     (err == ERR_OK ? sent_ : dropped_).fetch_add(1, std::memory_order_relaxed);
 }
 

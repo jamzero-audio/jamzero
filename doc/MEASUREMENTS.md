@@ -195,6 +195,10 @@ windows, core 0: board A net 53.1% + tcpip 14.2% + net-wake 5.1% + emac_rx 3.8% 
 received datagram 3.3-3.6 us in the receive callback (copy into the ring). No drop, underruns 0 and 1. The wake datagrams
 (two per block through the loopback interface, sent by net-wake and processed by tcpip) were a large part of what the
 tcpip task did.
+The network task's own profiling (clock reads and 64-bit atomics at every part, seal, open and send), two boards in a room
+of two: network task 42.9 -> 36.8% (A), 41.6 -> 35.2% (B) with it off, about 80 us per block. Off by default on the P4
+(CONFIG_JAMZERO_NET_PROFILE). Core 0 without the screen, everything so far: A net 36.8 + emac_rx 3.9 = 40.7% (76.2% before
+the raw UDP), B 39.0% (62.3%).
 Time stamps in integers (the clock's AoO time, NTP to microseconds and back, the P4's esp_timer to NTP: double arithmetic
 is a library call on the P4): clock part of the pump 13 -> 7 us per pump, network task 44.9 -> 42.9% (A), 43.0 -> 41.6% (B).
 Rounding to the nearest microsecond matters: truncating took the 200 ppm drift test's tone measure from 0.458 to 0.445.

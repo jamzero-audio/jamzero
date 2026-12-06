@@ -1,4 +1,5 @@
 #include "jamzero/network/aoo_session.hpp"
+#include "jamzero/network/profiling.hpp"
 
 #include <algorithm>
 #include <array>
@@ -169,10 +170,12 @@ struct AooSession::Impl {
     std::atomic<uint64_t> profNs[AooSessionProfile::kParts] = {};
     std::atomic<uint64_t> profCalls[AooSessionProfile::kParts] = {};
     static uint64_t steadyNs() noexcept {
+        if (!profiling()) return 0;
         return static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch()).count());
     }
     // Counts one call of a part that started at t0
     void prof(uint32_t part, uint64_t t0) noexcept {
+        if (!profiling()) return;
         profNs[part].fetch_add(steadyNs() - t0, std::memory_order_relaxed);
         profCalls[part].fetch_add(1, std::memory_order_relaxed);
     }

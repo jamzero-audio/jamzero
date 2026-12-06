@@ -1,9 +1,9 @@
-#include "jamzero/dsp/fuzz_factory_effect.hpp"
+#include "jamzero/dsp/fuzz_maker_effect.hpp"
 
 #include <algorithm>
 #include <cmath>
 
-#include "fuzz_factory/fuzz_engine.hpp"
+#include "fuzz_maker/fuzz_engine.hpp"
 
 namespace jamzero::dsp {
 
@@ -16,25 +16,25 @@ float dbToLinear(float db) { return std::pow(10.0f, std::clamp(db, kMinDb, kMaxD
 
 fuzz::Knobs knobsOf(const StageParams& p) {
     fuzz::Knobs k;
-    k.V = std::clamp(p[FuzzFactoryEffect::kVolume], 0.0f, 10.0f);
-    k.G = std::clamp(p[FuzzFactoryEffect::kGate], 0.0f, 10.0f);
-    k.C = std::clamp(p[FuzzFactoryEffect::kComp], 0.0f, 10.0f);
-    k.D = std::clamp(p[FuzzFactoryEffect::kDrive], 0.0f, 10.0f);
-    k.S = std::clamp(p[FuzzFactoryEffect::kStab], 0.0f, 10.0f);
+    k.V = std::clamp(p[FuzzMakerEffect::kVolume], 0.0f, 10.0f);
+    k.G = std::clamp(p[FuzzMakerEffect::kGate], 0.0f, 10.0f);
+    k.C = std::clamp(p[FuzzMakerEffect::kComp], 0.0f, 10.0f);
+    k.D = std::clamp(p[FuzzMakerEffect::kDrive], 0.0f, 10.0f);
+    k.S = std::clamp(p[FuzzMakerEffect::kStab], 0.0f, 10.0f);
     return k;
 }
 
 }  // namespace
 
-struct FuzzFactoryEffect::Engine {
+struct FuzzMakerEffect::Engine {
     fuzz::EngineT<float> circuit;
     Engine(double sampleRate) : circuit(sampleRate, kOversampling) {}
 };
 
-FuzzFactoryEffect::FuzzFactoryEffect() = default;
-FuzzFactoryEffect::~FuzzFactoryEffect() = default;
+FuzzMakerEffect::FuzzMakerEffect() = default;
+FuzzMakerEffect::~FuzzMakerEffect() = default;
 
-void FuzzFactoryEffect::prepare(uint32_t sampleRate, uint32_t maxBlockSize) {
+void FuzzMakerEffect::prepare(uint32_t sampleRate, uint32_t maxBlockSize) {
     maxBlock_ = maxBlockSize;
     in_.assign(maxBlockSize, 0.0f);
     out_.assign(maxBlockSize, 0.0f);
@@ -42,14 +42,14 @@ void FuzzFactoryEffect::prepare(uint32_t sampleRate, uint32_t maxBlockSize) {
     reset();
 }
 
-void FuzzFactoryEffect::reset() noexcept {
+void FuzzMakerEffect::reset() noexcept {
     first_ = true;
     if (engine_) engine_->circuit.recover();
 }
 
-long FuzzFactoryEffect::solverFailures() const noexcept { return engine_ ? engine_->circuit.failures() : 0; }
+long FuzzMakerEffect::solverFailures() const noexcept { return engine_ ? engine_->circuit.failures() : 0; }
 
-void FuzzFactoryEffect::process(const ConstAudioBlock& input, AudioBlock& output, const StageParams& params) noexcept {
+void FuzzMakerEffect::process(const ConstAudioBlock& input, AudioBlock& output, const StageParams& params) noexcept {
     const uint32_t frames = std::min({input.frames, output.frames, maxBlock_});
     const uint32_t channels = std::min(input.channelCount, output.channelCount);
     if (!engine_ || channels == 0 || frames == 0) return;
@@ -92,10 +92,10 @@ void FuzzFactoryEffect::process(const ConstAudioBlock& input, AudioBlock& output
     for (uint32_t ch = 1; ch < channels; ++ch) std::copy(out0, out0 + frames, output.channels[ch]);
 }
 
-CostEstimate FuzzFactoryEffect::estimateCost() const {
+CostEstimate FuzzMakerEffect::estimateCost() const {
     CostEstimate c;
-    c.name = "fuzz_factory";
-    // ASSUMED: about 9000 cycles per sample, from the fuzz-factory benchmark in the ESP32-P4 emulator (95 to 114 % of a 64-sample block at 400 MHz, worst block 185 %);
+    c.name = "fuzz_maker";
+    // ASSUMED: about 9000 cycles per sample, from the fuzz-maker benchmark in the ESP32-P4 emulator (95 to 114 % of a 64-sample block at 400 MHz, worst block 185 %);
     // emulator figures, a lower bound of silicon timing, not measured here. On the host (Apple silicon) it is about 3 % of a block.
     c.otherOpsPerSample = 9000.0;
     c.stateBytes = sizeof(Engine);

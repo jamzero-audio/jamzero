@@ -7,17 +7,17 @@
 
 namespace jamzero::dsp {
 
-// Fuzz Factory stage: a transient circuit simulation of the pedal (3 transistors, 17 nodes) from the fuzz-factory project, run at 2x oversampling
-class FuzzFactoryEffect final : public StageEffect {
+// Fuzz Maker stage: a transient circuit simulation of the pedal (3 transistors, 17 nodes) from the fuzz-maker project, run at 2x oversampling
+class FuzzMakerEffect final : public StageEffect {
 public:
     // Parameter indexes: the five knobs of the pedal (0..10), then the level into the circuit and the level out of it (dB)
     enum Param { kVolume, kGate, kComp, kDrive, kStab, kInput, kOutput };
     static constexpr int kParamCount = 7;
 
-    FuzzFactoryEffect();
-    ~FuzzFactoryEffect() override;
+    FuzzMakerEffect();
+    ~FuzzMakerEffect() override;
 
-    StageType type() const noexcept override { return StageType::FuzzFactory; }
+    StageType type() const noexcept override { return StageType::FuzzMaker; }
     void prepare(uint32_t sampleRate, uint32_t maxBlockSize) override;
     void reset() noexcept override;
     void process(const ConstAudioBlock& input, AudioBlock& output, const StageParams& params) noexcept override;

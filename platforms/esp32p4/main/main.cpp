@@ -1273,7 +1273,7 @@ float stageLoad(dsp::StageType type) {
         case dsp::StageType::Reverb: return 0.12f;
         case dsp::StageType::Ambience: return 0.19f;
         case dsp::StageType::Spring: return 0.18f;
-        case dsp::StageType::FuzzFactory:  // not built here (95 to 114% of a block)
+        case dsp::StageType::FuzzMaker:  // not built here (95 to 114% of a block)
         case dsp::StageType::Count: break;
     }
     return 1.0f;

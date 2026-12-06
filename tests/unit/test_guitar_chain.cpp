@@ -286,12 +286,12 @@ TEST_CASE("moveStage moves a stage within its zone and across the amp when the o
     CHECK(effectType(p, row) == dsp::StageType::DelaySingle);
     CHECK(moveStage(p, row, 1) == -1);          // the last stage of the chain
     // A full zone refuses a stage from the other one
-    for (int i = 0; i < 3; ++i) appendStage(p.pre, defaultStage(dsp::StageType::FuzzFactory));
+    for (int i = 0; i < 3; ++i) appendStage(p.pre, defaultStage(dsp::StageType::FuzzMaker));
     CHECK(moveStage(p, row, -1) == -1);
     CHECK(stageCategory(dsp::StageType::DelayDual).id == std::string("delay"));
     CHECK(std::string(stageModelName(dsp::StageType::DelayDual)) == "Dual");
     CHECK(stageMainParams(dsp::StageType::DelaySingle) == 3);
-    CHECK(stageMainParams(dsp::StageType::FuzzFactory) == 5);
+    CHECK(stageMainParams(dsp::StageType::FuzzMaker) == 5);
     CHECK(stageMainParams(dsp::StageType::Pitch) == 0);
 }
 

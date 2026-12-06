@@ -4,11 +4,11 @@
 #include <cmath>
 #include <vector>
 
-#include "jamzero/dsp/fuzz_factory_effect.hpp"
+#include "jamzero/dsp/fuzz_maker_effect.hpp"
 #include "jamzero/dsp/stage_registry.hpp"
 #include "jamzero/dsp/stage_slot.hpp"
 #include "jamzero/testkit/alloc_guard.hpp"
-#include "fuzz_factory/fuzz_engine.hpp"
+#include "fuzz_maker/fuzz_engine.hpp"
 
 using namespace jamzero;
 
@@ -17,7 +17,7 @@ namespace {
 constexpr uint32_t kRate = 48000;
 constexpr uint32_t kBlock = 64;
 constexpr double kPi = 3.14159265358979323846;
-using Fx = dsp::FuzzFactoryEffect;
+using Fx = dsp::FuzzMakerEffect;
 
 dsp::StageParams params(float volume, float gate, float comp, float drive, float stab, float inputDb = 0.0f, float outputDb = -12.0f) {
     dsp::StageParams p{};
@@ -207,14 +207,14 @@ TEST_CASE("moving knobs and levels while playing is click-free and allocation-fr
     CHECK(worstStep(out) < 3.0f * worstStep(reference));
 }
 
-TEST_CASE("a stage slot runs the Fuzz Factory without allocations") {
+TEST_CASE("a stage slot runs the Fuzz Maker without allocations") {
     dsp::StageSlot slot;
     slot.prepare(kRate, kBlock);
-    auto fx = dsp::makeStageEffect(dsp::StageType::FuzzFactory);
-    REQUIRE(fx->type() == dsp::StageType::FuzzFactory);
+    auto fx = dsp::makeStageEffect(dsp::StageType::FuzzMaker);
+    REQUIRE(fx->type() == dsp::StageType::FuzzMaker);
     fx->prepare(kRate, kBlock);
     slot.install(std::move(fx));
-    slot.setParams(dsp::StageType::FuzzFactory, params(7.0f, 0.0f, 5.0f, 5.0f, 3.7f));
+    slot.setParams(dsp::StageType::FuzzMaker, params(7.0f, 0.0f, 5.0f, 5.0f, 3.7f));
     slot.setEnabled(true);
     const auto in = sine(196.0, 1.0, 0.1);
     std::vector<float> out(in.size());

@@ -45,7 +45,7 @@ No subscription, no account: rooms run on your local network without any server,
 
 **Effects** (up to four before and four after the amp, reorderable)
 - Pitch: a two-voice whammy and harmonizer, and a step pitch sequencer.
-- Drive: Fuzz Factory, a transient circuit simulation.
+- Drive: Fuzz Maker, a transient circuit simulation.
 - Delay: Single, Dual, TwoTap, Serial TwoTap and Rhythm, sharing modulation, flutter, grit, ducking, swell, reverse, infinity and freeze.
 - Reverb: Reverb, Ambience and Spring (after J. Parker's efficient dispersion structures), all three in stereo.
 - Noise gate, three-band EQ, input trim and output level.

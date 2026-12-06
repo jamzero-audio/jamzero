@@ -435,11 +435,11 @@ Measured (host, Apple silicon, 64-frame blocks): about 0.7-0.8 us mean per block
 grit, ducking and reverse on, p99 under 1.4 us per 1333 us block. On the board 5.4 to 7.8% of a block (see the table of stage
 costs); `estimateStageCost` is ASSUMED. Per-block cost does not depend on the delay time.
 
-### Fuzz Factory
+### Fuzz Maker
 
-Measured (host, Apple silicon, 64-frame blocks, `FuzzFactoryEffect` alone, 220 Hz tone at 0.02 to 0.4, all drive and stab settings
+Measured (host, Apple silicon, 64-frame blocks, `FuzzMakerEffect` alone, 220 Hz tone at 0.02 to 0.4, all drive and stab settings
 tried): mean 33-46 us per 1333 us block (about 2.6%), worst 154 us (11.5%), no solver failure. ESP32-P4 emulator figures come from
-the fuzz-factory project, not from this repository (400 MHz as modelled, about one cycle per instruction: not silicon timing): 95
+the fuzz-maker project, not from this repository (400 MHz as modelled, about one cycle per instruction: not silicon timing): 95
 to 114 % of a block on average and 185 % worst for the committed solver, so the stage does NOT fit one core of the P4 yet and
 `estimateCost` (ASSUMED 9000 cycles per sample) says so; its uncommitted "light" solver mode was not taken. Not run on the P4
 firmware or the board. About 31 KB of state.
@@ -500,7 +500,7 @@ preset (sequencer + a FIR amp profile from a Kemper + gate) 63.5% p99 from flash
 sequencer + FIR crunch + a convolution cab 73.5%; sequencer + NAM Lite + cab 133% (does not fit). Not measured on a real guitar
 signal (pick attacks make the shifter jump, which costs more) nor over a whole pattern.
 
-Fuzz Factory: 95 to 114% of a core on the P4 (emulator figures of the fuzz-factory project); preparing it puts about 20 KB on the
+Fuzz Maker: 95 to 114% of a core on the P4 (emulator figures of the fuzz-maker project); preparing it puts about 20 KB on the
 stack in `CircuitT::dc_point()` (`Static` 2.9 KB, a `LinT<double>` 8.8 KB, the matrices of `build_base`), which overflowed the
 control task.
 

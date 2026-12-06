@@ -62,7 +62,7 @@ struct StageCategory {
 // The categories in the order a control surface lists them
 const std::vector<StageCategory>& stageCategories() noexcept;
 const StageCategory& stageCategory(dsp::StageType type) noexcept;
-// The name of a type inside its category: "Dual" for the Dual delay, "Fuzz Factory"
+// The name of a type inside its category: "Dual" for the Dual delay, "Fuzz Maker"
 const char* stageModelName(dsp::StageType type) noexcept;
 // How many parameters a control surface shows first (the rest on request); 0 = all of them
 int stageMainParams(dsp::StageType type) noexcept;

@@ -1,6 +1,6 @@
 // Real-time engine: oversampling, knob smoothing and the circuit solver behind a simple block interface.
 // Generic on the scalar type R used per sample (float or double).
-// Vendored from the fuzz-factory project (cpp/fuzzcore at commit b8efb76). Local change: recover() and StreamResamplerT::clear(), so a diverged
+// Vendored from the fuzz-maker project (cpp/fuzzcore at commit b8efb76). Local change: recover() and StreamResamplerT::clear(), so a diverged
 // circuit restarts on the audio thread without any heap allocation (reset() re-designs the resampler and allocates); nothing else is edited.
 #pragma once
 #include <algorithm>

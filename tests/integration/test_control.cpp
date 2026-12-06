@@ -162,10 +162,10 @@ TEST_CASE("a type this build leaves out is in no list and no command") {
     Rig rig;
     const control::Description d = rig.api.describe();
     bool fuzz = false;
-    for (const auto& t : d.types) fuzz = fuzz || t.id == "fuzz_factory";
-    CHECK(fuzz == dsp::stageTypeBuilt(dsp::StageType::FuzzFactory));
-    if (!dsp::stageTypeBuilt(dsp::StageType::FuzzFactory)) {
-        CHECK(guitar::stageTypeFromId("fuzz_factory") == dsp::StageType::None);
-        CHECK_FALSE(rig.api.setEffectType("pre.1", "fuzz_factory").ok());
+    for (const auto& t : d.types) fuzz = fuzz || t.id == "fuzz_maker";
+    CHECK(fuzz == dsp::stageTypeBuilt(dsp::StageType::FuzzMaker));
+    if (!dsp::stageTypeBuilt(dsp::StageType::FuzzMaker)) {
+        CHECK(guitar::stageTypeFromId("fuzz_maker") == dsp::StageType::None);
+        CHECK_FALSE(rig.api.setEffectType("pre.1", "fuzz_maker").ok());
     }
 }

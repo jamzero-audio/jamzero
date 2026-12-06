@@ -1,4 +1,4 @@
-// Static description of the Fuzz Factory circuit: parameters, pot laws and the linear nodal matrix.
+// Static description of the Fuzz Maker circuit: parameters, pot laws and the linear nodal matrix.
 #pragma once
 #include <array>
 #include <cmath>

@@ -9,13 +9,13 @@
 namespace jamzero::dsp {
 
 // The effects a guitar chain stage can hold; None is an empty stage
-enum class StageType : uint8_t { None, Pitch, DelaySingle, DelayDual, DelayTwoTap, DelaySerial, DelayRhythm, FuzzFactory, PitchSequencer, Reverb, Ambience, Spring, Count };
+enum class StageType : uint8_t { None, Pitch, DelaySingle, DelayDual, DelayTwoTap, DelaySerial, DelayRhythm, FuzzMaker, PitchSequencer, Reverb, Ambience, Spring, Count };
 
-#ifndef JAMZERO_FUZZ_FACTORY
-#define JAMZERO_FUZZ_FACTORY 1
+#ifndef JAMZERO_FUZZ_MAKER
+#define JAMZERO_FUZZ_MAKER 1
 #endif
-// Whether this build has the type (the ESP32-P4 leaves the Fuzz Factory out: it does not fit its CPU)
-constexpr bool stageTypeBuilt(StageType type) noexcept { return type != StageType::FuzzFactory || JAMZERO_FUZZ_FACTORY; }
+// Whether this build has the type (the ESP32-P4 leaves the Fuzz Maker out: it does not fit its CPU)
+constexpr bool stageTypeBuilt(StageType type) noexcept { return type != StageType::FuzzMaker || JAMZERO_FUZZ_MAKER; }
 
 constexpr int kMaxStageParams = 24;
 

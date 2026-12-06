@@ -66,7 +66,7 @@ inline std::vector<domain::EffectState> makeUiKnobAmpEffects() {
 
 // The stage types a slot can hold, as the controller reports them
 inline std::vector<domain::EffectTypeInfo> makeUiEffectTypes() {
-    return {{"fuzz_factory", "Fuzz Factory", "drive", "Drive", "Fuzz Factory"},
+    return {{"fuzz_maker", "Fuzz Maker", "drive", "Drive", "Fuzz Maker"},
             {"delay_single", "Single delay", "delay", "Delay", "Single"},
             {"delay_dual", "Dual delay", "delay", "Delay", "Dual"},
             {"delay_twotap", "TwoTap delay", "delay", "Delay", "TwoTap"},

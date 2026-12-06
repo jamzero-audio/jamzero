@@ -123,7 +123,7 @@ const EffectInfo kStages[static_cast<int>(dsp::StageType::Count)] = {
       {"Reverse", "%", 0.0f, 100.0f, 5.0f, "reverse", 0.0f},
       {"Infinity", "", 0.0f, 1.0f, 1.0f, "infinity", 0.0f},
       {"Freeze", "", 0.0f, 1.0f, 1.0f, "freeze", 0.0f}}},
-    {"fuzz_factory", "Fuzz Factory", true, EffectNeeds::Nothing, 7,
+    {"fuzz_maker", "Fuzz Maker", true, EffectNeeds::Nothing, 7,
      {{"Volume", "", 0.0f, 10.0f, 0.1f, "volume", 6.0f},
       {"Gate", "", 0.0f, 10.0f, 0.1f, "gate", 0.0f},
       {"Comp", "", 0.0f, 10.0f, 0.1f, "comp", 5.0f},
@@ -429,7 +429,7 @@ const std::vector<StageCategory>& stageCategories() noexcept { return kCategorie
 
 const StageCategory& stageCategory(dsp::StageType type) noexcept {
     switch (type) {
-        case dsp::StageType::FuzzFactory: return kCategories[0];
+        case dsp::StageType::FuzzMaker: return kCategories[0];
         case dsp::StageType::DelaySingle:
         case dsp::StageType::DelayDual:
         case dsp::StageType::DelayTwoTap:
@@ -450,7 +450,7 @@ const char* stageModelName(dsp::StageType type) noexcept {
         case dsp::StageType::DelayTwoTap: return "TwoTap";
         case dsp::StageType::DelaySerial: return "Serial TwoTap";
         case dsp::StageType::DelayRhythm: return "Rhythm";
-        case dsp::StageType::FuzzFactory: return "Fuzz Factory";
+        case dsp::StageType::FuzzMaker: return "Fuzz Maker";
         case dsp::StageType::PitchSequencer: return "Sequencer";
         case dsp::StageType::Reverb: return "Reverb";
         case dsp::StageType::Ambience: return "Ambience";
@@ -466,7 +466,7 @@ int stageMainParams(dsp::StageType type) noexcept {
         case dsp::StageType::DelayTwoTap:
         case dsp::StageType::DelaySerial:
         case dsp::StageType::DelayRhythm: return stageTypeInfo(type).paramCount - kDelayCommonParams;  // the kind's own; the character block on request
-        case dsp::StageType::FuzzFactory: return 5;  // the five knobs; the levels on request
+        case dsp::StageType::FuzzMaker: return 5;  // the five knobs; the levels on request
         case dsp::StageType::Reverb: return 5;       // mix, decay, size, pre-delay, width; the cuts and modulation on request
         case dsp::StageType::Ambience: return 4;     // mix, size, pre-delay, width; the cuts on request
         case dsp::StageType::Spring: return 5;       // mix, decay, dwell, size, dispersion; width and low cut on request

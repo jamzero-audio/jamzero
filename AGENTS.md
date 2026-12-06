@@ -483,11 +483,11 @@ One firmware; the mode is configuration (it selects the audio graph, controls an
   A line is 1.25 s of float (about 235 KiB, two lines for Dual and Serial: PSRAM on the board). Analog or tape character is a setting of the cuts, flutter and grit, not a type.
   Not built: tempo sync (the node has no clock), stereo spread and panorama (mono chain), Chorus, Crystal, Quad and Legacy delays, anything with pitch or chromatic voices.
   `estimateStageCost` is ASSUMED. Per-block cost does not depend on the delay time.
-- Fuzz Factory (`FuzzFactoryEffect`, `StageType::FuzzFactory`, key `fuzz_factory`): a transient circuit simulation of the ZVex pedal, vendored from the separate fuzz-factory project
-  (`cpp/fuzzcore` at commit b8efb76, in `libs/dsp/src/fuzz_factory/`; the only local change is `EngineT::recover()`, so a diverged circuit restarts on the audio thread without allocating).
+- Fuzz Maker (`FuzzMakerEffect`, `StageType::FuzzMaker`, key `fuzz_maker`): a transient circuit simulation of the ZVex pedal, vendored from the separate fuzz-maker project
+  (`cpp/fuzzcore` at commit b8efb76, in `libs/dsp/src/fuzz_maker/`; the only local change is `EngineT::recover()`, so a diverged circuit restarts on the audio thread without allocating).
   3 transistors (2N3904 + two AC128 germanium), 17 nodes, port-reduced Newton solver in single precision at 2x oversampling, knob laws and parts fitted on the real pedal by that project.
-  Parameters: Volume, Gate, Comp, Drive, Stab (the five knobs, 0..10; defaults 6/0/5/5/3.7 are those of the fuzz-factory `Knobs` except Volume, which is 0 there (silent) and 6 here),
-  then Input and Output levels in dB (the circuit sees 4 V for a digital full scale of 1.0; the output volts are scaled by Output, default -12 dB as in the fuzz-factory app: ASSUMED, set by ear in that project).
+  Parameters: Volume, Gate, Comp, Drive, Stab (the five knobs, 0..10; defaults 6/0/5/5/3.7 are those of the fuzz-maker `Knobs` except Volume, which is 0 there (silent) and 6 here),
+  then Input and Output levels in dB (the circuit sees 4 V for a digital full scale of 1.0; the output volts are scaled by Output, default -12 dB as in the fuzz-maker app: ASSUMED, set by ear in that project).
   Knobs glide in the engine (30 ms); the level changes ramp over the block. Not modelled: temperature and battery voltage (fixed at 25 C and 9 V), a stereo pedal chain.
   The pedal gates and self-oscillates by design (Gate, Stab): a silent input can sound.
   It does NOT fit one core of the P4 (see `doc/MEASUREMENTS.md`) and `estimateCost` (ASSUMED 9000 cycles per sample) says so.
@@ -541,8 +541,8 @@ One firmware; the mode is configuration (it selects the audio graph, controls an
   `MoveEffect(row, ±1)` moves a stage one place (`guitar::moveStage`: within its zone, across the amp at the edge when the other zone has room). The rows
   then change; `EffectState::zone` / `position` let a surface follow a stage. Types belong to a category (`guitar::stageCategories`: Drive, Delay, Pitch (Pitch and Sequencer), Reverb (Reverb, Ambience and Spring);
   `EffectTypeInfo::category`, `categoryName`, `model`) and the controller lists them grouped by category; `stageMainParams` gives the controls a page shows
-  first (a delay's own, the Fuzz Factory's five knobs).
-- The Fuzz Factory is left out of the P4 firmware (`JAMZERO_FUZZ_FACTORY` OFF in its CMake; `dsp::stageTypeBuilt`): it does
+  first (a delay's own, the Fuzz Maker's five knobs).
+- The Fuzz Maker is left out of the P4 firmware (`JAMZERO_FUZZ_MAKER` OFF in its CMake; `dsp::stageTypeBuilt`): it does
   not fit a core there, and preparing it needs about 20 KB of stack (`CircuitT::dc_point()`), which overflowed the control
   task. Without the option the type is in no list, `describe` or command, and a preset naming it is refused at load. Known,
   not fixed: `recover()` runs the same `dc_point()` on the audio thread (12 KB stack on the P4), so the stage would need that
@@ -556,7 +556,7 @@ One firmware; the mode is configuration (it selects the audio graph, controls an
   stages accepted in the last 2 s count until the smoothed load shows them. The P4 sets both (`stageLoad` in `main.cpp`: the
   stage cost table, rounded up); the desktop and the plugin leave the guard off. Not guarded: a preset whose stages do not fit
   (selected as saved), a model or cab change (`SetModel`, `SetCabinet`).
-- Not built: modulation, an expression pedal, other circuit models than the Fuzz Factory.
+- Not built: modulation, an expression pedal, other circuit models than the Fuzz Maker.
 
 ## Editing and saving presets
 

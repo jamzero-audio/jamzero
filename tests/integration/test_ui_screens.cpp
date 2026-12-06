@@ -556,11 +556,11 @@ TEST_CASE("an effect is added by category then model, its type changed and remov
     CHECK(h.presenter.view().pickerCategories[1].selected);
     h.tap("picker_category_0");  // Drive
     h.tap("picker_model_0");
-    CHECK(h.backend.last.text == "fuzz_factory");
-    CHECK(h.presenter.view().pageTitle == "Drive - Fuzz Factory");
+    CHECK(h.backend.last.text == "fuzz_maker");
+    CHECK(h.presenter.view().pageTitle == "Drive - Fuzz Maker");
 
     h.tap("page_back");
-    CHECK(h.presenter.view().chainBeforeAmp[2].title == "Fuzz Factory");
+    CHECK(h.presenter.view().chainBeforeAmp[2].title == "Fuzz Maker");
     h.tap("block_2");
     h.tap("page_remove");
     CHECK(h.presenter.view().screen == Screen::Effects);

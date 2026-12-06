@@ -100,8 +100,8 @@ TEST_CASE("Schemas and parsers accept exactly the same keys") {
         REQUIRE(schema.contains("examples"));
         REQUIRE(schema["examples"].size() == 1);
         const json& example = schema["examples"][0];
-        // The preset example uses every stage type, the Fuzz Factory included
-        if (!jamzero::dsp::stageTypeBuilt(jamzero::dsp::StageType::FuzzFactory) && std::string(c.file).find("preset") != std::string::npos) continue;
+        // The preset example uses every stage type, the Fuzz Maker included
+        if (!jamzero::dsp::stageTypeBuilt(jamzero::dsp::StageType::FuzzMaker) && std::string(c.file).find("preset") != std::string::npos) continue;
 
         // The documented example is a real, valid document
         CHECK(c.parse(example.dump()));

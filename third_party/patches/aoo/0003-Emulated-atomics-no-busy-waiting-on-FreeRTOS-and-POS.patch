@@ -1,0 +1,146 @@
+From d9224932ecdcd9914177ad4b96cf32aac542cca4 Mon Sep 17 00:00:00 2001
+From: Baptiste Jamin <baptiste@crisp.chat>
+Date: Mon, 7 Dec 2026 14:59:13 +0100
+Subject: [PATCH 3/3] Emulated atomics: no busy-waiting on FreeRTOS and POSIX
+ systems
+
+The emulated atomics (no AOO_HAVE_ATOMIC_DOUBLE / _INT64) take a global
+busy-waiting spinlock. Under strict-priority scheduling it can spin
+forever: a thread holding it, preempted by a higher-priority thread on the
+same core that then takes it, never runs again.
+
+- FreeRTOS (found by its headers): a critical section, so the holder
+  cannot be preempted (ESP-IDF's portMUX when available, else mainline's
+  taskENTER_CRITICAL()).
+- POSIX: a mutex with priority inheritance where supported (Linux), else
+  a plain mutex (macOS): a waiter blocks instead of spinning.
+- Other systems (Windows): the spinlock, as before.
+
+Reproduced with two threads of different priorities pinned to one core,
+sharing a relaxed_atomic<double>: on ESP-IDF FreeRTOS (an ESP32-P4 and
+Espressif's emulator) and on Linux with SCHED_FIFO, the high-priority one
+was stuck within two seconds; with this change, neither is.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_011obUb67pPARsWoZg7CmSjJ
+---
+ common/sync.cpp | 74 ++++++++++++++++++++++++++++++++++++++++++++++++-
+ common/sync.hpp |  4 ++-
+ 2 files changed, 76 insertions(+), 2 deletions(-)
+
+diff --git a/common/sync.cpp b/common/sync.cpp
+index 5ab1dbf..0703a3f 100644
+--- a/common/sync.cpp
++++ b/common/sync.cpp
+@@ -13,6 +13,23 @@
+ 
+ #include <cassert>
+ 
++#ifndef _WIN32
++# include <unistd.h> // _POSIX_THREAD_PRIO_INHERIT
++#endif
++
++// FreeRTOS, found by its headers (ESP-IDF's layout, then mainline's)
++#if defined(__has_include)
++# if __has_include(<freertos/FreeRTOS.h>)
++#  include <freertos/FreeRTOS.h>
++#  include <freertos/task.h>
++#  define AOO_SYNC_FREERTOS
++# elif __has_include(<FreeRTOS.h>)
++#  include <FreeRTOS.h>
++#  include <task.h>
++#  define AOO_SYNC_FREERTOS
++# endif
++#endif
++
+ namespace aoo {
+ namespace sync {
+ 
+@@ -37,13 +54,68 @@ void set_low_realtime_priority()
+ 
+ //---------------------------- atomics -------------------------------------//
+ 
++// The lock of the emulated atomics (no AOO_HAVE_ATOMIC_DOUBLE / _INT64).
++// A busy-waiting spinlock can spin forever under strict-priority scheduling:
++// a thread holding it, preempted by a higher-priority thread on the same core
++// that then takes it, never runs again. So where the system has a primitive
++// for this, the lock uses it.
+ namespace detail {
++#if defined(AOO_SYNC_FREERTOS)
++// FreeRTOS: a critical section; the holder cannot be preempted
++# if defined(portMUX_INITIALIZER_UNLOCKED)
++// ESP-IDF's SMP FreeRTOS: interrupts off on this core, spinning against the other
++static portMUX_TYPE g_atomic_mux = portMUX_INITIALIZER_UNLOCKED;
++
++void global_spinlock_lock() { taskENTER_CRITICAL(&g_atomic_mux); }
++
++void global_spinlock_unlock() { taskEXIT_CRITICAL(&g_atomic_mux); }
++# else
++// Mainline FreeRTOS: interrupts off (single core), the kernel's lock (SMP)
++void global_spinlock_lock() { taskENTER_CRITICAL(); }
++
++void global_spinlock_unlock() { taskEXIT_CRITICAL(); }
++# endif
++#elif !defined(_WIN32)
++// POSIX (e.g. SCHED_FIFO threads sharing a core): a mutex with priority
++// inheritance. A waiter blocks instead of spinning, and the holder runs at its
++// priority until it lets go. Where priority inheritance is not supported, the
++// mutex still blocks: no deadlock, only a possible priority inversion.
++class atomic_mutex {
++public:
++    atomic_mutex() {
++        pthread_mutexattr_t attr;
++        pthread_mutexattr_init(&attr);
++#if defined(_POSIX_THREAD_PRIO_INHERIT) && _POSIX_THREAD_PRIO_INHERIT > 0
++        pthread_mutexattr_setprotocol(&attr, PTHREAD_PRIO_INHERIT);
++#endif
++        pthread_mutex_init(&mutex_, &attr);
++        pthread_mutexattr_destroy(&attr);
++    }
++    void lock() { pthread_mutex_lock(&mutex_); }
++    void unlock() { pthread_mutex_unlock(&mutex_); }
++private:
++    pthread_mutex_t mutex_;
++};
++
++// made on first use: an emulated atomic may be touched during static initialization
++static atomic_mutex& g_atomic_mutex() {
++    static atomic_mutex m;
++    return m;
++}
++
++void global_spinlock_lock() { g_atomic_mutex().lock(); }
++
++void global_spinlock_unlock() { g_atomic_mutex().unlock(); }
++#else
++// Other systems (Windows): a spinlock. It relies on the scheduler letting a
++// preempted holder run again (Windows boosts starved threads); with strict
++// priorities on one core it could spin forever.
+ static padded_spinlock g_atomic_spinlock;
+ 
+ void global_spinlock_lock() { g_atomic_spinlock.lock(); }
+ 
+ void global_spinlock_unlock() { g_atomic_spinlock.unlock(); }
+-
++#endif
+ }
+ 
+ //---------------------- mutex -------------------------//
+diff --git a/common/sync.hpp b/common/sync.hpp
+index 9ccf4cb..e609ddb 100644
+--- a/common/sync.hpp
++++ b/common/sync.hpp
+@@ -172,7 +172,9 @@ class relaxed_atomic<T, typename std::enable_if<
+ 
+ //----------------- spinlock ----------------------//
+ 
+-// TODO: temporarily disable interrupts on ESP?
++// NB: the emulated atomics do not use this class on FreeRTOS and POSIX systems
++// (see global_spinlock_lock() in sync.cpp): busy-waiting can spin forever under
++// strict-priority scheduling.
+ class spinlock {
+ public:
+     spinlock() = default;
+-- 
+2.54.0 (Apple Git-157)
+

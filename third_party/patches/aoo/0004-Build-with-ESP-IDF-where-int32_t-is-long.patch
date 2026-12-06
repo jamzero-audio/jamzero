@@ -1,0 +1,89 @@
+From ae495adb6b40b22d64546729b01e08b45c77bea3 Mon Sep 17 00:00:00 2001
+From: Baptiste Jamin <baptiste@crisp.chat>
+Date: Mon, 7 Dec 2026 15:52:41 +0100
+Subject: [PATCH] Build with ESP-IDF, where int32_t is long
+
+ESP-IDF's GCC (RISC-V and Xtensa) defines int32_t as long, not int.
+Two things did not compile there:
+
+- oscpack: "stream << someInt" (and an enum) was ambiguous, since int
+  converts equally well to int32 (long), int64, float, double, ...
+  OutboundPacketStream gets an int overload where int is not int32
+  (and a type nobody passes where it is, so nothing changes elsewhere).
+- Client::send and Server::send returned int but are used as
+  AooSendFunc, which returns AooInt32 (long there): invalid conversion.
+  They now return AooInt32.
+
+Checked: AoO develop with AOO_NET (client and server) builds in an
+ESP-IDF 6.1 app for the ESP32-P4, and a source, a sink and a client are
+created in Espressif's emulator; on macOS the library, the server and
+the tests still build and the tests pass.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_011obUb67pPARsWoZg7CmSjJ
+---
+ aoo/src/net/client.hpp                     | 4 ++--
+ aoo/src/net/server.hpp                     | 4 ++--
+ deps/oscpack/osc/OscOutboundPacketStream.h | 9 +++++++++
+ 3 files changed, 13 insertions(+), 4 deletions(-)
+
+diff --git a/aoo/src/net/client.hpp b/aoo/src/net/client.hpp
+index f5c1f10..3ade8c5 100644
+--- a/aoo/src/net/client.hpp
++++ b/aoo/src/net/client.hpp
+@@ -138,8 +138,8 @@ public:
+ 
+     void queue_message(message&& msg);
+ 
+-    static int send(void *user, const AooByte *data, AooInt32 size,
+-                    const void *address, AooAddrSize addrlen, AooFlag) {
++    static AooInt32 send(void *user, const AooByte *data, AooInt32 size,
++                         const void *address, AooAddrSize addrlen, AooFlag) {
+         aoo::ip_address addr((const struct sockaddr *)address, addrlen);
+         auto& server = static_cast<udp_client *>(user)->udp_server_;
+         try {
+diff --git a/aoo/src/net/server.hpp b/aoo/src/net/server.hpp
+index 17dff78..5f87bd7 100644
+--- a/aoo/src/net/server.hpp
++++ b/aoo/src/net/server.hpp
+@@ -293,8 +293,8 @@ private:
+     };
+     sync::spinlock settings_lock_;
+ 
+-    static int send(void *user, const AooByte *data, AooInt32 size,
+-                    const void *address, AooAddrSize addrlen, AooFlag) {
++    static AooInt32 send(void *user, const AooByte *data, AooInt32 size,
++                         const void *address, AooAddrSize addrlen, AooFlag) {
+         aoo::ip_address addr((const struct sockaddr *)address, addrlen);
+         auto& server = static_cast<Server *>(user)->udp_server_;
+         try {
+diff --git a/deps/oscpack/osc/OscOutboundPacketStream.h b/deps/oscpack/osc/OscOutboundPacketStream.h
+index b7e7a36..476322d 100644
+--- a/deps/oscpack/osc/OscOutboundPacketStream.h
++++ b/deps/oscpack/osc/OscOutboundPacketStream.h
+@@ -38,6 +38,7 @@
+ #define INCLUDED_OSCPACK_OSCOUTBOUNDPACKETSTREAM_H
+ 
+ #include <cstring> // size_t
++#include <type_traits>
+ 
+ #include "OscTypes.h"
+ #include "OscException.h"
+@@ -104,6 +105,14 @@ public:
+     OutboundPacketStream& operator<<( const NilType& rhs );
+     OutboundPacketStream& operator<<( const InfinitumType& rhs );
+     OutboundPacketStream& operator<<( int32 rhs );
++    // int32 is int32_t, which some toolchains define as long (e.g. ESP-IDF's GCC for
++    // RISC-V and Xtensa). An int or an enum then converts equally well to int32,
++    // int64, float, double, ... and "stream << 1" is ambiguous. This overload takes
++    // int where it is not int32, and a type nobody passes where it is.
++    struct IntIsInt32 { operator int32() const { return 0; } }; // never constructed
++    OutboundPacketStream& operator<<(
++        std::conditional_t<std::is_same<int, int32>::value, IntIsInt32, int> rhs )
++        { return *this << static_cast<int32>( rhs ); }
+ 
+     OutboundPacketStream& operator<<( float rhs );
+     OutboundPacketStream& operator<<( char rhs );
+-- 
+2.54.0 (Apple Git-157)
+

@@ -23,21 +23,52 @@ set(AOO_LOG_LEVEL "Warning" CACHE STRING "" FORCE)
 # Host libs must be built as static libraries
 set(BUILD_SHARED_LIBS OFF)
 
-# Another AoO checkout can be built instead of the vendored one, to try a change to AoO before proposing it upstream
+# AoO is built from a copy of third_party/aoo (left untouched) with the patches of third_party/patches/aoo applied in
+# order: our changes as sent upstream (AoO takes issues, not merge requests). The copy is made again when a patch or
+# the vendored version changes. Another AoO checkout can be built instead, as it is, to try a change before sending it.
 set(JAMZERO_AOO_DIR "${JAMZERO_ROOT}/third_party/aoo" CACHE PATH "AoO source folder")
-add_subdirectory(${JAMZERO_AOO_DIR} ${CMAKE_BINARY_DIR}/third_party/aoo EXCLUDE_FROM_ALL)
-# Single precision in AoO's resampler and int24 encoder (third_party/patches/aoo): the two patched files replace AoO's own,
-# third_party/aoo stays untouched. Only for the vendored AoO (another checkout carries its own changes).
-option(JAMZERO_AOO_SINGLE_PRECISION "Build AoO's resampler and int24 encoder without double arithmetic per sample" ON)
-if(JAMZERO_AOO_SINGLE_PRECISION AND JAMZERO_AOO_DIR STREQUAL "${JAMZERO_ROOT}/third_party/aoo")
-    set(_aoo_patched ${JAMZERO_ROOT}/third_party/patches/aoo/src)
-    get_target_property(_aoo_sources aoo SOURCES)
-    list(TRANSFORM _aoo_sources REPLACE "^src/resampler\\.cpp$" "${_aoo_patched}/resampler.cpp")
-    list(TRANSFORM _aoo_sources REPLACE "^src/codec/pcm\\.cpp$" "${_aoo_patched}/codec/pcm.cpp")
-    set_target_properties(aoo PROPERTIES SOURCES "${_aoo_sources}")
-    # Their includes are relative to AoO's src and src/codec folders
-    target_include_directories(aoo PRIVATE ${JAMZERO_AOO_DIR}/aoo/src ${JAMZERO_AOO_DIR}/aoo/src/codec)
+if(JAMZERO_AOO_DIR STREQUAL "${JAMZERO_ROOT}/third_party/aoo")
+    file(GLOB _aoo_patches ${JAMZERO_ROOT}/third_party/patches/aoo/*.patch)
+    list(SORT _aoo_patches)
+    set(_aoo_stamp_inputs ${JAMZERO_ROOT}/third_party/VERSIONS.txt ${_aoo_patches})
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${_aoo_stamp_inputs})
+    set(_aoo_stamp "")
+    foreach(_f IN LISTS _aoo_stamp_inputs)
+        file(SHA256 ${_f} _hash)
+        get_filename_component(_name ${_f} NAME)
+        string(APPEND _aoo_stamp "${_name} ${_hash}\n")
+    endforeach()
+    set(_aoo_patched ${CMAKE_BINARY_DIR}/third_party/aoo-src)
+    set(_aoo_old_stamp "")
+    if(EXISTS ${_aoo_patched}/.jamzero-patches)
+        file(READ ${_aoo_patched}/.jamzero-patches _aoo_old_stamp)
+    endif()
+    if(NOT _aoo_old_stamp STREQUAL _aoo_stamp)
+        find_package(Git REQUIRED)
+        file(REMOVE_RECURSE ${_aoo_patched})
+        file(COPY ${JAMZERO_ROOT}/third_party/aoo/ DESTINATION ${_aoo_patched})
+        foreach(_p IN LISTS _aoo_patches)
+            # The copy sits inside this repository's build folder: stop git from finding the repository, or it would
+            # read the patch's paths from the repository's root
+            execute_process(COMMAND ${CMAKE_COMMAND} -E env GIT_CEILING_DIRECTORIES=${CMAKE_BINARY_DIR}/third_party
+                                    ${GIT_EXECUTABLE} apply --whitespace=nowarn ${_p}
+                            WORKING_DIRECTORY ${_aoo_patched} RESULT_VARIABLE _r ERROR_VARIABLE _e)
+            if(NOT _r EQUAL 0)
+                file(REMOVE_RECURSE ${_aoo_patched})
+                message(FATAL_ERROR "AoO patch ${_p} does not apply to third_party/aoo:\n${_e}")
+            endif()
+        endforeach()
+        file(WRITE ${_aoo_patched}/.jamzero-patches "${_aoo_stamp}")
+        list(LENGTH _aoo_patches _n)
+        message(STATUS "AoO: third_party/aoo with ${_n} patches from third_party/patches/aoo")
+    endif()
+    set(_aoo_source ${_aoo_patched})
+else()
+    set(_aoo_source ${JAMZERO_AOO_DIR})
 endif()
+# The folder AoO is built from (the patched copy, or JAMZERO_AOO_DIR)
+set(JAMZERO_AOO_SOURCE_DIR ${_aoo_source})
+add_subdirectory(${_aoo_source} ${CMAKE_BINARY_DIR}/third_party/aoo EXCLUDE_FROM_ALL)
 
 # Header-only third-party libraries
 add_library(jamzero_doctest INTERFACE)

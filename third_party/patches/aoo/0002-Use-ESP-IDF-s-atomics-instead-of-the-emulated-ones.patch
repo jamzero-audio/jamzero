@@ -1,0 +1,46 @@
+From d60c3084ba6b595b205987503cc2c5996e33f6e2 Mon Sep 17 00:00:00 2001
+From: Baptiste Jamin <baptiste@crisp.chat>
+Date: Mon, 7 Dec 2026 14:53:02 +0100
+Subject: [PATCH 2/3] Use ESP-IDF's atomics instead of the emulated ones
+
+ESP-IDF provides the 64-bit __atomic_* helpers in its own libc (esp_libc,
+with a critical section), but the try_compile in test_atomic links a
+standalone program without ESP-IDF's libraries, fails on
+__atomic_store_8, and AoO falls back to its emulated atomics.
+
+Those go through a global busy-waiting spinlock, which can spin forever
+on FreeRTOS: a task holding it, preempted by a higher-priority task on
+the same core that then takes it, never runs again (seen on an ESP32-P4
+as a task watchdog timeout in source_desc::try_decode_block).
+
+ESP_PLATFORM is set by ESP-IDF's build system for everything it builds.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_011obUb67pPARsWoZg7CmSjJ
+---
+ CMakeLists.txt | 9 +++++++++
+ 1 file changed, 9 insertions(+)
+
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index 65a929c..1616eac 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -100,6 +100,15 @@ if (CMAKE_COMPILER_IS_GNUCXX OR CMAKE_COMPILER_IS_CLANG)
+ 
+     test_linker_flag("-latomic" AOO_HAVE_LIB_ATOMIC)
+ 
++    # ESP-IDF provides the 64-bit __atomic_* helpers in its own libc (esp_libc,
++    # with a critical section), but a standalone try_compile does not link
++    # against ESP-IDF's libraries, so the tests below would fail and AoO would
++    # fall back to its emulated atomics.
++    if (ESP_PLATFORM)
++        set(AOO_HAVE_ATOMIC_DOUBLE ON CACHE INTERNAL "atomic double support")
++        set(AOO_HAVE_ATOMIC_INT64 ON CACHE INTERNAL "atomic int64 support")
++    endif()
++
+     # atomic double support
+     test_atomic(double AOO_HAVE_ATOMIC_DOUBLE)
+     if (NOT AOO_HAVE_ATOMIC_DOUBLE)
+-- 
+2.54.0 (Apple Git-157)
+

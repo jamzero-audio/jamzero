@@ -114,13 +114,18 @@ struct ReceiveStream {
     std::vector<double> rtts;     // round trips of the current probe
     bool probing = false;
     double probeStart = 0.0;      // seconds (session clock)
-    double changedAt = -1e9;      // last depth change: underruns right after it come from the reset it causes
+    double changedAt = -1e9;      // last depth change
+    double resetAt = -1e9;        // last AoO reset by a depth change (without the recentering): underruns right after come from it
+    double measured = 0.0;        // the depth the last probe measured, 0: none; the floor a quiet time lowers the depth to
+    double underrunAt = -1e9;     // last underrun
 
     // Recentering (network side): the fill's average, the rate the sink's clock is stamped at and what that added so far
     double capacitySeconds = 0.0;  // AoO's jitter buffer size, what its fill ratio is a fraction of
     double startedAt = -1e9;       // last stream start (AoO buffers to the depth again then)
     double fillAverage = -1.0;     // seconds, -1: not measured since the last start or change
     double lastControl = 0.0;
+    std::array<double, 10> fillHistory{};  // the average at each control step (0.1 s): its slope over the last second
+    uint32_t fillHistoryCount = 0;
     bool correcting = false;
     double warpPpm = 0.0;
     double warpTicks = 0.0;        // NTP units added to the sink's stamps
@@ -191,8 +196,13 @@ struct AooSession::Impl {
         return p;
     }
     void recenter(ReceiveStream& r, uint64_t blocks);
+    // The recentering steers the fill to the depth without a gap; without it only AoO's reset to a new latency moves it
+    bool steersFill() const noexcept { return config.recenter && config.dynamicResampling; }
     void setLatency(ReceiveStream& r, double seconds) {
-        r.sink->setLatency(seconds);
+        if (!steersFill()) {
+            r.sink->setLatency(seconds);
+            r.resetAt = nowSeconds;
+        }
         r.latency.store(seconds, std::memory_order_relaxed);
         r.changedAt = nowSeconds;
         latencyChanges.fetch_add(1, std::memory_order_relaxed);
@@ -306,6 +316,7 @@ void AooSession::Impl::handleEvent(ReceiveStream* sink, SendStream*, const AooEv
                 if (config.adaptiveLatency) {
                     if (sink->latency.load(std::memory_order_relaxed) != config.sinkLatencySeconds) setLatency(*sink, config.sinkLatencySeconds);
                     sink->rtts.clear();
+                    sink->measured = 0.0;
                     sink->probing = true;
                     sink->probeStart = nowSeconds;
                 }
@@ -344,8 +355,9 @@ void AooSession::Impl::handleEvent(ReceiveStream* sink, SendStream*, const AooEv
         case kAooEventBufferOverrun: bufferOverruns.add(); break;
         case kAooEventBufferUnderrun:
             bufferUnderruns.add();
+            if (sink) sink->underrunAt = nowSeconds;
             // The measured depth was too small: raise it (not during a probe, and not for the reset a change itself causes)
-            if (config.adaptiveLatency && sink && !sink->probing && nowSeconds - sink->changedAt > 0.5) {
+            if (config.adaptiveLatency && sink && !sink->probing && nowSeconds - sink->resetAt > 0.5) {
                 const double now = sink->latency.load(std::memory_order_relaxed);
                 const double next = backoffSinkLatency(now, latencyPolicy());
                 if (next > now) setLatency(*sink, next);
@@ -571,7 +583,17 @@ void AooSession::pump(uint64_t ntpNow) {
         if (!r->probing || impl_->nowSeconds - r->probeStart < impl_->config.probeSeconds) continue;
         r->probing = false;
         const double target = chooseSinkLatency(r->rtts, impl_->latencyPolicy());
+        r->measured = target;
         if (target < r->latency.load(std::memory_order_relaxed) - 1e-4) impl_->setLatency(*r, target);
+    }
+    // A depth an underrun raised comes back down a step per quiet time (only where that costs no gap)
+    if (impl_->config.adaptiveLatency && impl_->steersFill()) {
+        for (auto& r : impl_->receives) {
+            const double depth = r->latency.load(std::memory_order_relaxed);
+            if (r->probing || r->measured <= 0.0 || depth <= r->measured + 1e-4) continue;
+            if (impl_->nowSeconds - std::max(r->underrunAt, r->changedAt) < impl_->config.latencyQuietSeconds) continue;
+            impl_->setLatency(*r, lowerSinkLatency(depth, r->measured, impl_->latencyPolicy()));
+        }
     }
 
     // Receive direction first: the audio thread needs these by its next block, a block sent a little later only waits longer.
@@ -665,8 +687,9 @@ void AooSession::Impl::recenter(ReceiveStream& r, uint64_t blocks) {
     double ratio = 0.0;
     AooEndpoint ep{};
     if (src) ep = AooEndpoint{src->peer->bytes, src->peer->length, src->id};
-    if (!src || nowSeconds - r.startedAt < kSettleSeconds || nowSeconds - r.changedAt < kSettleSeconds) {
+    if (!src || nowSeconds - r.startedAt < kSettleSeconds || nowSeconds - r.resetAt < kSettleSeconds) {
         r.fillAverage = -1.0;
+        r.fillHistoryCount = 0;
         r.fillMin = 1e9;  // a new window once the fill means something again
         r.fillMinWindowStart = -1.0;
         r.fillMinOut.store(-1.0, std::memory_order_relaxed);
@@ -707,13 +730,21 @@ void AooSession::Impl::recenter(ReceiveStream& r, uint64_t blocks) {
         r.fillAverage += alpha * (fill - r.fillAverage);
     }
     r.fillOut.store(r.fillAverage, std::memory_order_relaxed);
-    if (!config.recenter || !config.dynamicResampling || nowSeconds - r.lastControl < 0.1) return;
+    if (!steersFill() || nowSeconds - r.lastControl < 0.1) return;
     r.lastControl = nowSeconds;
+    // Where the fill will be recenterLeadSeconds from now, from its slope over the last second (the history's oldest entry)
+    const size_t slots = r.fillHistory.size();
+    double slope = 0.0;  // seconds of fill per second
+    if (r.fillHistoryCount >= slots) slope = (r.fillAverage - r.fillHistory[r.fillHistoryCount % slots]) / (0.1 * slots);
+    r.fillHistory[r.fillHistoryCount % slots] = r.fillAverage;
+    ++r.fillHistoryCount;
     // Fill above the depth: the sink's clock runs fast, its resampler takes more of the stream per block, the fill drains
-    const double errorMs = (r.fillAverage - r.latency.load(std::memory_order_relaxed)) * 1000.0;
+    const double depth = r.latency.load(std::memory_order_relaxed);
+    const double errorMs = (r.fillAverage - depth) * 1000.0;
+    const double predictedMs = (r.fillAverage + slope * config.recenterLeadSeconds - depth) * 1000.0;
     if (!r.correcting && std::abs(errorMs) > 0.5) r.correcting = true;  // dead band: the average still wanders a little
-    if (r.correcting && std::abs(errorMs) < 0.15) r.correcting = false;
-    r.warpPpm = r.correcting ? std::clamp(errorMs * config.recenterPpmPerMs, -config.recenterMaxPpm, config.recenterMaxPpm) : 0.0;
+    if (r.correcting && std::abs(errorMs) < 0.15 && std::abs(predictedMs) < 0.15) r.correcting = false;
+    r.warpPpm = r.correcting ? std::clamp(predictedMs * config.recenterPpmPerMs, -config.recenterMaxPpm, config.recenterMaxPpm) : 0.0;
     r.ppmOut.store(r.warpPpm, std::memory_order_relaxed);
 }
 

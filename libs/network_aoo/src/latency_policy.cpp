@@ -17,4 +17,9 @@ double backoffSinkLatency(double currentSeconds, const LatencyPolicy& policy) {
     return std::clamp(currentSeconds * 1.5 + policy.blockSeconds, policy.minSeconds, policy.maxSeconds);
 }
 
+double lowerSinkLatency(double currentSeconds, double floorSeconds, const LatencyPolicy& policy) {
+    const double step = (currentSeconds - policy.blockSeconds) / 1.5;
+    return std::clamp(std::max(step, floorSeconds), policy.minSeconds, policy.maxSeconds);
+}
+
 }  // namespace jamzero::network

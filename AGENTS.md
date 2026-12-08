@@ -187,8 +187,11 @@ settings); the figures behind it, and what was tried and dropped, are in [doc/ME
   Measured jitter buffer (`latency_policy.hpp`, `AooSessionConfig::adaptiveLatency`, on in every mode): a stream starts at the
   configured depth (at most 5 ms), the sink pings each new source every 50 ms for 2 s, then the depth drops to
   (p95 - min of the round trips + one block) x 2, at least one block (the factor 2 and the block are ASSUMED margins); an
-  underrun later raises it (x1.5 + one block, up to the configured depth) and nothing lowers it again until a new source
-  appears. A change resets the AoO stream (a short gap); underruns within 0.5 s of a change are not counted against it.
+  underrun later raises it (x1.5 + one block, up to the configured depth), and each 30 s without one
+  (`latencyQuietSeconds`, ASSUMED) lowers it a step back (the inverse) to the measured depth. With the recentering on (the
+  default) a change only moves the recentering's target: AoO keeps the configured depth as its own and is never reset, so
+  no gap. Without it a change resets the AoO stream (a short gap), underruns within 0.5 s are not counted, and it never
+  comes back down.
   AoO stamps its pings with the computer's clock, not the simulated one: the simulator turns the measure off
   (`ControllerSettings::adaptiveLatency`) so a run gives the same output every time; `test_aoo_session` checks it. The network thread never
   calls the DSP graph: bounded queues in both directions. LAN without any Internet server; WAN through a configurable AoO server, without
@@ -245,9 +248,11 @@ settings); the figures behind it, and what was tried and dropped, are in [doc/ME
 - Jitter buffer recentering (`AooSessionConfig::recenter`, on): the fill a stream settles at depends on how it started, and
   nothing else moves it. The pump averages each received stream's fill over 1 s (AoO's fill ratio times its room, read every
   8 blocks), and when it is more than 0.5 ms from the stream's depth (until it is back within 0.15 ms) stamps that sink's
-  clock (only the sink's) 50 ppm fast or slow per ms of error, at most 300 ppm (0.5 cent, ASSUMED inaudible), so AoO's
-  resampler drains or fills it without a gap. Nothing for 1 s after a stream starts or the depth changes. A higher gain
-  oscillates (AoO's rate estimate lags 3-4 s). Tests: `test_aoo_session` (a 4 ms step of the path's delay), `test_simulation`.
+  clock (only the sink's) 50 ppm fast or slow per ms of the error expected 3 s later (`recenterLeadSeconds`: the average
+  plus its slope over the last second), at most 300 ppm (0.5 cent, ASSUMED inaudible), so AoO's resampler drains or fills
+  it without a gap. Steering on the error itself drained the fill 0.5 ms below the depth on a board, and its jitter then
+  underran. Nothing for 1 s after a stream starts. A higher gain oscillates (AoO's rate estimate lags 3-4 s); an integral
+  term was tried and dropped (it overshot). Tests: `test_aoo_session` (a 4 ms step of the path's delay), `test_simulation`.
   Live log: `fill`, `min` (the lowest fill of the last whole 5 s window, kept by the network thread), `depth`, `recentering`.
 - Only the network thread calls into AoO; `AooSession::stats()` (any thread) reads what that thread publishes (active
   streams, fill ratio, drift). Never ask an AoO sink anything from another thread: on ESP-IDF a sink's per-source lock is a

@@ -38,3 +38,12 @@ TEST_CASE("An underrun raises the jitter buffer up to the configured depth") {
     CHECK(backoffSinkLatency(0.002, p) == doctest::Approx(0.002 * 1.5 + block));
     CHECK(backoffSinkLatency(0.004, p) == doctest::Approx(0.005));
 }
+
+TEST_CASE("A quiet time lowers the jitter buffer a step, not below the measured depth") {
+    LatencyPolicy p;
+    const double block = 64.0 / 48000.0;
+    // The inverse of the backoff
+    CHECK(lowerSinkLatency(backoffSinkLatency(0.002, p), 0.001, p) == doctest::Approx(0.002));
+    CHECK(lowerSinkLatency(0.005, 0.004, p) == doctest::Approx(0.004));
+    CHECK(lowerSinkLatency(0.002, 0.0, p) == doctest::Approx(block));
+}

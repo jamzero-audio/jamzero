@@ -291,9 +291,9 @@ TEST_CASE("the jitter buffer fill comes back to the depth after the network dela
             MESSAGE("step " << stepMs << " ms, recenter " << recenter << ": fill " << fillBefore * 1000.0 << " -> "
                             << s.jitterBufferFillSeconds * 1000.0 << " ms, rate " << s.recenterPpm << " ppm, underruns "
                             << s.bufferUnderruns);
-            CHECK(fillBefore == doctest::Approx(0.010).epsilon(0.1));
+            CHECK(std::abs(fillBefore - 0.010) < 0.001);
             if (recenter) {
-                CHECK(s.jitterBufferFillSeconds == doctest::Approx(0.010).epsilon(0.05));
+                CHECK(std::abs(s.jitterBufferFillSeconds - 0.010) < 0.0005);
             } else {
                 CHECK(std::abs(s.jitterBufferFillSeconds - 0.010) > 0.003);
             }
@@ -306,4 +306,61 @@ TEST_CASE("the jitter buffer fill comes back to the depth after the network dela
             for (size_t sec = 5; sec < 60; ++sec) CHECK(tk::rms(p.received, sec * kRate, (sec + 1) * kRate) > 0.3);
         }
     }
+}
+
+TEST_CASE("the recentering drains a surplus without going below the depth") {
+    // A stream that settled 2 ms above a 3 ms depth (as after a start at 5 ms): AoO's rate estimate lags the stamps by
+    // 3-4 s, and steering on the fill itself drained it about 0.15 ms below the depth here (0.5 ms on a board)
+    AooSessionConfig cfg;
+    cfg.sinkLatencySeconds = 0.003;
+    Pair p(cfg, idealLink(2.5));
+    const tk::Signal sent = tk::makeSine(440.0, 0.5, kRate, 60 * kRate);
+    const size_t step = 4 * kRate / kBlock, half = kRate / 2 / kBlock, end = sent.size() / kBlock;
+    p.run(sent, 0, step);
+    p.net.setLink(p.epA, p.epB, idealLink(0.5));
+    double lowest = 1.0;
+    for (size_t k = step; k < end; k += half) {
+        p.run(sent, k, std::min(end, k + half));
+        lowest = std::min(lowest, p.b->stats().jitterBufferFillSeconds);
+    }
+    const auto s = p.b->stats();
+    MESSAGE("lowest average fill " << lowest * 1000.0 << " ms, last " << s.jitterBufferFillSeconds * 1000.0 << " ms");
+    CHECK(lowest > 0.003 - 0.00005);
+    CHECK(std::abs(s.jitterBufferFillSeconds - 0.003) < 0.0003);
+    CHECK(s.bufferUnderruns == 0);
+}
+
+TEST_CASE("a depth an underrun raised comes back down after a quiet time, without a gap") {
+    AooSessionConfig cfg;
+    cfg.sinkLatencySeconds = 0.005;
+    cfg.adaptiveLatency = true;
+    cfg.probeSeconds = 1.0;
+    cfg.latencyQuietSeconds = 5.0;
+    Pair p(cfg, idealLink(0.5));
+    const tk::Signal sent = tk::makeSine(440.0, 0.5, kRate, 100 * kRate);
+    const size_t sec = kRate / kBlock, end = sent.size() / kBlock;
+    p.run(sent, 0, 20 * sec);  // probe, then the fill settles at the measured depth
+    const double measured = p.b->stats().sinkLatencySeconds;
+    REQUIRE(measured < 0.005);
+    // The route gets 6 ms longer for a moment: the buffer runs dry, the depth goes up (and the 6 ms that arrive at once when
+    // it is short again are drained at 300 ppm at most: about 40 s)
+    p.net.setLink(p.epA, p.epB, idealLink(6.5));
+    p.run(sent, 20 * sec, 21 * sec);
+    p.net.setLink(p.epA, p.epB, idealLink(0.5));
+    p.run(sent, 21 * sec, 23 * sec);
+    const auto raised = p.b->stats();
+    REQUIRE(raised.bufferUnderruns >= 1);
+    CHECK(raised.sinkLatencySeconds > measured + 0.001);
+    p.run(sent, 23 * sec, end);
+    const auto s = p.b->stats();
+    MESSAGE("depth measured " << measured * 1000.0 << " ms, after the underrun " << raised.sinkLatencySeconds * 1000.0
+                              << " ms, at the end " << s.sinkLatencySeconds * 1000.0 << " ms, fill "
+                              << s.jitterBufferFillSeconds * 1000.0 << " ms, changes " << s.latencyChanges);
+    CHECK(s.sinkLatencySeconds == doctest::Approx(measured));
+    // Within the recentering's dead band (0.5 ms), never below the depth
+    CHECK(s.jitterBufferFillSeconds > measured - 0.0001);
+    CHECK(s.jitterBufferFillSeconds < measured + 0.0006);
+    CHECK(s.bufferUnderruns == raised.bufferUnderruns);
+    // The steps down only moved the recentering's target: every second after the underrun plays
+    for (size_t t = 24; t < 100; ++t) CHECK(tk::rms(p.received, t * kRate, (t + 1) * kRate) > 0.3);
 }

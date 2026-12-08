@@ -30,6 +30,9 @@ struct AooSessionConfig {
     bool recenter = true;
     double recenterPpmPerMs = 50.0;  // per ms of error: AoO's rate estimate lags 3-4 s, so 80 and more oscillated (sim)
     double recenterMaxPpm = 300.0;    // 0.5 cent of pitch at most (ASSUMED inaudible)
+    // The fill is steered on where it will be this long from now (its slope over the last second): AoO's rate estimate lags
+    // 3-4 s, so steering on the fill itself drained it 0.5 ms below the depth on a board, and the next jitter underran
+    double recenterLeadSeconds = 3.0;  // ASSUMED from that lag
     bool resendEnabled = true;          // retransmission requests for lost blocks
     double resendBufferSeconds = 0.25;  // source side history kept for retransmission
     uint32_t packetSizeBytes = 0;       // 0 = AoO default
@@ -37,9 +40,12 @@ struct AooSessionConfig {
     uint32_t rxRingBlocks = 16;         // AoO sink -> audio thread queue depth
     uint32_t rxPrefillBlocks = 1;       // blocks of silence queued at start; adds this much latency
     // Measured jitter buffer (latency_policy.hpp): sinkLatencySeconds is the start value and the ceiling; each new source is
-    // pinged for probeSeconds, then the depth drops to what the link needs; an underrun raises it again
+    // pinged for probeSeconds, then the depth drops to what the link needs; an underrun raises it again, and each
+    // latencyQuietSeconds without one lowers it a step back towards the measured depth. With the recentering on, a depth
+    // change only moves the fill's target (no AoO reset, no gap): AoO keeps sinkLatencySeconds as its own start depth
     bool adaptiveLatency = false;
     double probeSeconds = 2.0;
+    double latencyQuietSeconds = 30.0;  // ASSUMED
     double latencyMargin = 2.0;  // ASSUMED, see LatencyPolicy
 };
 

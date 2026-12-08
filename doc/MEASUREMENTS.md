@@ -97,6 +97,21 @@ run; not explained yet). The live log's `min` is the lowest fill of the last who
 used to be reset by every `stats()`, and with three readers (the status line, the screen, the control protocol) the status line
 often found nothing (it printed -1000).
 
+Overshoot and a depth stuck at 5 ms (two boards on a direct cable, room of two, main at 78d2a91): after a boot the
+probe sets about 3 ms, the stream had settled about 2 ms above it, and the recentering drained it: A's 1 s average fill went
+4.76 (+89 ppm), 3.75, 2.84 (0 ppm), 2.42 ms for a 2.98 ms depth, its 5 s minimum 1.58 then 0.16 ms; on an earlier boot one
+underrun at about 55 s raised A's depth to 5 ms for good. AoO's rate estimate lags the stamps, so the fill kept falling after the
+rate came back to 0. The simulator shows the same (`test_aoo_session`, 2 ms above a 3 ms depth): lowest average 2.85 ms. Steering
+on the error 3 s ahead (`recenterLeadSeconds`): lowest 3.06 ms in the simulator; on the boards (200 s) B settled at 3.26-3.30 ms
+for 3.21 (it ended at 2.1-2.4 before), A at 2.83-3.19 for 3.06-3.22, no drift below the depth. An integral term (4 ppm per ms and
+second) was tried: it held its bias in the dead band and drained the simulator's fill to 2.44 ms; dropped. The depth now comes back
+down: after a raise to 5 ms, A went back to 3.22 ms 30 s later (t = 162 s).
+
+What remains on A: its fill swings about 1 ms under its average in every 5 s window (B's under 0.1 ms), with dips to 0.6-0.9 ms
+every 20-50 s, and it underran at about 130 s and 218 s (depth 5 ms again, each time back down 30 s later). A was playing the FIR
+amp clean at 50% of its block (B: LSTM 12 + cab at 10%, mode not checked) and, once in the room, had one block at 220-260% of
+the budget in almost every 5 s window (none before the room started, none on B). Not explained yet.
+
 ### AoO called from one thread only
 
 Only the network thread calls into AoO; `AooSession::stats()` (any thread) reads what that thread publishes (active streams, fill

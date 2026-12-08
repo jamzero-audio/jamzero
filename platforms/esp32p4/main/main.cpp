@@ -1461,14 +1461,13 @@ void controlTaskMain(void*) {
     // The network task runs as soon as the audio task has taken or queued its blocks
 #if CONFIG_JAMZERO_RAW_UDP
     a.transport.setWake(countWake, nullptr);
-    if (false) {
 #else
     if (xTaskCreatePinnedToCore(netWakeTaskMain, "net-wake", 3072, nullptr, kNetworkPriority + 1, &a.netWakeTask, kControlCore) == pdPASS) {
         a.transport.setWake(wakeNetwork, a.netWakeTask);
-#endif
     } else {
         std::printf("network wake unavailable: the network task polls every millisecond\n");
     }
+#endif
     xTaskCreatePinnedToCore(audioTaskMain, "audio", 12288, nullptr, kAudioPriority, &a.audioTask, kAudioCore);
     // 16 KB: with AoO's network client built in, AoO keeps larger packet buffers on the stack when it sends (8 KB overflowed in send_ping)
     TaskHandle_t netTask = nullptr;
@@ -1593,45 +1592,50 @@ void controlTaskMain(void*) {
         {
             // Where core 0's time went since the last status, per task (FreeRTOS run-time statistics, microseconds): the screen
             // (priority 2) gets what the network, control, player and security tasks leave
-            static std::vector<std::pair<TaskHandle_t, uint32_t>> lastRun;
+            // Never uxTaskGetSystemState: it scans every task's unused stack while it holds the kernel lock (3.4-4 ms with
+            // the tasks of a room), and the audio task, waking the network task, waited for that lock: a block at 220-260%
+            // of the budget at every status line. Each task is looked up by name (a short walk of the lists), its run time
+            // read without a stack scan, and its stack scanned outside the lock. The status runs on the control task, which
+            // also runs every command, so no node (and none of its threads) is torn down meanwhile.
+            static constexpr const char* kTaskNames[] = {"IDLE0", "IDLE1", "audio", "net", "net-wake", "ui", "touch", "control",
+                                                         "ctl-serial", "ctl-tcp", "player", "recorder", "room-sec", "room-srv",
+                                                         "emac_rx", "tiT", "sys_evt", "esp_timer", "Tmr Svc", "ipc0", "ipc1", "main"};
+            static constexpr size_t kTaskCount = sizeof(kTaskNames) / sizeof(kTaskNames[0]);
+            static uint32_t lastRun[kTaskCount] = {};
             static uint32_t lastTotal = 0;
-            UBaseType_t count = uxTaskGetNumberOfTasks();
-            std::vector<TaskStatus_t> tasks(count + 4);
-            configRUN_TIME_COUNTER_TYPE total = 0;
-            count = uxTaskGetSystemState(tasks.data(), static_cast<UBaseType_t>(tasks.size()), &total);
-            const uint32_t window = static_cast<uint32_t>(total) - lastTotal;  // one core's time (the counter runs once for all)
+            const uint32_t total = static_cast<uint32_t>(portGET_RUN_TIME_COUNTER_VALUE());
+            const uint32_t window = total - lastTotal;  // one core's time (the counter runs once for all)
             std::vector<std::pair<uint32_t, std::string>> core0;
-            std::vector<std::pair<TaskHandle_t, uint32_t>> nowRun;
-            for (UBaseType_t i = 0; i < count; ++i) {
-                const TaskStatus_t& t = tasks[i];
-                const uint32_t run = static_cast<uint32_t>(t.ulRunTimeCounter);
-                nowRun.emplace_back(t.xHandle, run);
-                const BaseType_t core = xTaskGetCoreID(t.xHandle);
-                if (core != 0 && core != tskNO_AFFINITY) continue;  // core 0's tasks, and the unpinned ones (marked *)
-                uint32_t before = 0;
-                for (const auto& [h, r] : lastRun) if (h == t.xHandle) before = r;
-                core0.emplace_back(run - before, std::string(t.pcTaskName) + (core == tskNO_AFFINITY ? "*" : ""));
-            }
-            // Every task whose stack has less than 2 KB left (name, core, bytes never used)
+            uint32_t core0Listed = 0;
             std::printf("  stacks under 2 KB unused:");
-            for (UBaseType_t i = 0; i < count; ++i) {
-                if (tasks[i].usStackHighWaterMark < 2048) {
-                    std::printf(" %s(%d) %u", tasks[i].pcTaskName, static_cast<int>(xTaskGetCoreID(tasks[i].xHandle)),
-                                static_cast<unsigned>(tasks[i].usStackHighWaterMark));
+            for (size_t i = 0; i < kTaskCount; ++i) {
+                TaskHandle_t h = xTaskGetHandle(kTaskNames[i]);
+                if (!h) continue;
+                TaskStatus_t t{};
+                vTaskGetInfo(h, &t, pdFALSE, eRunning);  // no stack scan, no state query
+                const uint32_t run = static_cast<uint32_t>(t.ulRunTimeCounter);
+                const BaseType_t core = xTaskGetCoreID(h);
+                if (core == 0 || core == tskNO_AFFINITY) {  // core 0's tasks, and the unpinned ones (marked *)
+                    core0.emplace_back(run - lastRun[i], std::string(kTaskNames[i]) + (core == tskNO_AFFINITY ? "*" : ""));
+                    core0Listed += run - lastRun[i];
                 }
+                lastRun[i] = run;
+                const unsigned spare = static_cast<unsigned>(uxTaskGetStackHighWaterMark(h));
+                if (spare < 2048) std::printf(" %s(%d) %u", kTaskNames[i], static_cast<int>(core), spare);
             }
             std::printf("\n");
-            lastRun = std::move(nowRun);
-            lastTotal = static_cast<uint32_t>(total);
-            if (window > 0 && lastTotal != window) {
+            if (lastTotal != 0 && window > 0) {
                 std::sort(core0.begin(), core0.end(), [](const auto& x, const auto& y) { return x.first > y.first; });
                 std::printf("  core 0:");
-                for (size_t i = 0; i < core0.size() && i < 12; ++i) {
-                    if (core0[i].first * 1000ull / window < 2) break;  // under 0.2%
-                    std::printf(" %s %.1f%%", core0[i].second.c_str(), core0[i].first * 100.0 / window);
+                for (const auto& [run, name] : core0) {
+                    if (run * 1000ull / window < 2) break;  // under 0.2%
+                    std::printf(" %s %.1f%%", name.c_str(), run * 100.0 / window);
                 }
+                // Tasks not in the list (a new one: add its name)
+                if (window > core0Listed && (window - core0Listed) * 1000ull / window >= 2) std::printf(" unlisted %.1f%%", (window - core0Listed) * 100.0 / window);
                 std::printf("\n");
             }
+            lastTotal = total;
             // Inside the sends: datagrams and time in sendto, and the room encryption's seals and opens (deltas over the window)
             {
                 static uint64_t lastSent = 0, lastSendNs = 0, lastSealNs = 0, lastSealed = 0, lastOpenNs = 0, lastOpened = 0;

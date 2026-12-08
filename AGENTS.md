@@ -326,7 +326,10 @@ settings); the figures behind it, and what was tried and dropped, are in [doc/ME
   In live mode every command (screen, USB cable, TCP) runs on the control task (`esp_commands.hpp`: the others hand it
   over and wait), the only task with a large internal stack (48 KB). The serial and TCP control threads keep 16 KB; the
   screen has no worker of its own (a large internal stack created late fails once internal RAM is fragmented). The live
-  status prints every control-side stack's unused bytes.
+  status prints every control-side stack's unused bytes. Never `uxTaskGetSystemState` (nor `vTaskList` or
+  `vTaskGetRunTimeStats`) in live mode: it scans every task's stack under the kernel lock (3.4-4 ms), and the audio task
+  waits for that lock when it wakes the network task (a block at 250% every status line in a room). The `core 0:` line
+  reads the tasks of a list by name (`kTaskNames` in `main.cpp`; a new task shows as `unlisted` until added).
 - Internal RAM on the P4: `CONFIG_SPIRAM_MALLOC_ALWAYSINTERNAL` is 1024 (blocks under it go to internal RAM first).
   `NodeController::build` frees retired node instances before it builds a new one, and the live loop does it every 5 s (three
   instances at once exhausted internal RAM). AoO is built with `AOO_CUSTOM_ALLOCATOR` and allocates in PSRAM

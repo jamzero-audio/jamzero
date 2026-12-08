@@ -107,10 +107,15 @@ for 3.21 (it ended at 2.1-2.4 before), A at 2.83-3.19 for 3.06-3.22, no drift be
 second) was tried: it held its bias in the dead band and drained the simulator's fill to 2.44 ms; dropped. The depth now comes back
 down: after a raise to 5 ms, A went back to 3.22 ms 30 s later (t = 162 s).
 
-What remains on A: its fill swings about 1 ms under its average in every 5 s window (B's under 0.1 ms), with dips to 0.6-0.9 ms
-every 20-50 s, and it underran at about 130 s and 218 s (depth 5 ms again, each time back down 30 s later). A was playing the FIR
-amp clean at 50% of its block (B: LSTM 12 + cab at 10%, mode not checked) and, once in the room, had one block at 220-260% of
-the budget in almost every 5 s window (none before the room started, none on B). Not explained yet.
+What remained on A: its fill swung about 1 ms under its average in every 5 s window (B's under 0.1 ms), with dips to 0.6-0.9 ms
+every 20-50 s, and it underran at about 130 s and 218 s (depth 5 ms again, each time back down 30 s later). Once in the room, A
+(FIR amp clean, 50% of its block; B: LSTM 12 + cab, 10%) had one block at 220-260% of the budget in almost every 5 s window, always
+while the previous status lines printed, never during a screen redraw. The cause was the live log's per-task line: FreeRTOS's
+`uxTaskGetSystemState` held the kernel lock for 3.4-4.0 ms (20 tasks: it scans each task's unused stack inside the lock), and
+the audio task, waking the network task at every block of a room, waited for that lock. Each task is now looked up by name and
+read without the scan (`vTaskGetInfo`, its stack scanned with `uxTaskGetStackHighWaterMark` outside the lock). After (200 s, both
+boards from boot): A's worst block in the room 78% of the budget, 0 over; A's 5 s minimum fill within 0.1 ms of its average
+(3.16-3.28 ms for a 3.12 ms depth), B 3.53-3.59 for 3.22; no underrun, depths stayed at the measured 3.1-3.2 ms.
 
 ### AoO called from one thread only
 

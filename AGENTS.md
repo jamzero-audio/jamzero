@@ -231,8 +231,13 @@ settings); the figures behind it, and what was tried and dropped, are in [doc/ME
 - Bursts after a pause of the network task: AoO's jitter buffer room is the configured latency plus
   `AooSessionConfig::sinkBurstSeconds` (30 ms, adds no latency; AoO's fill ratio is of that room, so the live log's fill
   reads lower) and lwIP keeps 32 datagrams per UDP socket (`sdkconfig.defaults`; a build folder made before keeps its own
-  value). A pause still plays as silence for its length. Not done: the desktop node still polls; the received block could be
-  made later and mixed after the chain (less age, a lost block if late).
+  value). A pause still plays as silence for its length. Not done: the received block could be made later and mixed after
+  the chain (less age, a lost block if late).
+- Desktop node wake (`DesktopNode`): its audio thread wakes the network thread through a self-pipe (one byte, at most one
+  waiting) that the network thread `poll`s with the socket, 1 ms at most. It used to wait on the socket's `SO_RCVTIMEO`,
+  which Linux rounds up to the kernel's tick (4 ms on the Nantes server): a received block was made only when the next
+  datagram came, and about one block in 75 was late (10 clicks a second heard from a board). macOS kept 1 ms, so
+  `test_desktop_node` cannot show it there (it checks under 1 block in 200 missing).
 - Housekeeping of the pump (`AudioNode::networkPump`): the clock pings, the security engine, the room server and the discovery
   run at most every 2 ms (their deadlines are tens of milliseconds or more), the AoO session and its time stamp at every pump.
   The parts' time is `AudioNode::pumpProfile()` (live log: `pump parts`, room bench). Every time per part (the pump's, AoO's

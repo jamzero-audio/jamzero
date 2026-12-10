@@ -107,6 +107,8 @@ private:
     std::unique_ptr<node::NodeController> controller_;
 
     std::atomic<bool> running_{false};
+    int wakePipe_[2] = {-1, -1};          // the audio thread's wake: one byte into the pipe the network thread polls with the socket
+    std::atomic<bool> wakePending_{false};  // at most one byte waits in the pipe
     std::thread network_;
     std::thread service_;
 

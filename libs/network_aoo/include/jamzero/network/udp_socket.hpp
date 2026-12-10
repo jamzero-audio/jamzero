@@ -55,6 +55,8 @@ public:
     }
 
     bool isOpen() const noexcept { return fd_.load(std::memory_order_acquire) >= 0; }
+    // The descriptor, for a receive loop that waits on it with others (poll); -1 when closed
+    int fd() const noexcept { return fd_.load(std::memory_order_acquire); }
     bool ready() const noexcept override { return isOpen(); }
     uint16_t port() const noexcept { return port_; }
     // What wake() calls on the audio thread (it must be real-time safe); nullptr: nothing

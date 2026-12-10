@@ -1,6 +1,7 @@
 add_library(jamzero_audiobus STATIC
     src/routing.cpp
     src/audio_bus.cpp
+    src/concealment.cpp
 )
 add_library(jamzero::audiobus ALIAS jamzero_audiobus)
 target_include_directories(jamzero_audiobus PUBLIC include)

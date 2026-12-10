@@ -55,6 +55,16 @@ buffer underruns, network task never paused over 1.2 ms (live log: `network task
 120 `describe` replies (15 KB each) on the serial link. A select() over the socket and an eventfd was tried first and again later:
 with a 1 ms timeout it did not sleep, and the network task took all of core 0.
 
+### Packet loss concealment
+
+Host (Apple silicon), `test_concealment`, 48 kHz, blocks of 64, one block dropped and its samples never played (as when a late
+block is trimmed). Largest sample-to-sample step around the gap (a click is a step far above the signal's own): a 220 Hz tone at
+0.5, 0.01448 with the concealment against 0.01440 for the tone itself, the concealed block within 0.003 of the tone; a plucked
+low E (six harmonics, decaying), 0.0029 against 0.0029 for the note, and 0.142 with the former fade-out (49 times the note's
+step); two blocks dropped, 0.0088 against 0.0088, within 0.0026 of a note at 0.27. Before the level correction and the spread
+join the plucked note stepped 1.5 to 3 times its own step at the join. Not measured: the search's time on the P4, a listening
+test, chords and noisy sources (a mix, a distorted guitar), losses on the boards.
+
 ### Pauses of the network task
 
 Pauses of the network task (measured with a task holding core 0 for 15 ms every 2 s, 55 s): AoO's jitter buffer held twice the

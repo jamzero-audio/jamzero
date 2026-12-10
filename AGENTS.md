@@ -60,8 +60,18 @@ settings); the figures behind it, and what was tried and dropped, are in [doc/ME
   (touch, desktop, plugin, future controls). No RTNeural, AoO, LVGL or ESP-IDF here.
 - `audiobus`: mono and stereo sources, per-stream gain, mute and pan, local monitoring, master gain, stereo mix, optional processor per input.
   Rules: no network feedback loops; local monitoring never goes through the network; guitar DSP only on the guitar input; gains smoothed;
-  defined behavior for a missing block (the last one faded out once, then silence); bounded buffers; no allocation in `process()`; no virtual
-  call per sample. It does not know how packets travel. Stress configurations (1, 4, 8, 16 sources) are tests, not P4 capacities.
+  defined behavior for a missing block (concealed on a network input, below; a local one: the last block faded out once, then
+  silence); bounded buffers; no allocation in `process()`; no virtual call per sample. It does not know how packets travel.
+  Stress configurations (1, 4, 8, 16 sources) are tests, not P4 capacities.
+- Packet loss concealment (`audiobus/concealment.hpp`, `Concealer`, every network input): a block that is missing (lost, late
+  in AoO's jitter buffer, or not made in time by the network thread) is replaced by the last period of what was heard (lag
+  2.5-25 ms whose past best matches the last 5 ms: a search on a copy decimated to 6 kHz, then at full rate around it),
+  repeated from where the sound stopped, scaled at each repetition by the level change over a period, the step at the join
+  spread over 0.67 ms. Held 10 ms, faded over 10 ms, then silence; the next real block comes in with a 1 ms crossfade (from
+  silence after a long gap). It needs 7.5 ms heard. The figures are ASSUMED (no listening test). It used to replay the last
+  block from its start with a fade-out and the next one came back at once: two steps in 1.33 ms, a click. History about 8 KB
+  per channel and input. Cost: the search runs once per gap, about 30,000 multiply-adds (ASSUMED 0.1-0.2 ms on the P4, not
+  measured). `test_concealment` (figures in `doc/MEASUREMENTS.md`). No redundancy or FEC on the network.
 - `dsp`: portable processors (gain, bypass, gate, biquads, EQ, limiter, convolver, rate converter, the stage effects). No ESP-IDF, FreeRTOS,
   JUCE, LVGL, AoO or storage. Convolution: short FIR or partitioned FFT, never an unbounded direct FIR; it reports rate, IR length, memory,
   block size, latency and cost.

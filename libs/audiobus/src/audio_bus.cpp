@@ -4,6 +4,7 @@
 #include <cmath>
 #include <cstring>
 
+#include "jamzero/audiobus/concealment.hpp"
 #include "jamzero/dsp/db.hpp"
 
 namespace jamzero::audiobus {
@@ -32,6 +33,7 @@ struct AudioBus::Input {
 
     dsp::SmoothedValue gainL;
     dsp::SmoothedValue gainR;
+    std::unique_ptr<Concealer> concealer;  // network inputs only
 
     bool submitted = false;      // audio handed over for the coming block
     bool presentLast = false;    // audio was processed in the last block
@@ -79,6 +81,10 @@ bool AudioBus::configure(const RoutingSpec& spec, uint32_t sampleRate, uint32_t 
         in->pan.store(s.pan);
         in->muted.store(s.muted);
         in->monitor.store(s.monitor);
+        if (s.origin == InputOrigin::Network) {
+            in->concealer = std::make_unique<Concealer>();
+            in->concealer->prepare(sampleRate, s.channels, maxBlockFrames);
+        }
         in->gainL.prepare(sampleRate, kRampSeconds);
         in->gainR.prepare(sampleRate, kRampSeconds);
         const float lin = s.muted ? 0.0f : dsp::dbToLinear(db);
@@ -137,6 +143,7 @@ void AudioBus::process(AudioBlock& out) noexcept {
             AudioProcessor* chain = in.processor.load(std::memory_order_acquire);
             AudioBlock block{in.channelPtr, channels, in.pendingFrames, in.pendingPosition};
             if (chain != nullptr) chain->process(ConstAudioBlock(block), block);
+            if (in.concealer) in.concealer->onReal(in.channelPtr, activeFrames);  // crossfades from a concealment
 
             float peak = 0.0f;
             for (uint32_t c = 0; c < channels; ++c) {
@@ -147,13 +154,22 @@ void AudioBus::process(AudioBlock& out) noexcept {
             in.everPresent = true;
             in.lastFrames = activeFrames;
         } else {
-            // Missing block: replay the last block once with a linear fade-out, then silence
             if (in.everPresent) in.blocksMissed.fetch_add(1, std::memory_order_relaxed);
-            if (!in.presentLast) continue;
-            in.presentLast = false;
-            fadeOut = true;
-            activeFrames = std::min(in.lastFrames, frames);
-            in.peak.store(0.0f, std::memory_order_relaxed);
+            if (in.concealer) {
+                // Missing network block: the concealment continues the sound, then fades (Concealer)
+                in.presentLast = false;
+                in.peak.store(0.0f, std::memory_order_relaxed);
+                if (!in.everPresent || !in.concealer->conceal(in.channelPtr, frames)) continue;
+                activeFrames = frames;
+                in.lastFrames = frames;
+            } else {
+                // Missing local block: replay the last block once with a linear fade-out, then silence
+                if (!in.presentLast) continue;
+                in.presentLast = false;
+                fadeOut = true;
+                activeFrames = std::min(in.lastFrames, frames);
+                in.peak.store(0.0f, std::memory_order_relaxed);
+            }
         }
 
         const bool monitored = in.monitor.load(std::memory_order_relaxed);

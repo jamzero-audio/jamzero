@@ -139,23 +139,45 @@ TEST_CASE("master gain, mute and limiter act on the final mix") {
     CHECK(tk::peak(m.ch(0)) < 1e-4);
 }
 
-TEST_CASE("a missing network block is faded out once, then replaced by silence") {
+TEST_CASE("a missing network block is concealed, a long gap fades to silence") {
     RoutingSpec spec;
     spec.inputs = {network(5)};
     AudioBus bus;
     REQUIRE(bus.configure(spec, kRate, kBlock));
     settle(bus, {{5, 0.5f}});
 
+    // The steady level goes on through the missing block (Concealer; test_concealment covers tones and notes)
     Buf master(2, kBlock);
     AudioBlock out = master.block();
-    bus.process(out);  // no submission: concealment block
+    bus.process(out);
+    CHECK(master.ch(0)[0] == doctest::Approx(0.5f).epsilon(0.05));
+    CHECK(master.ch(0)[kBlock - 1] == doctest::Approx(0.5f).epsilon(0.05));
+
+    // Held 10 ms, faded over 10 ms: silent after 20 ms
+    for (int i = 0; i < 16; ++i) {
+        AudioBlock o = master.block();
+        bus.process(o);
+    }
+    CHECK(tk::peak(master.ch(0)) == 0.0);
+    CHECK(bus.inputStats(5).blocksMissed >= 17);
+}
+
+TEST_CASE("a missing local block is faded out once, then replaced by silence") {
+    RoutingSpec spec;
+    spec.inputs = {local(5)};
+    AudioBus bus;
+    REQUIRE(bus.configure(spec, kRate, kBlock));
+    settle(bus, {{5, 0.5f}});
+
+    Buf master(2, kBlock);
+    AudioBlock out = master.block();
+    bus.process(out);
     CHECK(master.ch(0)[0] == doctest::Approx(0.5f).epsilon(0.05));
     CHECK(master.ch(0)[kBlock - 1] < 0.05f);
 
     AudioBlock out2 = master.block();
     bus.process(out2);
     CHECK(tk::peak(master.ch(0)) == 0.0);
-    CHECK(bus.inputStats(5).blocksMissed >= 2);
 }
 
 TEST_CASE("unknown or mismatched submissions are refused") {

@@ -6,6 +6,7 @@
 
 #include "driver/uart.h"
 #include "driver/uart_vfs.h"
+#include "esp_heap_caps.h"
 #include "esp_pthread.h"
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
@@ -77,6 +78,9 @@ bool startTcpControl(control::Api& api, const control::SessionConfig& config, ui
     // ESP-IDF's default std::thread stack is 3 KB
     esp_pthread_cfg_t cfg = esp_pthread_get_default_config();
     cfg.stack_size = kStackBytes;
+    // Started once the network is up, when internal RAM may be too fragmented for 16 KB; it only reads and writes sockets (commands
+    // run on the control task), never the flash, so its stack is in PSRAM
+    cfg.stack_alloc_caps = MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT;
     cfg.prio = kPriority;
     cfg.pin_to_core = kCore;
     cfg.thread_name = "ctl-tcp";

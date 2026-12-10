@@ -1383,10 +1383,13 @@ void controlTaskMain(void*) {
         cfg.thread_name = "room-sec";
         esp_pthread_set_cfg(&cfg);
     });
-    // The room server client's thread (DNS, TCP to the server): core 0, below the network task; AoO puts 4 KB buffers on its stack
+    // The room server client's thread (DNS, TCP to the server): core 0, below the network task; AoO puts 4 KB buffers on its stack.
+    // It starts once the network is up: a 16 KB internal stack then failed when the cable came minutes after boot (internal RAM
+    // fragmented, "pthread: Failed to create task", abort); it never touches the flash, so its stack is in PSRAM
     network::setRoomServerThreadHook([] {
         esp_pthread_cfg_t cfg = esp_pthread_get_default_config();
         cfg.stack_size = 16384;
+        cfg.stack_alloc_caps = MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT;
         cfg.prio = 4;
         cfg.pin_to_core = kControlCore;
         cfg.thread_name = "room-srv";

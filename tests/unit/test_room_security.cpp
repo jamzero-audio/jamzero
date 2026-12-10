@@ -419,6 +419,23 @@ TEST_CASE("room security: a member that reboots is admitted again and sends as a
     CHECK(mesh.status(b).handshakesOk == 1);
 }
 
+TEST_CASE("room security: the coordinator reboots, its first key is taken again (its epochs start over)") {
+    // Seen between a board and a desktop node: the coordinator came back with the same member id (from its saved device secret)
+    // and keys numbered from epoch 1 again, which the other member refused for good (it already sent with an epoch 1 of that
+    // coordinator), so it went on sealing with a key nobody held any more and no audio passed either way
+    Mesh mesh;
+    const size_t a = mesh.add(100), b = mesh.add(200);
+    mesh.run(2000);
+    REQUIRE(allHearEachOther(mesh, {a, b}));
+    REQUIRE(mesh.status(b).coordinator == 100);
+    const uint32_t before = mesh.keys(b).send.id;
+    mesh.restart(a, 100);
+    mesh.run(6000);
+    CHECK(mesh.keys(b).send.id != before);
+    CHECK(mesh.keys(b).send.id == mesh.keys(a).send.id);
+    CHECK(allHearEachOther(mesh, {a, b}));
+}
+
 TEST_CASE("room security: replayed handshake messages admit nobody") {
     Mesh mesh;
     const size_t a = mesh.add(100), b = mesh.add(200);

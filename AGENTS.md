@@ -131,7 +131,7 @@ settings); the figures behind it, and what was tried and dropped, are in [doc/ME
     (held still 250 ms, so simultaneous joins make one key) and every 10 min, it draws a room key (id, epoch, 256-bit
     secret, RAM only), offers it to those members, and once they acknowledged (or 1.5 s) tells them to send with it. A
     member takes it only from its own coordinator, and only if its member list covers the members it hears (or after the
-    coordinator insisted for the peer timeout). Old keys still open for 5 s. A key reaches only the members it was made for:
+    coordinator insisted for the peer timeout). Old keys still open for 5 s. A member never goes back to an older epoch of its coordinator, except after a new handshake with it: a coordinator that restarted keeps its member id and counts epochs from 1 again (refused for good before, seen between a board and a desktop node). A key reaches only the members it was made for:
     a newcomer cannot read what was said before it joined, a member who left cannot read what follows the next key.
   - Data plane: every datagram the node sends (AoO, clock pings, room announces) is sealed once, whatever the number of
     recipients: "JZE" | version | key id (4) | sender (8) | sequence (6) | ChaCha12-Poly1305 | tag (16), 38 bytes more; the
@@ -237,7 +237,7 @@ settings); the figures behind it, and what was tried and dropped, are in [doc/ME
   waiting) that the network thread `poll`s with the socket, 1 ms at most. It used to wait on the socket's `SO_RCVTIMEO`,
   which Linux rounds up to the kernel's tick (4 ms on the Nantes server): a received block was made only when the next
   datagram came, and about one block in 75 was late (10 clicks a second heard from a board). macOS kept 1 ms, so
-  `test_desktop_node` cannot show it there (it checks under 1 block in 200 missing).
+  `test_desktop_node` cannot show it there (it only reports the blocks not ready).
 - Housekeeping of the pump (`AudioNode::networkPump`): the clock pings, the security engine, the room server and the discovery
   run at most every 2 ms (their deadlines are tens of milliseconds or more), the AoO session and its time stamp at every pump.
   The parts' time is `AudioNode::pumpProfile()` (live log: `pump parts`, room bench). Every time per part (the pump's, AoO's

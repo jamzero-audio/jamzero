@@ -460,6 +460,10 @@ void RoomSecurity::establish(Peer& peer, uint64_t nowMs) {
     peer.lastOfferMs = peer.lastActivateMs = 0;
     peer.lastPingMs = 0;
     peer.wipeHandshake();
+    // A new channel with the coordinator we follow: it may have restarted (same member id, epochs counted from 1 again), so its
+    // next key is taken whatever its epoch. The guard only kept an older Activate of the old channel from undoing a newer one;
+    // nothing of the old channel can be replayed into this one (new keys)
+    if (peer.id == sendKeyCoordinator_) sendKeyCoordinator_ = 0;
     ++stats_.handshakesOk;
     refund();
 }

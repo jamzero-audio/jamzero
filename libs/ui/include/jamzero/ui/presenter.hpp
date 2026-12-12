@@ -22,8 +22,10 @@ class UiPresenter {
 public:
     explicit UiPresenter(IUiBackend& backend, uint32_t messageDurationMs = 3000);
 
-    // Pulls the latest state and health; rebuilds the view model only if something changed
+    // Pulls the latest state and health: rebuilds the view model when the state snapshot changed, and otherwise at most every
+    // kIdleRebuildMs (health, device info), not at every frame; the version moves only if the view model changed
     void refresh(uint64_t nowMs);
+    static constexpr uint64_t kIdleRebuildMs = 500;
 
     const ViewModel& view() const { return view_; }
     // Increments whenever the view model content changes
@@ -157,6 +159,8 @@ private:
     std::string signature_;
     uint64_t version_ = 0;
     uint64_t nowMs_ = 0;
+    std::shared_ptr<const domain::DeviceState> builtFrom_;  // the snapshot of the last rebuild
+    uint64_t nextIdleRebuildMs_ = 0;
     uint64_t messageUntilMs_ = 0;
     // How much a counter of the node (since it started) grew in the last 10 s: the home screen shows late audio blocks and
     // dropped network blocks over that window, so one at start-up or at a preset change does not stay on screen for good

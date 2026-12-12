@@ -59,13 +59,9 @@ constexpr double kPickHighPass[2] = {0.736605, -1.403705};  // b0 and a1 at 44.1
 constexpr double kPickHz = 150.0, kPickReleaseHz = 25.0;    // follower rate at noon, release rate of the peak followers
 constexpr float kPickHoldDepth = 0.25f;                     // a drop smaller than this share of the level is ignored
 constexpr float kPickFloor = 1.9073486328125e-06f / 0.98322f;  // added to the rectified sidechain (2^-19 over the input scale of the reference)
-// Noise gate
+// Noise gate (dsp::NoiseReducerCore)
 constexpr double kHumSeconds = 0.02;                        // the hum canceller subtracts the signal 20 ms earlier (50 Hz and harmonics)
 constexpr double kGateLaw[2] = {32.0 / 3.0, 0.011462};      // sensitivity = 2^(1 + 32/3 (0.011462 - knob))
-constexpr float kGateOne = 1.0f - 1.0f / 8388608.0f;        // largest value of the detectors
-constexpr float kGateFloor = 1.0f / 2048.0f;                // lowest coefficient of the sliding low-pass (3.4 Hz)
-constexpr float kGateDead = 1.0f / 1024.0f;                 // level under which the hum detector sees nothing
-constexpr uint32_t kGateBlock = 64;                         // the hum detector is limited once per block of 64 samples at 44.1 kHz
 // Knob changes
 constexpr double kRampSeconds = 0.01;  // time the input and output gains take to reach a new setting (a choice: short enough to feel direct, long enough not to click)
 
@@ -557,10 +553,7 @@ FirAmp::Settings FirAmp::computeSettings(const FirAmpProfile& profile, uint32_t 
         const double boost = (p.cleanSense - 0.5) * kSenseSteps +
                              std::min(kPregainSlope * std::max(kDriveBase + kDriveRange * p.gain + (p.distortedSense - 0.5) * kSenseSteps - kPregainStart, 0.0), kPregainMax);
         const double sensitivity = std::min(std::pow(2.0, 1.0 + kGateLaw[0] * (kGateLaw[1] - p.noiseGate)), steps(boost));
-        s.gateLevel = static_cast<float>(512.0 * sensitivity);
-        s.gateDiff = static_cast<float>(256.0 * sensitivity);
-        s.gateRate = static_cast<float>(ratio);
-        s.gateBlock = static_cast<uint32_t>(std::lround(kGateBlock / ratio));
+        s.gate = dsp::NoiseReducerCore::settingsFor(sensitivity, sampleRate);
     }
     return s;
 }
@@ -597,7 +590,8 @@ FirAmp::FirAmp(const FirAmpProfile& profile, uint32_t sampleRate, bool design) :
         padTaps(post);
         pre_.set(pre);
         post_.set(post);
-        hum_.assign(static_cast<size_t>(std::lround(kHumSeconds * sampleRate)), 0.0f);
+        const size_t hum = static_cast<size_t>(std::lround(kHumSeconds * sampleRate));
+        gate_.allocate(hum, hum);
         rampGroups_ = static_cast<uint32_t>(std::max(1L, std::lround(kRampSeconds * sampleRate / kGroup)));
         reset();
         return;
@@ -612,7 +606,8 @@ FirAmp::FirAmp(const FirAmpProfile& profile, uint32_t sampleRate, bool design) :
     });
     pre_.set(pre);
     post_.set(designPost(profile, sampleRate));
-    hum_.assign(static_cast<size_t>(std::lround(kHumSeconds * sampleRate)), 0.0f);
+    const size_t hum = static_cast<size_t>(std::lround(kHumSeconds * sampleRate));
+    gate_.allocate(hum, hum);
     rampGroups_ = static_cast<uint32_t>(std::max(1L, std::lround(kRampSeconds * sampleRate / kGroup)));
     reset();
 }
@@ -624,11 +619,7 @@ void FirAmp::clearStage() noexcept {
 }
 
 void FirAmp::clearGate() noexcept {
-    std::fill(hum_.begin(), hum_.end(), 0.0f);
-    humPos_ = 0;
-    gateCount_ = 0;
-    gateDetector_ = gateHeld_ = gatePrev_ = gateLow1_ = gateLow2_ = 0.0f;
-    gateCoef_ = kGateFloor;  // the gate starts closed
+    gate_.clear();  // the gate starts closed
 }
 
 void FirAmp::clearCompressor() noexcept {
@@ -702,32 +693,6 @@ void FirAmp::process(const float* in, float* out, uint32_t n) noexcept {
         }
         out[i] = out_[fill_];
     }
-}
-
-// Noise gate: it does not turn the level down, it removes hum and treble while the signal is quiet
-float FirAmp::gate(float x) noexcept {
-    if (gateCount_ == 0) gateDetector_ = gateHeld_;
-    gateCount_ = gateCount_ + 1 >= s_.gateBlock ? 0 : gateCount_ + 1;
-    gateHeld_ = std::min(gateDetector_, kGateOne);
-
-    // Hum canceller: while the level is low the signal is replaced by (signal - signal 20 ms earlier) / 2
-    const float level = std::clamp(std::fabs(s_.gateLevel * x) - kGateDead, 0.0f, kGateOne);
-    gateDetector_ += s_.gateRate * (level * 0.25f - gateHeld_ * (1.0f / 512.0f));
-    const float open = std::min(2.0f * gateDetector_, kGateOne);
-    const float earlier = hum_[humPos_];
-    hum_[humPos_] = x;
-    humPos_ = humPos_ + 1 == hum_.size() ? 0 : humPos_ + 1;
-    const float m = 0.5f * (x * (1.0f + open) - earlier * (1.0f - open));
-
-    // Sliding low-pass: two one-poles whose coefficient rises with the sample-to-sample difference and falls as 1 / time
-    const float diff = std::min(std::fabs(s_.gateDiff * (m - gatePrev_)), kGateOne);
-    gatePrev_ = m;
-    gateCoef_ *= 1.0f - s_.gateRate * gateCoef_ * (1.0f / 64.0f) + 64.0f * diff;
-    gateCoef_ = std::clamp(gateCoef_, kGateFloor, kGateOne);
-    const float coef = s_.gateRate * gateCoef_ / (1.0f - (1.0f - s_.gateRate) * gateCoef_);  // the same corner at this sample rate
-    gateLow1_ += coef * (m - gateLow1_);
-    gateLow2_ += coef * (gateLow1_ - gateLow2_);
-    return gateLow2_;
 }
 
 // Saturation curve with its own clip level per polarity: linear below the knee, a parabola up to the clip level, then flat
@@ -840,7 +805,7 @@ void FirAmp::processGroup() noexcept {
     // Input filter, up to the curve input (1 = nominal clip level)
     for (int i = 0; i < kGroup; ++i) {
         float s = inputShelf_.run(s_.inputShelf, in_[static_cast<size_t>(i)]);
-        if (s_.gateOn) s = gate(s);
+        if (s_.gateOn) s = gate_.run(s_.gate, s);
         v[i] = tilt_.run(s_.tilt, highPass_.run(s_.highPass, s));
     }
     pre_.run(v);
@@ -887,7 +852,7 @@ CostEstimate FirAmp::estimateCost() const {
     // Ramps and the curve at the oversampled rate, then the gate, compressor and pick stages when they are on
     c.otherOpsPerSample = s_.over * (4.0 + 10.0 * paths) + (s_.gateOn ? 30.0 : 0.0) + (s_.compOn ? 12.0 : 0.0) + (s_.pickOn ? 24.0 : 0.0);
     c.modelBytes = (pre_.size() + post_.size()) * sizeof(float);
-    c.stateBytes = (2 * (pre_.size() + post_.size()) + hum_.size()) * sizeof(float);
+    c.stateBytes = (2 * (pre_.size() + post_.size()) + gate_.capacity()) * sizeof(float);
     c.latencySamples = kLatencySamples;
     return c;
 }

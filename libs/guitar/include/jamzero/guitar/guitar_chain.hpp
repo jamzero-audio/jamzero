@@ -1,6 +1,7 @@
 #pragma once
 
 #include <array>
+#include <atomic>
 #include <memory>
 #include <string>
 
@@ -11,6 +12,7 @@
 #include "jamzero/dsp/eq.hpp"
 #include "jamzero/dsp/gain.hpp"
 #include "jamzero/dsp/noise_gate.hpp"
+#include "jamzero/dsp/noise_reducer.hpp"
 #include "jamzero/dsp/stage_effect.hpp"
 #include "jamzero/dsp/stage_slot.hpp"
 #include "jamzero/guitar/neural_amp.hpp"
@@ -44,7 +46,9 @@ struct AmpKnobs {
 // Settings of one guitar preset; the model and cabinet IR are prepared separately and installed by the caller
 struct GuitarPreset {
     float inputTrimDb = 0.0f;
-    bool gateEnabled = false;
+    bool noiseEnabled = true;          // the noise block: noise reduction, then the hard gate when it is on
+    dsp::NoiseReducerParams noise;
+    bool gateEnabled = false;          // the hard gate (only within the noise block)
     dsp::NoiseGateParams gate;
     bool ampEnabled = true;
     AmpKnobs amp;
@@ -56,7 +60,7 @@ struct GuitarPreset {
     StageList post;  // between the EQ and the output gain
 };
 
-// Instrument input -> trim -> noise gate -> pre stages -> neural amp -> cabinet IR -> post EQ -> post stages -> output gain.
+// Instrument input -> trim -> noise reduction -> hard noise gate -> pre stages -> neural amp -> cabinet IR -> post EQ -> post stages -> output gain.
 // Every stage can be bypassed click-free. Presets, models and IRs change while audio runs.
 class GuitarChain final : public AudioProcessor {
 public:
@@ -99,11 +103,17 @@ public:
     // Sum of the enabled stages for the last applied preset
     CostEstimate estimateCost() const;
 
+    // Any thread: the gain measured from the noise block to the amp's output for quiet signals (dB), which the noise
+    // reduction follows
+    float followingGainDb() const noexcept { return followingDb_.load(std::memory_order_relaxed); }
+
     NeuralAmp& amp() { return amp_; }
     dsp::Convolver& cabinet() { return cab_; }
 
 private:
     dsp::Gain trim_{0.0f};
+    dsp::NoiseReducer reducer_;
+    dsp::Bypass reducerBypass_{reducer_, false};
     dsp::NoiseGate gate_;
     dsp::Bypass gateBypass_{gate_, true};
     NeuralAmp amp_;
@@ -116,10 +126,15 @@ private:
     dsp::Gain outputGain_{0.0f};
 
     void applyStages(const StageList& list, size_t firstSlot);
+    // Audio thread: updates the following gain from the power of a block before the stages and after the amp
+    void measureFollowingGain(const float* x, float before, uint32_t frames) noexcept;
 
     uint32_t sampleRate_ = 48000;
     uint32_t maxBlock_ = 64;
     GuitarPreset preset_;  // control thread copy for cost estimation
+    // Gain of the stages after the noise block, measured on quiet blocks (audio thread; published for reading)
+    float following_ = dsp::NoiseReducer::kReferenceGainDb;
+    std::atomic<float> followingDb_{dsp::NoiseReducer::kReferenceGainDb};
 };
 
 }  // namespace jamzero::guitar

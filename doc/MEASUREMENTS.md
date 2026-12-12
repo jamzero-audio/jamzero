@@ -275,6 +275,28 @@ threads): flash reads and writes switch the cache off, which a task with a PSRAM
 UI task reset the board in a loop). LVGL at -O3 draws a full screen in about 103 ms, at -Os in 112 ms: the time is not in LVGL's
 code generation (the waits for the 2D DMA per band, or the widget rebuild, not measured apart yet).
 
+Late blocks while the screen draws (board, live I2S, "AC30 Top Boost": NAM A2-Lite and a 2048-sample cab IR, no
+guitar, Home screen). The live log counts the blocks over budget that end while the UI task is in its update. At first: mean
+68-70%, worst 126-169%, 25-85 over per 5 s, nearly all while the screen drew, and windows of 5 s with none: the Home count
+"Audio: N late blocks" changed every 500 ms, each change a redraw, each redraw a few late blocks. Steps, each on the board:
+
+| Change | Mean | Over per 5 s | Redraw |
+|---|---|---|---|
+| Start (bands of 16 lines in PSRAM) | 68-70% | 25-85 | 22-25 ms |
+| Band and rotated copy in internal RAM | 68% | 0-13 | 22 ms |
+| 8-line band in the LP SRAM, 1 ms between bands | 68% | 0-18 | 75-80 ms |
+| The same without the DMA copy (screen frozen) | 68% | 2-9 | 79 ms |
+| Styles set only when they change (bands back in PSRAM) | 68% | 18-31 | 9.7 ms |
+| + view model built on a new state or every 250 ms | 64% | 18-52 | 9.7 ms |
+| + every 500 ms, the count changes once per sample | 63.5% | 10-25 | 10 ms |
+
+The copy is not the cause (no fewer late blocks without it): the CPU's drawing is, through the L2 cache the audio shares.
+Building the whole view model at every frame (50 a second, about 4.4 ms each in PSRAM) cost the audio 4 points of mean
+load by itself. Host: one count change redrew 37,560 pixels on Home (the tab bar restyled) and 166,320 on Presets (every row),
+now 4,152 and 0. Last run: no tx underrun in 60 s (the DMA's second buffer absorbs a block up to about 200%). The internal RAM
+bands were dropped (20 KiB of internal RAM, and a preset change then left 0 bytes free at worst). Not done: a redraw still
+costs one or two late blocks, so the count keeps itself alive.
+
 ### Touch
 
 does not match its axes: x runs along the 640-pixel side, both reversed, scales 1.36 and 0.70. The mapping is a fixed affine fit
@@ -551,6 +573,23 @@ audio, no shield): p99 46-48% of a 64-frame block, mean 238-252k cycles, 0 block
 was 102-105%. `estimateCost` (ASSUMED) still says 32%: below what the board measures.
 
 ## Effect stages
+
+### Noise reduction (the chain's noise block)
+
+- Host (`test_dsp`, `test_guitar_chain`, 48 kHz, simulated): at full reduction a 50 Hz hum with its 3rd and 5th harmonics
+  at -66 dBFS drops by more than 40 dB (117 dB: the low-pass takes it too), the 60 Hz setting does the same at 60 Hz, the
+  treble of white noise at -70 dBFS drops by 37.6 dB, a 196 Hz note at -12 dBFS passes at 80 dB SNR. The NAM A2-Lite
+  fixture amplifies noise at -70 dBFS by 23.2 dB (`followingGainDb`), the chain without an amp by 0.0 dB.
+- Board A (live firmware, preset Marshall 1959 Drive from the card, a FIR profile whose own gate is 0.12, guitar
+  plugged in and not played, input peak about -65 dBFS, RMS -72 dBFS): output peak at rest -63 dBFS with the reduction at
+  its default 6, -51 dBFS with the noise block off (over three 5 s status lines each, on, off and on again). Audio core: 51.9%
+  mean against 50.1%, so about 1.8% of the block for the reduction and the gain measurement. Not listened to yet; nothing
+  measured while playing.
+- Board A (playing): a NAM A2-Lite model (an AC30 Top Boost, 3 channels, from a package kept outside the
+  repository) with a 4x12 IR. With the IR at 8192 samples (171 ms): 81-85% mean, 218-531 blocks over per 5 s and 11-61 tx
+  underruns (crackles). Cut to 2048 samples (43 ms, a 256-sample fade; the energy left out is -34 dB): 68-70% mean, 25-85
+  blocks over per 5 s, 0 tx underruns. Noise block off: 67% mean, 50-56 over: the reduction costs about 2% there, the blocks
+  over come from the model and the cabinet.
 
 ### Pitch: quality and latency
 

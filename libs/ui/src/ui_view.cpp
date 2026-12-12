@@ -412,7 +412,24 @@ struct UiView::Impl {
         if (std::strcmp(lv_label_get_text(label), text.c_str()) != 0) lv_label_set_text(label, text.c_str());
     }
 
-    void setDot(lv_obj_t* dot, Severity s) { lv_obj_set_style_bg_color(dot, color(severityColor(s)), 0); }
+    void setDot(lv_obj_t* dot, Severity s) { setStyle(LV_STYLE_BG_COLOR, dot, color(severityColor(s)), 0); }
+
+    // Sets a local style property only when it changes: LVGL invalidates the object at every set, and the apply functions run
+    // at every change of the view model (a whole nav bar or list redrawn for a counter's text, about 37k pixels instead of 6k)
+    static void setStyle(lv_style_prop_t prop, lv_obj_t* obj, lv_color_t value, lv_style_selector_t selector) {
+        lv_style_value_t now;
+        if (lv_obj_get_local_style_prop(obj, prop, &now, selector) == LV_RESULT_OK && lv_color_eq(now.color, value)) return;
+        lv_style_value_t v{};
+        v.color = value;
+        lv_obj_set_local_style_prop(obj, prop, v, selector);
+    }
+    static void setStyle(lv_style_prop_t prop, lv_obj_t* obj, int32_t value, lv_style_selector_t selector) {
+        lv_style_value_t now;
+        if (lv_obj_get_local_style_prop(obj, prop, &now, selector) == LV_RESULT_OK && now.num == value) return;
+        lv_style_value_t v{};
+        v.num = value;
+        lv_obj_set_local_style_prop(obj, prop, v, selector);
+    }
 
     // Transparent flex container without the theme's border, padding or scrolling
     lv_obj_t* box(lv_obj_t* parent, lv_flex_flow_t flow, int32_t gap = 0) {
@@ -1175,14 +1192,14 @@ struct UiView::Impl {
         const int32_t size = std::max<int32_t>(24, tunerRingSize * v.tunerBubblePermille / 1000);
         lv_obj_set_size(tunerBubble, size, size);
         lv_obj_align(tunerBubble, LV_ALIGN_CENTER, 0, 0);
-        lv_obj_set_style_bg_color(tunerBubble, color(v.tunerVoiced ? severityColor(v.tunerSeverity) : colors.textDim), 0);
-        lv_obj_set_style_bg_opa(tunerBubble, v.tunerVoiced ? LV_OPA_60 : LV_OPA_20, 0);
-        lv_obj_set_style_border_color(tunerRing, color(v.tunerInTune ? colors.ok : colors.textDim), 0);
+        setStyle(LV_STYLE_BG_COLOR, tunerBubble, color(v.tunerVoiced ? severityColor(v.tunerSeverity) : colors.textDim), 0);
+        setStyle(LV_STYLE_BG_OPA, tunerBubble, v.tunerVoiced ? LV_OPA_60 : LV_OPA_20, 0);
+        setStyle(LV_STYLE_BORDER_COLOR, tunerRing, color(v.tunerInTune ? colors.ok : colors.textDim), 0);
         setText(tunerNoteLabel, v.tunerNote);
-        lv_obj_set_style_text_color(tunerNoteLabel, color(v.tunerVoiced ? colors.text : colors.textDim), 0);
+        setStyle(LV_STYLE_TEXT_COLOR, tunerNoteLabel, color(v.tunerVoiced ? colors.text : colors.textDim), 0);
         setText(tunerOctaveLabel, v.tunerOctave);
         setText(tunerHintLabel, v.tunerHint);
-        lv_obj_set_style_text_color(tunerHintLabel, color(v.tunerVoiced ? severityColor(v.tunerSeverity) : colors.textDim), 0);
+        setStyle(LV_STYLE_TEXT_COLOR, tunerHintLabel, color(v.tunerVoiced ? severityColor(v.tunerSeverity) : colors.textDim), 0);
         setText(tunerCentsLabel, v.tunerVoiced ? v.tunerCentsText : "--");
         setText(tunerFrequencyLabel, v.tunerVoiced ? v.tunerFrequencyText : "--");
         setText(tunerReferenceLabel, v.tunerReferenceText);
@@ -1203,8 +1220,8 @@ struct UiView::Impl {
         label(audioSection, &lv_font_montserrat_12, colors.textDim, "AUDIO DEVICES");
         audioButton = card(audioSection);
         lv_obj_set_width(audioButton, lv_pct(100));
-        lv_obj_set_style_bg_color(audioButton, color(colors.surfaceRaised), 0);
-        lv_obj_set_style_bg_opa(audioButton, LV_OPA_70, LV_STATE_PRESSED);
+        setStyle(LV_STYLE_BG_COLOR, audioButton, color(colors.surfaceRaised), 0);
+        setStyle(LV_STYLE_BG_OPA, audioButton, LV_OPA_70, LV_STATE_PRESSED);
         lv_obj_set_clickable(audioButton, true);
         label(audioButton, &lv_font_montserrat_16, colors.text, LV_SYMBOL_AUDIO);
         audioSummaryLabel = label(audioButton, &lv_font_montserrat_16, colors.text);
@@ -1221,8 +1238,8 @@ struct UiView::Impl {
         label(playerSection, &lv_font_montserrat_12, colors.textDim, "PLAYER NAME");
         lv_obj_t* playerCard = card(playerSection);
         lv_obj_set_width(playerCard, lv_pct(100));
-        lv_obj_set_style_bg_color(playerCard, color(colors.surfaceRaised), 0);
-        lv_obj_set_style_bg_opa(playerCard, LV_OPA_70, LV_STATE_PRESSED);
+        setStyle(LV_STYLE_BG_COLOR, playerCard, color(colors.surfaceRaised), 0);
+        setStyle(LV_STYLE_BG_OPA, playerCard, LV_OPA_70, LV_STATE_PRESSED);
         lv_obj_set_clickable(playerCard, true);
         playerNameLabel = label(playerCard, &lv_font_montserrat_16, colors.text);
         lv_obj_set_flex_grow(playerNameLabel, 1);
@@ -1237,8 +1254,8 @@ struct UiView::Impl {
         label(screenSection, &lv_font_montserrat_12, colors.textDim, "SCREEN");
         lv_obj_t* screenCard = card(screenSection);
         lv_obj_set_width(screenCard, lv_pct(100));
-        lv_obj_set_style_bg_color(screenCard, color(colors.surfaceRaised), 0);
-        lv_obj_set_style_bg_opa(screenCard, LV_OPA_70, LV_STATE_PRESSED);
+        setStyle(LV_STYLE_BG_COLOR, screenCard, color(colors.surfaceRaised), 0);
+        setStyle(LV_STYLE_BG_OPA, screenCard, LV_OPA_70, LV_STATE_PRESSED);
         lv_obj_set_clickable(screenCard, true);
         screenTurnLabel = label(screenCard, &lv_font_montserrat_16, colors.text);
         lv_obj_set_flex_grow(screenTurnLabel, 1);
@@ -1250,8 +1267,8 @@ struct UiView::Impl {
         label(s, &lv_font_montserrat_12, colors.textDim, "ABOUT");
         lv_obj_t* licensesCard = card(s);
         lv_obj_set_width(licensesCard, lv_pct(100));
-        lv_obj_set_style_bg_color(licensesCard, color(colors.surfaceRaised), 0);
-        lv_obj_set_style_bg_opa(licensesCard, LV_OPA_70, LV_STATE_PRESSED);
+        setStyle(LV_STYLE_BG_COLOR, licensesCard, color(colors.surfaceRaised), 0);
+        setStyle(LV_STYLE_BG_OPA, licensesCard, LV_OPA_70, LV_STATE_PRESSED);
         lv_obj_set_clickable(licensesCard, true);
         lv_obj_t* licensesLabel = label(licensesCard, &lv_font_montserrat_16, colors.text, "Open source licenses");
         lv_obj_set_flex_grow(licensesLabel, 1);
@@ -1271,8 +1288,8 @@ struct UiView::Impl {
         lv_obj_t* bar = box(root, LV_FLEX_FLOW_ROW, 6);
         lv_obj_set_pos(bar, 0, y);
         lv_obj_set_size(bar, w, h);
-        lv_obj_set_style_bg_opa(bar, LV_OPA_COVER, 0);
-        lv_obj_set_style_bg_color(bar, color(colors.surface), 0);
+        setStyle(LV_STYLE_BG_OPA, bar, LV_OPA_COVER, 0);
+        setStyle(LV_STYLE_BG_COLOR, bar, color(colors.surface), 0);
         lv_obj_set_style_pad_all(bar, 8, 0);
         // One button per screen except Mix, which takes the place of Presets; the slot is the screen number
         const char* labels[kNavCount] = {"Home", "Presets", "Effects", "Player", "Rooms", "Volume", "Settings"};
@@ -1298,7 +1315,7 @@ struct UiView::Impl {
         lv_obj_set_floating(toast, true);
         lv_obj_set_clickable(toast, false);
         lv_obj_set_size(toast, LV_SIZE_CONTENT, LV_SIZE_CONTENT);
-        lv_obj_set_style_bg_opa(toast, LV_OPA_COVER, 0);
+        setStyle(LV_STYLE_BG_OPA, toast, LV_OPA_COVER, 0);
         lv_obj_set_style_radius(toast, 10, 0);
         lv_obj_set_style_pad_hor(toast, 18, 0);
         lv_obj_set_style_pad_ver(toast, 10, 0);
@@ -1311,15 +1328,15 @@ struct UiView::Impl {
     // --- Apply the view model ---
     void styleRow(RowWidgets& r, const Row& row) {
         const uint32_t bg = row.selected ? colors.surfaceRaised : colors.surface;
-        lv_obj_set_style_bg_color(r.box, color(bg), 0);
+        setStyle(LV_STYLE_BG_COLOR, r.box, color(bg), 0);
         // The marker keeps its width when hidden so the text does not move
-        lv_obj_set_style_border_width(r.box, 3, 0);
-        lv_obj_set_style_border_opa(r.box, row.active || row.selected ? LV_OPA_COVER : LV_OPA_TRANSP, 0);
-        lv_obj_set_style_border_side(r.box, LV_BORDER_SIDE_LEFT, 0);
-        lv_obj_set_style_border_color(r.box, color(row.selected ? colors.warning : colors.accent), 0);
+        setStyle(LV_STYLE_BORDER_WIDTH, r.box, 3, 0);
+        setStyle(LV_STYLE_BORDER_OPA, r.box, row.active || row.selected ? LV_OPA_COVER : LV_OPA_TRANSP, 0);
+        setStyle(LV_STYLE_BORDER_SIDE, r.box, LV_BORDER_SIDE_LEFT, 0);
+        setStyle(LV_STYLE_BORDER_COLOR, r.box, color(row.selected ? colors.warning : colors.accent), 0);
         const uint32_t textColor = !row.enabled ? colors.textDim : row.active ? colors.accent : colors.text;
-        lv_obj_set_style_text_color(r.text, color(textColor), 0);
-        lv_obj_set_style_text_color(r.detail, color(row.active ? colors.accent : colors.textDim), 0);
+        setStyle(LV_STYLE_TEXT_COLOR, r.text, color(textColor), 0);
+        setStyle(LV_STYLE_TEXT_COLOR, r.detail, color(row.active ? colors.accent : colors.textDim), 0);
         lv_obj_set_clickable(r.box, row.enabled);
         setText(r.text, rowText(row));
         setText(r.detail, row.detail);
@@ -1349,7 +1366,7 @@ struct UiView::Impl {
                 list.hooks.push_back(std::make_unique<Hook>(Hook{this, type, static_cast<int>(i)}));
                 RowWidgets r;
                 r.box = box(list.container, LV_FLEX_FLOW_ROW, 8);
-                lv_obj_set_style_bg_opa(r.box, LV_OPA_COVER, 0);
+                setStyle(LV_STYLE_BG_OPA, r.box, LV_OPA_COVER, 0);
                 lv_obj_set_style_radius(r.box, 10, 0);
                 lv_obj_set_style_pad_hor(r.box, 16, 0);
                 lv_obj_set_style_pad_ver(r.box, horizontal ? 14 : 16, 0);
@@ -1395,8 +1412,8 @@ struct UiView::Impl {
                 lv_obj_t* row = box(peerBox, LV_FLEX_FLOW_ROW, 10);
                 lv_obj_set_size(row, lv_pct(100), LV_SIZE_CONTENT);
                 lv_obj_set_flex_align(row, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
-                lv_obj_set_style_bg_opa(row, LV_OPA_COVER, 0);
-                lv_obj_set_style_bg_color(row, color(colors.surface), 0);
+                setStyle(LV_STYLE_BG_OPA, row, LV_OPA_COVER, 0);
+                setStyle(LV_STYLE_BG_COLOR, row, color(colors.surface), 0);
                 lv_obj_set_style_radius(row, 12, 0);
                 lv_obj_set_style_pad_hor(row, 14, 0);
                 lv_obj_set_style_pad_ver(row, 6, 0);
@@ -1414,9 +1431,9 @@ struct UiView::Impl {
             const StreamRow& r = v.streams[remote[k]];
             PeerWidgets& w = peerWidgets[k];
             setText(w.gainLabel, r.gainText);
-            lv_obj_set_style_text_color(w.gainLabel, color(r.muted ? colors.error : colors.textDim), 0);
-            lv_obj_set_style_bg_color(w.mute, color(r.muted ? colors.error : colors.surfaceRaised), 0);
-            lv_obj_set_style_text_color(w.muteLabel, color(r.muted ? colors.accentText : colors.text), 0);
+            setStyle(LV_STYLE_TEXT_COLOR, w.gainLabel, color(r.muted ? colors.error : colors.textDim), 0);
+            setStyle(LV_STYLE_BG_COLOR, w.mute, color(r.muted ? colors.error : colors.surfaceRaised), 0);
+            setStyle(LV_STYLE_TEXT_COLOR, w.muteLabel, color(r.muted ? colors.accentText : colors.text), 0);
         }
     }
 
@@ -1439,8 +1456,8 @@ struct UiView::Impl {
                 StreamWidgets w;
                 lv_obj_t* c = box(mixList.container, LV_FLEX_FLOW_COLUMN, 8);
                 lv_obj_set_size(c, lv_pct(100), LV_SIZE_CONTENT);
-                lv_obj_set_style_bg_opa(c, LV_OPA_COVER, 0);
-                lv_obj_set_style_bg_color(c, color(colors.surface), 0);
+                setStyle(LV_STYLE_BG_OPA, c, LV_OPA_COVER, 0);
+                setStyle(LV_STYLE_BG_COLOR, c, color(colors.surface), 0);
                 lv_obj_set_style_radius(c, 12, 0);
                 lv_obj_set_style_pad_all(c, 14, 0);
 
@@ -1455,9 +1472,9 @@ struct UiView::Impl {
 
                 w.slider = lv_slider_create(c);
                 lv_obj_set_size(w.slider, lv_pct(100), 18);
-                lv_obj_set_style_bg_color(w.slider, color(colors.surfaceRaised), LV_PART_MAIN);
-                lv_obj_set_style_bg_color(w.slider, color(colors.accent), LV_PART_INDICATOR);
-                lv_obj_set_style_bg_color(w.slider, color(colors.text), LV_PART_KNOB);
+                setStyle(LV_STYLE_BG_COLOR, w.slider, color(colors.surfaceRaised), LV_PART_MAIN);
+                setStyle(LV_STYLE_BG_COLOR, w.slider, color(colors.accent), LV_PART_INDICATOR);
+                setStyle(LV_STYLE_BG_COLOR, w.slider, color(colors.text), LV_PART_KNOB);
                 lv_obj_set_style_pad_all(w.slider, 8, LV_PART_KNOB);
                 lv_obj_add_event_cb(w.slider, streamSliderCallback, LV_EVENT_VALUE_CHANGED, sliderHook);
 
@@ -1471,11 +1488,11 @@ struct UiView::Impl {
             const StreamRow& r = v.streams[i];
             StreamWidgets& w = streamWidgets[i];
             setText(w.gainLabel, r.gainText);
-            lv_obj_set_style_text_color(w.gainLabel, color(r.muted ? colors.error : colors.text), 0);
+            setStyle(LV_STYLE_TEXT_COLOR, w.gainLabel, color(r.muted ? colors.error : colors.text), 0);
             lv_slider_set_range(w.slider, static_cast<int32_t>(v.minStreamGainDb), static_cast<int32_t>(v.maxStreamGainDb));
             if (!lv_slider_is_dragged(w.slider)) lv_slider_set_value(w.slider, static_cast<int32_t>(r.gainDb), LV_ANIM_OFF);
-            lv_obj_set_style_bg_color(w.mute, color(r.muted ? colors.error : colors.surfaceRaised), 0);
-            lv_obj_set_style_text_color(w.muteLabel, color(r.muted ? colors.accentText : colors.text), 0);
+            setStyle(LV_STYLE_BG_COLOR, w.mute, color(r.muted ? colors.error : colors.surfaceRaised), 0);
+            setStyle(LV_STYLE_TEXT_COLOR, w.muteLabel, color(r.muted ? colors.accentText : colors.text), 0);
         }
         setText(mixStatusLabel, v.mixStatus);
     }
@@ -1525,22 +1542,22 @@ struct UiView::Impl {
                 lv_obj_set_style_pad_all(o, 4, 0);
                 lv_obj_set_clickable(o, true);
                 if (b.add) {
-                    lv_obj_set_style_border_width(o, 2, 0);
-                    lv_obj_set_style_border_color(o, color(colors.textDim), 0);
-                    lv_obj_set_style_border_opa(o, LV_OPA_60, 0);
+                    setStyle(LV_STYLE_BORDER_WIDTH, o, 2, 0);
+                    setStyle(LV_STYLE_BORDER_COLOR, o, color(colors.textDim), 0);
+                    setStyle(LV_STYLE_BORDER_OPA, o, LV_OPA_60, 0);
                 } else {
-                    lv_obj_set_style_bg_opa(o, b.enabled ? LV_OPA_COVER : LV_OPA_40, 0);
-                    lv_obj_set_style_bg_color(o, color(toneColor(b.tone)), 0);
+                    setStyle(LV_STYLE_BG_OPA, o, b.enabled ? LV_OPA_COVER : LV_OPA_40, 0);
+                    setStyle(LV_STYLE_BG_COLOR, o, color(toneColor(b.tone)), 0);
                 }
-                lv_obj_set_style_bg_opa(o, LV_OPA_70, LV_STATE_PRESSED);
+                setStyle(LV_STYLE_BG_OPA, o, LV_OPA_70, LV_STATE_PRESSED);
                 if (b.moving) {
-                    lv_obj_set_style_border_width(o, 3, 0);
-                    lv_obj_set_style_border_color(o, color(colors.text), 0);
-                    lv_obj_set_style_border_opa(o, LV_OPA_COVER, 0);
+                    setStyle(LV_STYLE_BORDER_WIDTH, o, 3, 0);
+                    setStyle(LV_STYLE_BORDER_COLOR, o, color(colors.text), 0);
+                    setStyle(LV_STYLE_BORDER_OPA, o, LV_OPA_COVER, 0);
                 }
                 const uint32_t ink = b.add ? colors.textDim : 0xFFFFFF;
                 lv_obj_t* cap = label(o, &lv_font_montserrat_12, ink, b.caption.c_str());
-                lv_obj_set_style_text_opa(cap, LV_OPA_70, 0);
+                setStyle(LV_STYLE_TEXT_OPA, cap, LV_OPA_70, 0);
                 lv_obj_t* title = label(o, b.add ? &lv_font_montserrat_28 : &lv_font_montserrat_14, ink, b.title.c_str());
                 lv_obj_set_width(title, 62);
                 lv_obj_set_style_text_align(title, LV_TEXT_ALIGN_CENTER, 0);
@@ -1578,9 +1595,9 @@ struct UiView::Impl {
                 pageHooks.push_back(std::make_unique<Hook>(Hook{this, IntentType::EffectParam, idx * 32 + static_cast<int>(p)}));
                 pw.slider = lv_slider_create(pageList);
                 lv_obj_set_size(pw.slider, lv_pct(96), 18);
-                lv_obj_set_style_bg_color(pw.slider, color(colors.surfaceRaised), LV_PART_MAIN);
-                lv_obj_set_style_bg_color(pw.slider, color(colors.accent), LV_PART_INDICATOR);
-                lv_obj_set_style_bg_color(pw.slider, color(colors.text), LV_PART_KNOB);
+                setStyle(LV_STYLE_BG_COLOR, pw.slider, color(colors.surfaceRaised), LV_PART_MAIN);
+                setStyle(LV_STYLE_BG_COLOR, pw.slider, color(colors.accent), LV_PART_INDICATOR);
+                setStyle(LV_STYLE_BG_COLOR, pw.slider, color(colors.text), LV_PART_KNOB);
                 lv_obj_set_style_pad_all(pw.slider, 8, LV_PART_KNOB);
                 lv_slider_set_range(pw.slider, 0, sliderSteps(e.params[p]));
                 lv_obj_add_event_cb(pw.slider, effectSliderCallback, LV_EVENT_VALUE_CHANGED, pageHooks.back().get());
@@ -1607,7 +1624,7 @@ struct UiView::Impl {
         for (size_t p = 0; p < e.params.size() && p < pageParams.size(); ++p) {
             const EffectParamRow& r = e.params[p];
             setText(pageParams[p].value, r.valueText);
-            lv_obj_set_style_text_color(pageParams[p].value, color(off ? colors.textDim : colors.text), 0);
+            setStyle(LV_STYLE_TEXT_COLOR, pageParams[p].value, color(off ? colors.textDim : colors.text), 0);
             if (!lv_slider_is_dragged(pageParams[p].slider)) {
                 lv_slider_set_value(pageParams[p].slider, static_cast<int32_t>(std::lround((r.value - r.min) / r.step)), LV_ANIM_OFF);
             }
@@ -1639,12 +1656,12 @@ struct UiView::Impl {
                 pickerHooks.push_back(std::make_unique<Hook>(Hook{this, IntentType::PickerCategory, static_cast<int>(i)}));
                 lv_obj_t* b = button(pickerCategoryLine, v.pickerCategories[i].text.c_str(), false, pickerHooks.back().get());
                 lv_obj_set_flex_grow(b, 1);
-                lv_obj_set_style_bg_color(b, color(toneColor(v.pickerTones[i])), 0);
-                lv_obj_set_style_bg_opa(b, v.pickerCategories[i].selected ? LV_OPA_COVER : LV_OPA_50, 0);
-                lv_obj_set_style_text_color(lv_obj_get_child(b, 0), lv_color_white(), 0);
+                setStyle(LV_STYLE_BG_COLOR, b, color(toneColor(v.pickerTones[i])), 0);
+                setStyle(LV_STYLE_BG_OPA, b, v.pickerCategories[i].selected ? LV_OPA_COVER : LV_OPA_50, 0);
+                setStyle(LV_STYLE_TEXT_COLOR, lv_obj_get_child(b, 0), lv_color_white(), 0);
                 if (v.pickerCategories[i].selected) {
-                    lv_obj_set_style_border_width(b, 3, 0);
-                    lv_obj_set_style_border_color(b, color(colors.text), 0);
+                    setStyle(LV_STYLE_BORDER_WIDTH, b, 3, 0);
+                    setStyle(LV_STYLE_BORDER_COLOR, b, color(colors.text), 0);
                 }
                 named["picker_category_" + std::to_string(i)] = b;
             }
@@ -1665,7 +1682,7 @@ struct UiView::Impl {
         applyEffectPage(v);
         applyEffectPicker(v);
         setText(effectsTitleLabel, v.effectsTitle);
-        lv_obj_set_style_text_color(effectsTitleLabel, color(v.presetModified ? colors.warning : colors.text), 0);
+        setStyle(LV_STYLE_TEXT_COLOR, effectsTitleLabel, color(v.presetModified ? colors.warning : colors.text), 0);
         enable(revertButton, v.presetModified);
         enable(overwriteButton, v.presetModified);
         enable(cloneButton, true);
@@ -1679,7 +1696,7 @@ struct UiView::Impl {
         if (asking) {
             setText(overwriteDetailLabel, v.saveDialogDetail);
             setText(overwriteConfirmLabel, v.saveDialogButton);
-            lv_obj_set_style_bg_color(lv_obj_get_parent(overwriteConfirmLabel), color(v.saveDialog == SaveDialog::ConfirmOverwrite ? colors.accent : colors.error), 0);
+            setStyle(LV_STYLE_BG_COLOR, lv_obj_get_parent(overwriteConfirmLabel), color(v.saveDialog == SaveDialog::ConfirmOverwrite ? colors.accent : colors.error), 0);
         }
         const bool cloning = textDialog(v.saveDialog);
         lv_obj_set_hidden(cloneDialog, !cloning);
@@ -1733,8 +1750,8 @@ struct UiView::Impl {
         lv_obj_set_hidden(navButtons[static_cast<int>(Screen::Rooms)], !v.networked);
         for (int i = 0; i < kNavCount; ++i) {
             const bool current = i == slot;
-            lv_obj_set_style_bg_color(navButtons[i], color(current ? colors.accent : colors.surfaceRaised), 0);
-            lv_obj_set_style_text_color(navLabels[i], color(current ? colors.accentText : colors.text), 0);
+            setStyle(LV_STYLE_BG_COLOR, navButtons[i], color(current ? colors.accent : colors.surfaceRaised), 0);
+            setStyle(LV_STYLE_TEXT_COLOR, navLabels[i], color(current ? colors.accentText : colors.text), 0);
         }
         setText(navLabels[static_cast<int>(Screen::Presets)], v.secondTabText);
 
@@ -1768,12 +1785,12 @@ struct UiView::Impl {
         applyList(trackList, v.tracks, IntentType::TrackRow, "track_row_", false);
         setText(trackFolderLabel, v.trackFolderText);
         lv_obj_set_hidden(trackFolderLabel, v.trackFolderText.empty());
-        lv_obj_set_style_bg_color(loopButton, color(v.playerLoop ? colors.accent : colors.surfaceRaised), 0);
-        lv_obj_set_style_text_color(loopLabel, color(v.playerLoop ? colors.accentText : colors.text), 0);
+        setStyle(LV_STYLE_BG_COLOR, loopButton, color(v.playerLoop ? colors.accent : colors.surfaceRaised), 0);
+        setStyle(LV_STYLE_TEXT_COLOR, loopLabel, color(v.playerLoop ? colors.accentText : colors.text), 0);
         lv_obj_set_hidden(recordButton, !v.recordAvailable);
         setText(recordLabel, (v.recording ? std::string(LV_SYMBOL_STOP " ") : std::string(LV_SYMBOL_DUMMY)) + v.recordText);
-        lv_obj_set_style_bg_color(recordButton, color(v.recording ? colors.error : colors.surfaceRaised), 0);
-        lv_obj_set_style_text_color(recordLabel, color(v.recording ? colors.accentText : colors.error), 0);
+        setStyle(LV_STYLE_BG_COLOR, recordButton, color(v.recording ? colors.error : colors.surfaceRaised), 0);
+        setStyle(LV_STYLE_TEXT_COLOR, recordLabel, color(v.recording ? colors.accentText : colors.error), 0);
         lv_obj_set_hidden(renameButton, !v.trackEditable);
         lv_obj_set_hidden(deleteButton, !v.trackEditable);
         setText(playerTitleLabel, v.playerTitle);
@@ -1782,10 +1799,10 @@ struct UiView::Impl {
         else lv_obj_add_state(playerBar, LV_STATE_DISABLED);
         if (!lv_slider_is_dragged(playerBar)) lv_slider_set_value(playerBar, v.playerProgressPermille, LV_ANIM_OFF);
         setText(playerButtonLabel, v.playerButtonText);
-        lv_obj_set_style_bg_color(playerButton, color(v.playerPlaying ? colors.error : colors.accent), 0);
-        lv_obj_set_style_text_color(playerButtonLabel, color(colors.accentText), 0);
+        setStyle(LV_STYLE_BG_COLOR, playerButton, color(v.playerPlaying ? colors.error : colors.accent), 0);
+        setStyle(LV_STYLE_TEXT_COLOR, playerButtonLabel, color(colors.accentText), 0);
         setText(playerStatusLabel, v.playerStatus);
-        lv_obj_set_style_text_color(playerStatusLabel, color(severityColor(v.playerStatusSeverity)), 0);
+        setStyle(LV_STYLE_TEXT_COLOR, playerStatusLabel, color(severityColor(v.playerStatusSeverity)), 0);
         setText(trackGainLabel, v.trackGainText);
         lv_slider_set_range(trackSlider, static_cast<int32_t>(v.minStreamGainDb), static_cast<int32_t>(v.maxStreamGainDb));
         if (!lv_slider_is_dragged(trackSlider)) lv_slider_set_value(trackSlider, static_cast<int32_t>(v.trackGainDb), LV_ANIM_OFF);
@@ -1825,8 +1842,8 @@ struct UiView::Impl {
         setText(audioSummaryLabel, v.audioSummary);
         for (lv_obj_t* b : {audioOutputsButton, audioInputsButton}) {
             const bool on = (b == audioInputsButton) == v.audioInputTab;
-            lv_obj_set_style_bg_color(b, color(on ? colors.accent : colors.surfaceRaised), 0);
-            lv_obj_set_style_text_color(lv_obj_get_child(b, 0), color(on ? colors.accentText : colors.text), 0);
+            setStyle(LV_STYLE_BG_COLOR, b, color(on ? colors.accent : colors.surfaceRaised), 0);
+            setStyle(LV_STYLE_TEXT_COLOR, lv_obj_get_child(b, 0), color(on ? colors.accentText : colors.text), 0);
         }
         setText(audioStatusLabel, v.audioStatus);
         applyList(audioList, v.audioRows, IntentType::AudioRow, "audio_row_", false);
@@ -1857,7 +1874,7 @@ struct UiView::Impl {
         if (v.message.empty() || v.saveDialog != SaveDialog::None) {
             lv_obj_set_hidden(toast, true);
         } else {
-            lv_obj_set_style_bg_color(toast, color(severityColor(v.messageSeverity == Severity::Neutral ? Severity::Ok : v.messageSeverity)), 0);
+            setStyle(LV_STYLE_BG_COLOR, toast, color(severityColor(v.messageSeverity == Severity::Neutral ? Severity::Ok : v.messageSeverity)), 0);
             setText(toastLabel, v.message);
             lv_obj_set_hidden(toast, false);
             alignToast();

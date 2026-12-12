@@ -429,7 +429,7 @@ void parseStages(const Node& parent, const char* key, guitar::StageList& out) {
 
 bool parsePreset(std::string_view text, const PackageLimits& limits, PresetDoc& out, std::string* error) {
     return parseDocument(text, limits, error, [&](const Node& root) {
-        root.expectObject({"schema_version", "id", "name", "model", "input_trim_db", "output_gain_db", "gate", "cabinet",
+        root.expectObject({"schema_version", "id", "name", "model", "input_trim_db", "output_gain_db", "noise", "gate", "cabinet",
                            "processors", "eq", "stages"});
         checkSchemaVersion(root);
         PresetDoc p;
@@ -470,6 +470,14 @@ bool parsePreset(std::string_view text, const PackageLimits& limits, PresetDoc& 
         s.inputTrimDb = root.f32("input_trim_db", 0.0f, -24.0, 24.0);
         s.outputGainDb = root.f32("output_gain_db", 0.0f, -60.0, 12.0);
 
+        if (root.has("noise")) {
+            const Node noise = root.child("noise");
+            noise.expectObject({"reduction", "mains_hz"});
+            s.noise.reduction = noise.f32("reduction", s.noise.reduction, 0.0, 10.0);
+            const float mains = noise.f32("mains_hz", s.noise.mainsHz, 50.0, 60.0);
+            if (mains != 50.0f && mains != 60.0f) fail(noise.path() + "/mains_hz", "expected 50 or 60");
+            s.noise.mainsHz = mains;
+        }
         if (root.has("gate")) {
             const Node gate = root.child("gate");
             gate.expectObject({"threshold_db", "hysteresis_db", "attack_ms", "hold_ms", "release_ms", "floor_db"});
@@ -499,14 +507,17 @@ bool parsePreset(std::string_view text, const PackageLimits& limits, PresetDoc& 
             }
         }
 
-        // Enabled processors default to "on when configured"
+        // Enabled processors default to "on when configured"; the noise reduction is on unless a preset turns it off, the
+        // hard gate off unless it turns it on
+        s.noiseEnabled = true;
         s.gateEnabled = false;
         s.ampEnabled = !p.modelPath.empty();
         s.cabEnabled = !p.impulsePath.empty();
         s.eqEnabled = false;
         if (root.has("processors")) {
             const Node proc = root.child("processors");
-            proc.expectObject({"gate", "amp", "cabinet", "eq"});
+            proc.expectObject({"noise", "gate", "amp", "cabinet", "eq"});
+            s.noiseEnabled = proc.boolean("noise", s.noiseEnabled);
             s.gateEnabled = proc.boolean("gate", s.gateEnabled);
             s.ampEnabled = proc.boolean("amp", s.ampEnabled);
             s.cabEnabled = proc.boolean("cabinet", s.cabEnabled);

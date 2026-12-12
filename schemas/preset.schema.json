@@ -97,8 +97,18 @@
     },
     "input_trim_db": {"type": "number", "minimum": -24, "maximum": 24},
     "output_gain_db": {"type": "number", "minimum": -60, "maximum": 12},
+    "noise": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "The noise reduction in front of the chain (hum cancelled one mains period apart, treble taken away while quiet); on unless processors.noise is false",
+      "properties": {
+        "reduction": {"type": "number", "minimum": 0, "maximum": 10},
+        "mains_hz": {"enum": [50, 60]}
+      }
+    },
     "gate": {
       "type": "object",
+      "description": "The hard gate, after the noise reduction; off unless processors.gate is true",
       "additionalProperties": false,
       "properties": {
         "threshold_db": {"type": "number", "minimum": -100, "maximum": 0},
@@ -129,6 +139,7 @@
       "type": "object",
       "additionalProperties": false,
       "properties": {
+        "noise": {"type": "boolean"},
         "gate": {"type": "boolean"},
         "amp": {"type": "boolean"},
         "cabinet": {"type": "boolean"},
@@ -145,6 +156,7 @@
       "cabinet": {"path": "impulses/cab.wav", "normalize": true},
       "input_trim_db": -2,
       "output_gain_db": -3,
+      "noise": {"reduction": 5, "mains_hz": 50},
       "gate": {"threshold_db": -55, "hysteresis_db": 4, "attack_ms": 1, "hold_ms": 50, "release_ms": 100, "floor_db": -90},
       "stages": {
         "pre": [
@@ -161,7 +173,7 @@
         ]
       },
       "eq": {"bands": [{"freq_hz": 100, "gain_db": 1, "q": 0.7}, {"freq_hz": 800, "gain_db": -1, "q": 1}, {"freq_hz": 6000, "gain_db": 2, "q": 0.7}]},
-      "processors": {"gate": true, "amp": true, "cabinet": true, "eq": true}
+      "processors": {"noise": true, "gate": true, "amp": true, "cabinet": true, "eq": true}
     }
   ]
 }

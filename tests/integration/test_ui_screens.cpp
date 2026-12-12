@@ -1135,3 +1135,25 @@ TEST_CASE("a sequencer's steps are added by touch on its page") {
     h.tap("page_remove_step");
     CHECK(h.backend.device().snapshot()->effects[2].params[2].value == 4.0f);
 }
+
+TEST_CASE("a health counter that changes redraws its label, not the screen") {
+    std::vector<uint16_t> band(640 * 16);
+    long pixels = 0;
+    UiConfig config;
+    config.bandBuffer = band.data();
+    config.bandPixels = static_cast<uint32_t>(band.size());
+    config.flushBand = [&](int x1, int y1, int x2, int y2, const uint16_t*) { pixels += long(x2 - x1 + 1) * (y2 - y1 + 1); };
+    Harness h(config);
+    h.backend.health_.available = true;
+    for (const char* nav : {"nav_home", "nav_effects", "nav_presets", "nav_settings"}) {
+        CAPTURE(nav);
+        h.tap(nav);
+        h.step(1000);
+        h.backend.health_.deadlineMisses += 7;  // Home's audio indicator: "Audio: 7 late blocks (10 s)"
+        pixels = 0;
+        h.step(600);
+        // LVGL invalidates an object at every style set; the view used to restyle the nav bar and every list row (37k pixels
+        // on Home, 166k on Presets), which on the P4 slowed the audio core through the shared L2 cache
+        CHECK(pixels <= (std::string(nav) == "nav_home" ? 640 * 16 : 0));
+    }
+}

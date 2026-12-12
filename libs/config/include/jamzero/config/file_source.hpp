@@ -145,4 +145,38 @@ private:
     std::map<std::string, std::vector<uint8_t>> files_;
 };
 
+// Two sources seen as one package: the files of `top` (the microSD card) over those of `base` (the package in flash). A file
+// read is taken from `top` when it is there, else from `base`; a folder lists both; everything written goes to `top`. The
+// files named in `baseOnly` (config.json: the device's configuration stays the firmware's) are always read from `base`, and
+// a write to one is dropped: it would never be read back. A file that is only in `base` cannot be removed or renamed.
+// The library and the presets of the card are read when they are listed or chosen: nothing is copied.
+class OverlayFileSource final : public IFileSource {
+public:
+    OverlayFileSource(std::shared_ptr<IFileSource> base, std::shared_ptr<IFileSource> top, std::vector<std::string> baseOnly = {"config.json"})
+        : base_(std::move(base)), top_(std::move(top)), baseOnly_(std::move(baseOnly)) {}
+
+    bool fileSize(const std::string& path, uint64_t& size) override;
+    bool read(const std::string& path, uint64_t maxBytes, std::vector<uint8_t>& out, std::string* error) override;
+    bool readRange(const std::string& path, uint64_t offset, uint32_t size, std::vector<uint8_t>& out, std::string* error) override;
+    bool list(const std::string& dir, std::vector<std::string>& names, std::string* error) override;
+    bool listFolders(const std::string& dir, std::vector<std::string>& names, std::string* error) override;
+    bool write(const std::string& path, const std::vector<uint8_t>& data, std::string* error) override;
+    bool writable() const override { return top_->writable(); }
+    std::unique_ptr<IFileWriter> create(const std::string& path, std::string* error) override;
+    std::unique_ptr<IFileWriter> reopen(const std::string& path, std::string* error) override;
+    bool remove(const std::string& path, std::string* error) override;
+    bool rename(const std::string& from, const std::string& to, std::string* error) override;
+
+private:
+    bool isBaseOnly(const std::string& path) const;
+    // The source a file is read from
+    IFileSource& reader(const std::string& path);
+    // Refuses to change a file that only the base holds
+    bool onlyInBase(const std::string& path, std::string* error);
+
+    std::shared_ptr<IFileSource> base_;
+    std::shared_ptr<IFileSource> top_;
+    std::vector<std::string> baseOnly_;
+};
+
 }  // namespace jamzero::config

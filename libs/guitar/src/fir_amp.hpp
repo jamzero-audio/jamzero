@@ -7,6 +7,7 @@
 #include <vector>
 
 #include "jamzero/dsp/biquad.hpp"
+#include "jamzero/dsp/noise_reducer.hpp"
 #include "jamzero/guitar/neural_model.hpp"
 #include "fir_amp_design.hpp"
 
@@ -84,9 +85,7 @@ public:
         float preGain = 1.0f, postGain = 1.0f;
 
         bool gateOn = false;
-        float gateLevel = 0.0f, gateDiff = 0.0f;  // scales of what the two detectors of the gate see
-        float gateRate = 1.0f;                    // 44100 / sample rate: the gate constants are per sample at 44.1 kHz
-        uint32_t gateBlock = 64;
+        dsp::NoiseReducerCore::Settings gate;     // the gate's detectors and its constants at this sample rate
 
         int over = 16;                            // oversampling of the curve
         float knee = 0.0f, kneeSpan = 0.0f, kneeCurve = 0.0f;
@@ -177,7 +176,6 @@ private:
     static void padTaps(std::vector<float>& reversed);
 
     void processGroup() noexcept;
-    float gate(float x) noexcept;
     float curve(float x) const noexcept;
     float stageSample(float v, float drive, float undo) noexcept;
     float pickRatio() noexcept;
@@ -205,10 +203,7 @@ private:
     uint32_t rampLeft_ = 0;
     bool played_ = false;  // a sample went through since the last reset: only then a gain change has something to glide from
 
-    std::vector<float> hum_;  // copy of the gate input 20 ms earlier
-    size_t humPos_ = 0;
-    uint32_t gateCount_ = 0;
-    float gateDetector_ = 0.0f, gateHeld_ = 0.0f, gatePrev_ = 0.0f, gateCoef_ = 0.0f, gateLow1_ = 0.0f, gateLow2_ = 0.0f;
+    dsp::NoiseReducerCore gate_;  // hum canceller (20 ms: 50 Hz) and sliding low-pass
 
     float envelope_ = 0.0f;
     float groupDrive_ = 0.0f, groupUndo_ = 0.0f;    // drive factor and its inverse at the end of the previous group

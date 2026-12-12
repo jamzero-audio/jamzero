@@ -172,4 +172,105 @@ bool StdioFileWriter::close() {
     return ok_;
 }
 
+// --- OverlayFileSource ---
+
+bool OverlayFileSource::isBaseOnly(const std::string& path) const {
+    return std::find(baseOnly_.begin(), baseOnly_.end(), path) != baseOnly_.end();
+}
+
+IFileSource& OverlayFileSource::reader(const std::string& path) {
+    uint64_t size = 0;
+    if (!isBaseOnly(path) && top_->fileSize(path, size)) return *top_;
+    return *base_;
+}
+
+bool OverlayFileSource::fileSize(const std::string& path, uint64_t& size) { return reader(path).fileSize(path, size); }
+
+bool OverlayFileSource::read(const std::string& path, uint64_t maxBytes, std::vector<uint8_t>& out, std::string* error) {
+    return reader(path).read(path, maxBytes, out, error);
+}
+
+bool OverlayFileSource::readRange(const std::string& path, uint64_t offset, uint32_t size, std::vector<uint8_t>& out, std::string* error) {
+    return reader(path).readRange(path, offset, size, out, error);
+}
+
+namespace {
+
+// The names of both sides, each once, in order; true when either side has the folder
+bool merged(bool a, std::vector<std::string>& names, bool b, const std::vector<std::string>& more) {
+    if (!a) names.clear();
+    if (b) names.insert(names.end(), more.begin(), more.end());
+    std::sort(names.begin(), names.end());
+    names.erase(std::unique(names.begin(), names.end()), names.end());
+    return a || b;
+}
+
+}  // namespace
+
+bool OverlayFileSource::list(const std::string& dir, std::vector<std::string>& names, std::string* error) {
+    std::vector<std::string> top;
+    const bool fromBase = base_->list(dir, names, nullptr);
+    const bool fromTop = top_->list(dir, top, nullptr);
+    if (!merged(fromBase, names, fromTop, top)) {
+        if (error) *error = dir + ": folder not found";
+        return false;
+    }
+    return true;
+}
+
+bool OverlayFileSource::listFolders(const std::string& dir, std::vector<std::string>& names, std::string* error) {
+    std::vector<std::string> top;
+    const bool fromBase = base_->listFolders(dir, names, nullptr);
+    const bool fromTop = top_->listFolders(dir, top, nullptr);
+    if (!merged(fromBase, names, fromTop, top)) {
+        if (error) *error = dir + ": folder not found";
+        return false;
+    }
+    return true;
+}
+
+bool OverlayFileSource::write(const std::string& path, const std::vector<uint8_t>& data, std::string* error) {
+    if (!isBaseOnly(path)) return top_->write(path, data, error);
+    // The device's configuration is the firmware's: a preset saved to the card is found in its presets folder instead
+    if (top_->writable()) return true;
+    if (error) *error = "the package is read-only";
+    return false;
+}
+
+std::unique_ptr<IFileWriter> OverlayFileSource::create(const std::string& path, std::string* error) {
+    uint64_t size = 0;
+    if (base_->fileSize(path, size)) {
+        if (error) *error = path + " already exists";
+        return nullptr;
+    }
+    return top_->create(path, error);
+}
+
+std::unique_ptr<IFileWriter> OverlayFileSource::reopen(const std::string& path, std::string* error) {
+    if (!onlyInBase(path, error)) return nullptr;
+    return top_->reopen(path, error);
+}
+
+bool OverlayFileSource::onlyInBase(const std::string& path, std::string* error) {
+    uint64_t size = 0;
+    if (top_->fileSize(path, size) || !base_->fileSize(path, size)) return true;
+    if (error) *error = path + " is part of the firmware's package";
+    return false;
+}
+
+bool OverlayFileSource::remove(const std::string& path, std::string* error) {
+    if (!onlyInBase(path, error)) return false;
+    return top_->remove(path, error);
+}
+
+bool OverlayFileSource::rename(const std::string& from, const std::string& to, std::string* error) {
+    uint64_t size = 0;
+    if (base_->fileSize(to, size)) {
+        if (error) *error = to + " already exists";
+        return false;
+    }
+    if (!onlyInBase(from, error)) return false;
+    return top_->rename(from, to, error);
+}
+
 }  // namespace jamzero::config

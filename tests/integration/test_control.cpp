@@ -66,9 +66,12 @@ TEST_CASE("describe lists the modes, the fixed stages and every effect type with
     CHECK(d.modes.size() == 3);
     REQUIRE(d.fixed.size() == 6);
     CHECK(d.fixed[1].id == "gate");
-    REQUIRE(d.fixed[1].params.size() == 2);
-    CHECK(d.fixed[1].params[0].key == "threshold");
-    CHECK(d.fixed[1].params[1].key == "release");
+    REQUIRE(d.fixed[1].params.size() == 5);
+    CHECK(d.fixed[1].params[0].key == "reduction");
+    CHECK(d.fixed[1].params[1].key == "hard_gate");
+    CHECK(d.fixed[1].params[2].key == "threshold");
+    CHECK(d.fixed[1].params[3].key == "release");
+    CHECK(d.fixed[1].params[4].key == "mains");
     bool sequencer = false;
     for (const auto& t : d.types) {
         CHECK(!t.category.empty());

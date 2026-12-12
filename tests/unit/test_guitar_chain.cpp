@@ -58,6 +58,7 @@ std::unique_ptr<GuitarChain> makeChain(uint32_t block, const GuitarPreset& prese
 
 TEST_CASE("Chain with every stage bypassed is transparent") {
     GuitarPreset preset;
+    preset.noiseEnabled = false;
     preset.ampEnabled = false;
     preset.cabEnabled = false;
     auto chain = makeChain(64, preset);
@@ -74,11 +75,13 @@ TEST_CASE("Chain matches the model alone and the model followed by a direct conv
     for (const uint32_t block : {64u, 128u, 256u}) {
         CAPTURE(block);
         GuitarPreset ampOnly;
+        ampOnly.noiseEnabled = false;  // the references have no noise reduction
         ampOnly.cabEnabled = false;
         auto a = makeChain(block, ampOnly);
         CHECK(snrDb(goldenAmp, renderOffline(*a, kRate, di, block)) > 75.0);
 
         GuitarPreset full;
+        full.noiseEnabled = false;
         auto c = makeChain(block, full);
         CHECK(c->latencySamples() == 0);
         const Signal out = renderOffline(*c, kRate, di, block);
@@ -114,6 +117,7 @@ TEST_CASE("Preset gains scale the output") {
 TEST_CASE("A pitch stage before the amp shifts a tone ahead of the amp and is transparent when off") {
     const Signal tone = makeSine(220.0, 0.3, kRate, kRate);
     GuitarPreset off;
+    off.noiseEnabled = false;
     off.ampEnabled = false;
     off.cabEnabled = false;
     auto plain = makeChain(64, off, false, false);
@@ -235,8 +239,12 @@ TEST_CASE("the effect table reads and writes the preset") {
             CHECK(coreParam(p, static_cast<CoreEffect>(e), i) == info.params[i].min);
         }
     }
-    setEffectEnabled(p, 1, true);
+    setEffectEnabled(p, 1, false);  // the noise block
+    CHECK_FALSE(p.noiseEnabled);
+    setEffectParam(p, 1, 1, 1.0f);  // its hard gate
     CHECK(p.gateEnabled);
+    setEffectParam(p, 1, 4, 1.0f);
+    CHECK(p.noise.mainsHz == 60.0f);
     setEffectEnabled(p, 0, false);  // trim cannot be switched
     CHECK(effectEnabled(p, 0));
     CHECK(effectParam(p, 99, 0) == 0.0f);
@@ -369,4 +377,43 @@ TEST_CASE("the chain turns stereo after a reverb and a mono stage after it hears
         }
         for (float v : mono) REQUIRE(std::isfinite(v));
     }
+}
+
+TEST_CASE("the noise reduction follows the gain of what comes after it, and stands aside for an amp that reduces noise") {
+    // Quiet noise (-70 dBFS) for a second: without an amp the stages after the noise block add no gain
+    const Signal quiet = makeNoise(0.0003, kRate, 7);
+    GuitarPreset plain;
+    plain.ampEnabled = false;
+    plain.cabEnabled = false;
+    auto bare = makeChain(64, plain, false, false);
+    renderOffline(*bare, kRate, quiet, 64);
+    CHECK(std::fabs(bare->followingGainDb()) < 1.0f);
+
+    // With the NAM model the measured gain is the model's on quiet signals
+    GuitarPreset withAmp;
+    withAmp.cabEnabled = false;
+    auto amped = makeChain(64, withAmp, true, false);
+    renderOffline(*amped, kRate, quiet, 64);
+    CHECK(std::fabs(amped->followingGainDb()) > 1.0f);
+    CHECK(std::isfinite(amped->followingGainDb()));
+
+    // A FIR profile whose own noise gate is up: the chain's reduction stands aside (its hum memory is not counted)
+    const EffectInfo& knobs = ampKnobsInfo();
+    int gateKnob = -1;
+    for (int i = 0; i < knobs.paramCount; ++i) {
+        if (std::string(knobs.params[i].key) == "noise_gate") gateKnob = i;
+    }
+    REQUIRE(gateKnob >= 0);
+    GuitarPreset fir;
+    fir.amp.count = knobs.paramCount;
+    GuitarChain a, b;
+    a.prepare(kRate, 64);
+    b.prepare(kRate, 64);
+    a.applyPreset(fir);
+    fir.amp.values[static_cast<size_t>(gateKnob)] = 0.12f;  // a gate that hardly acts does not count
+    b.applyPreset(fir);
+    CHECK(a.estimateCost().stateBytes == b.estimateCost().stateBytes);
+    fir.amp.values[static_cast<size_t>(gateKnob)] = 5.0f;
+    b.applyPreset(fir);
+    CHECK(a.estimateCost().stateBytes == b.estimateCost().stateBytes + kRate / 50 * sizeof(float));
 }

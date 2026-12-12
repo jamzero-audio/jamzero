@@ -634,7 +634,10 @@ TEST_CASE("The device exposes the effects of the active preset") {
     CHECK(state->presetsWritable);
     CHECK(state->effects[kEffectGate].id == "gate");
     CHECK(state->effects[kEffectGate].toggleable);
-    CHECK_FALSE(state->effects[kEffectGate].enabled);
+    CHECK(state->effects[kEffectGate].enabled);  // the noise reduction is on by default
+    REQUIRE(state->effects[kEffectGate].params.size() == 5);
+    CHECK(state->effects[kEffectGate].params[0].value == doctest::Approx(6.0f));  // reduction
+    CHECK(state->effects[kEffectGate].params[1].value == 0.0f);                   // no hard gate
     CHECK(state->effects[kEffectAmp].toggleable);
     CHECK(state->effects[kEffectAmp].enabled);
     CHECK(state->effects[0].params[0].value == doctest::Approx(-2.0f));       // clean preset input trim
@@ -644,7 +647,8 @@ TEST_CASE("The device exposes the effects of the active preset") {
     REQUIRE(rig.controller.submit(Command::selectPreset(1)) == CommandStatus::Ok);
     const auto crunch = stateOf(rig);
     CHECK(crunch->effects[kEffectGate].enabled);
-    CHECK(crunch->effects[kEffectGate].params[0].value == doctest::Approx(-55.0f));
+    CHECK(crunch->effects[kEffectGate].params[1].value == 1.0f);  // its hard gate
+    CHECK(crunch->effects[kEffectGate].params[2].value == doctest::Approx(-55.0f));
     CHECK_FALSE(crunch->presetModified);
 }
 
@@ -873,13 +877,13 @@ TEST_CASE("Selecting the same preset again reverts the edits") {
     Rig rig(b);
     REQUIRE_MESSAGE(rig.import(), rig.error);
     REQUIRE(rig.controller.submit(Command::setEffectParam(kEffectOutput, 0, -20.0f)) == CommandStatus::Ok);
-    REQUIRE(rig.controller.submit(Command::setEffectEnabled(kEffectGate, true)) == CommandStatus::Ok);
+    REQUIRE(rig.controller.submit(Command::setEffectEnabled(kEffectGate, false)) == CommandStatus::Ok);
     REQUIRE(stateOf(rig)->presetModified);
     REQUIRE(rig.controller.submit(Command::selectPreset(0)) == CommandStatus::Ok);
     const auto state = stateOf(rig);
     CHECK_FALSE(state->presetModified);
     CHECK(state->effects[kEffectOutput].params[0].value == doctest::Approx(-3.0f));
-    CHECK_FALSE(state->effects[kEffectGate].enabled);
+    CHECK(state->effects[kEffectGate].enabled);
 }
 
 TEST_CASE("Overwrite writes the edits to the preset file and they survive a restart") {
@@ -887,8 +891,10 @@ TEST_CASE("Overwrite writes the edits to the preset file and they survive a rest
     Rig rig(b);
     REQUIRE_MESSAGE(rig.import(), rig.error);
     REQUIRE(rig.controller.submit(Command::setEffectParam(kEffectOutput, 0, -9.0f)) == CommandStatus::Ok);
-    REQUIRE(rig.controller.submit(Command::setEffectEnabled(kEffectGate, true)) == CommandStatus::Ok);
-    REQUIRE(rig.controller.submit(Command::setEffectParam(kEffectGate, 0, -70.0f)) == CommandStatus::Ok);
+    REQUIRE(rig.controller.submit(Command::setEffectParam(kEffectGate, 0, 7.5f)) == CommandStatus::Ok);
+    REQUIRE(rig.controller.submit(Command::setEffectParam(kEffectGate, 1, 1.0f)) == CommandStatus::Ok);
+    REQUIRE(rig.controller.submit(Command::setEffectParam(kEffectGate, 2, -70.0f)) == CommandStatus::Ok);
+    REQUIRE(rig.controller.submit(Command::setEffectParam(kEffectGate, 4, 1.0f)) == CommandStatus::Ok);
     REQUIRE(rig.controller.submit(Command::savePreset()) == CommandStatus::Ok);
     CHECK_FALSE(stateOf(rig)->presetModified);
     CHECK(rig.controller.stats().presetsSaved == 1);
@@ -901,10 +907,13 @@ TEST_CASE("Overwrite writes the edits to the preset file and they survive a rest
     const auto state = stateOf(again);
     CHECK(state->effects[kEffectOutput].params[0].value == doctest::Approx(-9.0f));
     CHECK(state->effects[kEffectGate].enabled);
-    CHECK(state->effects[kEffectGate].params[0].value == doctest::Approx(-70.0f));
+    CHECK(state->effects[kEffectGate].params[0].value == doctest::Approx(7.5f));
+    CHECK(state->effects[kEffectGate].params[1].value == 1.0f);
+    CHECK(state->effects[kEffectGate].params[2].value == doctest::Approx(-70.0f));
+    CHECK(state->effects[kEffectGate].params[4].value == 1.0f);  // 60 Hz mains
     // The other preset is untouched
     REQUIRE(again.controller.submit(Command::selectPreset(1)) == CommandStatus::Ok);
-    CHECK(stateOf(again)->effects[kEffectGate].params[0].value == doctest::Approx(-55.0f));
+    CHECK(stateOf(again)->effects[kEffectGate].params[2].value == doctest::Approx(-55.0f));
 }
 
 TEST_CASE("Clone writes a new preset, selects it and leaves the original alone") {

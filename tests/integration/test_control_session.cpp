@@ -86,7 +86,7 @@ TEST_CASE("hello, describe, state.get and commands by identifier") {
 
     const json d = call(s, "describe");
     CHECK(d["result"]["modes"].size() == 3);
-    CHECK(d["result"]["fixed"][1]["params"][0]["key"] == "threshold");
+    CHECK(d["result"]["fixed"][1]["params"][2]["key"] == "threshold");
 
     CHECK(call(s, "preset.select", {{"id", "crunch"}})["result"]["status"] == "ok");
     CHECK(call(s, "param.set", {{"param", "gate.threshold"}, {"value", -40}})["result"]["status"] == "ok");
@@ -99,7 +99,7 @@ TEST_CASE("hello, describe, state.get and commands by identifier") {
     CHECK(st["state"]["modified"] == true);
     bool found = false;
     for (const auto& e : st["state"]["effects"]) {
-        if (e["address"] == "gate") CHECK(e["params"][0]["value"].get<double>() == doctest::Approx(-40.0));
+        if (e["address"] == "gate") CHECK(e["params"][2]["value"].get<double>() == doctest::Approx(-40.0));
         if (e["address"] == "pre.1") {
             found = true;
             CHECK(e["type"] == "pitch_sequencer");

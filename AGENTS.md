@@ -366,7 +366,9 @@ settings); the figures behind it, and what was tried and dropped, are in [doc/ME
   `NodeController::build` frees retired node instances before it builds a new one, and the live loop does it every 5 s (three
   instances at once exhausted internal RAM). AoO is built with `AOO_CUSTOM_ALLOCATOR` and allocates in PSRAM
   (`aooPsramAlloc`, `initAooRuntime`): its many small blocks exhausted internal RAM with stereo streams. The first blocks
-  after a mode or preset change are late (cold caches).
+  after a mode or preset change are late (cold caches). The LP SRAM is not part of the heap
+  (`CONFIG_ESP_SYSTEM_ALLOW_RTC_FAST_MEM_AS_HEAP` off): once internal RAM was short a NAM buffer landed there, and the PIE
+  kernel faulted on it (load access fault in `piePlanar3` on a preset change, the board reset).
 - In the audio hot path: no heap allocation, no blocking mutex, no filesystem, no sockets, no logging, no JSON parsing, no model loading, no UI
   updates, no unbounded loops, no waiting on another task. Prepare every resource before processing starts; parameters and graph changes go
   through bounded, lock-free handoffs.
@@ -491,7 +493,8 @@ One firmware; the mode is configuration (it selects the audio graph, controls an
 - With `CONFIG_SPIRAM_MALLOC_ALWAYSINTERNAL=1024` the WaveNet history (about 110 KiB) lands in PSRAM on the board; place it in
   internal RAM before judging real timing.
 - FIR amp (`fir_amp.hpp`, `fir_amp_design.hpp`): input FIR -> tube stage (gain computer, saturation curve at 16x, or 8x in two bands
-  when Clarity is on) -> output FIR (amp x cab), with EQ, compressor, pick and noise gate stages. A profile is three tables of 256
+  when Clarity is on) -> output FIR (amp x cab), with EQ, compressor, pick and noise gate stages (the noise gate is
+  `dsp::NoiseReducerCore`, the chain's noise reduction). A profile is three tables of 256
   gains (bin k at k x 86.13 Hz: `amp_input`, `amp_output`, optional `cab`), 21 knob positions 0..1 and three scalars; unknown keys
   and out-of-range values are rejected.
   - Knobs are live. A model that has knobs returns a `ModelControls` from `NeuralModel::controls()` (networks return nullptr):
@@ -585,7 +588,25 @@ One firmware; the mode is configuration (it selects the audio graph, controls an
 
 ## Effect stages (pitch, delays, drive, reverbs)
 
-- Chain order: trim, gate, 4 free stages (before the amp), amp, cab, EQ, 4 free stages (after the amp), output gain. A free stage is a type (`dsp::StageType`)
+- Noise block (row `gate`, "Noise reduction", on by default; `dsp::NoiseReducer`): the noise reduction of the FIR amp
+  profiles for every preset, then a hard gate when really needed (`Hard gate`, off by default: the former noise gate,
+  `dsp::NoiseGate`, its threshold and release). The reduction never turns the level down: while the signal is quiet it
+  cancels mains hum (the signal minus itself one mains period earlier: 50 Hz, or 60 Hz in More settings, and all their
+  harmonics) and a sliding low-pass takes the treble away, opening at once on a pick attack and closing slowly. Its
+  `Reduction` knob (0..10, 0 = off, default 6) is the FIR profiles' noise gate law (knob / 10); the level it treats as
+  quiet also follows the gain of what comes after it: the chain measures it on quiet blocks (-90 to -40 dBFS at the noise
+  block, power after the amp over power before the free stages, averaged over about 130 ms; `GuitarChain::followingGainDb`),
+  and the threshold rises 0.5 dB per dB above 24 dB (at most 24 dB either way). A FIR profile whose own noise gate knob is at 1 or
+  more (of 10) keeps its own, and the chain's stands aside (no double reduction); below 1 it hardly acts (the Marshall 1959
+  conversions hold 0.12) and the chain's runs. The default 6, the 24 dB reference and the 0.5 slope
+  are ASSUMED (set from the user's FIR profiles, whose gate is 0 or about 7 on a high-gain one; to be set by ear on the
+  board). Preset file: `"noise": {"reduction", "mains_hz"}`, `processors.noise` (default true) and `processors.gate` (the
+  hard gate, default false), so older presets get the reduction and keep their gate. Measured on the host: the NAM fixture
+  amplifies quiet noise by 23 dB; at full reduction hum at -66 dBFS and the treble of hiss at -70 dBFS drop by more than 40
+  and 20 dB, a note at -12 dBFS passes at 80 dB SNR. Known: a lone click in silence comes back inverted and low-passed one
+  mains period later (the hum canceller), as in the FIR profiles; the cost on the P4 is ASSUMED (about 25 operations per
+  sample, a logarithm per block), not measured. Tests: `test_dsp` (`NoiseReducer`), `test_guitar_chain`.
+- Chain order: trim, noise block (reduction, then hard gate), 4 free stages (before the amp), amp, cab, EQ, 4 free stages (after the amp), output gain. A free stage is a type (`dsp::StageType`)
   with up to 24 parameters (`dsp::kMaxStageParams`), or an empty slot; the effects list shows the used slots plus an "Add effect" row per zone while the zone has room.
 - `libs/dsp`: `StageEffect` (interface), `PitchEffect`, `DelayEffect` (kinds Single, Dual, TwoTap, Serial, Rhythm), `StageSlot` (the audio-thread owner of one slot: the control thread
   builds a new effect and hands it over through `Handoff`, the audio thread cross-fades old to new in 10 ms, parameters travel in atomics tagged with the type) and
@@ -723,7 +744,7 @@ One firmware; the mode is configuration (it selects the audio graph, controls an
  `DirectoryFileSource`). The preset file is written before `config.json`, so an interrupted save leaves a file that the next load finds in the
  presets folder (see below).
  A read-only source (the emulator mount) refuses saves; `DeviceState::presetsWritable` tells the UI.
-- The Effects screen is the chain in two lines of coloured blocks (colour = category; Gate, Amp, Cab, EQ, Input and Output are fixed blocks;
+- The Effects screen is the chain in two lines of coloured blocks (colour = category; Noise, Amp, Cab, EQ, Input and Output are fixed blocks;
   "+" is an empty place): before the amp (input, gate, stages) and the amp and after (amp, cab, EQ, stages, output). A block opens
   `Screen::EffectPage` (switch, parameters with More settings, the model or IR file, Change type and Remove for stages); "+" opens
   `Screen::EffectPicker` (category, then model; the new stage's page opens). A long touch on a stage shows the move bar (◂ ▸ Done) under the
@@ -752,7 +773,7 @@ One firmware; the mode is configuration (it selects the audio graph, controls an
   number; effects by `trim`, `gate`, `amp`, `cab`, `eq`, `output` for the fixed stages and `pre.N` / `post.N` (1-based place in
   its zone) for the free ones; a parameter by `<effect>.<key>` (`amp.gain`, `pre.1.tempo`, `gate.threshold`). Stage parameters
   and amp knobs already have their key (the preset file's); the fixed stages get keys in the effect table (`trim.level`,
-  `gate.threshold`, `gate.release`, `eq.low`, `eq.mid`, `eq.high`, `output.level`). A free stage's place moves when stages are
+  `gate.reduction`, `gate.hard_gate`, `gate.threshold`, `gate.release`, `gate.mains`, `eq.low`, `eq.mid`, `eq.high`, `output.level`). A free stage's place moves when stages are
   moved: a client that must not follow moves (a MIDI mapping) also accepts `stage:<type>` (the first stage of that type).
 - Methods (v1), one per existing command, plus reading: `describe` (modes, limits, effect types and every parameter with its key,
   name, unit, min, max, step, labels and default), `state.get` (the device state with the identifiers above, and its revision),
@@ -963,6 +984,13 @@ not run: no Rosetta on the development Mac).
   late on the P4 (cold caches) and used to stay on screen for good; those from before the screen opened are not shown.
   The count moves only when a 500 ms sample is taken (a text changing at every frame made the P4 redraw 35-45 times a second,
   which through the shared L2 cache doubled the audio core's costs).
+  Every redraw on the P4 still makes one or two audio blocks late on a heavy preset (a NAM model with a cab IR, 64% mean;
+  live log: `late blocks while the screen draws`), so a count on screen keeps itself alive: about 10-25 over per 5 s there,
+  none while nothing is drawn. The UI keeps its work small for that reason: the presenter builds the view model again only
+  on a new state snapshot, after an intent or every 500 ms (`UiPresenter::kIdleRebuildMs`; at every frame it cost 4 points
+  of the audio core's mean), and the view sets a style only when it changes (`setStyle`: LVGL invalidates an object at
+  every set, and a count that changed redrew the tab bar and every list row; `test_ui_screens` checks that only its label is
+  drawn again).
   The network indicator counts dropped blocks over the same 10 s window (`UiPresenter::RecentCount`).
 - No header bar: the screens use the whole height above the tabs; the connection shows on Home (network card) and Rooms, the
   mode in Settings.
@@ -1011,7 +1039,7 @@ cd platforms/esp32p4 && ./run_emu.sh   # builds, runs in the emulator, prints JA
 - Live I2S audio is behind `CONFIG_JAMZERO_REAL_I2S` (default off). Instrument mode runs the PGA at +3 dB and the ADC's digital
   volume at -3 dB (`AudioShieldConfig::instrumentPgaDb`, applied while the ADC is muted around a mode change): the same level,
   about 3 dB less noise; +6 would clip a hot guitar. The input noise is the converter's own: a high-gain model brings it up to
-  an audible hiss between notes, so its preset needs the gate. The DMA runs during the package import before the audio task
+  an audible hiss between notes, which the chain's noise reduction (on by default) is there for. The DMA runs during the package import before the audio task
   reads, so rx overruns are counted at start (reported apart).
   Live mode options: `CONFIG_JAMZERO_LIVE_PRESET` (part of a preset name to start on; empty: the package's preset) and
   `CONFIG_JAMZERO_LIVE_CYCLE` (every preset 20 s each: the board has no buttons yet); volume 0 dB. With
@@ -1037,11 +1065,16 @@ cd platforms/esp32p4 && ./run_emu.sh   # builds, runs in the emulator, prints JA
   pull-ups to the P4's LDO channel 4, which also powers that IO bank (the P4's internal pull-ups are on as well);
   never formats. `CONFIG_JAMZERO_SD_TEST` mounts it, lists `/JamZero`, measures read and write, writes then renames a file
   (how a preset save replaces one), imports the package in `/sdcard/JamZero` instead of the flash one and measures every
-  preset, found ones included. The normal firmware still loads its package from flash: booting from the card (with the flash
-  package as fallback, and presets saved to the card) is not built yet. Live mode mounts the card and takes its audio files
-  and recordings from `/JamZero` (`PosixFileSource(root, writable)`: writes go through a temp file and fsync, folders are
+  preset, found ones included. Live mode imports the flash package with the card's `/JamZero` over it
+  (`config::OverlayFileSource`): a file is read from the card when it is there, else from the flash, a folder lists both,
+  every write goes to the card, and `config.json` is always the firmware's (a write to it is dropped). So the card's
+  `presets/`, `models/` and `impulses/` join the library: a found preset is parsed at import and its model read only when it
+  is chosen (nothing copied to flash, no flash space needed), a preset saved (even one of the flash) lands on the card and
+  hides the flash one, and a flash file cannot be removed or renamed. Without a card: the flash package alone, read-only.
+  Checked on a board: two presets of `presets/Kemper` listed and one played (`test_config` covers the rules). Live mode
+  also takes its audio files and recordings from `/JamZero` (`PosixFileSource(root, writable)`: writes go through a temp file and fsync, folders are
   created, a file being streamed is closed before it is renamed or deleted); without a card there is no file and no
-  recording. At boot it creates `JamZero/`, `JamZero/tracks/` and `JamZero/recordings/` on the card (the desktop package gets
+  recording. At boot it creates `JamZero/` and its `tracks/`, `recordings/`, `presets/`, `models/` and `impulses/` on the card (the desktop package gets
   `recordings/` too), and an empty Player screen says where files go.
   Recording to the card: the bus runs at 5 MHz. Recordings are written by their own task (`recorderTaskMain`, core 0,
   priority 6, every 20 ms; `ControllerSettings::recorderThread`), one 512-byte sector at a time (single-block writes, no stop

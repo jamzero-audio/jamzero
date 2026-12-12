@@ -48,6 +48,7 @@ std::string serializePreset(const PresetDoc& doc) {
     }
     j["input_trim_db"] = shortNumber(s.inputTrimDb);
     j["output_gain_db"] = shortNumber(s.outputGainDb);
+    j["noise"] = {{"reduction", shortNumber(s.noise.reduction)}, {"mains_hz", shortNumber(s.noise.mainsHz)}};
     j["gate"] = {{"threshold_db", shortNumber(s.gate.thresholdDb)}, {"hysteresis_db", shortNumber(s.gate.hysteresisDb)},
                  {"attack_ms", shortNumber(s.gate.attackMs)},       {"hold_ms", shortNumber(s.gate.holdMs)},
                  {"release_ms", shortNumber(s.gate.releaseMs)},     {"floor_db", shortNumber(s.gate.floorDb)}};
@@ -69,7 +70,7 @@ std::string serializePreset(const PresetDoc& doc) {
         bands.push_back({{"freq_hz", shortNumber(b.freqHz)}, {"gain_db", shortNumber(b.gainDb)}, {"q", shortNumber(b.q)}});
     }
     j["eq"]["bands"] = bands;
-    j["processors"] = {{"gate", s.gateEnabled}, {"amp", s.ampEnabled}, {"cabinet", s.cabEnabled}, {"eq", s.eqEnabled}};
+    j["processors"] = {{"noise", s.noiseEnabled}, {"gate", s.gateEnabled}, {"amp", s.ampEnabled}, {"cabinet", s.cabEnabled}, {"eq", s.eqEnabled}};
     return j.dump(2) + "\n";
 }
 

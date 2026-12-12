@@ -3,6 +3,7 @@ add_library(jamzero_dsp STATIC
     src/bypass.cpp
     src/soft_clipper.cpp
     src/noise_gate.cpp
+    src/noise_reducer.cpp
     src/biquad.cpp
     src/eq.cpp
     src/channel_mixer.cpp

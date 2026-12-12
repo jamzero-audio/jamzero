@@ -9,10 +9,19 @@ namespace jamzero::guitar {
 
 namespace {
 
+const char* const kOffOn[] = {"Off", "On"};
+const char* const kMainsLabels[] = {"50 Hz", "60 Hz"};
+
 const EffectInfo kCore[static_cast<int>(CoreEffect::Count)] = {
     {"trim", "Input trim", false, EffectNeeds::Nothing, 1, {{"Level", "dB", -24.0f, 24.0f, 1.0f, "level"}}},
-    {"gate", "Noise gate", true, EffectNeeds::Nothing, 2,
-     {{"Threshold", "dB", -100.0f, 0.0f, 1.0f, "threshold"}, {"Release", "ms", 10.0f, 1000.0f, 10.0f, "release"}}},
+    // The noise block: the noise reduction (on by default), then the hard gate when it is on
+    {"gate", "Noise reduction", true, EffectNeeds::Nothing, 5,
+     {{"Reduction", "", 0.0f, 10.0f, 0.5f, "reduction", 6.0f},
+      {"Hard gate", "", 0.0f, 1.0f, 1.0f, "hard_gate", 0.0f, kOffOn},
+      {"Threshold", "dB", -100.0f, 0.0f, 1.0f, "threshold", -60.0f},
+      {"Release", "ms", 10.0f, 1000.0f, 10.0f, "release", 60.0f},
+      {"Mains", "", 0.0f, 1.0f, 1.0f, "mains", 0.0f, kMainsLabels}},
+     3},
     {"amp", "Amp", true, EffectNeeds::Model, 0, {}},
     {"cab", "Cabinet", true, EffectNeeds::Cabinet, 0, {}},
     {"eq", "EQ", true, EffectNeeds::Nothing, 3,
@@ -243,7 +252,7 @@ int coreEffectFromId(std::string_view id) noexcept {
 
 bool coreEnabled(const GuitarPreset& p, CoreEffect effect) noexcept {
     switch (effect) {
-        case CoreEffect::Gate: return p.gateEnabled;
+        case CoreEffect::Gate: return p.noiseEnabled;
         case CoreEffect::Amp: return p.ampEnabled;
         case CoreEffect::Cab: return p.cabEnabled;
         case CoreEffect::Eq: return p.eqEnabled;
@@ -253,7 +262,7 @@ bool coreEnabled(const GuitarPreset& p, CoreEffect effect) noexcept {
 
 void setCoreEnabled(GuitarPreset& p, CoreEffect effect, bool enabled) noexcept {
     switch (effect) {
-        case CoreEffect::Gate: p.gateEnabled = enabled; break;
+        case CoreEffect::Gate: p.noiseEnabled = enabled; break;
         case CoreEffect::Amp: p.ampEnabled = enabled; break;
         case CoreEffect::Cab: p.cabEnabled = enabled; break;
         case CoreEffect::Eq: p.eqEnabled = enabled; break;
@@ -266,7 +275,14 @@ float coreParam(const GuitarPreset& p, CoreEffect effect, int param) noexcept {
     switch (effect) {
         case CoreEffect::Trim: return p.inputTrimDb;
         case CoreEffect::Amp: return p.amp.values[static_cast<size_t>(param)];
-        case CoreEffect::Gate: return param == 0 ? p.gate.thresholdDb : p.gate.releaseMs;
+        case CoreEffect::Gate:
+            switch (param) {
+                case 0: return p.noise.reduction;
+                case 1: return p.gateEnabled ? 1.0f : 0.0f;
+                case 2: return p.gate.thresholdDb;
+                case 3: return p.gate.releaseMs;
+                default: return p.noise.mainsHz >= 55.0f ? 1.0f : 0.0f;
+            }
         case CoreEffect::Eq: return p.eq[static_cast<size_t>(param)].gainDb;
         case CoreEffect::Output: return p.outputGainDb;
         default: return 0.0f;
@@ -279,8 +295,13 @@ void setCoreParam(GuitarPreset& p, CoreEffect effect, int param, float value) no
         case CoreEffect::Trim: p.inputTrimDb = value; break;
         case CoreEffect::Amp: p.amp.values[static_cast<size_t>(param)] = value; break;
         case CoreEffect::Gate:
-            if (param == 0) p.gate.thresholdDb = value;
-            else p.gate.releaseMs = value;
+            switch (param) {
+                case 0: p.noise.reduction = value; break;
+                case 1: p.gateEnabled = value >= 0.5f; break;
+                case 2: p.gate.thresholdDb = value; break;
+                case 3: p.gate.releaseMs = value; break;
+                default: p.noise.mainsHz = value >= 0.5f ? 60.0f : 50.0f; break;
+            }
             break;
         case CoreEffect::Eq: p.eq[static_cast<size_t>(param)].gainDb = value; break;
         case CoreEffect::Output: p.outputGainDb = value; break;

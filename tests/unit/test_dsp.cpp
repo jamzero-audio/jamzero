@@ -11,6 +11,7 @@
 #include "jamzero/dsp/gain.hpp"
 #include "jamzero/dsp/limiter.hpp"
 #include "jamzero/dsp/noise_gate.hpp"
+#include "jamzero/dsp/noise_reducer.hpp"
 #include "jamzero/dsp/smoothed_value.hpp"
 #include "jamzero/dsp/soft_clipper.hpp"
 #include "jamzero/testkit/analysis.hpp"
@@ -136,6 +137,70 @@ TEST_CASE("NoiseGate opens on signal and closes on noise floor") {
     // After hold + release, the noise is attenuated well below its original level
     CHECK(rms(out[0], 20000, 33600) < 0.2 * rms(sig, 20000, 33600));
     CHECK_FALSE(gate.isOpen());
+}
+
+namespace {
+
+// Hum of the mains (fundamental and two harmonics) at an amplitude
+std::vector<float> makeHum(double hz, double amplitude, size_t frames) {
+    std::vector<float> out(frames);
+    for (size_t i = 0; i < frames; ++i) {
+        const double t = static_cast<double>(i) / kRate;
+        out[i] = static_cast<float>(amplitude * (std::sin(2 * M_PI * hz * t) + 0.5 * std::sin(2 * M_PI * 3 * hz * t) + 0.3 * std::sin(2 * M_PI * 5 * hz * t)));
+    }
+    return out;
+}
+
+std::vector<float> reduce(const std::vector<float>& in, NoiseReducerParams params = {}, float followingDb = NoiseReducer::kReferenceGainDb) {
+    NoiseReducer r;
+    r.setParams(params);
+    r.prepare(kRate, kBlock);
+    r.setFollowingGainDb(followingDb);
+    return runProcessor(r, {in}, kBlock)[0];
+}
+
+// Energy of what lies above 2 kHz (a first difference twice: +12 dB per octave)
+double treble(const std::vector<float>& x, size_t from, size_t to) {
+    double e = 0.0;
+    for (size_t i = from + 2; i < to; ++i) {
+        const double d = x[i] - 2.0 * x[i - 1] + x[i - 2];
+        e += d * d;
+    }
+    return e;
+}
+
+}  // namespace
+
+TEST_CASE("NoiseReducer cancels quiet hum and hiss, and lets a played note through") {
+    const size_t n = kRate;  // 1 s; the second half is measured
+    NoiseReducerParams full;
+    full.reduction = 10.0f;
+    auto changeDb = [&](const std::vector<float>& in, const std::vector<float>& out) {
+        return 20.0 * std::log10(rms(out, n / 2, n) / rms(in, n / 2, n));
+    };
+    // Hum at -66 dBFS: cancelled at the mains setting, hardly at the other
+    const auto hum = makeHum(50.0, 0.0005, n);
+    CHECK(changeDb(hum, reduce(hum, full)) < -40.0);
+    NoiseReducerParams sixty = full;
+    sixty.mainsHz = 60.0f;
+    const auto hum60 = makeHum(60.0, 0.0005, n);
+    CHECK(changeDb(hum60, reduce(hum60, sixty)) < -40.0);
+    // Hiss at -70 dBFS: its treble taken away
+    const auto hiss = makeNoise(0.0003, n, 4);
+    CHECK(10.0 * std::log10(treble(reduce(hiss, full), n / 2, n) / treble(hiss, n / 2, n)) < -20.0);
+    // A note at -12 dBFS goes through
+    const auto note = makeSine(196.0, 0.25, kRate, n);
+    const auto played = reduce(note, full);
+    const std::vector<float> a(note.begin() + 4800, note.end()), b(played.begin() + 4800, played.end());
+    CHECK(snrDb(a, b) > 60.0);
+    // Off at 0, more with a higher setting and with more gain after it
+    CHECK(NoiseReducer::sensitivity(3.0f, 24.0f) > NoiseReducer::sensitivity(7.0f, 24.0f));
+    CHECK(NoiseReducer::sensitivity(6.0f, 0.0f) > NoiseReducer::sensitivity(6.0f, 24.0f));
+    CHECK(NoiseReducer::sensitivity(6.0f, 24.0f) > NoiseReducer::sensitivity(6.0f, 48.0f));
+    CHECK(NoiseReducer::sensitivity(6.0f, 48.0f) == NoiseReducer::sensitivity(6.0f, 90.0f));  // the following is bounded
+    NoiseReducerParams mid;
+    mid.reduction = 7.0f;
+    CHECK(treble(reduce(hiss, mid, 48.0f), n / 2, n) < treble(reduce(hiss, mid, 0.0f), n / 2, n));
 }
 
 TEST_CASE("Biquad low-pass attenuates above the cutoff") {

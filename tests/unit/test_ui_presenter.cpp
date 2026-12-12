@@ -257,7 +257,7 @@ TEST_CASE("health problems turn the indicators to warnings") {
     CHECK(p.view().networkHealthSeverity == Severity::Warning);
 
     backend.health_.available = false;
-    p.refresh(1);
+    p.refresh(1000 + UiPresenter::kIdleRebuildMs);  // health is read again at least every kIdleRebuildMs
     CHECK(p.view().audioHealthText == "Audio: no data");
     CHECK(p.view().audioHealthSeverity == Severity::Neutral);
 }
@@ -1567,7 +1567,25 @@ TEST_CASE("an overloaded node changes the late block count twice a second at mos
         if (p.version() != last) ++versions, last = p.version();
     }
     CHECK(versions <= 4);
+    p.refresh(2500);  // the next sample
     CHECK(p.view().audioHealthText == "Audio: 1500 late blocks (10 s)");
+}
+
+TEST_CASE("the view model is built again on a new state, an intent, or every kIdleRebuildMs, not at every frame") {
+    DeviceBackend backend;
+    UiPresenter p(backend);
+    p.refresh(0);
+    const uint64_t v0 = p.version();
+    backend.health_.available = false;  // read only by a rebuild
+    p.refresh(20);
+    CHECK(p.version() == v0);
+    p.refresh(UiPresenter::kIdleRebuildMs);
+    CHECK(p.view().audioHealthText == "Audio: no data");
+    p.showScreen(Screen::Settings);  // an intent rebuilds at once
+    CHECK(p.view().screen == Screen::Settings);
+    backend.device().apply(domain::Command::setVolume(-6.0f));  // a new snapshot: rebuilt at the next frame
+    p.refresh(UiPresenter::kIdleRebuildMs + 20);
+    CHECK(p.view().volumeText == "-6 dB");
 }
 
 TEST_CASE("dropped network blocks are those of the last 10 s") {

@@ -26,6 +26,14 @@ struct TestPackage {
         fs::remove_all(dir);
         fs::create_directories(dir / "models");
         std::ofstream(dir / "models" / "amp.json") << jamzero::testing::loadFixtureText("nam_a2_lite.nam");
+        // The plain preset of a new user package, without its noise reduction: an impulse must come out as an impulse
+        fs::create_directories(dir / "presets");
+        std::ofstream(dir / "presets" / "clean.json")
+            << R"({"schema_version": 1, "id": "clean", "name": "Clean", "processors": {"noise": false}})";
+        std::ofstream(dir / "config.json") << R"({"schema_version": 1, "device": {"name": "JamZero", "mode": "guitar"},
+          "audio": {"sample_rate": 48000, "bit_depth": 24, "block_frames": 64, "output_gain_db": 0},
+          "preset": {"id": "clean", "path": "presets/clean.json"}, "presets": [{"id": "clean", "path": "presets/clean.json"}],
+          "aoo": {"room": "", "auto_join": false}, "rooms": []})";
         setenv(kPluginPackageEnv, dir.string().c_str(), 1);
     }
     ~TestPackage() {

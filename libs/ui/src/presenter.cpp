@@ -219,6 +219,9 @@ void UiPresenter::refresh(uint64_t nowMs) {
         message_.clear();
         dirty_ = true;
     }
+    // A whole view model at every frame (lists, texts, its signature) was about 20% of the P4's UI task, through the cache
+    // the audio core shares
+    if (!dirty_ && nowMs_ < nextIdleRebuildMs_ && backend_.state() == builtFrom_) return;
     rebuild();
 }
 
@@ -229,9 +232,12 @@ uint64_t UiPresenter::RecentCount::update(uint64_t nowMs, uint64_t total, bool a
         return 0;
     }
     if (!samples.empty() && total < samples.back().second) samples.clear();  // the node (or its network session) started again
-    if (samples.empty() || nowMs >= samples.back().first + kSampleMs) samples.emplace_back(nowMs, total);
-    // The base is the newest sample at least 10 s old (or the first one, when the screen is younger than that)
-    while (samples.size() > 1 && nowMs >= samples[1].first + kWindowMs) samples.pop_front();
+    if (samples.empty() || nowMs >= samples.back().first + kSampleMs) {
+        samples.emplace_back(nowMs, total);
+        // The base is the newest sample at least 10 s old (or the first one, when the screen is younger than that); it moves
+        // with a new sample only, so the count changes once per sample (moved at other times it changed twice)
+        while (samples.size() > 1 && nowMs >= samples[1].first + kWindowMs) samples.pop_front();
+    }
     // Up to the newest sample, not the live total: an overloaded node misses blocks all the time, and a count that changed
     // at every frame made the screen redraw at every frame (35-45 per second on the P4, which slowed the audio core further)
     return samples.back().second - samples.front().second;
@@ -239,6 +245,8 @@ uint64_t UiPresenter::RecentCount::update(uint64_t nowMs, uint64_t total, bool a
 
 void UiPresenter::rebuild() {
     const auto state = backend_.state();
+    builtFrom_ = state;
+    nextIdleRebuildMs_ = nowMs_ + kIdleRebuildMs;
     const domain::DeviceCapabilities caps = backend_.capabilities();
     const HealthInfo health = backend_.health();
     const DeviceInfo info = backend_.info();
@@ -491,8 +499,8 @@ void UiPresenter::rebuild() {
                 b.enabled = e.enabled;
             } else {
                 const EffectRow& row = v.effects[i];
-                b.title = e.id == "trim" ? "Input" : e.id == "output" ? "Output" : e.id == "gate" ? "Gate" : e.id == "eq" ? "EQ" : row.fileText;
-                b.caption = e.id == "trim" ? "IN" : e.id == "output" ? "OUT" : upper(e.id);
+                b.title = e.id == "trim" ? "Input" : e.id == "output" ? "Output" : e.id == "gate" ? "Noise" : e.id == "eq" ? "EQ" : row.fileText;
+                b.caption = e.id == "trim" ? "IN" : e.id == "output" ? "OUT" : e.id == "gate" ? "NOISE" : upper(e.id);
                 // An amp or a cabinet without a file does nothing; a switched off block neither
                 b.enabled = e.toggleable ? e.enabled : !(row.file != LibraryKind::None && row.fileText == "None");
             }

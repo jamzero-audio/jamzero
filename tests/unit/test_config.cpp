@@ -546,7 +546,7 @@ TEST_CASE("A prepared preset reproduces the reference chain and installs atomica
     CHECK(crunch.id == "crunch");
     REQUIRE(crunch.model != nullptr);
     CHECK(crunch.hasImpulse);
-    crunch.settings.gateEnabled = false;  // the golden render has no gate
+    crunch.settings.noiseEnabled = false;  // the golden render has no noise block
     REQUIRE_MESSAGE(installPreset(chain, std::move(crunch), rate, &err), err);
     const auto out = guitar::renderOffline(chain, rate, di, 64);
     REQUIRE(out.size() == golden.size());
@@ -692,6 +692,66 @@ TEST_CASE("refreshing the library adds new files and forgets found presets that 
     CHECK(pkg.config.presets[2].id == "b");
     CHECK(pkg.presets.size() == pkg.config.presets.size());
     CHECK(pkg.models.size() == 3);
+}
+
+TEST_CASE("a card over the firmware's package: its presets and models join the library, read when chosen, saves go to the card") {
+    PackageBuilder b;
+    makeStandardPackage(b);
+    auto flash = std::make_shared<MemoryFileSource>(b.source);
+    auto card = std::make_shared<MemoryFileSource>();
+    card->add("models/Kemper/Marshall 1959.json", *flash->find("models/crunch-amp.json"));
+    card->add("presets/Kemper/marshall.json",
+              replaceOnce(replaceOnce(testing::kCleanPreset, "models/clean-amp.json", "models/Kemper/Marshall 1959.json"),
+                          "\"id\": \"clean\", \"name\": \"Clean\"", "\"id\": \"marshall\", \"name\": \"Marshall\""));
+    card->add("config.json", "not the configuration");  // never read: the device's configuration is the firmware's
+    card->add("tracks/song.mp3", "x");
+    OverlayFileSource overlay(flash, card);
+
+    PackageReport report;
+    LoadedPackage pkg;
+    REQUIRE_MESSAGE(loadPackage(overlay, PackageLimits{}, pkg, report), report.message());
+    REQUIRE(pkg.config.presets.size() == 3);
+    CHECK(pkg.config.presets[2].id == "marshall");
+    CHECK(pkg.config.presets[2].folder == "Kemper");
+    CHECK(pkg.config.presets[2].discovered);
+    CHECK(std::any_of(pkg.models.begin(), pkg.models.end(), [](const LibraryFile& f) { return f.folder == "Kemper"; }));
+    CHECK(pkg.models.size() == 3);
+    PreparedPreset prepared;
+    std::string err;
+    CHECK_MESSAGE(preparePreset(overlay, pkg, 2, prepared, &err), err);
+
+    // Both sides listed once; a card file hides the flash one of the same name
+    std::vector<std::string> names;
+    REQUIRE(overlay.list("presets", names, nullptr));
+    CHECK(names == std::vector<std::string>{"clean.json", "crunch.json"});
+    REQUIRE(overlay.listFolders("", names, nullptr));
+    CHECK(std::find(names.begin(), names.end(), "tracks") != names.end());
+    CHECK(std::find(names.begin(), names.end(), "impulses") != names.end());
+    card->add("presets/clean.json", "{}");
+    std::vector<uint8_t> bytes;
+    REQUIRE(overlay.read("presets/clean.json", 1024, bytes, nullptr));
+    CHECK(bytes.size() == 2);
+    card->remove("presets/clean.json");
+
+    // Saves go to the card; config.json is left as the firmware has it, and the new preset is found again from the card
+    CHECK(overlay.writable());
+    size_t created = 0;
+    REQUIRE_MESSAGE(savePresetAsNew(overlay, pkg, pkg.presets[2], "Marshall 2", created, &err, "Kemper"), err);
+    CHECK(card->find(pkg.config.presets[created].path) != nullptr);
+    CHECK(flash->find(pkg.config.presets[created].path) == nullptr);
+    CHECK(std::string(card->find("config.json")->begin(), card->find("config.json")->end()) == "not the configuration");
+    LoadedPackage again;
+    REQUIRE_MESSAGE(loadPackage(overlay, PackageLimits{}, again, report), report.message());
+    CHECK(again.config.presets.size() == 4);
+    REQUIRE(savePresetOver(overlay, pkg, 0, pkg.presets[0], &err));
+    CHECK(card->find("presets/clean.json") != nullptr);  // the flash preset edited: its new version lives on the card
+
+    // A file of the firmware cannot be removed or renamed, nor taken as a new file's name
+    CHECK_FALSE(overlay.remove("presets/crunch.json", &err));
+    CHECK_FALSE(overlay.rename("presets/crunch.json", "presets/x.json", &err));
+    CHECK_FALSE(overlay.rename("tracks/song.mp3", "presets/crunch.json", &err));
+    CHECK(overlay.create("presets/crunch.json", &err) == nullptr);
+    CHECK(overlay.rename("tracks/song.mp3", "tracks/tune.mp3", &err));
 }
 
 TEST_CASE("a preset holds a pitch sequencer with its tempo, division and pattern") {

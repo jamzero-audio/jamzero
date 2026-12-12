@@ -434,7 +434,9 @@ One firmware; the mode is configuration (it selects the audio graph, controls an
   64-bit atomics, 0003 no busy-waiting lock for the emulated atomics, 0004 builds where int32_t is `long`, 0005
   `addInterfaceAddress` (rejected every address; not called by the node), 0006 ESP-IDF's lookup of a host with an
   AAAA record (lwIP ignores `AI_ALL` and gave the IPv6 addresses only: the board reached the room server over IPv6 alone,
-  and lost it once IPv6 failed; the IPv4 addresses are now asked for too, and AoO tries them first).
+  and lost it once IPv6 failed; the IPv4 addresses are now asked for too, and AoO tries them first), 0007 `AooClient::run()` after a server ping timeout (the timer's wait of -1 became
+  poll's timeout: run() blocked for good, the disconnect was never delivered, and a node whose router restarted stayed
+  out of its room until a reset; `test_room_server` freezes a server in a child process).
 
 
 ## Neural models

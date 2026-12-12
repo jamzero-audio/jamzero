@@ -496,3 +496,33 @@ TEST_CASE("An encrypted room moves to the shorter IPv6 path without a gap, and b
     CHECK(nb.session().stats().activeStreams == 1);
     CHECK(nb.session().stats().streamStarts == before.streamStarts);
 }
+
+TEST_CASE("An encrypted room hears again after a network outage longer than the peer timeout") {
+    Lan lan;
+    Device a(lan.net, lan.clock, 1, 220.0, std::make_shared<node::MemorySettingsStore>(), 0);
+    Device b(lan.net, lan.clock, 5, 330.0, std::make_shared<node::MemorySettingsStore>(), 50);
+    REQUIRE(a.submit(Command::createRoom("Friday")) == CommandStatus::Ok);
+    const std::string code = a.state()->rooms[static_cast<size_t>(a.state()->roomIndex)].code;
+    REQUIRE(b.submit(Command::joinRoom(code)) == CommandStatus::Ok);
+    lan.run({&a, &b}, 5.0);
+    node::AudioNode& na = *a.host.current()->node;
+    node::AudioNode& nb = *b.host.current()->node;
+    REQUIRE(na.session().stats().activeStreams == 1);
+    REQUIRE(nb.session().stats().activeStreams == 1);
+    // 30 s without a datagram either way: every member leaves, every route and channel is dropped
+    lan.net.setLinkUp(a.ep, b.ep, false);
+    lan.net.setLinkUp(b.ep, a.ep, false);
+    lan.run({&a, &b}, 30.0);
+    lan.net.setLinkUp(a.ep, b.ep, true);
+    lan.net.setLinkUp(b.ep, a.ep, true);
+    lan.run({&a, &b}, 10.0);
+    const uint64_t inA = na.session().stats().packetsReceived, inB = nb.session().stats().packetsReceived;
+    lan.run({&a, &b}, 2.0);
+    CHECK(na.session().stats().packetsReceived - inA > 1000);
+    CHECK(nb.session().stats().packetsReceived - inB > 1000);
+    CHECK(na.session().stats().activeStreams == 1);
+    CHECK(nb.session().stats().activeStreams == 1);
+    network::SecureRoomStatus s;
+    REQUIRE(na.securityStatus(s));
+    CHECK(s.security.members == 1);
+}

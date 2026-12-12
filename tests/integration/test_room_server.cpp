@@ -8,6 +8,10 @@
 #include <thread>
 #include <vector>
 
+#include <signal.h>
+#include <sys/wait.h>
+#include <unistd.h>
+
 #include <nlohmann/json.hpp>
 
 #include "aoo.h"
@@ -175,5 +179,66 @@ TEST_CASE("Two nodes that cannot hear each other's announces meet through the ro
     }
 
     bob.stop();
+    alice.stop();
+}
+
+TEST_CASE("A node whose room server goes silent (a router restarting) notices it and joins again once the server answers") {
+    REQUIRE(network::RoomServerClient::available());
+    constexpr uint16_t kSilentPort = 19447;
+    // The server in a child process, so it can be frozen: its TCP connection stays open and nothing answers
+    const pid_t child = ::fork();
+    REQUIRE(child >= 0);
+    if (child == 0) {
+        AooServer::Ptr server = AooServer::create();
+        AooServerSettings settings;
+        settings.portNumber = kSilentPort;
+        settings.socketType = kAooSocketIPv4;
+        if (server->setup(settings) != kAooOk) ::_exit(1);
+        server->setUseInternalRelay(kAooFalse);
+        std::thread udp([&] { server->receive(kAooInfinite); });
+        server->run(kAooInfinite);
+        ::_exit(0);
+    }
+    struct Reap {
+        pid_t pid;
+        ~Reap() {
+            ::kill(pid, SIGCONT);
+            ::kill(pid, SIGKILL);
+            ::waitpid(pid, nullptr, 0);
+        }
+    } reap{child};
+
+    const fs::path root = fs::temp_directory_path() / ("jamzero-room-server-silent-" + std::to_string(::getpid()));
+    fs::remove_all(root);
+    struct Cleanup {
+        fs::path path;
+        ~Cleanup() {
+            std::error_code ignored;
+            fs::remove_all(path, ignored);
+        }
+    } cleanup{root};
+    DesktopNodeConfig config;
+    config.packageDir = makePackage(root, "alice").string();
+    config.port = kAlicePort;
+    config.nodeId = 1;
+    config.roomServer = "127.0.0.1:" + std::to_string(kSilentPort);
+    DesktopNode alice(config);
+    std::string error;
+    REQUIRE_MESSAGE(alice.start(&error), error);
+    REQUIRE(alice.controller().submit(domain::Command::createRoom()) == domain::CommandStatus::Ok);
+    const auto status = [&] { return alice.host().current()->node->roomServerStatus(); };
+    const auto waitFor = [&](auto done, int seconds) {
+        const auto deadline = Clock::now() + std::chrono::seconds(seconds);
+        while (Clock::now() < deadline && !done()) std::this_thread::sleep_for(std::chrono::milliseconds(100));
+        return done();
+    };
+    REQUIRE(waitFor([&] { return status().state == network::RoomServerStatus::State::Joined; }, 10));
+    const uint32_t attempts = status().attempts;
+
+    ::kill(child, SIGSTOP);
+    // AoO pings the server every 5 s and gives up 15 s after the last answer: then the client tries again every 5 s
+    CHECK(waitFor([&] { return status().state != network::RoomServerStatus::State::Joined; }, 25));
+    ::kill(child, SIGCONT);
+    CHECK(waitFor([&] { return status().state == network::RoomServerStatus::State::Joined && status().attempts > attempts; }, 20));
     alice.stop();
 }

@@ -62,7 +62,7 @@ private:
         uint8_t bytes[kSlotBytes];
     };
     static void onReceive(void* arg, udp_pcb* pcb, pbuf* p, const void* addr, uint16_t port);
-    void push(pbuf* p, uint32_t ipv4, uint16_t port);
+    void push(pbuf* p, const network::Endpoint& from);
 
     std::atomic<udp_pcb*> pcb_{nullptr};
     uint16_t port_ = 0;

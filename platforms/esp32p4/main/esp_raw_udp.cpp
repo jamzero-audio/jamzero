@@ -11,6 +11,9 @@
 #include "lwip/tcpip.h"
 #include "lwip/udp.h"
 
+#if !LWIP_IPV6
+#error "RawUdp is dual-stack: CONFIG_LWIP_IPV6"
+#endif
 #if !LWIP_TCPIP_CORE_LOCKING
 #error "RawUdp calls lwIP from its own tasks: CONFIG_LWIP_TCPIP_CORE_LOCKING"
 #endif
@@ -37,8 +40,9 @@ bool RawUdp::open(uint16_t port, std::string* error) {
     head_.store(0, std::memory_order_relaxed);
     tail_.store(0, std::memory_order_relaxed);
     LOCK_TCPIP_CORE();
-    udp_pcb* pcb = udp_new_ip_type(IPADDR_TYPE_V4);
-    err_t err = pcb ? udp_bind(pcb, IP4_ADDR_ANY, port) : ERR_MEM;
+    // Dual-stack: one pcb takes IPv4 (the broadcast announces too) and IPv6
+    udp_pcb* pcb = udp_new_ip_type(IPADDR_TYPE_ANY);
+    err_t err = pcb ? udp_bind(pcb, IP_ANY_TYPE, port) : ERR_MEM;
     if (pcb && err == ERR_OK) {
         ip_set_option(pcb, SOF_BROADCAST);  // the room announces go to the broadcast address
         udp_recv(pcb, reinterpret_cast<udp_recv_fn>(&RawUdp::onReceive), this);
@@ -73,11 +77,17 @@ void RawUdp::wake() noexcept {
 void RawUdp::onReceive(void* arg, udp_pcb*, pbuf* p, const void* addr, uint16_t port) {
     auto* self = static_cast<RawUdp*>(arg);
     const auto* ip = static_cast<const ip_addr_t*>(addr);
-    self->push(p, IP_IS_V4(ip) ? lwip_ntohl(ip_2_ip4(ip)->addr) : 0, port);
+    network::Endpoint from;
+    if (IP_IS_V6(ip)) {
+        from = network::Endpoint::fromV6(reinterpret_cast<const uint8_t*>(ip_2_ip6(ip)->addr), port);
+    } else {
+        from = network::Endpoint{lwip_ntohl(ip_2_ip4(ip)->addr), port};
+    }
+    self->push(p, from);
     pbuf_free(p);
 }
 
-void RawUdp::push(pbuf* p, uint32_t ipv4, uint16_t port) {
+void RawUdp::push(pbuf* p, const network::Endpoint& from) {
     const int64_t t0 = network::profiling() ? esp_timer_get_time() : 0;
     const uint32_t head = head_.load(std::memory_order_relaxed);
     if (head - tail_.load(std::memory_order_acquire) >= kSlots || p->tot_len > kSlotBytes) {
@@ -86,8 +96,7 @@ void RawUdp::push(pbuf* p, uint32_t ipv4, uint16_t port) {
     }
     Slot& s = ring_[head % kSlots];
     s.size = pbuf_copy_partial(p, s.bytes, p->tot_len, 0);
-    s.from.ipv4 = ipv4;
-    s.from.port = port;
+    s.from = from;
     head_.store(head + 1, std::memory_order_release);
     if (TaskHandle_t t = receiver_.load(std::memory_order_acquire)) xTaskNotifyGive(t);
     if (t0 != 0) inputNs_.fetch_add(static_cast<uint64_t>(esp_timer_get_time() - t0) * 1000, std::memory_order_relaxed);
@@ -118,7 +127,13 @@ void RawUdp::sendPacket(const uint8_t* data, uint32_t size, const network::Endpo
     }
     const int64_t t0 = network::profiling() ? esp_timer_get_time() : 0;
     ip_addr_t ip;
-    IP_ADDR4(&ip, (to.ipv4 >> 24) & 0xFF, (to.ipv4 >> 16) & 0xFF, (to.ipv4 >> 8) & 0xFF, to.ipv4 & 0xFF);
+    if (to.isV6()) {
+        IP_SET_TYPE_VAL(ip, IPADDR_TYPE_V6);
+        std::memcpy(ip_2_ip6(&ip)->addr, to.ip6.data(), 16);
+        ip6_addr_clear_zone(ip_2_ip6(&ip));
+    } else {
+        IP_ADDR4(&ip, (to.ipv4 >> 24) & 0xFF, (to.ipv4 >> 16) & 0xFF, (to.ipv4 >> 8) & 0xFF, to.ipv4 & 0xFF);
+    }
     err_t err = ERR_MEM;
     LOCK_TCPIP_CORE();
     if (pbuf* p = pbuf_alloc(PBUF_TRANSPORT, static_cast<u16_t>(size), PBUF_RAM)) {

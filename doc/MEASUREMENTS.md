@@ -612,6 +612,13 @@ was 102-105%. `estimateCost` (ASSUMED) still says 32%: below what the board meas
   blocks over per 5 s, 0 tx underruns. Noise block off: 67% mean, 50-56 over: the reduction costs about 2% there, the blocks
   over come from the model and the cabinet.
 
+### Compressor
+
+Host, 48 kHz, 64-frame blocks, synthetic tones (`test_stages`): two steady notes 24 dB apart come out 13.6 dB apart at
+intensity 5 and 6.0 dB at 10; the pick over the sustain is 0.2 dB with the attack at 0 and 11.3 dB at 10 (intensity 7); a string that
+decays by 26.1 dB over 2.5 s decays by 14.5 dB at intensity 8; a low E at full intensity and the fastest attack has -59.6 dB of
+distortion. Not measured on the P4, not listened to.
+
 ### Pitch: quality and latency
 
 Measured (host, 48 kHz, 64-frame blocks, `test_stages`): a pure tone lands within 0.017 cent with -67 to -120 dB elsewhere, also

@@ -168,6 +168,7 @@ BlockTone categoryTone(const std::string& category) {
     if (category == "delay") return BlockTone::Delay;
     if (category == "pitch") return BlockTone::Pitch;
     if (category == "reverb") return BlockTone::Reverb;
+    if (category == "dynamics") return BlockTone::Dynamics;
     return BlockTone::Other;
 }
 
@@ -495,6 +496,7 @@ void UiPresenter::rebuild() {
             } else if (e.slot) {
                 const auto* t = typeOf(*state, e.type);
                 b.title = t ? t->model : e.name;
+                if (b.title == "Compressor") b.title = "Comp";  // wider than a block: it was cut in two
                 b.caption = t ? upper(t->categoryName) : std::string();
                 b.enabled = e.enabled;
             } else {

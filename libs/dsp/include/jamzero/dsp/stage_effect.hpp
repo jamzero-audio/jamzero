@@ -9,7 +9,7 @@
 namespace jamzero::dsp {
 
 // The effects a guitar chain stage can hold; None is an empty stage
-enum class StageType : uint8_t { None, Pitch, DelaySingle, DelayDual, DelayTwoTap, DelaySerial, DelayRhythm, FuzzMaker, PitchSequencer, Reverb, Ambience, Spring, Count };
+enum class StageType : uint8_t { None, Pitch, DelaySingle, DelayDual, DelayTwoTap, DelaySerial, DelayRhythm, FuzzMaker, PitchSequencer, Reverb, Ambience, Spring, Compressor, Count };
 
 #ifndef JAMZERO_FUZZ_MAKER
 #define JAMZERO_FUZZ_MAKER 1

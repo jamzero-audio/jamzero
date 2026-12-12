@@ -703,6 +703,15 @@ One firmware; the mode is configuration (it selects the audio graph, controls an
   - `test_stages` checks the chirp delay at fC, the echo period, the decay, the level, the L/R correlation, mix 0 and no
     allocation. A one-channel output is the mean of the two springs. Known: the crossover leaves the small notch at fC/2 that
     the paper describes. State about 20 KB; the three full-rate order 8 low-passes and the Chf chain cost the most.
+- Compressor (`CompressorEffect`, `StageType::Compressor`, key `compressor`, category Dynamics, the first of possibly several): Intensity,
+  Attack and Volume, and Mix (parallel compression) in More settings. Our own design, meant to be simple: the rest is fixed.
+  - Intensity (0..10) lowers the threshold from 0 to -40 dBFS (4:1, 12 dB knee; the ratio grows from 1:1 up to intensity 2, so 0 does nothing)
+    and makes the level up, so a steady peak at -12 dBFS keeps its level at any setting. Attack: 0.5 to 50 ms. The release is the slower of two:
+    80 ms after a pick, 500 ms once a sustained passage has charged it (150 ms). All these figures are ASSUMED (no listening test).
+  - The makeup never pushes a pick past full scale (times the volume): what comes before the gain follows, at most 16 samples, is clipped.
+  - Gain computed every 8 samples in dB, ramped over the next 8, the same at any block size; no latency, 88 bytes of state. One channel (a
+    stereo input is folded to mono). It raises the noise between notes by the makeup; the noise block before it counts that gain
+    (`followingGainDb`). Cost ASSUMED 3% of the block in `stageLoad`, not measured on the P4. `test_stages`.
 - Stereo chain: `StageEffect::stereoOutput` marks an effect whose first two output channels differ (the three reverbs only). `GuitarChain` runs the fixed stages
   (trim, gate, amp, cab, EQ) on the first channel alone; the stages get two channels, and `StageSlot::setStereoInput` / `stereoOutput` tell whether they
   differ. A mono effect after a stereo one hears their mean (`StageSlot` writes it into the first channel and copies the effect's output to the others),
@@ -717,9 +726,9 @@ One firmware; the mode is configuration (it selects the audio graph, controls an
   absent keys take the type's defaults. The older `whammy` and `processors.whammy` keys are gone.
 - Commands: `SetEffectType(row, type id)` puts a type on an empty slot, replaces the type of a used slot (defaults restored) or removes the stage (empty id);
   `MoveEffect(row, ±1)` moves a stage one place (`guitar::moveStage`: within its zone, across the amp at the edge when the other zone has room). The rows
-  then change; `EffectState::zone` / `position` let a surface follow a stage. Types belong to a category (`guitar::stageCategories`: Drive, Delay, Pitch (Pitch and Sequencer), Reverb (Reverb, Ambience and Spring);
+  then change; `EffectState::zone` / `position` let a surface follow a stage. Types belong to a category (`guitar::stageCategories`: Drive, Delay, Pitch (Pitch and Sequencer), Reverb (Reverb, Ambience and Spring), Dynamics (Compressor);
   `EffectTypeInfo::category`, `categoryName`, `model`) and the controller lists them grouped by category; `stageMainParams` gives the controls a page shows
-  first (a delay's own, the Fuzz Maker's five knobs).
+  first (a delay's own, the Fuzz Maker's five knobs, the Compressor's three).
 - The Fuzz Maker is left out of the P4 firmware (`JAMZERO_FUZZ_MAKER` OFF in its CMake; `dsp::stageTypeBuilt`): it does
   not fit a core there, and preparing it needs about 20 KB of stack (`CircuitT::dc_point()`), which overflowed the control
   task. Without the option the type is in no list, `describe` or command, and a preset naming it is refused at load. Known,

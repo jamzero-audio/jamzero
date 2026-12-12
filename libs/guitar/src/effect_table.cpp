@@ -189,6 +189,12 @@ const EffectInfo kStages[static_cast<int>(dsp::StageType::Count)] = {
       {"Dispersion", "%", 0.0f, 100.0f, 5.0f, "dispersion", 50.0f},
       {"Width", "%", 0.0f, 100.0f, 5.0f, "width", 100.0f},
       {"Low cut", "Hz", 20.0f, 1000.0f, 10.0f, "low_cut", 150.0f}}},
+    // Order of dsp::CompressorEffect::Param
+    {"compressor", "Compressor", true, EffectNeeds::Nothing, 4,
+     {{"Intensity", "", 0.0f, 10.0f, 0.1f, "intensity", 5.0f},
+      {"Attack", "", 0.0f, 10.0f, 0.1f, "attack", 5.0f},
+      {"Volume", "dB", -24.0f, 12.0f, 1.0f, "volume_db", 0.0f},
+      {"Mix", "%", 0.0f, 100.0f, 5.0f, "mix", 100.0f}}},
 };
 
 // The amp row with the knobs of the one kind of model that has some
@@ -433,7 +439,7 @@ namespace {
 
 constexpr int kDelayCommonParams = 11;  // the character block every delay kind ends with
 
-const std::vector<StageCategory> kCategories = {{"drive", "Drive"}, {"delay", "Delay"}, {"pitch", "Pitch"}, {"reverb", "Reverb"}};
+const std::vector<StageCategory> kCategories = {{"drive", "Drive"}, {"delay", "Delay"}, {"pitch", "Pitch"}, {"reverb", "Reverb"}, {"dynamics", "Dynamics"}};
 
 // Row of the stage at `index` of a zone, in effectLayout()
 int rowOf(const GuitarPreset& p, EntryKind kind, int index) {
@@ -459,6 +465,7 @@ const StageCategory& stageCategory(dsp::StageType type) noexcept {
         case dsp::StageType::Reverb:
         case dsp::StageType::Ambience:
         case dsp::StageType::Spring: return kCategories[3];
+        case dsp::StageType::Compressor: return kCategories[4];
         default: return kCategories[2];
     }
 }
@@ -476,6 +483,7 @@ const char* stageModelName(dsp::StageType type) noexcept {
         case dsp::StageType::Reverb: return "Reverb";
         case dsp::StageType::Ambience: return "Ambience";
         case dsp::StageType::Spring: return "Spring";
+        case dsp::StageType::Compressor: return "Compressor";
         default: return "";
     }
 }
@@ -491,6 +499,7 @@ int stageMainParams(dsp::StageType type) noexcept {
         case dsp::StageType::Reverb: return 5;       // mix, decay, size, pre-delay, width; the cuts and modulation on request
         case dsp::StageType::Ambience: return 4;     // mix, size, pre-delay, width; the cuts on request
         case dsp::StageType::Spring: return 5;       // mix, decay, dwell, size, dispersion; width and low cut on request
+        case dsp::StageType::Compressor: return 3;   // intensity, attack, volume; the mix on request
         default: return 0;
     }
 }

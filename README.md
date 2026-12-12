@@ -47,6 +47,7 @@ No subscription, no account: rooms run on your local network without any server,
 - Drive: Fuzz Maker, a transient circuit simulation.
 - Delay: Single, Dual, TwoTap, Serial TwoTap and Rhythm, sharing modulation, flutter, grit, ducking, swell, reverse, infinity and freeze.
 - Reverb: Reverb, Ambience and Spring (after J. Parker's efficient dispersion structures), all three in stereo.
+- Dynamics: Compressor (Intensity, Attack, Volume).
 - Noise gate, three-band EQ, input trim and output level.
 
 **Playing and jamming**

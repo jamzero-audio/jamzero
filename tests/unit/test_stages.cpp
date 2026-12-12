@@ -5,6 +5,7 @@
 #include <complex>
 #include <vector>
 
+#include "jamzero/dsp/compressor_effect.hpp"
 #include "jamzero/dsp/delay_effect.hpp"
 #include "jamzero/dsp/pitch_effect.hpp"
 #include "jamzero/dsp/pitch_sequencer_effect.hpp"
@@ -1488,4 +1489,111 @@ TEST_CASE("a spring with its mix at zero is transparent, stays bounded and does 
     }
     CHECK(guard.allocations() == 0);
     CHECK(peak < 10.0f);
+}
+
+namespace {
+
+// Runs a signal through a compressor in blocks of `blockSize`
+std::vector<float> compress(const std::vector<float>& in, const dsp::StageParams& params, uint32_t blockSize = kBlock) {
+    dsp::CompressorEffect fx;
+    fx.prepare(kRate, blockSize);
+    std::vector<float> out = in;
+    for (size_t offset = 0; offset < out.size(); offset += blockSize) {
+        float* chans[1] = {out.data() + offset};
+        AudioBlock block{chans, 1, static_cast<uint32_t>(std::min<size_t>(blockSize, out.size() - offset)), offset};
+        fx.process(block, block, params);
+    }
+    return out;
+}
+
+float peakDb(const std::vector<float>& x, double from, double to) {
+    float peak = 0.0f;
+    for (size_t i = static_cast<size_t>(from * kRate); i < static_cast<size_t>(to * kRate); ++i) peak = std::max(peak, std::fabs(x[i]));
+    return 20.0f * std::log10(peak);
+}
+
+float levelAfter(float inDb, const dsp::StageParams& params) {
+    return peakDb(compress(sine(196.0, 2.0, std::pow(10.0, inDb / 20.0)), params), 1.5, 2.0);
+}
+
+}  // namespace
+
+TEST_CASE("a compressor brings quiet and loud notes together and keeps the reference level") {
+    for (float intensity : {2.0f, 5.0f, 10.0f}) {
+        CAPTURE(intensity);
+        CHECK(levelAfter(-12.0f, {intensity, 5.0f, 0.0f, 100.0f}) == doctest::Approx(-12.0f).epsilon(0.05));
+    }
+    // 24 dB between two notes: about 8 left at 5, less at 10, where both are above the knee (4:1)
+    const float range5 = levelAfter(-6.0f, {5.0f, 5.0f, 0.0f, 100.0f}) - levelAfter(-30.0f, {5.0f, 5.0f, 0.0f, 100.0f});
+    const float range10 = levelAfter(-6.0f, {10.0f, 5.0f, 0.0f, 100.0f}) - levelAfter(-30.0f, {10.0f, 5.0f, 0.0f, 100.0f});
+    MESSAGE("24 dB of playing: " << range5 << " dB at 5, " << range10 << " dB at 10");
+    CHECK(range5 < 15.0f);
+    CHECK(range10 < 8.0f);
+    CHECK(levelAfter(-20.0f, {5.0f, 5.0f, 6.0f, 100.0f}) - levelAfter(-20.0f, {5.0f, 5.0f, 0.0f, 100.0f}) == doctest::Approx(6.0f).epsilon(0.01));
+}
+
+TEST_CASE("a compressor at intensity zero or with its mix at zero is transparent") {
+    const auto in = note(110.0, 1.0);
+    for (const dsp::StageParams& p : {dsp::StageParams{0.0f, 5.0f, 0.0f, 100.0f}, dsp::StageParams{10.0f, 5.0f, 0.0f, 0.0f}}) {
+        const auto out = compress(in, p);
+        float worst = 0.0f;
+        for (size_t i = 0; i < in.size(); ++i) worst = std::max(worst, std::fabs(out[i] - in[i]));
+        CHECK(worst < 1e-5f);
+    }
+}
+
+TEST_CASE("the compressor's attack lets the pick through or flattens it") {
+    const auto in = sine(440.0, 1.0, 0.25);
+    auto pick = [&](float attack) {
+        const auto out = compress(in, {7.0f, attack, 0.0f, 100.0f});
+        return peakDb(out, 0.002, 0.012) - peakDb(out, 0.8, 1.0);
+    };
+    MESSAGE("pick over sustain: " << pick(0.0f) << " dB at 0, " << pick(10.0f) << " dB at 10");
+    CHECK(pick(0.0f) < 2.0f);
+    CHECK(pick(10.0f) > 6.0f);
+}
+
+TEST_CASE("a compressor sustains a note, adds little distortion and no jump") {
+    // A decaying string falls by less once compressed
+    const auto string = note(196.0, 3.0, 1.2);
+    const auto held = compress(string, {8.0f, 5.0f, 0.0f, 100.0f});
+    const float before = peakDb(string, 0.3, 0.4) - peakDb(string, 2.8, 2.9);
+    const float after = peakDb(held, 0.3, 0.4) - peakDb(held, 2.8, 2.9);
+    MESSAGE("decay over 2.5 s: " << before << " dB before, " << after << " dB after");
+    CHECK(after < 0.6f * before);
+
+    // The low E at full intensity: what is left once its best-fitting sine is taken away
+    const auto low = compress(sine(82.41, 2.0, 0.25), {10.0f, 0.0f, 0.0f, 100.0f});
+    double s = 0, c = 0, total = 0;
+    const size_t from = low.size() / 2, n = static_cast<size_t>(std::lround(kRate * 40 / 82.41));
+    for (size_t i = from; i < from + n; ++i) {
+        const double w = 2.0 * kPi * 82.41 * static_cast<double>(i) / kRate;
+        s += low[i] * std::sin(w);
+        c += low[i] * std::cos(w);
+        total += static_cast<double>(low[i]) * low[i];
+    }
+    const double tone = 2.0 * (s * s + c * c) / static_cast<double>(n);
+    const double residueDb = 10.0 * std::log10((total - tone) / total);
+    MESSAGE("distortion on a low E: " << residueDb << " dB");
+    CHECK(residueDb < -35.0);
+}
+
+TEST_CASE("a compressor never pushes a pick past full scale, whatever the block size, without allocating") {
+    std::vector<float> in(kRate, 0.0f);
+    const auto hit = sine(220.0, 0.5, 0.7);
+    std::copy(hit.begin(), hit.end(), in.begin() + kRate / 2);
+    const dsp::StageParams params{10.0f, 10.0f, 0.0f, 100.0f};
+    const auto out = compress(in, params);
+    CHECK(peakDb(out, 0.0, 1.0) < 0.01f);
+    const auto odd = compress(in, params, 13);
+    for (size_t i = 0; i < out.size(); ++i) REQUIRE(odd[i] == doctest::Approx(out[i]).epsilon(1e-4));
+
+    dsp::CompressorEffect fx;
+    fx.prepare(kRate, kBlock);
+    std::vector<float> buffer(kBlock, 0.1f);
+    float* chans[1] = {buffer.data()};
+    AudioBlock block{chans, 1, kBlock, 0};
+    testkit::AllocGuard guard;
+    for (int i = 0; i < 100; ++i) fx.process(block, block, params);
+    CHECK(guard.allocations() == 0);
 }

@@ -2,6 +2,7 @@
 
 #include <algorithm>
 
+#include "jamzero/dsp/compressor_effect.hpp"
 #include "jamzero/dsp/delay_effect.hpp"
 #if JAMZERO_FUZZ_MAKER
 #include "jamzero/dsp/fuzz_maker_effect.hpp"
@@ -47,6 +48,7 @@ std::unique_ptr<StageEffect> makeStageEffect(StageType type) {
         case StageType::Reverb: return std::make_unique<ReverbEffect>(ReverbEffect::Kind::Reverb);
         case StageType::Ambience: return std::make_unique<ReverbEffect>(ReverbEffect::Kind::Ambience);
         case StageType::Spring: return std::make_unique<SpringReverbEffect>();
+        case StageType::Compressor: return std::make_unique<CompressorEffect>();
         default: return std::make_unique<NullEffect>();
     }
 }

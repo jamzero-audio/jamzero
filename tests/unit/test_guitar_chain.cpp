@@ -314,6 +314,9 @@ TEST_CASE("moveStage moves a stage within its zone and across the amp when the o
     CHECK(stageMainParams(dsp::StageType::DelaySingle) == 3);
     CHECK(stageMainParams(dsp::StageType::FuzzMaker) == 5);
     CHECK(stageMainParams(dsp::StageType::Pitch) == 0);
+    CHECK(stageTypeFromId("compressor") == dsp::StageType::Compressor);
+    CHECK(stageCategory(dsp::StageType::Compressor).id == std::string("dynamics"));
+    CHECK(stageMainParams(dsp::StageType::Compressor) == 3);
 }
 
 namespace {

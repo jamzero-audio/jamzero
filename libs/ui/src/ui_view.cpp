@@ -1511,6 +1511,7 @@ struct UiView::Impl {
             case BlockTone::Delay: return 0x239B56;
             case BlockTone::Pitch: return 0x8E44AD;
             case BlockTone::Reverb: return 0x1A9BB5;
+            case BlockTone::Dynamics: return 0xB8860B;
             case BlockTone::Other: return 0x7F8C8D;
             case BlockTone::Utility: break;
         }

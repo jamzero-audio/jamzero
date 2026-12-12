@@ -16,6 +16,7 @@ add_library(jamzero_dsp STATIC
     src/delay_effect.cpp
     src/reverb_effect.cpp
     src/spring_reverb_effect.cpp
+    src/compressor_effect.cpp
     src/stage_slot.cpp
     src/stage_registry.cpp
     src/rate_converter.cpp

@@ -117,10 +117,12 @@ settings); the figures behind it, and what was tried and dropped, are in [doc/ME
   path; at most 200 echoes a second). A path wins by 0.5 ms of shortest round trip over 5 s, held for 10 s; a dead active
   path (1 s without an echo, under the security's 3 s peer timeout) hands over at once: about a second of audio is lost.
   A member that never echoes (an older node) keeps its identity. All these figures are ASSUMED. Why: Paris to Nantes,
-  1.5 ms less round trip over IPv6 than IPv4 (`doc/MEASUREMENTS.md`). The room server stays IPv4; a node behind NAT66, or
-  whose peer's firewall only opens to an address it sent to, needs its public IPv6 address (not built yet: an address echo
-  on the room server). Tests: `test_path_selector`, `test_device_rooms` (an encrypted room moves to IPv6 with no gap, back to
-  IPv4 when it dies), `test_udp_socket` (AoO over ::1), `test_lan_discovery`, `test_sim_network`.
+  1.5 ms less round trip over IPv6 than IPv4 (`doc/MEASUREMENTS.md`). The room server stays IPv4 (Fly.io carries no UDP over
+  IPv6); the room server client asks the server's address echo (jamzero-relay, TCP 7079, `address_echo.hpp`) for our
+  public IPv6 address every 5 min (30 s after a failure) and the node announces it first, with its UDP port (ASSUMED kept
+  by a NAT66): behind NAT66 it is the only address a member can reach, and a firewall (the Livebox) lets a member in only
+  once we sent to the address it sees, which needs both ends to know each other's public address. Tests: `test_path_selector`, `test_device_rooms` (an encrypted room moves to IPv6 with no gap, back to
+  IPv4 when it dies), `test_udp_socket` (AoO over ::1), `test_lan_discovery`, `test_sim_network`, `test_address_echo`.
 - Network link: `ControllerSettings::linkUp` (the P4: `esp::ethernetLinkUp`, from the PHY's link events, or no link 3 s
   after the driver started) turns Connecting into `ConnectionState::NoLink`: the screens then hide the network status (the Home
   indicator, the state after the room's code) rather than say "connecting", and the Network row of Settings says

@@ -1,4 +1,5 @@
 add_library(jamzero_network_aoo STATIC
+    src/address_echo.cpp
     src/aoo_runtime.cpp
     src/aoo_session.cpp
     src/clock_sync.cpp

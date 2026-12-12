@@ -508,11 +508,34 @@ void AudioNode::networkPump(uint64_t ntpNow) {
             std::lock_guard<std::mutex> lock(nameMutex_);
             discovery_->setName(pendingName_);
         }
+        const uint64_t nowMs = network::AooSession::microsFromNtp(ntpNow) / 1000;
+        // Our IPv6 paths: the public address the room server saw (behind NAT66 the only one a member can reach), then the
+        // platform's own global addresses
+        bool addressesDirty = false;
         if (addressesChanged_.exchange(false, std::memory_order_acquire)) {
             std::lock_guard<std::mutex> lock(addressesMutex_);
-            discovery_->setAddresses(pendingAddresses_);
+            platformAddresses_ = pendingAddresses_;
+            addressesDirty = true;
         }
-        const uint64_t nowMs = network::AooSession::microsFromNtp(ntpNow) / 1000;
+        if (roomServer_ && nowMs >= nextPublicCheckMs_) {
+            nextPublicCheckMs_ = nowMs + 1000;
+            network::Endpoint e;
+            const bool has = roomServer_->publicIpv6(e);
+            if (has) e.port = config_.discovery.port;  // the node's UDP port (ASSUMED kept by a NAT66)
+            if (has != hasPublicV6_ || (has && e != publicV6_)) {
+                hasPublicV6_ = has;
+                publicV6_ = e;
+                addressesDirty = true;
+            }
+        }
+        if (addressesDirty) {
+            std::vector<network::Endpoint> all;
+            if (hasPublicV6_) all.push_back(publicV6_);
+            for (const auto& p : platformAddresses_) {
+                if (std::find(all.begin(), all.end(), p) == all.end()) all.push_back(p);
+            }
+            discovery_->setAddresses(all);
+        }
         if (paths_) {
             paths_->pump(static_cast<int64_t>(network::AooSession::microsFromNtp(ntpNow)));
             if (std::unique_lock<std::mutex> lock(pathStatusMutex_, std::try_to_lock); lock.owns_lock()) {

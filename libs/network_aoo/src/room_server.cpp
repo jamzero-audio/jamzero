@@ -1,5 +1,7 @@
 #include "jamzero/network/room_server.hpp"
 
+#include "jamzero/network/address_echo.hpp"
+
 #include <algorithm>
 #include <atomic>
 #include <chrono>
@@ -82,6 +84,8 @@ struct RoomServerClient::Impl {
     RoomServerStatus status;
     bool failed = false;  // the current client has to be replaced (connection thread)
     std::string announced;  // the local address the current client announced (connection thread)
+    Endpoint publicV6;      // guarded by mutex
+    bool hasPublicV6 = false;
 
     Impl(const RoomServerConfig& c, IPacketTransport& t) : config(c), transport(&t) {}
 
@@ -236,7 +240,19 @@ struct RoomServerClient::Impl {
         using Clock = std::chrono::steady_clock;
         Clock::time_point retryAt = Clock::now();
         Clock::time_point addressCheck = Clock::now();
+        Clock::time_point echoAt = Clock::now();
         while (!self->quit.load()) {
+            // Our public IPv6 address, from the server's address echo (DNS and TCP block this thread for a few seconds at most)
+            if (self->client && self->config.echoPort != 0 && Clock::now() >= echoAt) {
+                Endpoint e;
+                std::string why;
+                const bool ok = queryPublicIpv6(self->config.host, self->config.echoPort, 2000, e, &why);
+                echoAt = Clock::now() + (ok ? std::chrono::seconds(300) : std::chrono::seconds(30));
+                std::lock_guard<std::mutex> lock(self->mutex);
+                self->hasPublicV6 = ok;
+                if (ok) self->publicV6 = e;
+                self->status.publicIpv6 = ok ? e.addressString() : std::string();
+            }
             if (!self->client) {
                 if (Clock::now() < retryAt) {
                     std::this_thread::sleep_for(std::chrono::milliseconds(100));
@@ -330,6 +346,13 @@ void RoomServerClient::pump(double nowSeconds) {
     if (impl_->client) impl_->client->send(0.0);
 }
 
+bool RoomServerClient::publicIpv6(Endpoint& out) const {
+    std::lock_guard<std::mutex> lock(impl_->mutex);
+    if (!impl_->hasPublicV6) return false;
+    out = impl_->publicV6;
+    return true;
+}
+
 size_t RoomServerClient::members(Endpoint* out, size_t max) const {
     std::lock_guard<std::mutex> lock(impl_->mutex);
     size_t n = 0;
@@ -364,6 +387,7 @@ void RoomServerClient::stop() {}
 bool RoomServerClient::handlePacket(const uint8_t*, uint32_t, const Endpoint&) { return false; }
 void RoomServerClient::pump(double) {}
 size_t RoomServerClient::members(Endpoint*, size_t) const { return 0; }
+bool RoomServerClient::publicIpv6(Endpoint&) const { return false; }
 RoomServerStatus RoomServerClient::status() const { return {}; }
 
 #endif

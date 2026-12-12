@@ -18,6 +18,7 @@ struct RoomServerConfig {
     std::string user;          // our name in the group; unique per node (the player name travels in the room announces)
     uint16_t localPort = 0;    // the UDP port of the node's socket, which the client shares
     double retrySeconds = 5.0; // after a failed connection or a lost server
+    uint16_t echoPort = 7079;  // the server's address echo (kAddressEchoPort): our public IPv6 address; 0: not asked
 };
 
 struct RoomServerStatus {
@@ -30,6 +31,7 @@ struct RoomServerStatus {
     uint64_t serverIn = 0;     // datagrams from the server (address query, pings)
     uint64_t sent = 0;         // datagrams the client sent (to the server and the members)
     std::string localAddress;  // the node's address when the client connected ("" = not known)
+    std::string publicIpv6;    // our IPv6 address as the server's address echo saw it ("" = none: no IPv6, or not asked)
     std::string lastError;
 };
 
@@ -73,6 +75,9 @@ public:
     void pump(double nowSeconds);
     // Copies up to `max` members reached directly; returns how many
     size_t members(Endpoint* out, size_t max) const;
+    // Our public IPv6 address (port 0) from the server's address echo, asked every 5 minutes while connected (30 s after a
+    // failure); false while none is known. Any thread
+    bool publicIpv6(Endpoint& out) const;
 
     RoomServerStatus status() const;
 

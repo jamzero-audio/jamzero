@@ -244,6 +244,10 @@ private:
     std::mutex addressesMutex_;  // guards pendingAddresses_, handed to the network thread
     std::vector<network::Endpoint> pendingAddresses_;
     std::atomic<bool> addressesChanged_{false};
+    std::vector<network::Endpoint> platformAddresses_;  // network thread: the last addresses given by the platform
+    network::Endpoint publicV6_;                        // network thread: from the room server's address echo
+    bool hasPublicV6_ = false;
+    uint64_t nextPublicCheckMs_ = 0;
     mutable std::mutex pathStatusMutex_;
     std::vector<network::PathSelector::MemberStatus> pathStatus_;  // published by the network thread
     std::mutex nameMutex_;  // guards pendingName_, handed from the control thread to the network thread

@@ -237,6 +237,8 @@ void touchTaskMain(void* arg) {
     }
 }
 
+std::atomic<bool> gDrawing{false};
+
 void uiTaskMain(void* arg) {
     std::unique_ptr<UiTask> t(static_cast<UiTask*>(arg));
     EspBackend backend(*t->host, *t->controller);
@@ -292,7 +294,10 @@ void uiTaskMain(void* arg) {
             band.turned = turned;
             view.invalidateAll();
         }
-        if (view.update(elapsed)) {
+        gDrawing.store(true, std::memory_order_relaxed);
+        const bool drew = view.update(elapsed);
+        gDrawing.store(false, std::memory_order_relaxed);
+        if (drew) {
             const int64_t took = esp_timer_get_time() - now;
             drawUs += took;
             worstUs = std::max(worstUs, took);
@@ -311,6 +316,8 @@ void uiTaskMain(void* arg) {
 }
 
 }  // namespace
+
+bool uiDrawing() noexcept { return gDrawing.load(std::memory_order_relaxed); }
 
 void setScreenTurned(bool turned) { gTurned.store(turned, std::memory_order_relaxed); }
 

@@ -49,3 +49,7 @@ CONFIG_FREERTOS_GENERATE_RUN_TIME_STATS=y
 # Ethernet receive task without a message to the tcpip task
 CONFIG_LWIP_TCPIP_CORE_LOCKING=y
 CONFIG_LWIP_TCPIP_CORE_LOCKING_INPUT=y
+
+# The LP SRAM (0x50108000) is not part of the heap: PIE vector loads fault there (a NAM buffer landed in it once internal RAM
+# was short, and the board panicked in the WaveNet kernel on a preset change), and it is slower than the L2 memory
+CONFIG_ESP_SYSTEM_ALLOW_RTC_FAST_MEM_AS_HEAP=n

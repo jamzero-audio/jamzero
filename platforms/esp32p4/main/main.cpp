@@ -188,6 +188,8 @@ struct App {
     std::unique_ptr<esp::MeterInput> inputMeter;  // between the I2S input and the node (live audio)
     std::atomic<uint32_t> liveMaxCycles{0};       // live audio: slowest block and blocks over budget since the last status line
     std::atomic<uint32_t> liveOver{0};
+    std::atomic<uint32_t> liveOverUi{0};    // of those, blocks that ended while the screen was drawing
+    std::atomic<uint32_t> liveBlocksUi{0};  // every block that ended while the screen was drawing
     std::atomic<uint64_t> liveSum{0};
     std::atomic<uint32_t> liveBlocks{0};
     std::atomic<float> liveLoad{-1.0f};  // live audio: processing per block over the budget, smoothed over about 0.5 s
@@ -276,7 +278,12 @@ void audioTaskMain(void*) {
         if (cycles > a.liveMaxCycles.load(std::memory_order_relaxed)) a.liveMaxCycles.store(cycles, std::memory_order_relaxed);
         a.liveSum.fetch_add(cycles, std::memory_order_relaxed);
         a.liveBlocks.fetch_add(1, std::memory_order_relaxed);
-        if (cycles > a.budgetCycles) a.liveOver.fetch_add(1, std::memory_order_relaxed);
+        const bool drawing = esp::uiDrawing();
+        if (drawing) a.liveBlocksUi.fetch_add(1, std::memory_order_relaxed);
+        if (cycles > a.budgetCycles) {
+            a.liveOver.fetch_add(1, std::memory_order_relaxed);
+            if (drawing) a.liveOverUi.fetch_add(1, std::memory_order_relaxed);
+        }
         load = load < 0.0f ? static_cast<float>(cycles) / static_cast<float>(a.budgetCycles)
                            : load + (static_cast<float>(cycles) / static_cast<float>(a.budgetCycles) - load) * (1.0f / 375.0f);
         a.liveLoad.store(load, std::memory_order_relaxed);
@@ -1429,15 +1436,19 @@ void controlTaskMain(void*) {
         std::string sdError;
         const bool mounted = esp::mountSdCard("/sdcard", card, &sdError);
         if (mounted) {
-            std::printf("  microSD: %s, %.1f GB, %u-bit at %u kHz: audio files and recordings in /JamZero\n", card.name.c_str(),
+            std::printf("  microSD: %s, %.1f GB, %u-bit at %u kHz: presets, models, audio files and recordings in /JamZero\n", card.name.c_str(),
                         static_cast<double>(card.bytes) / 1e9, static_cast<unsigned>(card.busWidth), static_cast<unsigned>(card.clockKhz));
         } else {
-            std::printf("  microSD: %s (no audio files, no recording)\n", sdError.c_str());
+            std::printf("  microSD: %s (the firmware's presets only, no audio files, no recording)\n", sdError.c_str());
         }
 #endif
         if (mounted) {
-            // The folders a user fills from a computer, ready on a new card: audio files go in tracks (or any folder), recordings come here
-            for (const char* dir : {"/sdcard/JamZero", "/sdcard/JamZero/tracks", "/sdcard/JamZero/recordings"}) ::mkdir(dir, 0775);
+            // The folders a user fills from a computer, ready on a new card: audio files go in tracks (or any folder), recordings
+            // come here, presets, models and impulse responses join the firmware's
+            for (const char* dir : {"/sdcard/JamZero", "/sdcard/JamZero/tracks", "/sdcard/JamZero/recordings", "/sdcard/JamZero/presets",
+                                    "/sdcard/JamZero/models", "/sdcard/JamZero/impulses"}) {
+                ::mkdir(dir, 0775);
+            }
             a.media = std::make_shared<esp::PosixFileSource>("/sdcard/JamZero", true);
             settings.media = a.media;
             settings.recorderThread = true;
@@ -1481,8 +1492,13 @@ void controlTaskMain(void*) {
 
     const int64_t importStart = esp_timer_get_time();
     std::string error;
-    std::printf("\n== Package from %s\n", packageRoot);
-    if (!a.controller->importPackage(std::make_shared<esp::PosixFileSource>(packageRoot), &error)) {
+    // The card's presets, models and impulse responses over the firmware's package: listed at import, read when chosen, saves
+    // go to the card (the configuration stays the firmware's)
+    std::shared_ptr<config::IFileSource> package = std::make_shared<esp::PosixFileSource>(packageRoot);
+    const bool overCard = a.media && std::strcmp(packageRoot, "/package") == 0;
+    if (overCard) package = std::make_shared<config::OverlayFileSource>(package, a.media);
+    std::printf("\n== Package from %s%s\n", packageRoot, overCard ? " and the microSD card" : "");
+    if (!a.controller->importPackage(package, &error)) {
         std::printf("import failed: %s\n", error.c_str());
         std::printf("JAMZERO_P4_RESULT FAIL\n");
         vTaskDelete(nullptr);
@@ -1576,6 +1592,11 @@ void controlTaskMain(void*) {
         std::printf("  input: peak L %.1f R %.1f dBFS, RMS L %.1f dBFS | processing per block: mean %.1f%%, worst %.1f%% of budget, %u over\n",
                     dbfs(in.peak[0]), dbfs(in.peak[1]), dbfs(in.rms), blocks ? 100.0 * sum / blocks / a.budgetCycles : 0.0,
                     100.0 * maxCycles / a.budgetCycles, static_cast<unsigned>(over));
+        {
+            const uint32_t overUi = a.liveOverUi.exchange(0), blocksUi = a.liveBlocksUi.exchange(0);
+            std::printf("  late blocks while the screen draws: %u of %u (the screen draws during %.1f%% of the blocks)\n",
+                        static_cast<unsigned>(overUi), static_cast<unsigned>(over), blocks ? 100.0 * blocksUi / blocks : 0.0);
+        }
         const auto io = a.i2sPort.stats();
         const auto conv = a.i2sDevice->conversionStats();
         std::printf("  i2s: %llu in / %llu out frames, rx overruns +%llu, tx timeouts +%llu, tx underruns +%llu, clipped %llu, read/write failures %llu/%llu, out peak %.1f dBFS\n",

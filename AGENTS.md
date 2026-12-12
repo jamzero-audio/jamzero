@@ -873,6 +873,14 @@ One firmware; the mode is configuration (it selects the audio graph, controls an
 
 ## Build and test
 
+Short commands (`Makefile`; `make` lists them): `make mac`, `make run`, `make install` and `make test` for the computer (the `host` preset);
+`make setup` (ESP-IDF 6.1, once), `make flash`, `make esp32` (build only) and `make log` for the board, through `tools/esp32.sh`, which
+loads ESP-IDF itself and finds the board's port (`PORT=` when there are several). The pedal's firmware is `sdkconfig.defaults` +
+`sdkconfig.pedal` (live audio) in `platforms/esp32p4/build-pedal`; a plain `idf.py build` is the benchmark for the emulator. Its
+generated sdkconfig is named after a checksum of its sources, so a changed default is never missed; change settings there, not
+in menuconfig. `PACKAGE=` is the package baked into the flash (default: `p4bench`); `local.mk` (git-ignored) keeps personal values.
+Flashing leaves the saved settings (`nvs`) alone. Below is what these commands call.
+
 Every native build lives under `build/<preset>` (git-ignored), configured by `CMakePresets.json`; the presets are `host` (Release), `asan` (Debug, sanitizers, warnings as errors)
 and `release` (universal macOS binaries, no tests):
 

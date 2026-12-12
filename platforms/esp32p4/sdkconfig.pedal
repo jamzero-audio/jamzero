@@ -1,0 +1,2 @@
+# The pedal's firmware (`make flash`), on top of sdkconfig.defaults: live audio through the shield instead of the benchmark
+CONFIG_JAMZERO_REAL_I2S=y

@@ -4,6 +4,9 @@
 *.wav
 !tests/fixtures/**/*.wav
 
+# Your own settings for the Makefile
+/local.mk
+
 # ESP-IDF build outputs
 platforms/esp32p4/build/
 platforms/esp32p4/build-*/

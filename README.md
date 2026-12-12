@@ -66,26 +66,27 @@ No subscription, no account: rooms run on your local network without any server,
 
 Prefer a ready-made build? Download the app and the plugins for macOS from the [Releases](../../releases) page.
 
-To build it yourself: CMake 3.25 or newer and a C++17 compiler (Apple Clang on macOS). Every other dependency is vendored in `third_party/`.
+To build it yourself, `make` lists every command.
+
+**On a Mac** (Xcode command line tools and CMake 3.25 or newer: `brew install cmake`; everything else is in `third_party/`):
 
 ```sh
-cmake --preset host && cmake --build --preset host
+make run        # build and open the app
+make install    # install the app, and the CLAP, VST3 and Audio Unit plugins
 ```
 
-Play through the standalone app (it creates your package folder on the first run):
+**On the ESP32-P4 pedal** (also `brew install ninja`), with the board plugged in on USB:
 
 ```sh
-open build/host/apps/desktop/JamZero.app
+make setup      # once: installs ESP-IDF 6.1 in ~/esp/esp-idf (a few GB)
+make flash      # build the firmware and flash the board
 ```
 
-To try the example presets, start it from the terminal:
+`make log` shows the board's log. With several boards, add `PORT=/dev/cu.xxx`; `PACKAGE=folder` puts your own presets in the firmware
+instead of the examples (write `PACKAGE = folder` in a `local.mk` file to keep it).
+
+To try the example presets in the app, start it from the terminal:
 `build/host/apps/desktop/JamZero.app/Contents/MacOS/JamZero --package tests/fixtures/packages/guitarist`.
-
-Install the plugins into your CLAP, VST3 and Audio Unit folders:
-
-```sh
-cmake --preset host -DJAMZERO_PLUGIN_INSTALL=ON && cmake --build --preset host --target jamzero_plugin_all
-```
 
 The plugin and the app share the same presets, models, impulses and tracks, in `~/Library/Application Support/JamZero` on macOS.
 

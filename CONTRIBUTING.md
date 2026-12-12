@@ -21,9 +21,7 @@ reverb, anything that sounds good.
 ## Build and test
 
 ```sh
-cmake --preset host                  # configure once
-cmake --build --preset host          # build
-ctest --preset host                  # run the tests
+make test                            # build everything and run the tests
 
 cmake --preset asan && cmake --build --preset asan && ctest --preset asan   # the same with address and undefined-behavior sanitizers
 ```

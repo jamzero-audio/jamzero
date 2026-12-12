@@ -36,7 +36,6 @@ std::string serializePreset(const PresetDoc& doc) {
     j["name"] = doc.name;
     if (!doc.modelPath.empty()) {
         j["model"]["path"] = doc.modelPath;
-        j["model"]["activation"] = doc.activation == guitar::ActivationMode::Accurate ? "accurate" : "fast";
         // Every knob of a loaded model, else the ones the file had
         const guitar::EffectInfo& knobs = guitar::ampKnobsInfo();
         for (int i = 0; i < knobs.paramCount; ++i) {

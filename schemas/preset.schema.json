@@ -83,8 +83,7 @@
       "additionalProperties": false,
       "required": ["path"],
       "properties": {
-        "path": {"type": "string", "maxLength": 128, "pattern": "^[A-Za-z0-9._/-]+\\.(json|nam)$"},
-        "activation": {"enum": ["fast", "accurate"]}
+        "path": {"type": "string", "maxLength": 128, "pattern": "^[A-Za-z0-9._/-]+\\.(json|nam)$"}
       }
     },
     "cabinet": {
@@ -142,7 +141,7 @@
       "schema_version": 1,
       "id": "crunch",
       "name": "Crunch",
-      "model": {"path": "models/amp.json", "activation": "fast"},
+      "model": {"path": "models/amp.nam"},
       "cabinet": {"path": "impulses/cab.wav", "normalize": true},
       "input_trim_db": -2,
       "output_gain_db": -3,

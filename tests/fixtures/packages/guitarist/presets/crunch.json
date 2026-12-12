@@ -2,7 +2,7 @@
   "schema_version": 1,
   "id": "crunch",
   "name": "Crunch",
-  "model": {"path": "models/crunch-amp.json"},
+  "model": {"path": "models/crunch-amp.nam"},
   "cabinet": {"path": "impulses/crunch-cab.wav", "normalize": true},
   "input_trim_db": -6,
   "output_gain_db": -9,

@@ -169,7 +169,7 @@ bool parseWaveNet(const json& doc, WaveNetSpec& spec, NeuralModelInfo& info, std
 
     info = NeuralModelInfo{};
     info.architecture = "wavenet";
-    info.hiddenUnits = spec.channels;
+    info.channels = spec.channels;
     info.layers = static_cast<uint32_t>(layerCount);
     info.parameterCount = w.size();
     info.receptiveField = static_cast<uint32_t>(receptive);

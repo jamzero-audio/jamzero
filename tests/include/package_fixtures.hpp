@@ -44,7 +44,7 @@ inline const char* kCleanPreset = R"({
   "processors": {"gate": false}
 })";
 
-// Matches the golden chain fixture: lstm16 + long cabinet, unity gains
+// NAM A2-Lite + long cabinet, unity gains
 inline const char* kCrunchPreset = R"({
   "schema_version": 1, "id": "crunch", "name": "Crunch",
   "model": {"path": "models/crunch-amp.json"},
@@ -60,13 +60,14 @@ inline const char* kKnobAmpPreset = R"({
   "output_gain_db": -12
 })";
 
-// Two presets built from the shipped guitar fixtures
+// Two presets built from the shipped guitar fixtures. Both amps are the NAM A2-Lite network (a .nam file is JSON: the
+// loader goes by the content, so the names stay .json)
 inline void makeStandardPackage(PackageBuilder& pkg) {
     pkg.add("config.json", kStandardConfig);
     pkg.add("presets/clean.json", kCleanPreset);
     pkg.add("presets/crunch.json", kCrunchPreset);
-    pkg.add("models/clean-amp.json", loadFixtureText("amp_lstm8.json"));
-    pkg.add("models/crunch-amp.json", loadFixtureText("amp_lstm16.json"));
+    pkg.add("models/clean-amp.json", loadFixtureText("nam_a2_lite.nam"));
+    pkg.add("models/crunch-amp.json", loadFixtureText("nam_a2_lite.nam"));
     pkg.addBytes("impulses/clean-cab.wav", loadFixtureBytes("cab_ir_short.wav"));
     pkg.addBytes("impulses/crunch-cab.wav", loadFixtureBytes("cab_ir_long.wav"));
 }

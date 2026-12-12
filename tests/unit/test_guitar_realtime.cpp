@@ -20,9 +20,10 @@ namespace {
 constexpr uint32_t kRate = 48000;
 constexpr uint32_t kBlock = 64;
 
-std::unique_ptr<NeuralModel> model(uint32_t hidden) {
+// A fixture model: NAM A2-Lite or a FIR amp profile
+std::unique_ptr<NeuralModel> model(const char* file) {
     std::string err;
-    auto m = loadNeuralModel(loadFixtureText("amp_lstm" + std::to_string(hidden) + ".json"), &err);
+    auto m = loadNeuralModel(loadFixtureText(file), &err);
     REQUIRE_MESSAGE(m != nullptr, err);
     return m;
 }
@@ -40,7 +41,7 @@ TEST_CASE("GuitarChain::process never allocates, including model and IR swaps pi
     std::string err;
     const Signal longIr = loadFixtureWav("cab_ir_long.wav");
     const Signal shortIr = loadFixtureWav("cab_ir_short.wav");
-    REQUIRE(chain.installModel(model(16), &err));
+    REQUIRE(chain.installModel(model("nam_a2_lite.nam"), &err));
     REQUIRE(chain.installImpulseResponse(longIr.data(), longIr.size(), kRate, &err));
 
     const Signal di = loadFixtureWav("di_pluck.wav");
@@ -49,8 +50,8 @@ TEST_CASE("GuitarChain::process never allocates, including model and IR swaps pi
     AudioBlock io{&ptr, 1, kBlock, 0};
 
     // Everything the control thread allocates is created before the measurement window
-    auto nextModel = model(32);
-    auto lastModel = model(8);
+    auto nextModel = model("fir_amp_crunch.json");
+    auto lastModel = model("fir_amp_clean.json");
     std::vector<std::unique_ptr<NeuralModel>> queued;
     queued.push_back(std::move(nextModel));
     queued.push_back(std::move(lastModel));
@@ -73,7 +74,7 @@ TEST_CASE("Installing a model or IR while audio runs only allocates on the contr
     std::string err;
     const Signal longIr = loadFixtureWav("cab_ir_long.wav");
     const Signal shortIr = loadFixtureWav("cab_ir_short.wav");
-    REQUIRE(chain.installModel(model(8), &err));
+    REQUIRE(chain.installModel(model("fir_amp_clean.json"), &err));
     REQUIRE(chain.installImpulseResponse(longIr.data(), longIr.size(), kRate, &err));
 
     std::vector<float> buffer(kBlock, 0.1f);
@@ -83,7 +84,7 @@ TEST_CASE("Installing a model or IR while audio runs only allocates on the contr
 
     for (int round = 0; round < 6; ++round) {
         // Control thread work (allowed to allocate) happens outside the guard
-        REQUIRE(chain.installModel(model(round % 2 == 0 ? 32 : 16), &err));
+        REQUIRE(chain.installModel(model(round % 2 == 0 ? "fir_amp_crunch.json" : "nam_a2_lite.nam"), &err));
         REQUIRE(chain.installImpulseResponse(round % 2 == 0 ? shortIr.data() : longIr.data(),
                                              round % 2 == 0 ? shortIr.size() : longIr.size(), kRate, &err));
         AllocGuard guard;

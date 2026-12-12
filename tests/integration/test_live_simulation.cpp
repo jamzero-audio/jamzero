@@ -109,7 +109,7 @@ TEST_CASE("Commands from a control thread run while the device thread renders") 
     REQUIRE_MESSAGE(sim.build(&err), err);
 
     std::atomic<bool> done{false};
-    std::atomic<int> accepted{0};
+    std::atomic<int> accepted{0}, submitted{0};
     std::thread control([&] {
         int i = 0;
         while (!done.load()) {
@@ -120,15 +120,22 @@ TEST_CASE("Commands from a control thread run while the device thread renders") 
                 default: c = domain::Command::changeMode(i % 2 ? domain::DeviceMode::Audio : domain::DeviceMode::Guitar); break;
             }
             if (sim.submit("guitarist", c) == domain::CommandStatus::Ok) accepted.fetch_add(1);
+            submitted.fetch_add(1);
             pump.service();
             std::this_thread::sleep_for(std::chrono::milliseconds(2));
         }
     });
 
+    // At least 1500 periods, and as many as the control thread needs to run a few commands (a preset on a NAM model takes
+    // longer to prepare than the periods take to render: the loop is not paced)
     Device device{pump};
-    for (int p = 0; p < 1500; ++p) device.period([](uint64_t i) { return 0.2f * std::sin(0.05f * static_cast<float>(i)); });
+    uint64_t periods = 0;
+    while (periods < 1500 || submitted.load() < 8) {
+        device.period([](uint64_t i) { return 0.2f * std::sin(0.05f * static_cast<float>(i)); });
+        ++periods;
+    }
     done = true;
     control.join();
     CHECK(accepted.load() > 3);
-    CHECK(pump.stats().callbacks == 1500);
+    CHECK(pump.stats().callbacks == periods);
 }

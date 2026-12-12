@@ -263,7 +263,6 @@ public:
           controls_(std::make_shared<FirAmpControls>(profile, sampleRate, link_, amp_.postCoefficients())) {
         info_.name = profile.name;
         info_.architecture = "fir_amp";
-        info_.hiddenUnits = 0;
         info_.layers = 0;
         info_.trainedSampleRate = sampleRate;
         info_.receptiveField = static_cast<uint32_t>(amp_.preTaps() + amp_.postTaps());

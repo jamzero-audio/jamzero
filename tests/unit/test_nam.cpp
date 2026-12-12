@@ -25,7 +25,7 @@ constexpr size_t kGoldenSamples = 16384;
 
 std::unique_ptr<NeuralModel> loadLite(std::string* err = nullptr) {
     std::string local;
-    auto m = loadNeuralModel(loadFixtureText("nam_a2_lite.nam"), &local, ActivationMode::Fast, NeuralEngine::Native, WaveNetPrecision::Float32);
+    auto m = loadNeuralModel(loadFixtureText("nam_a2_lite.nam"), &local, WaveNetPrecision::Float32);
     if (err) *err = local;
     REQUIRE_MESSAGE(m != nullptr, local);
     return m;
@@ -67,7 +67,7 @@ json liteDocument() { return json::parse(loadFixtureText("nam_a2_lite.nam")); }
 // Error message when the document is rejected, empty when it loads
 std::string rejection(const json& doc) {
     std::string err;
-    auto m = loadNeuralModel(doc.dump(), &err, ActivationMode::Fast, NeuralEngine::Native, WaveNetPrecision::Float32);
+    auto m = loadNeuralModel(doc.dump(), &err, WaveNetPrecision::Float32);
     return m ? std::string() : (err.empty() ? std::string("<no message>") : err);
 }
 
@@ -91,7 +91,7 @@ TEST_CASE("A2-Lite loads and describes itself") {
     auto m = loadLite();
     const NeuralModelInfo& info = m->info();
     CHECK(info.architecture == "wavenet");
-    CHECK(info.hiddenUnits == 3);
+    CHECK(info.channels == 3);
     CHECK(info.layers == 23);
     CHECK(info.parameterCount == 1871);
     CHECK(info.trainedSampleRate == 48000);
@@ -202,9 +202,9 @@ TEST_CASE("A container selects its smallest submodel") {
                       {"sample_rate", 48000.0},
                       {"config", {{"submodels", json::array({{{"max_value", 1.0}, {"model", big}}, {{"max_value", 0.5}, {"model", lite}}})}}}};
     std::string err;
-    auto m = loadNeuralModel(container.dump(), &err, ActivationMode::Fast, NeuralEngine::Native, WaveNetPrecision::Float32);
+    auto m = loadNeuralModel(container.dump(), &err, WaveNetPrecision::Float32);
     REQUIRE_MESSAGE(m != nullptr, err);
-    CHECK(m->info().hiddenUnits == 3);
+    CHECK(m->info().channels == 3);
     const Golden g = loadGolden();
     CHECK(maxAbsError(run(*m, g.in, 64), g.out) < 1e-5);
 
@@ -259,8 +259,4 @@ TEST_CASE("A NAM model is only installed at its trained sample rate and runs in 
     wrong.prepare(44100, 64);
     CHECK_FALSE(wrong.installModel(loadLite(), &err));
     CHECK(err.find("sample rate") != std::string::npos);
-
-    std::string reason;
-    CHECK(loadNeuralModel(loadFixtureText("nam_a2_lite.nam"), &reason, ActivationMode::Fast, NeuralEngine::RTNeural) == nullptr);
-    CHECK(reason.find("native") != std::string::npos);
 }

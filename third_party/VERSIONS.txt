@@ -2,7 +2,6 @@
 aoo        develop (2026-07-04)  6101586 (was v2.0-pre4 dc2a5be)  https://git.iem.at/cm/aoo.git  (the AoO HEAD on 2026-12-07; our patches, applied at configure: third_party/patches/aoo)
 doctest    v2.4.11    https://github.com/doctest/doctest
 nlohmann   v3.11.3    https://github.com/nlohmann/json
-RTNeural   (no release tags upstream)  95c3c0f987a6fe903e7eec71e797405dbed7caf7  https://github.com/jatinchowdhury18/RTNeural  (2026-08-20, vendored without .git/tests/bench/xsimd)
 pffft      (no release tags)  237ffa283b17e5ef88ef8198b465f41b0268011d  https://github.com/marton78/pffft  (2026-11-05, float core only; BSD-like licence in third_party/pffft/LICENSE.txt)
 lvgl      v9.6.0  80ca777e37a2b176770726a02e07a6fb79ef0b39  https://github.com/lvgl/lvgl  (src + include + lvgl.h only, without docs/demos/examples/tests; src/libs without thorvg, ffmpeg, freetype and other large wrappers; only Montserrat 12/14/16/20/28/40; MIT licence in third_party/lvgl/LICENCE.txt)
 NeuralAmpModelerCore  0b3d3c97b0859a3a8c92a8628c4dd89a25eb5842  https://github.com/sdatkinson/NeuralAmpModelerCore  (MIT; not vendored: only the A2-Lite model extracted from example_models/A2.nam and a golden output are kept in tests/fixtures/guitar)

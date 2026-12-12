@@ -9,8 +9,8 @@ namespace jamzero::metrics {
     X(AUDIO_DMA_READY, 'I')                \
     X(AUDIO_PROCESS_BEGIN, 'B')            \
     X(AUDIO_PROCESS_END, 'E')              \
-    X(LSTM_PROCESS_BEGIN, 'B')             \
-    X(LSTM_PROCESS_END, 'E')               \
+    X(MODEL_PROCESS_BEGIN, 'B')            \
+    X(MODEL_PROCESS_END, 'E')              \
     X(IR_PROCESS_BEGIN, 'B')               \
     X(IR_PROCESS_END, 'E')                 \
     X(AOO_PACKET_ENQUEUE, 'I')             \

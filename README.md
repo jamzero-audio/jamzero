@@ -38,7 +38,6 @@ No subscription, no account: rooms run on your local network without any server,
 **Amps and cabinets**
 - [Neural Amp Modeler](https://github.com/sdatkinson/neural-amp-modeler) A2 captures (`.nam`), running right on the ESP32-P4 pedal, not just
   on your computer.
-- [RTNeural](https://github.com/jatinchowdhury18/RTNeural) LSTM models.
 - FIR amp profiles, similar to Kemper profiles (our own format, not Kemper files), with 20 live knobs: gain, EQ, presence, volume, sag,
   pick, cabinet shifts and more.
 - Cabinet impulse responses with partitioned FFT convolution.
@@ -94,7 +93,7 @@ Want to add an effect or fix something? See [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## Acknowledgements
 
-Built on [AoO](https://aoo.iem.sh/), [RTNeural](https://github.com/jatinchowdhury18/RTNeural), [LVGL](https://lvgl.io/),
+Built on [AoO](https://aoo.iem.sh/), [LVGL](https://lvgl.io/),
 [miniaudio](https://miniaud.io/), [Pugl](https://github.com/lv2/pugl), [CLAP](https://github.com/free-audio/clap) and
 [clap-wrapper](https://github.com/free-audio/clap-wrapper), [minimp3](https://github.com/lieff/minimp3) and
 [pffft](https://github.com/marton78/pffft). The NAM engine is checked against

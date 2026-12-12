@@ -1,16 +1,11 @@
-// Generates the deterministic guitar fixtures: synthetic DI signal, LSTM models, cabinet IRs and golden outputs.
-// The models are random synthetic networks (not trained amplifiers); golden audio comes from the
-// double-precision reference in testkit, never from RTNeural.
+// Generates the deterministic guitar fixtures: the synthetic DI signal and the cabinet IRs.
 #include <algorithm>
 #include <cmath>
-#include <cstdio>
 #include <filesystem>
-#include <fstream>
 #include <iostream>
 #include <string>
 
 #include "jamzero/testkit/analysis.hpp"
-#include "jamzero/testkit/reference_models.hpp"
 #include "jamzero/testkit/signals.hpp"
 #include "jamzero/testkit/wav.hpp"
 
@@ -65,28 +60,6 @@ Signal makeDi() {
     return out;
 }
 
-LstmReferenceWeights makeWeights(uint32_t hidden, uint64_t seed, double denseScale) {
-    Rng rng(seed);
-    LstmReferenceWeights w;
-    w.hidden = hidden;
-    w.name = "synthetic_lstm" + std::to_string(hidden);
-    const size_t h = hidden;
-    auto asFloat = [](double v) { return static_cast<double>(static_cast<float>(v)); };
-    for (size_t j = 0; j < 4 * h; ++j) w.kernel.push_back(asFloat(rng.normal() * 2.5));
-    for (size_t i = 0; i < 4 * h * h; ++i) w.recurrent.push_back(asFloat(rng.normal() * 0.8 / std::sqrt(double(h))));
-    for (size_t j = 0; j < 4 * h; ++j) w.bias.push_back(asFloat((j >= h && j < 2 * h ? 1.0 : 0.0) + rng.normal() * 0.1));
-    for (size_t j = 0; j < h; ++j) w.denseKernel.push_back(asFloat(rng.normal() / std::sqrt(double(h)) * denseScale));
-    w.denseBias = 0.0;
-    return w;
-}
-
-// Scales the output layer so the model's peak output on `di` is 0.7
-LstmReferenceWeights makeScaledWeights(uint32_t hidden, uint64_t seed, const Signal& di) {
-    LstmReferenceWeights w = makeWeights(hidden, seed, 1.0);
-    const double pk = peak(referenceLstm(w, di));
-    return makeWeights(hidden, seed, 0.7 / pk);
-}
-
 // Decaying, band-limited noise: a stand-in for a guitar cabinet; scaled so the L1 norm is 1.2
 Signal makeCabinetIr(size_t taps, double tauSamples, uint64_t seed) {
     Rng rng(seed);
@@ -104,12 +77,6 @@ Signal makeCabinetIr(size_t taps, double tauSamples, uint64_t seed) {
     for (float v : ir) l1 += std::fabs(v);
     for (auto& v : ir) v = static_cast<float>(v * 1.2 / l1);
     return ir;
-}
-
-bool writeText(const std::filesystem::path& path, const std::string& text) {
-    std::ofstream f(path, std::ios::binary | std::ios::trunc);
-    f << text;
-    return static_cast<bool>(f);
 }
 
 bool writeMono(const std::filesystem::path& path, const Signal& s, WavFormat format) {
@@ -148,19 +115,5 @@ int main(int argc, char** argv) {
     ok = writeMono(dir / "cab_ir_short.wav", shortIr, WavFormat::Pcm24) && ok;
     ok = writeMono(dir / "cab_ir_long.wav", longIr, WavFormat::Pcm24) && ok;
 
-    for (const uint32_t hidden : {8u, 12u, 16u, 32u}) {
-        const LstmReferenceWeights w = makeScaledWeights(hidden, 100 + hidden, di);
-        const std::string name = "lstm" + std::to_string(hidden);
-        ok = writeText(dir / ("amp_" + name + ".json"), lstmWeightsToJson(w)) && ok;
-        const Signal golden = referenceLstm(w, di);
-        ok = writeMono(dir / ("golden_" + name + ".wav"), golden, WavFormat::Pcm24) && ok;
-        std::printf("%s: peak %.3f rms %.3f\n", name.c_str(), peak(golden), rms(golden));
-
-        if (hidden == 16) {
-            const Signal chain = referenceFir(golden, longIr);
-            ok = writeMono(dir / "golden_chain_lstm16_cab_long.wav", chain, WavFormat::Pcm24) && ok;
-            std::printf("chain: peak %.3f\n", peak(chain));
-        }
-    }
     return ok ? 0 : 1;
 }

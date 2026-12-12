@@ -60,8 +60,8 @@ TEST_CASE("TraceBuffer records, drops on overflow and clears") {
 
 TEST_CASE("event names and phases are stable") {
     CHECK(std::string(eventName(EventType::AOO_PACKET_SEND)) == "AOO_PACKET_SEND");
-    CHECK(eventPhase(EventType::LSTM_PROCESS_BEGIN) == EventPhase::Begin);
-    CHECK(eventPhase(EventType::LSTM_PROCESS_END) == EventPhase::End);
+    CHECK(eventPhase(EventType::MODEL_PROCESS_BEGIN) == EventPhase::Begin);
+    CHECK(eventPhase(EventType::MODEL_PROCESS_END) == EventPhase::End);
     CHECK(eventPhase(EventType::UI_UPDATE) == EventPhase::Instant);
 }
 

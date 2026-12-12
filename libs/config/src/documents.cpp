@@ -140,7 +140,7 @@ std::string checkedPath(const Node& node, const char* key, const PackageLimits& 
     return value;
 }
 
-// Model files are RTNeural JSON or Neural Amp Modeler (.nam) documents
+// Model files are Neural Amp Modeler (.nam) documents or FIR amp profiles (.json)
 std::string checkedModelPath(const Node& node, const char* key, const PackageLimits& limits) {
     const std::string value = node.str(key, "", limits.maxPathLength, true);
     std::string why;
@@ -455,10 +455,9 @@ bool parsePreset(std::string_view text, const PackageLimits& limits, PresetDoc& 
                     p.settings.amp.fromPreset |= 1u << i;
                 }
             }
+            // "activation" was a setting of the LSTM models (dropped): still accepted in saved presets, ignored
             const std::string act = model.str("activation", "fast", 16);
-            if (act == "fast") p.activation = guitar::ActivationMode::Fast;
-            else if (act == "accurate") p.activation = guitar::ActivationMode::Accurate;
-            else fail(model.path() + "/activation", "expected fast or accurate");
+            if (act != "fast" && act != "accurate") fail(model.path() + "/activation", "expected fast or accurate");
         }
         if (root.has("cabinet")) {
             const Node cab = root.child("cabinet");

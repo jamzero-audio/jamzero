@@ -109,7 +109,6 @@ struct PresetDoc {
     std::string id;
     std::string name;
     std::string modelPath;  // empty = no amplifier model
-    guitar::ActivationMode activation = guitar::ActivationMode::Fast;
     std::string impulsePath;  // empty = no cabinet
     bool impulseNormalize = false;
     guitar::GuitarPreset settings;  // trim, gate, enabled processors, EQ, output gain

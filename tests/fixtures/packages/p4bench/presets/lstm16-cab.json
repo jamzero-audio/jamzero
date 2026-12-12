@@ -1,6 +1,0 @@
-{
-  "schema_version": 1, "id": "lstm16-cab", "name": "LSTM 16 + cab",
-  "model": {"path": "models/lstm16.json"},
-  "cabinet": {"path": "impulses/cab.wav", "normalize": true},
-  "processors": {"gate": false}
-}

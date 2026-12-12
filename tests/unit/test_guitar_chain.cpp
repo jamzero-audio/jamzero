@@ -1,5 +1,6 @@
 #include <doctest.h>
 
+#include <algorithm>
 #include <cmath>
 
 #include "jamzero/dsp/stage_effect.hpp"
@@ -22,14 +23,27 @@ namespace {
 
 constexpr uint32_t kRate = 48000;
 
-// Chain with the lstm16 model and the long cabinet installed
+// The NAM A2-Lite model alone, block by block, on the engine the chain runs
+Signal renderModel(const Signal& in, uint32_t block) {
+    std::string err;
+    auto model = loadNeuralModel(loadFixtureText("nam_a2_lite.nam"), &err);
+    REQUIRE_MESSAGE(model != nullptr, err);
+    Signal out(in.size());
+    for (size_t pos = 0; pos < in.size(); pos += block) {
+        const uint32_t n = static_cast<uint32_t>(std::min<size_t>(block, in.size() - pos));
+        model->process(in.data() + pos, out.data() + pos, n);
+    }
+    return out;
+}
+
+// Chain with the NAM A2-Lite model and the long cabinet installed
 std::unique_ptr<GuitarChain> makeChain(uint32_t block, const GuitarPreset& preset, bool amp = true, bool cab = true) {
     auto chain = std::make_unique<GuitarChain>();
     chain->prepare(kRate, block);
     chain->applyPreset(preset);
     std::string err;
     if (amp) {
-        auto model = loadNeuralModel(loadFixtureText("amp_lstm16.json"), &err);
+        auto model = loadNeuralModel(loadFixtureText("nam_a2_lite.nam"), &err);
         REQUIRE_MESSAGE(model != nullptr, err);
         REQUIRE_MESSAGE(chain->installModel(std::move(model), &err), err);
     }
@@ -52,10 +66,10 @@ TEST_CASE("Chain with every stage bypassed is transparent") {
     CHECK(maxAbsDiff(di, out) < 1e-6);
 }
 
-TEST_CASE("Chain matches the golden amp and cabinet outputs") {
+TEST_CASE("Chain matches the model alone and the model followed by a direct convolution with the cabinet") {
     const Signal di = loadFixtureWav("di_pluck.wav");
-    const Signal goldenAmp = loadFixtureWav("golden_lstm16.wav");
-    const Signal goldenChain = loadFixtureWav("golden_chain_lstm16_cab_long.wav");
+    const Signal goldenAmp = renderModel(di, 64);
+    const Signal goldenChain = referenceFir(goldenAmp, loadFixtureWav("cab_ir_long.wav"));
 
     for (const uint32_t block : {64u, 128u, 256u}) {
         CAPTURE(block);
@@ -165,14 +179,13 @@ TEST_CASE("Chain cost estimate counts only the enabled stages") {
     const CostEstimate f = full->estimateCost(), a = amp->estimateCost(), n = idle->estimateCost();
     CHECK(f.macsPerSample > a.macsPerSample);
     CHECK(a.macsPerSample > n.macsPerSample);
-    CHECK(a.fastActivationsPerSample > 0.0);
     CHECK(f.totalBytes() > a.totalBytes());
 }
 
 TEST_CASE("Cycle model turns operation counts into a budget share") {
-    NeuralModelInfo info;
-    info.hiddenUnits = 16;
-    const CostEstimate c = estimateNeuralModelCost(info);
+    CostEstimate c;
+    c.macsPerSample = 900.0;
+    c.otherOpsPerSample = 120.0;
     CycleModel m;
     const double frac = m.budgetFraction(c, 64, kRate);
     CHECK(frac > 0.0);

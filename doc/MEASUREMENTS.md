@@ -457,6 +457,13 @@ dropped from 5 ms to 3.90 / 3.68 ms after the 2 s probe, 0 underruns and 0 losse
 
 ## Neural models
 
+### LSTM models (dropped)
+
+Dropped with RTNeural (the host reference engine). The last figures on the board, live mode, 64-frame blocks
+(ESP32-P4 board, Audio path latency): LSTM 8 49% of the block, LSTM 12 61-72%, LSTM 16 + cab 95% (did not fit: 10-20 underruns per
+5 s). The measurements below that name an LSTM preset (`lstm12-cab`) were taken with it: the bench package now starts on
+`fir-crunch`.
+
 ### Load-time cache
 
 Measured on the board (a package of 21 presets: 9 NAM, 12 FIR): import 54.7 s -> 3.9 s; choosing a preset the first time is

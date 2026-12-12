@@ -30,7 +30,7 @@ jamzero_add_test(test_realtime_alloc SOURCES test_realtime_alloc.cpp
 
 set(JAMZERO_FIXTURE_DEF "JAMZERO_FIXTURE_DIR=\"${CMAKE_SOURCE_DIR}/tests/fixtures/guitar\"")
 jamzero_add_test(test_convolver SOURCES test_convolver.cpp LIBS jamzero::dsp jamzero::testkit)
-jamzero_add_test(test_neural SOURCES test_neural.cpp LIBS jamzero::guitar jamzero::testkit)
+jamzero_add_test(test_neural SOURCES test_neural.cpp LIBS jamzero::guitar jamzero::testkit jamzero_json)
 jamzero_add_test(test_design_cache SOURCES test_design_cache.cpp LIBS jamzero::guitar jamzero::testkit jamzero_json)
 target_include_directories(test_design_cache PRIVATE ${CMAKE_SOURCE_DIR}/libs/guitar/src)
 jamzero_add_test(test_nam SOURCES test_nam.cpp LIBS jamzero::guitar jamzero::testkit jamzero::alloc_guard jamzero_json)

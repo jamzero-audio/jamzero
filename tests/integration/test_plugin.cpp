@@ -25,7 +25,7 @@ struct TestPackage {
         dir = fs::temp_directory_path() / ("jamzero-plugin-test-" + std::to_string(std::rand()));
         fs::remove_all(dir);
         fs::create_directories(dir / "models");
-        std::ofstream(dir / "models" / "amp.json") << jamzero::testing::loadFixtureText("amp_lstm8.json");
+        std::ofstream(dir / "models" / "amp.json") << jamzero::testing::loadFixtureText("nam_a2_lite.nam");
         setenv(kPluginPackageEnv, dir.string().c_str(), 1);
     }
     ~TestPackage() {

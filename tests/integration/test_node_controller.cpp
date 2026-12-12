@@ -1295,7 +1295,7 @@ int presetIndexOf(const domain::DeviceState& s, const std::string& id) {
 
 TEST_CASE("The device lists the models and impulse responses of the package, subfolders included") {
     PackageBuilder b = standardPackage();
-    b.add("models/Blues/JCM (v2).json", jamzero::testing::loadFixtureText("amp_lstm8.json"));
+    b.add("models/Blues/JCM (v2).json", jamzero::testing::loadFixtureText("nam_a2_lite.nam"));
     b.addBytes("impulses/Rooms/small room.wav", jamzero::testing::loadFixtureBytes("cab_ir_short.wav"));
     b.add("models/readme.txt", "not a model");
     Rig rig(b);
@@ -1427,7 +1427,7 @@ TEST_CASE("Files dropped into the package folders appear after a rescan, presets
     CHECK(s->presets[0].folder.empty());
 
     // Dropped while running: a model, a preset in a new folder, a file that is not a preset and one whose id is taken
-    rig.source->add("models/Dropped/new amp.json", jamzero::testing::loadFixtureText("amp_lstm8.json"));
+    rig.source->add("models/Dropped/new amp.json", jamzero::testing::loadFixtureText("nam_a2_lite.nam"));
     rig.source->add("presets/Blues/Slow/slow.json", replaceOnce(kEncorePreset, "\"encore\", \"name\": \"Encore\"", "\"slow\", \"name\": \"Slow blues\""));
     rig.source->add("presets/Blues/garbage.json", "{");
     rig.source->add("presets/Blues/again.json", kEncorePreset);

@@ -72,7 +72,6 @@ TEST_CASE("serializePreset round-trips through the strict parser") {
     doc.id = "lead";
     doc.name = "Lead 1";
     doc.modelPath = "models/amp.nam";
-    doc.activation = guitar::ActivationMode::Accurate;
     doc.impulsePath = "impulses/cab.wav";
     doc.impulseNormalize = true;
     doc.settings.inputTrimDb = -2.5f;
@@ -92,7 +91,7 @@ TEST_CASE("serializePreset round-trips through the strict parser") {
     CHECK(back.id == doc.id);
     CHECK(back.name == doc.name);
     CHECK(back.modelPath == doc.modelPath);
-    CHECK(back.activation == doc.activation);
+    CHECK(serializePreset(doc).find("activation") == std::string::npos);  // a setting of the LSTM models, no longer written
     CHECK(back.impulsePath == doc.impulsePath);
     CHECK(back.impulseNormalize);
     CHECK(back.settings.inputTrimDb == doc.settings.inputTrimDb);

@@ -1,5 +1,6 @@
 #include <doctest.h>
 
+#include <algorithm>
 #include <cstring>
 #include <string>
 
@@ -10,6 +11,7 @@
 #include "jamzero/config/prepared_preset.hpp"
 #include "jamzero/config/wav_ir.hpp"
 #include "jamzero/guitar/effect_table.hpp"
+#include "jamzero/guitar/neural_model.hpp"
 #include "jamzero/guitar/offline.hpp"
 #include "jamzero/testkit/analysis.hpp"
 #include "jamzero/testkit/reference_models.hpp"
@@ -373,11 +375,11 @@ TEST_CASE("Models and impulse responses are validated against the device") {
     PackageReport report;
 
     // Model trained at another sample rate
-    testkit::LstmReferenceWeights w;
-    std::string err;
-    REQUIRE(testkit::lstmWeightsFromJson(loadFixtureText("amp_lstm8.json"), w, &err));
-    w.sampleRate = 44100;
-    PackageBuilder wrongRate = packageWith("models/clean-amp.json", testkit::lstmWeightsToJson(w));
+    std::string nam = loadFixtureText("nam_a2_lite.nam");
+    const size_t rateAt = nam.find("\"sample_rate\":48000");
+    REQUIRE(rateAt != std::string::npos);
+    nam.replace(rateAt, 19, "\"sample_rate\":44100");
+    PackageBuilder wrongRate = packageWith("models/clean-amp.json", nam);
     CHECK_FALSE(load(wrongRate, report));
     CHECK(errorMentions(report, "trained at 44100"));
 
@@ -527,7 +529,14 @@ TEST_CASE("A prepared preset reproduces the reference chain and installs atomica
 
     const uint32_t rate = pkg.config.audio.sampleRate;
     const auto di = loadFixtureWav("di_pluck.wav");
-    const auto golden = loadFixtureWav("golden_chain_lstm16_cab_long.wav");
+    // The crunch preset: the NAM model, then a direct convolution with its cabinet
+    auto model = guitar::loadNeuralModel(loadFixtureText("nam_a2_lite.nam"));
+    REQUIRE(model != nullptr);
+    testkit::Signal amp(di.size());
+    for (size_t pos = 0; pos < di.size(); pos += 64) {
+        model->process(di.data() + pos, amp.data() + pos, static_cast<uint32_t>(std::min<size_t>(64, di.size() - pos)));
+    }
+    const auto golden = testkit::referenceFir(amp, loadFixtureWav("cab_ir_long.wav"));
 
     guitar::GuitarChain chain;
     chain.prepare(rate, 64);

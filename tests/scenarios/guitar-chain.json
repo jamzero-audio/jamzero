@@ -15,7 +15,7 @@
       "local": [
         {
           "id": 1, "name": "guitar", "channels": 1, "capture_channel": 0, "monitor": true,
-          "chain": { "model": "../fixtures/guitar/amp_lstm16.json", "ir": "../fixtures/guitar/cab_ir_long.wav" },
+          "chain": { "model": "../fixtures/guitar/nam_a2_lite.nam", "ir": "../fixtures/guitar/cab_ir_long.wav" },
           "send": { "stream": 1, "to": [ { "node": "mixer", "sink": 1 } ] }
         }
       ],

@@ -34,7 +34,7 @@ bool preparePresetDoc(IFileSource& source, const LoadedPackage& package, const P
     if (!doc.modelPath.empty()) {
         if (!readPackageFile(source, package.limits, doc.modelPath, package.limits.maxModelBytes, bytes, &err)) return fail(error, err);
         p.model = guitar::loadNeuralModel(std::string_view(reinterpret_cast<const char*>(bytes.data()), bytes.size()), &err,
-                                          doc.activation, guitar::NeuralEngine::Native, guitar::WaveNetPrecision::BuildDefault, rate, load);
+                                          guitar::WaveNetPrecision::BuildDefault, rate, load);
         if (!p.model) return fail(error, doc.modelPath + ": " + err);
         const uint32_t trained = p.model->info().trainedSampleRate;
         if (trained != 0 && trained != rate) {

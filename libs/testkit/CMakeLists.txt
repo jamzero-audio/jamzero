@@ -6,7 +6,7 @@ add_library(jamzero_testkit STATIC
 )
 add_library(jamzero::testkit ALIAS jamzero_testkit)
 target_include_directories(jamzero_testkit PUBLIC include)
-target_link_libraries(jamzero_testkit PUBLIC jamzero::audio_core PRIVATE jamzero_json)
+target_link_libraries(jamzero_testkit PUBLIC jamzero::audio_core)
 jamzero_target_defaults(jamzero_testkit)
 
 # Counting operator new/delete replacement; link only into test executables that check for allocations

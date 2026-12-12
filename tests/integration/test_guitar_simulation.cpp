@@ -39,7 +39,7 @@ tk::Signal offlineChain(const tk::Signal& di) {
     std::string err;
     auto model = guitar::loadNeuralModel(
         [&] {
-            std::ifstream f(std::string(kFixtures) + "amp_lstm16.json", std::ios::binary);
+            std::ifstream f(std::string(kFixtures) + "nam_a2_lite.nam", std::ios::binary);
             return std::string((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
         }(),
         &err);
@@ -66,7 +66,7 @@ double fittedSnrDb(const tk::Signal& reference, const tk::Signal& test, size_t f
 
 }  // namespace
 
-TEST_CASE("a guitar WAV passes through RTNeural and the cabinet IR inside a simulated node and over AoO") {
+TEST_CASE("a guitar WAV passes through the NAM amp and the cabinet IR inside a simulated node and over AoO") {
     network::initAooRuntime(64u << 20);
     sim::ScenarioSpec spec;
     std::string err;

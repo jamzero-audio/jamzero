@@ -52,9 +52,9 @@ struct DestinationSpec {
     uint32_t sink = 0;
 };
 
-// Guitar processing chain (RTNeural amp + cabinet IR) applied to a local input before it enters the bus
+// Guitar processing chain (amp model + cabinet IR) applied to a local input before it enters the bus
 struct ChainSpec {
-    std::string modelPath;  // RTNeural LSTM JSON; empty leaves the amp stage disabled
+    std::string modelPath;  // NAM model or FIR amp profile; empty leaves the amp stage disabled
     std::string irPath;     // cabinet impulse response WAV; empty leaves the cabinet stage disabled
     bool irNormalize = false;
     float inputTrimDb = 0.0f;

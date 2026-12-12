@@ -34,16 +34,6 @@
         "JAMZERO_SANITIZE": "ON",
         "JAMZERO_WERROR": "ON"
       }
-    },
-    {
-      "name": "eigen",
-      "displayName": "Native build with the Eigen RTNeural backend (no UI)",
-      "binaryDir": "${sourceDir}/build/${presetName}",
-      "cacheVariables": {
-        "CMAKE_BUILD_TYPE": "Release",
-        "JAMZERO_RTNEURAL_BACKEND": "EIGEN",
-        "JAMZERO_BUILD_UI": "OFF"
-      }
     }
   ],
   "buildPresets": [
@@ -61,11 +51,6 @@
       "name": "asan",
       "configurePreset": "asan",
       "jobs": 8
-    },
-    {
-      "name": "eigen",
-      "configurePreset": "eigen",
-      "jobs": 8
     }
   ],
   "testPresets": [
@@ -79,13 +64,6 @@
     {
       "name": "asan",
       "configurePreset": "asan",
-      "output": {
-        "outputOnFailure": true
-      }
-    },
-    {
-      "name": "eigen",
-      "configurePreset": "eigen",
       "output": {
         "outputOnFailure": true
       }

@@ -32,7 +32,7 @@ settings); the figures behind it, and what was tried and dropped, are in [doc/ME
   the part they measure, with where and on what they were taken. AGENTS.md keeps the design, the rules and the settings, plus
   at most the one figure a decision rests on and a pointer.
 - Never describe a placeholder as functional. Label unmeasured numbers as ASSUMED in the code.
-- Do not rewrite AoO or RTNeural, do not put JUCE in shared libraries, no MIDI library.
+- Do not rewrite AoO, do not put JUCE in shared libraries, no MIDI library.
 - Before a large feature: the CMake dependencies it adds, the public interfaces between libraries, external dependencies and versions, and the
   hardware assumptions it cannot verify yet. Keep the native build working throughout.
 - Finish a feature with: what changed, the build commands actually run, test results, known limitations,
@@ -57,7 +57,7 @@ settings); the figures behind it, and what was tried and dropped, are in [doc/ME
   library. The ESP-IDF project consumes the portable libraries through its CMake; never duplicate sources for a second build system.
 - Hardware access goes through `libs/audio_core` and `libs/audio_device/include/jamzero/device/platform.hpp`.
 - `domain`: modes (Guitar, Audio, Monitor), state snapshots, presets, rooms, streams, commands. Commands do not depend on their origin
-  (touch, desktop, plugin, future controls). No RTNeural, AoO, LVGL or ESP-IDF here.
+  (touch, desktop, plugin, future controls). No model engines, AoO, LVGL or ESP-IDF here.
 - `audiobus`: mono and stereo sources, per-stream gain, mute and pan, local monitoring, master gain, stereo mix, optional processor per input.
   Rules: no network feedback loops; local monitoring never goes through the network; guitar DSP only on the guitar input; gains smoothed;
   defined behavior for a missing block (concealed on a network input, below; a local one: the last block faded out once, then
@@ -426,7 +426,7 @@ One firmware; the mode is configuration (it selects the audio graph, controls an
 - `platforms/plugin/`: the CLAP / VST3 / AU plugin (see Plugin).
 - `apps/`: `node_sim` (scenario simulator), `ui_sim` (touchscreen UI controlling a simulated node), `desktop` (`jamzero`: the standalone node), `udp_peer` (remote node process, the room peers of `run_emu.sh`).
 - `tests/`: `unit`, `integration`, `scenarios` (JSON for the simulator), `fixtures`.
-- `third_party/`: AoO (develop branch), RTNeural, etc. Do not edit. The changes AoO needs are `third_party/patches/aoo/*.patch`,
+- `third_party/`: AoO (develop branch), LVGL, etc. Do not edit. The changes AoO needs are `third_party/patches/aoo/*.patch`,
   as sent upstream (AoO takes issues with a patch, not merge requests; each patch is also a branch of the AoO clone they were
   made in): `cmake/ThirdParty.cmake` copies `third_party/aoo` into the build folder (`third_party/aoo-src`), applies them in
   order with `git apply` and builds the copy, again when a patch or `VERSIONS.txt` changes; a patch that no longer applies
@@ -442,9 +442,13 @@ One firmware; the mode is configuration (it selects the audio graph, controls an
 
 ## Neural models
 
-- `libs/guitar` runs three kinds of models on native engines: RTNeural-format LSTM (8/12/16/32), Neural Amp Modeler A2-Lite
-  WaveNet (`.nam`, 3 channels; a SlimmableContainer selects its smallest submodel) and FIR amp profiles (`.json` with
-  `"format": "fir-amp-profile"`). Every supported shape is validated explicitly.
+- `libs/guitar` runs two kinds of models on native engines: Neural Amp Modeler A2-Lite WaveNet (`.nam`, 3 channels; a
+  SlimmableContainer selects its smallest submodel) and FIR amp profiles (`.json` with `"format": "fir-amp-profile"`). The
+  loader goes by the content, not the extension. Every supported shape is validated explicitly.
+- LSTM models (the RTNeural / Keras format, and RTNeural itself as a host reference) were dropped: little
+  used, and NAM covers the same need. Such a model file is refused at load ("unsupported model"), so a preset on one fails
+  when chosen. The `activation` key a preset's model used to carry is still accepted and ignored (saved presets have it),
+  never written.
 - The NAM engine (`native_wavenet.hpp`) is checked against NeuralAmpModelerCore via `tests/fixtures/guitar/golden_nam_a2_lite.f32`
   (input then output, float32; generated with NAMCore commit 0b3d3c97, generic path).
 - Load-time results are computed once (`design_cache.hpp`): a NAM network's calibration ranges and a FIR amp's two filters are
@@ -848,7 +852,7 @@ One firmware; the mode is configuration (it selects the audio graph, controls an
 ## Build and test
 
 Every native build lives under `build/<preset>` (git-ignored), configured by `CMakePresets.json`; the presets are `host` (Release), `asan` (Debug, sanitizers, warnings as errors)
-and `eigen` (RTNeural Eigen backend, no UI):
+and `release` (universal macOS binaries, no tests):
 
 ```sh
 cmake --preset host && cmake --build --preset host && ctest --preset host
@@ -942,7 +946,7 @@ not run: no Rosetta on the development Mac).
 ## UI
 
 - Data flow: device snapshot -> `UiPresenter` -> `ViewModel` -> LVGL view; touch -> intent -> `UiPresenter` -> `ControlCommand` -> `IUiBackend`.
-  The UI never calls the audio, RTNeural or AoO code, and never runs in the audio path.
+  The UI never calls the audio, model or AoO code, and never runs in the audio path.
 - Add behavior in the presenter (unit-testable, `tests/unit/test_ui_presenter.cpp`); the LVGL view only draws the view model.
 - LVGL callbacks only queue intents; the presenter is called after LVGL returns, so widgets can be rebuilt safely.
 - Screenshot tests compare against `tests/fixtures/ui/*.png`. After an intended visual change, regenerate with
@@ -989,7 +993,7 @@ cd platforms/esp32p4 && ./run_emu.sh   # builds, runs in the emulator, prints JA
   of those (`I2sStats::txUnderruns`, "tx underruns" in the live log): the margin is about one block. The first blocks after a
   model change are late: the amp holds its output at zero for 10 ms between the old model's fade-out and the new one's
   fade-in, the new model running (`NeuralAmp::setHoldMs`), and `NodeHost` does the same between two instances (a mode change;
-  `holdFrames`, 480), so a late block plays in a silence. LSTM 16 + cab does not fit (not guarded: see Stage guard). The local
+  `holdFrames`, 480), so a late block plays in a silence. The local
   monitoring latency is that round trip plus the chain's own (FIR amp 3 samples, pitch stages about a period).
 - Live I2S audio is behind `CONFIG_JAMZERO_REAL_I2S` (default off). Instrument mode runs the PGA at +3 dB and the ADC's digital
   volume at -3 dB (`AudioShieldConfig::instrumentPgaDb`, applied while the ADC is muted around a mode change): the same level,
@@ -1057,5 +1061,5 @@ cd platforms/esp32p4 && ./run_emu.sh   # builds, runs in the emulator, prints JA
 
 ## References
 
-RTNeural https://github.com/jatinchowdhury18/RTNeural, AoO https://aoo.iem.sh/, ESP-IDF https://github.com/espressif/esp-idf,
+AoO https://aoo.iem.sh/, ESP-IDF https://github.com/espressif/esp-idf,
 ESP32-P4 emulator https://github.com/espressif/esp-emulator, LVGL https://github.com/lvgl/lvgl, clap-wrapper https://github.com/free-audio/clap-wrapper.

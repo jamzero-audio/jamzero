@@ -51,7 +51,7 @@ Golden loadGolden(const std::string& name) {
 
 std::unique_ptr<NeuralModel> loadCase(const std::string& name, uint32_t rate) {
     std::string err;
-    auto m = loadNeuralModel(loadFixtureText("fir_amp_" + name + ".json"), &err, ActivationMode::Fast, NeuralEngine::Native, WaveNetPrecision::BuildDefault, rate);
+    auto m = loadNeuralModel(loadFixtureText("fir_amp_" + name + ".json"), &err, WaveNetPrecision::BuildDefault, rate);
     REQUIRE_MESSAGE(m != nullptr, err);
     return m;
 }
@@ -81,7 +81,7 @@ json crunchDocument() { return json::parse(loadFixtureText("fir_amp_crunch.json"
 // Error message when the document is rejected, empty when it loads
 std::string rejection(const json& doc, uint32_t rate = 48000) {
     std::string err;
-    auto m = loadNeuralModel(doc.dump(), &err, ActivationMode::Fast, NeuralEngine::Native, WaveNetPrecision::BuildDefault, rate);
+    auto m = loadNeuralModel(doc.dump(), &err, WaveNetPrecision::BuildDefault, rate);
     if (m) return "";
     CHECK_FALSE(err.empty());
     return err;
@@ -284,7 +284,7 @@ TEST_CASE("FIR amp has knobs in display units, networks have none") {
     CHECK(c->value(knobIndex(*c, "gain")) == 10.0f);
 
     std::string err;
-    auto network = loadNeuralModel(loadFixtureText("amp_lstm16.json"), &err);
+    auto network = loadNeuralModel(loadFixtureText("nam_a2_lite.nam"), &err);
     REQUIRE_MESSAGE(network != nullptr, err);
     CHECK(network->controls() == nullptr);
 }
@@ -307,7 +307,7 @@ TEST_CASE("A knob turned while playing ends up as the profile loaded with that s
         json doc = json::parse(loadFixtureText(std::string("fir_amp_") + k.profile + ".json"));
         doc["knobs"][k.key] = k.position;
         std::string err;
-        auto fresh = loadNeuralModel(doc.dump(), &err, ActivationMode::Fast, NeuralEngine::Native, WaveNetPrecision::BuildDefault, 48000);
+        auto fresh = loadNeuralModel(doc.dump(), &err, WaveNetPrecision::BuildDefault, 48000);
         REQUIRE_MESSAGE(fresh != nullptr, err);
         run(*fresh, g.in, 64);
         run(*fresh, g.in, 64);
@@ -363,7 +363,7 @@ TEST_CASE("Knob changes made while the audio does not run are not lost") {
     json doc = crunchDocument();
     doc["knobs"]["gain"] = 0.9;
     std::string err;
-    auto fresh = loadNeuralModel(doc.dump(), &err, ActivationMode::Fast, NeuralEngine::Native, WaveNetPrecision::BuildDefault, 48000);
+    auto fresh = loadNeuralModel(doc.dump(), &err, WaveNetPrecision::BuildDefault, 48000);
     REQUIRE_MESSAGE(fresh != nullptr, err);
     run(*fresh, g.in, 64);
     run(*fresh, g.in, 64);
@@ -383,7 +383,7 @@ TEST_CASE("Knobs set before the first sample are the sound from the first sample
     doc["knobs"]["volume"] = 0.5 - 9.0 / 24.08;
     doc["knobs"]["direct_mix"] = 0.4;
     std::string error;
-    auto loaded = loadNeuralModel(doc.dump(), &error, ActivationMode::Fast, NeuralEngine::Native, WaveNetPrecision::BuildDefault, 48000);
+    auto loaded = loadNeuralModel(doc.dump(), &error, WaveNetPrecision::BuildDefault, 48000);
     REQUIRE_MESSAGE(loaded, error);
     const Signal a = run(*early, g.in, 64), b = run(*loaded, g.in, 64);
     CHECK(errorDb(b, a, 0) < -120.0);
@@ -487,10 +487,6 @@ TEST_CASE("FIR amp profiles outside the format are rejected with a reason") {
     CHECK(rejection(doc).find("eq_before_amp") != std::string::npos);
 
     CHECK(rejection(crunchDocument(), 96000).find("44100 or 48000") != std::string::npos);
-
-    std::string reason;
-    CHECK(loadNeuralModel(loadFixtureText("fir_amp_crunch.json"), &reason, ActivationMode::Fast, NeuralEngine::RTNeural) == nullptr);
-    CHECK(reason.find("native") != std::string::npos);
 }
 
 TEST_CASE("A FIR amp is installed at the rate it was built for and runs in the guitar chain") {

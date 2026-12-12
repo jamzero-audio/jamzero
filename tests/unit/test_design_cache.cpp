@@ -27,7 +27,7 @@ std::vector<float> render(NeuralModel& model) {
 
 std::unique_ptr<NeuralModel> load(const std::string& text, ModelLoad how = ModelLoad::Run) {
     std::string err;
-    auto m = loadNeuralModel(text, &err, ActivationMode::Fast, NeuralEngine::Native, WaveNetPrecision::BuildDefault, 48000, how);
+    auto m = loadNeuralModel(text, &err, WaveNetPrecision::BuildDefault, 48000, how);
     REQUIRE_MESSAGE(m, err);
     return m;
 }

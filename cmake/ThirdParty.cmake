@@ -85,27 +85,6 @@ target_include_directories(jamzero_miniaudio SYSTEM INTERFACE ${JAMZERO_ROOT}/th
 add_library(jamzero_json INTERFACE)
 target_include_directories(jamzero_json SYSTEM INTERFACE ${JAMZERO_ROOT}/third_party)
 
-# RTNeural (header-only use; the vendored copy is pinned in third_party/VERSIONS.txt).
-# STL is the portable backend that also targets the ESP32-P4; EIGEN is a faster host-only option.
-set(JAMZERO_RTNEURAL_BACKEND "STL" CACHE STRING "RTNeural backend: STL or EIGEN")
-set_property(CACHE JAMZERO_RTNEURAL_BACKEND PROPERTY STRINGS STL EIGEN)
-set(JAMZERO_RTNEURAL_DIR ${JAMZERO_ROOT}/third_party/RTNeural)
-
-add_library(jamzero_rtneural INTERFACE)
-target_include_directories(jamzero_rtneural SYSTEM INTERFACE
-    ${JAMZERO_RTNEURAL_DIR}
-    ${JAMZERO_RTNEURAL_DIR}/RTNeural
-    ${JAMZERO_RTNEURAL_DIR}/modules/json
-)
-target_compile_definitions(jamzero_rtneural INTERFACE RTNEURAL_DEFAULT_ALIGNMENT=16)
-if(JAMZERO_RTNEURAL_BACKEND STREQUAL "EIGEN")
-    target_compile_definitions(jamzero_rtneural INTERFACE RTNEURAL_USE_EIGEN=1)
-    target_include_directories(jamzero_rtneural SYSTEM INTERFACE ${JAMZERO_RTNEURAL_DIR}/modules/Eigen)
-elseif(NOT JAMZERO_RTNEURAL_BACKEND STREQUAL "STL")
-    message(FATAL_ERROR "JAMZERO_RTNEURAL_BACKEND must be STL or EIGEN")
-endif()
-message(STATUS "RTNeural backend: ${JAMZERO_RTNEURAL_BACKEND}")
-
 # PFFFT (single precision real FFT): SIMD on x86 (SSE), ARM (NEON) and RISC-V (RVV), portable C elsewhere
 add_library(jamzero_pffft STATIC
     ${JAMZERO_ROOT}/third_party/pffft/src/pffft.c

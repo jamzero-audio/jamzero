@@ -1779,6 +1779,24 @@ void controlTaskMain(void*) {
                             static_cast<unsigned>(rs.attempts), static_cast<unsigned long long>(rs.peerIn), static_cast<unsigned long long>(rs.serverIn),
                             static_cast<unsigned long long>(rs.sent), rs.localAddress.empty() ? "none" : rs.localAddress.c_str(), rs.lastError.empty() ? "" : ", last error: ", rs.lastError.c_str());
             }
+            // IPv6: the interface's global addresses, the public one the room server saw, and each member's paths
+            {
+                uint8_t v6[3][16];
+                const size_t n6 = esp::ethernetGlobalIpv6(v6, 3);
+                std::string ifs;
+                for (size_t i = 0; i < n6; ++i) ifs += (i ? " " : "") + network::Endpoint::fromV6(v6[i], 0).addressString();
+                std::printf("  ipv6: interface %s, public %s\n", n6 ? ifs.c_str() : "none", rs.publicIpv6.empty() ? "none" : rs.publicIpv6.c_str());
+                for (const auto& m : a.host.current()->node->pathStatus()) {
+                    std::string line;
+                    for (size_t p = 0; p < m.paths; ++p) {
+                        char part[96];
+                        std::snprintf(part, sizeof(part), "%s%s %s rtt %.2f ms%s", p ? " | " : "", p == m.active ? "*" : "",
+                                      m.path[p].address.toString().c_str(), m.path[p].rttUs / 1000.0, m.path[p].alive ? "" : " dead");
+                        line += part;
+                    }
+                    std::printf("  paths %s: %s, %u switches\n", m.identity.toString().c_str(), line.c_str(), static_cast<unsigned>(m.switches));
+                }
+            }
         }
         // No buttons on the board yet: walk through the presets (found ones included), 20 s each
         a.output.resetPeak();

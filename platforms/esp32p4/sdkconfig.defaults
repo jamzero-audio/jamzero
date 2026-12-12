@@ -29,6 +29,8 @@ CONFIG_ETH_ENABLED=y
 # No DHCP server (a cable between two boards): a 169.254.x.x address after two unanswered DHCP requests
 CONFIG_LWIP_AUTOIP=y
 CONFIG_LWIP_AUTOIP_TRIES=2
+# IPv6 by SLAAC (lwIP has no stateful DHCPv6: a network that gives addresses only by DHCPv6 leaves the board on IPv4)
+CONFIG_LWIP_IPV6_AUTOCONFIG=y
 # Datagrams lwIP keeps per UDP socket until the network task reads them: 6 (the default) is 8 ms of a stream at 750 packets/s,
 # so a longer pause of the network task lost packets
 CONFIG_LWIP_UDP_RECVMBOX_SIZE=32

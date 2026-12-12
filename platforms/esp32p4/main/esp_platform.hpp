@@ -162,6 +162,8 @@ struct EthernetInfo {
 bool startEthernet(uint32_t timeoutMs, EthernetInfo& info, uint32_t staticIp = 0);
 // Reads the interface's current address into `info` (DHCP may replace a link-local address later); false without one
 bool refreshEthernetAddress(EthernetInfo& info);
+// The interface's global IPv6 addresses (SLAAC), network byte order; returns how many
+size_t ethernetGlobalIpv6(uint8_t out[][16], size_t max);
 // After startEthernet gave up: waits up to timeoutMs more for an address (the driver keeps running); false without one
 bool waitEthernetAddress(uint32_t timeoutMs, EthernetInfo& info);
 // Any thread: false once the cable is known to be out (the PHY reports the link down, or no link 3 s after the driver

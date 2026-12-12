@@ -541,6 +541,8 @@ void ethEvent(void*, esp_event_base_t, int32_t id, void* data) {
         esp_eth_ioctl(handle, ETH_CMD_G_MAC_ADDR, gEth.info->mac);
         gEth.info->linkUp = true;
         gLinkState.store(1);
+        // IPv6: the link-local address first, then SLAAC takes the routers' prefixes (CONFIG_LWIP_IPV6_AUTOCONFIG)
+        if (gEth.netif) esp_netif_create_ip6_linklocal(gEth.netif);
         xEventGroupSetBits(gEth.events, kLinkBit);
     } else if (id == ETHERNET_EVENT_DISCONNECTED) {
         gEth.info->linkUp = false;
@@ -683,6 +685,18 @@ bool waitEthernetAddress(uint32_t timeoutMs, EthernetInfo& info) {
         if (refreshEthernetAddress(info)) return true;  // a link-local address raises no event
     }
     return false;
+}
+
+size_t ethernetGlobalIpv6(uint8_t out[][16], size_t max) {
+    if (gEth.netif == nullptr) return 0;
+    esp_ip6_addr_t all[LWIP_IPV6_NUM_ADDRESSES];
+    const int n = esp_netif_get_all_ip6(gEth.netif, all);
+    size_t k = 0;
+    for (int i = 0; i < n && k < max; ++i) {
+        if (esp_netif_ip6_get_addr_type(&all[i]) != ESP_IP6_ADDR_IS_GLOBAL) continue;
+        std::memcpy(out[k++], all[i].addr, 16);
+    }
+    return k;
 }
 
 bool refreshEthernetAddress(EthernetInfo& info) {

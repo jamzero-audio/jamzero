@@ -108,7 +108,8 @@ settings); the figures behind it, and what was tried and dropped, are in [doc/ME
   one hears the other. Not tested: two members in different homes (only the hole punching then), a symmetric NAT on both
   sides (no relay fallback). Checks on the boards: `doc/MEASUREMENTS.md`.
 - Member paths (`path_selector.hpp`, `PathSelector`, `DiscoveryConfig::paths`, on): a node's UDP transport carries IPv4 and
-  IPv6 (desktop: an IPv6-only socket beside the IPv4 one, same port; the P4: one dual-stack raw pcb), and each room member
+  IPv6 (desktop: an IPv6-only socket beside the IPv4 one, same port; the P4: one dual-stack raw pcb, its address by SLAAC: lwIP has no stateful DHCPv6, so a network that
+  gives addresses only by DHCPv6 leaves the board on IPv4; live log `ipv6:` and `paths`), and each room member
   may be reached on several paths: its address (its identity: the one AoO, the clock and the room security know) and the
   global IPv6 addresses it announces (announce version 3, at most 2; `NodeController::setIpv6Addresses`). The selector sits
   below the room security and above the socket: datagrams to a member leave on its active path, those that come on any of

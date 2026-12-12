@@ -247,11 +247,12 @@ PeerAddr* AooSession::Impl::peerFor(const Endpoint& ep) {
     }
     auto peer = std::make_unique<PeerAddr>();
     peer->endpoint = ep;
-    char ip[24];
-    std::snprintf(ip, sizeof(ip), "%u.%u.%u.%u", (ep.ipv4 >> 24) & 0xFF, (ep.ipv4 >> 16) & 0xFF,
-                  (ep.ipv4 >> 8) & 0xFF, ep.ipv4 & 0xFF);
+    const std::string ip = ep.addressString();
     peer->length = kMaxSockAddr;
-    if (aoo_ipEndpointToSockAddr(ip, ep.port, kAooSocketIPv4, peer->bytes, &peer->length) != kAooOk) return nullptr;
+    if (aoo_ipEndpointToSockAddr(ip.c_str(), ep.port, ep.isV6() ? kAooSocketIPv6 : kAooSocketIPv4, peer->bytes,
+                                 &peer->length) != kAooOk) {
+        return nullptr;
+    }
     peers.push_back(std::move(peer));
     return peers.back().get();
 }
@@ -265,9 +266,9 @@ PeerAddr* AooSession::Impl::peerFor(const void* sockaddr, AooAddrSize len) {
     AooUInt16 port = 0;
     AooSocketFlags type = 0;
     if (aoo_sockAddrToIpEndpoint(sockaddr, len, ip, &ipSize, &port, &type) != kAooOk) return nullptr;
-    unsigned a = 0, b = 0, c = 0, d = 0;
-    if (std::sscanf(ip, "%u.%u.%u.%u", &a, &b, &c, &d) != 4) return nullptr;
-    return peerFor(Endpoint::make(uint8_t(a), uint8_t(b), uint8_t(c), uint8_t(d), port));
+    Endpoint ep;
+    if (!Endpoint::parse(ip, port, ep)) return nullptr;
+    return peerFor(ep);
 }
 
 SendStream* AooSession::Impl::findSend(uint32_t id) const noexcept {

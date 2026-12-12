@@ -24,6 +24,15 @@ network::IPacketTransport& SimNetwork::transport(const network::Endpoint& local)
     return *slot;
 }
 
+void SimNetwork::addIpv6(const network::Endpoint& local, const network::Endpoint& v6) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    const auto it = receivers_.find(local);
+    if (it != receivers_.end()) receivers_[v6] = it->second;
+    auto& slot = transports_[local];
+    if (!slot) slot = std::make_unique<NodeTransport>(*this, local);
+    slot->setIpv6(v6);
+}
+
 void SimNetwork::setDefaultLink(const LinkConfig& config) {
     std::lock_guard<std::mutex> lock(mutex_);
     defaultLink_ = config;
@@ -84,10 +93,12 @@ std::vector<std::tuple<network::Endpoint, network::Endpoint, LinkStats>> SimNetw
 void SimNetwork::send(const network::Endpoint& from, const network::Endpoint& to, const uint8_t* data,
                       uint32_t size) {
     std::lock_guard<std::mutex> lock(mutex_);
-    if (to.ipv4 == 0xFFFFFFFFu) {
+    if (to.isV4() && to.ipv4 == 0xFFFFFFFFu) {
         // Limited broadcast: every other endpoint attached on that port gets a copy through its own link
         for (const auto& entry : receivers_) {
-            if (entry.first.port == to.port && entry.first != from) sendLocked(from, entry.first, data, size);
+            if (entry.first.isV4() && entry.first.port == to.port && entry.first != from) {
+                sendLocked(from, entry.first, data, size);
+            }
         }
         return;
     }

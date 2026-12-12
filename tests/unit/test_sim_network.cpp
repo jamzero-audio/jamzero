@@ -155,3 +155,45 @@ TEST_CASE("packets to an unattached endpoint are counted as lost") {
     f.sched.runUntil(100000000);
     CHECK(f.net.stats(f.a, nobody).lostNoReceiver == 1);
 }
+
+TEST_CASE("a node's IPv6 address has links of its own and never gets the IPv4 broadcast") {
+    Fixture f;
+    Endpoint a6, b6;
+    REQUIRE(Endpoint::parse("2001:db8::1", 1000, a6));
+    REQUIRE(Endpoint::parse("2001:db8::2", 1000, b6));
+    std::vector<Endpoint> froms;
+    f.net.attach(f.b, [&](const uint8_t*, uint32_t, const Endpoint& from) { froms.push_back(from); });
+    f.net.addIpv6(f.a, a6);
+    f.net.addIpv6(f.b, b6);
+    LinkConfig slow;
+    slow.baseDelayMs = 6.0;
+    LinkConfig fast;
+    fast.baseDelayMs = 4.0;
+    f.net.setLink(f.a, f.b, slow);
+    f.net.setLink(a6, b6, fast);
+
+    const uint8_t p = 1;
+    f.net.transport(f.a).sendPacket(&p, 1, b6);
+    f.sched.runUntil(4500000);
+    REQUIRE(froms.size() == 1);
+    CHECK(froms[0] == a6);  // sent from the node's IPv6 address, received by b's receiver
+    f.net.transport(f.a).sendPacket(&p, 1, f.b);
+    f.sched.runUntil(4500000 + 5500000);
+    CHECK(froms.size() == 1);  // the IPv4 link is slower
+    f.sched.runUntil(4500000 + 6500000);
+    REQUIRE(froms.size() == 2);
+    CHECK(froms[1] == f.a);
+
+    // The broadcast reaches b once (its IPv4 endpoint), not its IPv6 one
+    f.net.transport(f.a).sendPacket(&p, 1, Endpoint{0xFFFFFFFFu, 1000});
+    f.sched.runUntil(30000000);
+    CHECK(froms.size() == 3);
+    CHECK(f.net.stats(a6, b6).sent == 1);
+
+    // A node without an IPv6 address sends nothing to an IPv6 destination
+    Endpoint c = Endpoint::make(10, 0, 0, 3, 1000);
+    f.net.attach(c, [](const uint8_t*, uint32_t, const Endpoint&) {});
+    f.net.transport(c).sendPacket(&p, 1, b6);
+    f.sched.runUntil(60000000);
+    CHECK(froms.size() == 3);
+}

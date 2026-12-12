@@ -2,6 +2,7 @@
 
 #include <arpa/inet.h>
 #include <netinet/in.h>
+#include <sys/poll.h>
 #include <sys/socket.h>
 #include <sys/time.h>
 #include <unistd.h>
@@ -18,17 +19,26 @@
 namespace jamzero::network {
 
 // Real UDP socket behind the packet transport; plain BSD calls, so the same code runs on a host OS and on lwIP.
-// Header only: the including translation unit brings the socket headers of its platform.
+// Header only: the including translation unit brings the socket headers of its platform. Two sockets on the same port:
+// IPv4 (which also broadcasts the room announces) and, when the system has it, IPv6 only (IPV6_V6ONLY: a dual-stack
+// socket's IPv4 broadcast is not portable). A datagram goes out on the socket of its destination's family.
 class UdpSocket final : public IPacketTransport {
 public:
+#ifdef ESP_PLATFORM
+    // The P4 runs on RawUdp (dual-stack); its socket fallback stays as it was measured, IPv4 only
+    static constexpr bool kIpv6ByDefault = false;
+#else
+    static constexpr bool kIpv6ByDefault = true;
+#endif
     UdpSocket() = default;
     ~UdpSocket() override { close(); }
 
     UdpSocket(const UdpSocket&) = delete;
     UdpSocket& operator=(const UdpSocket&) = delete;
 
-    // Binds 0.0.0.0:port (0 picks a free port); receive() waits at most the timeout given there (0 = do not wait)
-    bool open(uint16_t port, std::string* error = nullptr) {
+    // Binds 0.0.0.0:port (0 picks a free port) and, with ipv6, [::]:port on the same port (left closed when the system has
+    // no IPv6 or the port is taken there); receive() waits at most the timeout given there (0 = do not wait)
+    bool open(uint16_t port, std::string* error = nullptr, bool ipv6 = kIpv6ByDefault) {
         close();
         const int fd = ::socket(AF_INET, SOCK_DGRAM, IPPROTO_IP);
         if (fd < 0) return fail(error, "socket() failed");
@@ -46,17 +56,23 @@ public:
         socklen_t len = sizeof(addr);
         if (::getsockname(fd, reinterpret_cast<sockaddr*>(&addr), &len) == 0) port_ = ntohs(addr.sin_port);
         fd_.store(fd, std::memory_order_release);
+        if (ipv6) openV6();
         return true;
     }
 
     void close() {
         const int fd = fd_.exchange(-1, std::memory_order_acq_rel);
         if (fd >= 0) ::close(fd);
+        const int fd6 = fd6_.exchange(-1, std::memory_order_acq_rel);
+        if (fd6 >= 0) ::close(fd6);
     }
 
     bool isOpen() const noexcept { return fd_.load(std::memory_order_acquire) >= 0; }
     // The descriptor, for a receive loop that waits on it with others (poll); -1 when closed
     int fd() const noexcept { return fd_.load(std::memory_order_acquire); }
+    // The IPv6 socket's descriptor; -1 when closed or without IPv6
+    int fd6() const noexcept { return fd6_.load(std::memory_order_acquire); }
+    bool hasIpv6() const noexcept { return fd6() >= 0; }
     bool ready() const noexcept override { return isOpen(); }
     uint16_t port() const noexcept { return port_; }
     // What wake() calls on the audio thread (it must be real-time safe); nullptr: nothing
@@ -68,28 +84,19 @@ public:
         if (auto* fn = wakeFn_.load(std::memory_order_acquire)) fn(wakeContext_);
     }
 
-    // Waits up to timeoutMs for one datagram; returns its size, 0 on timeout or when closed
+    // Waits up to timeoutMs for one datagram; returns its size, 0 on timeout or when closed. IPv4 first, then IPv6
     uint32_t receive(uint8_t* buffer, uint32_t capacity, Endpoint& from, uint32_t timeoutMs) noexcept {
         const int fd = fd_.load(std::memory_order_acquire);
         if (fd < 0) return 0;
-        int flags = 0;
-        if (timeoutMs == 0) {
-            flags = MSG_DONTWAIT;
-        } else if (timeoutMs != lastTimeoutMs_) {
-            timeval tv{};
-            tv.tv_sec = static_cast<decltype(tv.tv_sec)>(timeoutMs / 1000);
-            tv.tv_usec = static_cast<decltype(tv.tv_usec)>((timeoutMs % 1000) * 1000);
-            ::setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
-            lastTimeoutMs_ = timeoutMs;
-        }
-        sockaddr_in src{};
-        socklen_t len = sizeof(src);
-        const auto n = ::recvfrom(fd, buffer, capacity, flags, reinterpret_cast<sockaddr*>(&src), &len);
-        if (n <= 0) return 0;
-        from.ipv4 = ntohl(src.sin_addr.s_addr);
-        from.port = ntohs(src.sin_port);
-        received_.fetch_add(1, std::memory_order_relaxed);
-        return static_cast<uint32_t>(n);
+        const int fd6 = fd6_.load(std::memory_order_acquire);
+        if (fd6 < 0) return receiveOn(fd, buffer, capacity, from, timeoutMs);
+        if (const uint32_t n = receiveOn(fd, buffer, capacity, from, 0)) return n;
+        if (const uint32_t n = receiveOn(fd6, buffer, capacity, from, 0)) return n;
+        if (timeoutMs == 0) return 0;
+        pollfd fds[2] = {{fd, POLLIN, 0}, {fd6, POLLIN, 0}};
+        if (::poll(fds, 2, static_cast<int>(timeoutMs)) <= 0) return 0;
+        if (const uint32_t n = receiveOn(fd, buffer, capacity, from, 0)) return n;
+        return receiveOn(fd6, buffer, capacity, from, 0);
     }
 
     void sendPacket(const uint8_t* data, uint32_t size, const Endpoint& to) noexcept override {
@@ -98,12 +105,29 @@ public:
             dropped_.fetch_add(1, std::memory_order_relaxed);
             return;
         }
-        sockaddr_in dst{};
-        dst.sin_family = AF_INET;
-        dst.sin_addr.s_addr = htonl(to.ipv4);
-        dst.sin_port = htons(to.port);
+        sockaddr_storage dst{};
+        socklen_t dstLen = 0;
+        int out = fd;
+        if (to.isV6()) {
+            out = fd6_.load(std::memory_order_acquire);
+            if (out < 0) {
+                dropped_.fetch_add(1, std::memory_order_relaxed);
+                return;
+            }
+            auto* d6 = reinterpret_cast<sockaddr_in6*>(&dst);
+            d6->sin6_family = AF_INET6;
+            std::memcpy(&d6->sin6_addr, to.ip6.data(), 16);
+            d6->sin6_port = htons(to.port);
+            dstLen = sizeof(sockaddr_in6);
+        } else {
+            auto* d4 = reinterpret_cast<sockaddr_in*>(&dst);
+            d4->sin_family = AF_INET;
+            d4->sin_addr.s_addr = htonl(to.ipv4);
+            d4->sin_port = htons(to.port);
+            dstLen = sizeof(sockaddr_in);
+        }
         const auto t0 = std::chrono::steady_clock::now();
-        const auto n = ::sendto(fd, data, size, 0, reinterpret_cast<sockaddr*>(&dst), sizeof(dst));
+        const auto n = ::sendto(out, data, size, 0, reinterpret_cast<sockaddr*>(&dst), dstLen);
         sendNs_.fetch_add(static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - t0).count()),
                           std::memory_order_relaxed);
         (n == static_cast<ssize_t>(size) ? sent_ : dropped_).fetch_add(1, std::memory_order_relaxed);
@@ -117,12 +141,74 @@ public:
     uint64_t dropped() const noexcept { return dropped_.load(std::memory_order_relaxed); }
 
 private:
+    // The IPv6 socket on port_; stays closed on failure (IPv4 only)
+    void openV6() {
+        const int fd = ::socket(AF_INET6, SOCK_DGRAM, IPPROTO_UDP);
+        if (fd < 0) return;
+        const int on = 1;
+        ::setsockopt(fd, IPPROTO_IPV6, IPV6_V6ONLY, &on, sizeof(on));
+        sockaddr_in6 addr{};
+        addr.sin6_family = AF_INET6;
+        addr.sin6_addr = in6addr_any;
+        addr.sin6_port = htons(port_);
+        if (::bind(fd, reinterpret_cast<sockaddr*>(&addr), sizeof(addr)) != 0) {
+            ::close(fd);
+            return;
+        }
+        fd6_.store(fd, std::memory_order_release);
+    }
+
+    // One datagram from fd; an IPv4-mapped IPv6 source is given as IPv4
+    uint32_t receiveOn(int fd, uint8_t* buffer, uint32_t capacity, Endpoint& from, uint32_t timeoutMs) noexcept {
+        int flags = 0;
+        if (timeoutMs == 0) {
+            flags = MSG_DONTWAIT;
+        } else if (timeoutMs != lastTimeoutMs_) {
+            timeval tv{};
+            tv.tv_sec = static_cast<decltype(tv.tv_sec)>(timeoutMs / 1000);
+            tv.tv_usec = static_cast<decltype(tv.tv_usec)>((timeoutMs % 1000) * 1000);
+            ::setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
+            lastTimeoutMs_ = timeoutMs;
+        }
+        sockaddr_storage src{};
+        socklen_t len = sizeof(src);
+        const auto n = ::recvfrom(fd, buffer, capacity, flags, reinterpret_cast<sockaddr*>(&src), &len);
+        if (n <= 0) return 0;
+        if (!toEndpoint(src, from)) return 0;
+        received_.fetch_add(1, std::memory_order_relaxed);
+        return static_cast<uint32_t>(n);
+    }
+
+public:
+    // A socket address as an Endpoint (IPv4-mapped IPv6 as IPv4); false for another family
+    static bool toEndpoint(const sockaddr_storage& src, Endpoint& out) noexcept {
+        if (src.ss_family == AF_INET) {
+            const auto& in = reinterpret_cast<const sockaddr_in&>(src);
+            out = Endpoint{ntohl(in.sin_addr.s_addr), ntohs(in.sin_port)};
+            return true;
+        }
+        if (src.ss_family == AF_INET6) {
+            const auto& in6 = reinterpret_cast<const sockaddr_in6&>(src);
+            const auto* b = reinterpret_cast<const uint8_t*>(&in6.sin6_addr);
+            static constexpr uint8_t kMapped[12] = {0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0xFF, 0xFF};
+            if (std::memcmp(b, kMapped, 12) == 0) {
+                out = Endpoint{(uint32_t(b[12]) << 24) | (uint32_t(b[13]) << 16) | (uint32_t(b[14]) << 8) | b[15], ntohs(in6.sin6_port)};
+            } else {
+                out = Endpoint::fromV6(b, ntohs(in6.sin6_port));
+            }
+            return true;
+        }
+        return false;
+    }
+
+private:
     static bool fail(std::string* error, std::string message) {
         if (error) *error = std::move(message);
         return false;
     }
 
     std::atomic<int> fd_{-1};
+    std::atomic<int> fd6_{-1};
     std::atomic<void (*)(void*)> wakeFn_{nullptr};
     void* wakeContext_ = nullptr;
     uint16_t port_ = 0;

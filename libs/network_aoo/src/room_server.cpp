@@ -312,6 +312,7 @@ bool RoomServerClient::handlePacket(const uint8_t* data, uint32_t size, const En
     if (aoo_parsePattern(data, static_cast<AooInt32>(size), &type, &id, &offset) != kAooOk) return false;
     if (type == kAooMsgTypeSource || type == kAooMsgTypeSink) return false;  // the node's streams
     (type == kAooMsgTypePeer ? impl_->peerIn : impl_->serverIn).fetch_add(1, std::memory_order_relaxed);
+    if (from.isV6()) return true;  // the room server and its peers speak IPv4 (kAooSocketIPv4)
     sockaddr_in addr{};
     addr.sin_family = AF_INET;
     addr.sin_port = htons(from.port);

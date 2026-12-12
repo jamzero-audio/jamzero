@@ -206,8 +206,8 @@ DesktopAudioStats DesktopNode::audioStats() const {
 void DesktopNode::networkMain() {
     uint8_t packet[1536];
     while (running_.load(std::memory_order_relaxed)) {
-        pollfd fds[2] = {{socket_.fd(), POLLIN, 0}, {wakePipe_[0], POLLIN, 0}};
-        ::poll(fds, 2, 1);
+        pollfd fds[3] = {{socket_.fd(), POLLIN, 0}, {wakePipe_[0], POLLIN, 0}, {socket_.fd6(), POLLIN, 0}};
+        ::poll(fds, socket_.hasIpv6() ? 3 : 2, 1);
         if (fds[1].revents & POLLIN) {
             uint8_t drain[16];
             wakePending_.store(false, std::memory_order_release);  // before the read: a wake after it writes again

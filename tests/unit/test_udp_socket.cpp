@@ -84,6 +84,91 @@ TEST_CASE("UdpSocket carries datagrams over loopback and reports timeouts") {
     CHECK(b.received() == 1);
 }
 
+TEST_CASE("Endpoint parses IPv4 and IPv6 text") {
+    network::Endpoint e;
+    REQUIRE(network::Endpoint::parse("10.0.0.2", 9000, e));
+    CHECK(e == network::Endpoint::make(10, 0, 0, 2, 9000));
+    REQUIRE(network::Endpoint::parse("2001:861:5871:3a83::1", 9000, e));
+    CHECK(e.toString() == "[2001:861:5871:3a83::1]:9000");
+    CHECK(e.addressString() == "2001:861:5871:3a83::1");
+    REQUIRE(network::Endpoint::parse("[fe80::1%en0]", 1, e));
+    CHECK(e.toString() == "[fe80::1]:1");
+    REQUIRE(network::Endpoint::parse("::", 2, e));
+    CHECK(e.isV6());
+    CHECK(e.toString() == "[::]:2");
+    REQUIRE(network::Endpoint::parse("1:2:3:4:5:6:7:8", 3, e));
+    CHECK(e.toString() == "[1:2:3:4:5:6:7:8]:3");
+    REQUIRE(network::Endpoint::parse("64:ff9b::192.0.2.33", 4, e));
+    CHECK(e.toString() == "[64:ff9b::c000:221]:4");
+    // IPv4-mapped is IPv4
+    REQUIRE(network::Endpoint::parse("::ffff:192.168.1.12", 5, e));
+    CHECK(e == network::Endpoint::make(192, 168, 1, 12, 5));
+    // The text addressString() makes parses back to the same endpoint
+    for (const char* t : {"2001:db8:0:1:1:1:1:1", "2001:0:0:1::1", "fe80::bed5:edff:feff:8a84", "::1", "1::"}) {
+        network::Endpoint a, b;
+        REQUIRE(network::Endpoint::parse(t, 7, a));
+        REQUIRE(network::Endpoint::parse(a.addressString().c_str(), 7, b));
+        CHECK(a == b);
+        CHECK(a.addressString() == t);
+    }
+    const network::Endpoint before = network::Endpoint::make(1, 2, 3, 4, 5);
+    for (const char* bad : {"", "1.2.3", "1.2.3.256", "1.2.3.4.5", "1..2.3", "a.b.c.d", ":::", "1::2::3", "12345::",
+                            "1:2:3:4:5:6:7", "1:2:3:4:5:6:7:8:9", ":1:2", "1:", "g::1", "[::1", "::1.2.3",
+                            "1:2:3:4:5:6:7::8:9"}) {
+        network::Endpoint out = before;
+        CHECK_MESSAGE(!network::Endpoint::parse(bad, 9, out), bad);
+        CHECK(out == before);
+    }
+    CHECK(!network::Endpoint::parse(nullptr, 9, e));
+}
+
+TEST_CASE("UdpSocket carries IPv6 datagrams beside IPv4") {
+    network::UdpSocket a, b;
+    std::string err;
+    REQUIRE_MESSAGE(a.open(0, &err), err);
+    REQUIRE_MESSAGE(b.open(0, &err), err);
+    if (!a.hasIpv6() || !b.hasIpv6()) {
+        MESSAGE("no IPv6 on this host: skipped");
+        return;
+    }
+    network::Endpoint loop6;
+    REQUIRE(network::Endpoint::parse("::1", b.port(), loop6));
+    const uint8_t payload[3] = {9, 8, 7};
+    a.sendPacket(payload, sizeof(payload), loop6);
+    uint8_t buffer[64];
+    network::Endpoint from;
+    REQUIRE(b.receive(buffer, sizeof(buffer), from, 500) == 3);
+    CHECK(std::equal(payload, payload + 3, buffer));
+    network::Endpoint expected;
+    REQUIRE(network::Endpoint::parse("::1", a.port(), expected));
+    CHECK(from == expected);
+
+    // IPv4 on the same socket pair, then a wait that an IPv6 datagram ends
+    a.sendPacket(payload, 2, network::Endpoint::make(127, 0, 0, 1, b.port()));
+    REQUIRE(b.receive(buffer, sizeof(buffer), from, 500) == 2);
+    CHECK(from == network::Endpoint::make(127, 0, 0, 1, a.port()));
+    std::thread late([&] {
+        std::this_thread::sleep_for(std::chrono::milliseconds(20));
+        a.sendPacket(payload, 1, loop6);
+    });
+    CHECK(b.receive(buffer, sizeof(buffer), from, 1000) == 1);
+    late.join();
+    CHECK(from.isV6());
+    CHECK(a.sent() == 3);
+    CHECK(a.dropped() == 0);
+}
+
+TEST_CASE("UdpSocket opened without IPv6 drops IPv6 sends") {
+    network::UdpSocket a;
+    REQUIRE(a.open(0, nullptr, false));
+    CHECK_FALSE(a.hasIpv6());
+    network::Endpoint loop6;
+    REQUIRE(network::Endpoint::parse("::1", 9, loop6));
+    const uint8_t byte = 1;
+    a.sendPacket(&byte, 1, loop6);
+    CHECK(a.dropped() == 1);
+}
+
 TEST_CASE("UdpSocket drops sends while closed and refuses a port that is taken") {
     network::UdpSocket a, b;
     const uint8_t byte = 7;
@@ -103,7 +188,15 @@ TEST_CASE("Two audio nodes exchange audio through the real AoO library over UDP 
     network::UdpSocket sockA, sockB;
     REQUIRE(sockA.open(0));
     REQUIRE(sockB.open(0));
-    const network::Endpoint epB = network::Endpoint::make(127, 0, 0, 1, sockB.port());
+    network::Endpoint epB = network::Endpoint::make(127, 0, 0, 1, sockB.port());
+    SUBCASE("IPv4") {}
+    SUBCASE("IPv6") {
+        if (!sockB.hasIpv6()) {
+            MESSAGE("no IPv6 on this host: skipped");
+            return;
+        }
+        REQUIRE(network::Endpoint::parse("::1", sockB.port(), epB));
+    }
 
     node::NodeConfig a;
     a.nodeId = 0;

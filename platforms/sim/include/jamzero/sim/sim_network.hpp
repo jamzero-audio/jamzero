@@ -45,7 +45,9 @@ struct LinkStats {
 };
 
 // Deterministic packet delivery scheduler replacing the UDP socket boundary. A send to 255.255.255.255 reaches every other
-// endpoint attached on that port, each through its own link (local-network announces).
+// IPv4 endpoint attached on that port, each through its own link (local-network announces). A node may also have an IPv6
+// address (addIpv6): its transport sends to IPv6 destinations from it, and what reaches it goes to the node's receiver;
+// each family has its own links, so their delay and loss are set apart.
 // It carries real AoO datagrams; nothing about the protocol is faked.
 // Sending and link changes are serialized by a mutex so a control thread may send while the audio thread delivers.
 class SimNetwork {
@@ -59,6 +61,9 @@ public:
 
     // Transport handed to the node that owns `local`
     network::IPacketTransport& transport(const network::Endpoint& local);
+
+    // Gives the node attached at the IPv4 `local` the IPv6 address `v6` too (attach first)
+    void addIpv6(const network::Endpoint& local, const network::Endpoint& v6);
 
     void setDefaultLink(const LinkConfig& config);
     void setLink(const network::Endpoint& from, const network::Endpoint& to, const LinkConfig& config);
@@ -83,12 +88,19 @@ private:
     public:
         NodeTransport(SimNetwork& net, network::Endpoint local) : net_(net), local_(local) {}
         void sendPacket(const uint8_t* data, uint32_t size, const network::Endpoint& to) noexcept override {
-            net_.send(local_, to, data, size);
+            if (to.isV6() && !hasV6_) return;  // no IPv6 here: as a socket refusing the send
+            net_.send(to.isV6() ? local6_ : local_, to, data, size);
+        }
+        void setIpv6(const network::Endpoint& v6) {
+            local6_ = v6;
+            hasV6_ = true;
         }
 
     private:
         SimNetwork& net_;
         network::Endpoint local_;
+        network::Endpoint local6_;
+        bool hasV6_ = false;
     };
 
     LinkState& link(const network::Endpoint& from, const network::Endpoint& to);

@@ -26,6 +26,36 @@ public:
 
 }  // namespace
 
+TEST_CASE("Endpoint holds IPv4 or IPv6 addresses") {
+    const auto v4 = network::Endpoint::make(192, 168, 1, 12, 9000);
+    CHECK(v4.isV4());
+    CHECK(v4.toString() == "192.168.1.12:9000");
+    CHECK(v4 == network::Endpoint{(192u << 24) | (168u << 16) | (1u << 8) | 12u, 9000});
+
+    const uint8_t a[16] = {0x20, 0x01, 0x08, 0x61, 0x58, 0x71, 0x3a, 0x83, 0, 0, 0, 0, 0, 0, 0, 1};
+    const auto v6 = network::Endpoint::fromV6(a, 9000);
+    CHECK(v6.isV6());
+    CHECK(v6.toString() == "[2001:861:5871:3a83::1]:9000");
+    const uint8_t loop[16] = {0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1};
+    CHECK(network::Endpoint::fromV6(loop, 1).toString() == "[::1]:1");
+    const uint8_t any[16] = {};
+    CHECK(network::Endpoint::fromV6(any, 2).toString() == "[::]:2");
+    // A lone zero group stays "0"; the longest run of zeros, the first of equal runs, becomes "::"
+    const uint8_t one[16] = {0x20, 0x01, 0x0d, 0xb8, 0, 0, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1};
+    CHECK(network::Endpoint::fromV6(one, 3).toString() == "[2001:db8:0:1:1:1:1:1]:3");
+    const uint8_t two[16] = {0x20, 0x01, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 1};
+    CHECK(network::Endpoint::fromV6(two, 4).toString() == "[2001:0:0:1::1]:4");
+    const uint8_t fe80[16] = {0xfe, 0x80, 0, 0, 0, 0, 0, 0, 0xbe, 0xd5, 0xed, 0xff, 0xfe, 0xff, 0x8a, 0x84};
+    CHECK(network::Endpoint::fromV6(fe80, 5).toString() == "[fe80::bed5:edff:feff:8a84]:5");
+
+    // An IPv6 endpoint never equals an IPv4 one, even with zeros everywhere; IPv4 sorts first
+    CHECK(network::Endpoint::fromV6(any, 0) != network::Endpoint{});
+    CHECK(v4 < v6);
+    CHECK(!(v6 < v4));
+    CHECK(network::Endpoint::fromV6(a, 1) < network::Endpoint::fromV6(a, 2));
+    CHECK(network::Endpoint::fromV6(a, 9000) == v6);
+}
+
 TEST_CASE("UdpSocket carries datagrams over loopback and reports timeouts") {
     network::UdpSocket a, b;
     std::string err;

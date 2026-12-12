@@ -12,7 +12,7 @@ using Kind = LanDiscovery::Event::Kind;
 TEST_CASE("Announces round-trip and malformed ones are rejected") {
     uint8_t buf[kLanAnnounceMaxBytes];
     const size_t n = encodeLanAnnounce({0xA1B2C3D4u, "jam-room_2", "Baptiste", {{7, 1}, {9, 300}}}, buf, sizeof(buf));
-    REQUIRE(n == 11 + 10 + 1 + 8 + 1 + 12);
+    REQUIRE(n == 11 + 10 + 1 + 8 + 1 + 12 + 1);
     CHECK(isLanAnnounce(buf, static_cast<uint32_t>(n)));
     LanAnnounce a;
     REQUIRE(decodeLanAnnounce(buf, static_cast<uint32_t>(n), a));
@@ -32,18 +32,22 @@ TEST_CASE("Announces round-trip and malformed ones are rejected") {
     CHECK(encodeLanAnnounce({1, "room", "", std::vector<LanAnnounce::Route>(kLanMaxRoutes + 1, {2, 1})}, buf, sizeof(buf)) == 0);
     CHECK(encodeLanAnnounce({1, "room", "", {}}, buf, 10) == 0);
     // The longest announce fits the buffer size the node uses
-    CHECK(encodeLanAnnounce({1, std::string(32, 'a'), std::string(kLanMaxName, 'n'), std::vector<LanAnnounce::Route>(kLanMaxRoutes, {2, 1})},
+    Endpoint g1, g2;
+    REQUIRE(Endpoint::parse("2001:db8::1", 9000, g1));
+    REQUIRE(Endpoint::parse("2a01:cb05::2", 9001, g2));
+    CHECK(encodeLanAnnounce({1, std::string(32, 'a'), std::string(kLanMaxName, 'n'), std::vector<LanAnnounce::Route>(kLanMaxRoutes, {2, 1}),
+                             {g1, g2}},
                             buf, sizeof(buf)) == kLanAnnounceMaxBytes);
 
     // Layout of {7, "room", "Al", {{3, 5}}}: magic 0-4, version 5, instance 6-9, room length 10, room 11-14, name length 15,
-    // name 16-17, route count 18, route 19-24 (instance 19-22, sink 23-24)
+    // name 16-17, route count 18, route 19-24 (instance 19-22, sink 23-24), address count 25
     uint8_t bad[kLanAnnounceMaxBytes];
     const size_t m = encodeLanAnnounce({7, "room", "Al", {{3, 5}}}, bad, sizeof(bad));
-    REQUIRE(m == 25);
+    REQUIRE(m == 26);
     REQUIRE(decodeLanAnnounce(bad, static_cast<uint32_t>(m), a));
     CHECK(a.name == "Al");
     CHECK_FALSE(decodeLanAnnounce(bad, static_cast<uint32_t>(m - 1), a));  // truncated
-    bad[5] = 1;                                                           // the version before the name
+    bad[5] = 2;                                                           // the version before the addresses
     CHECK_FALSE(decodeLanAnnounce(bad, static_cast<uint32_t>(m), a));
     bad[5] = kLanAnnounceVersion;
     bad[11] = 'R';  // upper case is not a room id
@@ -60,6 +64,10 @@ TEST_CASE("Announces round-trip and malformed ones are rejected") {
     bad[18] = 1;
     bad[23] = 0;
     bad[24] = 0;  // sink 0
+    CHECK_FALSE(decodeLanAnnounce(bad, static_cast<uint32_t>(m), a));
+
+    bad[24] = 5;
+    bad[25] = 1;  // an address the datagram does not hold
     CHECK_FALSE(decodeLanAnnounce(bad, static_cast<uint32_t>(m), a));
 
     const uint8_t aoo[] = {'/', 'a', 'o', 'o', '/'};
@@ -227,4 +235,44 @@ TEST_CASE("A member's player name comes with it and follows its changes") {
     CHECK(d.name().substr(0, 4) == "Al?c");
     REQUIRE(decodeLanAnnounce(buf, static_cast<uint32_t>(d.announceDue(1000, buf, sizeof(buf))), a));
     CHECK(a.name == d.name());
+}
+
+TEST_CASE("Announces carry the announcer's global IPv6 paths, and only those") {
+    Endpoint g, h;
+    REQUIRE(Endpoint::parse("2001:861:5871:3a80:8678:48ff:fe9c:5d1b", 9000, g));
+    REQUIRE(Endpoint::parse("fd3c:303a:2e4e:430a::1", 9000, h));  // unique local: allowed (another site's own prefix)
+    uint8_t buf[kLanAnnounceMaxBytes];
+    const size_t n = encodeLanAnnounce({5, "room", "", {}, {g, h}}, buf, sizeof(buf));
+    REQUIRE(n == 11 + 4 + 1 + 1 + 1 + 36);
+    LanAnnounce a;
+    REQUIRE(decodeLanAnnounce(buf, static_cast<uint32_t>(n), a));
+    REQUIRE(a.addresses.size() == 2);
+    CHECK(a.addresses[0] == g);
+    CHECK(a.addresses[1] == h);
+
+    const auto ep = [](const char* text, uint16_t port) {
+        Endpoint e;
+        REQUIRE(Endpoint::parse(text, port, e));
+        return e;
+    };
+    for (const Endpoint& bad : {ep("fe80::1", 9000), ep("ff02::1", 9000), ep("::1", 9000), ep("::", 9000), ep("::1.2.3.4", 9000),
+                                ep("2001:db8::1", 0), Endpoint::make(10, 0, 0, 1, 9000)}) {
+        CHECK_FALSE(isAnnounceableIpv6(bad));
+        CHECK(encodeLanAnnounce({5, "room", "", {}, {bad}}, buf, sizeof(buf)) == 0);
+    }
+    CHECK(encodeLanAnnounce({5, "room", "", {}, {g, g, g}}, buf, sizeof(buf)) == 0);  // too many
+    // A link-local address written into a valid announce is refused at decode
+    REQUIRE(encodeLanAnnounce({5, "room", "", {}, {g}}, buf, sizeof(buf)) == n - 18);
+    buf[n - 18 - 18 + 0] = 0xFE;
+    buf[n - 18 - 18 + 1] = 0x80;
+    CHECK_FALSE(decodeLanAnnounce(buf, static_cast<uint32_t>(n - 18), a));
+
+    // setAddresses keeps the announceable ones, at most two, in our announces
+    LanDiscovery d(3, "room", {1});
+    d.setAddresses({ep("fe80::1", 9000), g, h, g});
+    REQUIRE(d.addresses().size() == 2);
+    const size_t k = d.announceDue(0, buf, sizeof(buf));
+    REQUIRE(k > 0);
+    REQUIRE(decodeLanAnnounce(buf, static_cast<uint32_t>(k), a));
+    CHECK(a.addresses == std::vector<Endpoint>{g, h});
 }

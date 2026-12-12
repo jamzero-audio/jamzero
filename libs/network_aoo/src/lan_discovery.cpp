@@ -40,6 +40,17 @@ uint32_t get32(const uint8_t* p) noexcept { return (uint32_t(p[0]) << 24) | (uin
 
 }  // namespace
 
+bool isAnnounceableIpv6(const Endpoint& e) noexcept {
+    if (!e.isV6() || e.port == 0) return false;
+    const auto& a = e.ip6;
+    if (a[0] == 0xFF) return false;                          // multicast
+    if (a[0] == 0xFE && (a[1] & 0xC0) == 0x80) return false;  // link-local (needs a zone)
+    bool zeroTo10 = true;
+    for (int i = 0; i < 10; ++i) zeroTo10 &= a[i] == 0;
+    if (zeroTo10) return false;  // unspecified, loopback, IPv4-compatible and IPv4-mapped
+    return true;
+}
+
 bool isLanAnnounce(const uint8_t* data, uint32_t size) noexcept {
     return size >= sizeof(kMagic) && std::memcmp(data, kMagic, sizeof(kMagic)) == 0;
 }
@@ -53,7 +64,11 @@ size_t encodeLanAnnounce(const LanAnnounce& announce, uint8_t* out, size_t capac
     for (const auto& r : announce.routes) {
         if (r.sink == 0 || r.sink > 65535) return 0;
     }
-    const size_t size = kHeader + room + 1 + name + 1 + announce.routes.size() * 6;
+    if (announce.addresses.size() > kLanMaxAddresses) return 0;
+    for (const auto& a : announce.addresses) {
+        if (!isAnnounceableIpv6(a)) return 0;
+    }
+    const size_t size = kHeader + room + 1 + name + 1 + announce.routes.size() * 6 + 1 + announce.addresses.size() * 18;
     if (capacity < size) return 0;
     std::memcpy(out, kMagic, sizeof(kMagic));
     out[5] = kLanAnnounceVersion;
@@ -71,6 +86,13 @@ size_t encodeLanAnnounce(const LanAnnounce& announce, uint8_t* out, size_t capac
         p[5] = static_cast<uint8_t>(r.sink);
         p += 6;
     }
+    *p++ = static_cast<uint8_t>(announce.addresses.size());
+    for (const auto& a : announce.addresses) {
+        std::memcpy(p, a.ip6.data(), 16);
+        p[16] = static_cast<uint8_t>(a.port >> 8);
+        p[17] = static_cast<uint8_t>(a.port);
+        p += 18;
+    }
     return size;
 }
 
@@ -83,7 +105,17 @@ bool decodeLanAnnounce(const uint8_t* data, uint32_t size, LanAnnounce& out) {
     const size_t name = data[kHeader + room];
     if (nameAt + name + 1 > size || !validName(data + nameAt, name)) return false;
     const size_t count = data[nameAt + name];
-    if (count > kLanMaxRoutes || nameAt + name + 1 + count * 6 != size) return false;
+    const size_t addressesAt = nameAt + name + 1 + count * 6;
+    if (count > kLanMaxRoutes || addressesAt + 1 > size) return false;
+    const size_t addressCount = data[addressesAt];
+    if (addressCount > kLanMaxAddresses || addressesAt + 1 + addressCount * 18 != size) return false;
+    std::vector<Endpoint> addresses;
+    for (size_t i = 0; i < addressCount; ++i) {
+        const uint8_t* a = data + addressesAt + 1 + i * 18;
+        const Endpoint e = Endpoint::fromV6(a, static_cast<uint16_t>((uint32_t(a[16]) << 8) | a[17]));
+        if (!isAnnounceableIpv6(e)) return false;
+        addresses.push_back(e);
+    }
     out.instance = get32(data + 6);
     out.room.assign(reinterpret_cast<const char*>(data + kHeader), room);
     out.name.assign(reinterpret_cast<const char*>(data + nameAt), name);
@@ -94,6 +126,7 @@ bool decodeLanAnnounce(const uint8_t* data, uint32_t size, LanAnnounce& out) {
         if (sink == 0) return false;
         out.routes.push_back({get32(p), sink});
     }
+    out.addresses = std::move(addresses);
     return true;
 }
 
@@ -112,10 +145,17 @@ void LanDiscovery::setName(std::string name) {
     name_ = std::move(name);
 }
 
+void LanDiscovery::setAddresses(const std::vector<Endpoint>& addresses) {
+    addresses_.clear();
+    for (const auto& a : addresses) {
+        if (addresses_.size() < kLanMaxAddresses && isAnnounceableIpv6(a)) addresses_.push_back(a);
+    }
+}
+
 size_t LanDiscovery::announceDue(uint64_t nowMs, uint8_t* out, size_t capacity) {
     if (nowMs < nextAnnounceMs_) return 0;
     nextAnnounceMs_ = nowMs + periodMs_;
-    LanAnnounce a{instance_, room_, name_, {}};
+    LanAnnounce a{instance_, room_, name_, {}, addresses_};
     for (size_t i = 0; i < slots_.size() && a.routes.size() < kLanMaxRoutes; ++i) {
         if (slots_[i].used && localSinks_[i] != 0) a.routes.push_back({slots_[i].instance, localSinks_[i]});
     }

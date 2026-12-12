@@ -13,6 +13,17 @@ a symmetric NAT); B did not advertise its local address until the lwIP fix (P4 s
 its public address; after it A's guitar reached B, 750 packets/s, 0 lost. Not tested: two members in different homes (only the
 hole punching then), a symmetric NAT on both sides (no relay fallback).
 
+### IPv4 and IPv6 between Paris and Nantes
+
+A MacBook on Wi-Fi in Paris (Bouygues Bbox, a UniFi router behind it, IPv6 through a NAT66 rule on the UniFi: the
+Bbox delegates a prefix but does not route it back) and the Ubuntu server in Nantes (Orange Livebox), UDP echoes 20 ms apart
+on both families at once, 3000 per family, none lost (`rtt46.py`, not in the repository). Round trip measured from Paris: IPv4
+min 10.35, median 12.60, p90 14.79, p99 22.88 ms; IPv6 min 8.94, median 10.94, p90 13.08, p99 21.36 ms: IPv6 1.4 to 1.7 ms
+shorter at every percentile (from Nantes: median 12.41 against 11.27). Wi-Fi adds about 2 ms to both (the board on its cable
+measured 8.2 ms over IPv4). The Livebox drops an IPv6 datagram from Paris until Nantes has sent to that address (a probe from
+Paris alone: none of 40 arrived), so both ends must know each other's public address. Why the member paths
+(`PathSelector`) exist; the path chosen in a room is not measured yet.
+
 ### Clock drift
 
 Clock drift (`clock_sync.hpp`, `ClockSync`, `NodeConfig::clockSync`, on by default): AoO compensates drift between two sample

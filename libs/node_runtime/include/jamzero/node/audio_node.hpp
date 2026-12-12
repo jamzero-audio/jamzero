@@ -20,6 +20,7 @@
 #include "jamzero/network/clock_sync.hpp"
 #include "jamzero/network/lan_discovery.hpp"
 #include "jamzero/network/room_server.hpp"
+#include "jamzero/network/path_selector.hpp"
 #include "jamzero/network/secure_room.hpp"
 #include "jamzero/tuner/tuner_engine.hpp"
 
@@ -68,6 +69,9 @@ struct DiscoveryConfig {
     std::string code;
     std::array<uint8_t, 32> deviceSecret{};  // persistent per device: our member id in each room (all zero: random per node)
     bool securityThread = false;             // handshakes on a thread of their own (devices); false: on the network thread
+    // Each member's paths (its IPv4 identity and the IPv6 addresses it announces), the shortest one carrying our datagrams
+    // (network::PathSelector). Off: every datagram goes to the address a member was heard from
+    bool paths = true;
 };
 
 struct NodeConfig {
@@ -139,6 +143,11 @@ public:
     void serviceTuner();
     // Any thread: the player name our local-network announces carry from the next one on
     void setPlayerName(const std::string& name);
+    // Any thread: the IPv6 addresses (with the node's UDP port) the members may reach us at, announced from now on (only
+    // global ones are kept); empty: none
+    void setIpv6Addresses(const std::vector<network::Endpoint>& addresses);
+    // Any thread: the path state of each member with more than one path (published by the network thread)
+    std::vector<network::PathSelector::MemberStatus> pathStatus() const;
     // Before start: tells whether the network link is up (called from the network thread); empty, the link is not known
     void setLinkCheck(std::function<bool()> linkUp) { linkUp_ = std::move(linkUp); }
 
@@ -184,9 +193,13 @@ private:
     audiobus::AudioBus bus_;
     // Encrypted room (a code): everything the node sends to the members goes through it; declared before the session, which
     // sends through it, so it outlives it
+    // Member paths: below the security layer and above the socket, so that a switch is invisible to the room's layers
+    std::unique_ptr<network::PathSelector> paths_;
+    network::IPacketTransport& baseTransport() { return paths_ ? static_cast<network::IPacketTransport&>(*paths_) : transport_; }
     std::unique_ptr<network::SecureRoom> secure_;
-    network::IPacketTransport& netTransport() { return secure_ ? static_cast<network::IPacketTransport&>(*secure_) : transport_; }
+    network::IPacketTransport& netTransport() { return secure_ ? static_cast<network::IPacketTransport&>(*secure_) : baseTransport(); }
     void dispatch(const uint8_t* data, uint32_t size, const network::Endpoint& from, uint64_t ntpNow);
+    void makePaths();
     uint8_t opened_[network::kEnvelopeMaxBytes];  // network thread: the plaintext of the last envelope
     std::unique_ptr<network::AooSession> session_;
 
@@ -228,6 +241,11 @@ private:
     int64_t clockUs(uint64_t ntp);
     mutable std::mutex clockStatusMutex_;
     network::ClockSyncStatus clockStatus_;
+    std::mutex addressesMutex_;  // guards pendingAddresses_, handed to the network thread
+    std::vector<network::Endpoint> pendingAddresses_;
+    std::atomic<bool> addressesChanged_{false};
+    mutable std::mutex pathStatusMutex_;
+    std::vector<network::PathSelector::MemberStatus> pathStatus_;  // published by the network thread
     std::mutex nameMutex_;  // guards pendingName_, handed from the control thread to the network thread
     std::string pendingName_;
     std::atomic<bool> nameChanged_{false};

@@ -289,6 +289,10 @@ std::shared_ptr<NodeInstance> NodeController::build(const config::LoadedPackage&
     instance->room = room;
     instance->node = std::make_unique<AudioNode>(plan.config, transport_, input_, host_.output(), clock_, trace_);
     instance->node->setLinkCheck(settings_.linkUp);
+    {
+        std::lock_guard<std::mutex> lock(ipv6Mutex_);
+        if (!ipv6Addresses_.empty()) instance->node->setIpv6Addresses(ipv6Addresses_);
+    }
     std::string err;
     if (plan.config.trackInputId != 0 && track) {
         instance->track = track;
@@ -320,6 +324,14 @@ std::shared_ptr<NodeInstance> NodeController::build(const config::LoadedPackage&
     }
     if (!instance->node->start()) return fail("cannot start the network session");
     return instance;
+}
+
+void NodeController::setIpv6Addresses(std::vector<network::Endpoint> addresses) {
+    {
+        std::lock_guard<std::mutex> lock(ipv6Mutex_);
+        ipv6Addresses_ = addresses;
+    }
+    if (auto current = host_.current()) current->node->setIpv6Addresses(addresses);
 }
 
 void NodeController::carryState(const domain::DeviceState& previous, domain::Device& next) {

@@ -102,6 +102,15 @@ TEST_CASE("a path shorter by the margin for the stable time takes the traffic; u
     CHECK(p.b.activePath(p.a4) == p.a6);
 }
 
+TEST_CASE("the same paths given again (each announce) keep the time a switch has been held") {
+    Pair p(6.0, 4.0);
+    for (int i = 0; i < 12; ++i) {
+        p.run(1.0);
+        REQUIRE(p.a.setPaths(p.b4, &p.b6, 1));
+    }
+    CHECK(p.a.activePath(p.b4) == p.b6);
+}
+
 TEST_CASE("a path shorter by less than the margin is never taken") {
     Pair p(5.0, 4.8);  // 0.4 ms of round trip
     p.run(30.0);
@@ -115,9 +124,9 @@ TEST_CASE("a path that dies hands the traffic to one that lives, and the identit
     REQUIRE(p.a.activePath(p.b4) == p.b6);
     p.net.setLinkUp(p.a6, p.b6, false);
     p.net.setLinkUp(p.b6, p.a6, false);
-    p.run(1.5);
-    CHECK(p.a.activePath(p.b4) == p.b6);  // not dead yet (2 s without an echo)
-    p.run(1.0);
+    p.run(0.7);
+    CHECK(p.a.activePath(p.b4) == p.b6);  // not dead yet (1 s without an echo)
+    p.run(0.5);
     CHECK(p.a.activePath(p.b4) == p.b4);
     // The IPv6 path back: it has to win for the stable time again (its window still holds older measurements)
     p.net.setLinkUp(p.a6, p.b6, true);
@@ -132,9 +141,9 @@ TEST_CASE("a path that dies hands the traffic to one that lives, and the identit
 TEST_CASE("an identity that never echoes while another path does is dead after the loss time") {
     Pair p(6.0, 8.0);  // IPv6 longer, but IPv4 blocked from the start (a firewall)
     p.net.setLinkUp(p.a4, p.b4, false);
-    p.run(1.0);
+    p.run(0.5);
     CHECK(p.a.activePath(p.b4) == p.b4);
-    p.run(2.0);
+    p.run(1.0);
     CHECK(p.a.activePath(p.b4) == p.b6);
 }
 

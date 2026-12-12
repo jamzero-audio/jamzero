@@ -92,6 +92,19 @@ bool PathSelector::setPaths(const Endpoint& identity, const Endpoint* others, si
         m->path[0].clearMeasurements();
         m->paths = 1;
     }
+    // The same paths again (each announce repeats them): nothing changes, a switch being held keeps its time
+    {
+        Endpoint wanted[kMaxPaths];
+        size_t w = 0;
+        for (size_t i = 0; i < count && w < kMaxPaths - 1; ++i) {
+            bool repeated = others[i] == identity;
+            for (size_t j = 0; j < w && !repeated; ++j) repeated = wanted[j] == others[i];
+            if (!repeated) wanted[w++] = others[i];
+        }
+        bool same = w + 1 == m->paths;
+        for (size_t i = 0; same && i < w; ++i) same = m->path[i + 1].address == wanted[i];
+        if (same) return true;
+    }
     const Endpoint activeAddress = m->path[m->active].address;
     Path next[kMaxPaths];
     next[0] = m->path[0];

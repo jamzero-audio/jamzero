@@ -19,11 +19,18 @@ namespace jamzero::network {
 // Announce datagram: "JZLAN" | version | instance (u32 BE) | room length (u8) | room id (1..32 bytes, [a-z0-9_-])
 // | name length (u8) | player name (0..24 bytes, printable ASCII)
 // | route count (u8, at most kLanMaxRoutes) | per route: member instance (u32 BE), sink reserved for it (u16 BE, not 0)
-// Version 2 added the name; a version 1 announce is refused (both ends run the same firmware).
-constexpr uint8_t kLanAnnounceVersion = 2;
+// | address count (u8, at most kLanMaxAddresses) | per address: IPv6 (16 bytes), UDP port (u16 BE, not 0)
+// The addresses are the announcer's other paths (PathSelector): global IPv6 only (not link-local, multicast, loopback,
+// unspecified or IPv4-mapped). Version 2 added the name, 3 the addresses; an older announce is refused (both ends run the
+// same firmware).
+constexpr uint8_t kLanAnnounceVersion = 3;
 constexpr size_t kLanMaxRoutes = 8;
 constexpr size_t kLanMaxName = 24;
-constexpr size_t kLanAnnounceMaxBytes = 5 + 1 + 4 + 1 + 32 + 1 + kLanMaxName + 1 + kLanMaxRoutes * 6;
+constexpr size_t kLanMaxAddresses = 2;
+constexpr size_t kLanAnnounceMaxBytes = 5 + 1 + 4 + 1 + 32 + 1 + kLanMaxName + 1 + kLanMaxRoutes * 6 + 1 + kLanMaxAddresses * 18;
+
+// Whether an IPv6 endpoint may be announced and used as a path (global: see above; port not 0)
+bool isAnnounceableIpv6(const Endpoint& e) noexcept;
 
 struct LanAnnounce {
     struct Route {
@@ -34,6 +41,7 @@ struct LanAnnounce {
     std::string room;
     std::string name;  // the announcer's player name ("" = none given)
     std::vector<Route> routes;
+    std::vector<Endpoint> addresses{};  // the announcer's IPv6 paths (a default: older initializers leave it out)
 };
 
 // True when the datagram starts with the announce magic (it is then never handed to AoO)
@@ -66,6 +74,9 @@ public:
 
     // The player name our announces carry from now on (cut to kLanMaxName; characters outside printable ASCII become '?')
     void setName(std::string name);
+    // The IPv6 paths our announces carry from now on (those not announceable are left out, at most kLanMaxAddresses)
+    void setAddresses(const std::vector<Endpoint>& addresses);
+    const std::vector<Endpoint>& addresses() const noexcept { return addresses_; }
     const std::string& name() const noexcept { return name_; }
 
     // When an announce is due, writes it (with our routes) to `out` and returns its size (0 otherwise)
@@ -87,6 +98,13 @@ public:
         }
         return false;
     }
+    // Whether a member in a slot is at this address
+    bool isMember(const Endpoint& peer) const noexcept {
+        for (const Slot& s : slots_) {
+            if (s.used && s.peer == peer) return true;
+        }
+        return false;
+    }
     uint64_t announcesIgnored() const noexcept { return ignored_; }  // other rooms, our own echo, or no free slot
 
 private:
@@ -102,6 +120,7 @@ private:
     uint32_t instance_;
     std::string room_;
     std::string name_;
+    std::vector<Endpoint> addresses_;
     std::vector<uint32_t> localSinks_;
     std::vector<Slot> slots_;
     uint32_t periodMs_;

@@ -420,3 +420,79 @@ TEST_CASE("A device with a wrong code (same tag) gets no slot, hears nothing and
     CHECK(sc.sendKey == 0);
     CHECK(sc.security.handshakesFailed + sc.security.handshakesTimedOut > 0);
 }
+
+TEST_CASE("An encrypted room moves to the shorter IPv6 path without a gap, and back to IPv4 when IPv6 dies") {
+    Lan lan;
+    Device a(lan.net, lan.clock, 1, 220.0, std::make_shared<node::MemorySettingsStore>(), 0);
+    Device b(lan.net, lan.clock, 5, 330.0, std::make_shared<node::MemorySettingsStore>(), 50);
+    network::Endpoint a6, b6;
+    REQUIRE(network::Endpoint::parse("2001:db8:a::1", 9000, a6));
+    REQUIRE(network::Endpoint::parse("2001:db8:b::5", 9000, b6));
+    lan.net.addIpv6(a.ep, a6);
+    lan.net.addIpv6(b.ep, b6);
+    sim::LinkConfig l4, l6;
+    l4.baseDelayMs = 6.0;
+    l6.baseDelayMs = 4.0;
+    for (auto [x, y] : {std::pair{a.ep, b.ep}, std::pair{b.ep, a.ep}}) lan.net.setLink(x, y, l4);
+    for (auto [x, y] : {std::pair{a6, b6}, std::pair{b6, a6}}) lan.net.setLink(x, y, l6);
+    a.controller->setIpv6Addresses({a6});
+    b.controller->setIpv6Addresses({b6});
+
+    REQUIRE(a.submit(Command::createRoom("Friday")) == CommandStatus::Ok);
+    const std::string code = a.state()->rooms[static_cast<size_t>(a.state()->roomIndex)].code;
+    REQUIRE(b.submit(Command::joinRoom(code)) == CommandStatus::Ok);  // a node rebuilt: the addresses carry over
+    lan.run({&a, &b}, 5.0);
+    node::AudioNode& na = *a.host.current()->node;
+    node::AudioNode& nb = *b.host.current()->node;
+    REQUIRE(na.session().stats().activeStreams == 1);
+    REQUIRE(nb.session().stats().activeStreams == 1);
+    auto paths = na.pathStatus();
+    REQUIRE(paths.size() == 1);
+    CHECK(paths[0].identity == b.ep);
+    CHECK(paths[0].path[1].address == b6);
+    CHECK(paths[0].active == 0);  // measured, not yet held for 10 s
+    const network::NetworkStats before = nb.session().stats();
+
+    lan.run({&a, &b}, 12.0);
+    paths = na.pathStatus();
+    REQUIRE(paths.size() == 1);
+    CHECK(paths[0].active == 1);
+    CHECK(paths[0].switches == 1);
+    // Round trips 12 and 8 ms; arrivals are stamped with the last pump's time here, up to a block early
+    CHECK(paths[0].path[0].rttUs - paths[0].path[1].rttUs == doctest::Approx(4000).epsilon(0.1));
+    CHECK(paths[0].path[1].rttUs > 6500);
+    REQUIRE(nb.pathStatus().size() == 1);
+    CHECK(nb.pathStatus()[0].active == 1);
+    const uint64_t v6Delivered = lan.net.stats(a6, b6).delivered;
+    lan.run({&a, &b}, 3.0);
+    CHECK(lan.net.stats(a6, b6).delivered - v6Delivered > 1500);  // the audio (750 blocks a second) now goes over IPv6
+
+    // The same AoO stream throughout: no restart, no underrun, nothing dropped, still one stream; the room is still sealed
+    const network::NetworkStats after = nb.session().stats();
+    CHECK(after.activeStreams == 1);
+    CHECK(after.streamStarts == before.streamStarts);
+    CHECK(after.bufferUnderruns == before.bufferUnderruns);
+    CHECK(after.rxQueueUnderruns == before.rxQueueUnderruns);
+    CHECK(after.blocksDropped == before.blocksDropped);
+    network::SecureRoomStatus sb;
+    REQUIRE(nb.securityStatus(sb));
+    CHECK(sb.security.members == 1);
+    CHECK(sb.open.forged == 0);
+
+    // IPv6 dies: back to the IPv4 identity within the loss time, the stream goes on
+    lan.net.setLinkUp(a6, b6, false);
+    lan.net.setLinkUp(b6, a6, false);
+    lan.run({&a, &b}, 1.5);
+    paths = na.pathStatus();
+    REQUIRE(paths.size() == 1);
+    CHECK(paths[0].active == 0);
+    CHECK(paths[0].switches == 2);
+    lan.run({&a, &b}, 3.0);
+    // About a second of audio was lost on the way (the stream is still the same one); the room's members stayed
+    network::SecureRoomStatus sa2;
+    REQUIRE(na.securityStatus(sa2));
+    CHECK(sa2.security.members == 1);
+    CHECK(sa2.security.handshakesOk == 1);
+    CHECK(nb.session().stats().activeStreams == 1);
+    CHECK(nb.session().stats().streamStarts == before.streamStarts);
+}

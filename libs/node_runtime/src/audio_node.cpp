@@ -105,13 +105,15 @@ bool AudioNode::prepare(std::string* error) {
         crypto::wipe(secret.data(), secret.size());
         uint16_t tag = 0;
         if (!network::roomTagForCode(sc.code, tag)) return fail("room code: 12 hexadecimal digits");
-        secure_ = std::make_unique<network::SecureRoom>(sc, transport_, config_.discovery.securityThread);
+        if (config_.discovery.paths) makePaths();
+        secure_ = std::make_unique<network::SecureRoom>(sc, baseTransport(), config_.discovery.securityThread);
         if (!secure_->valid()) return fail("room security could not start");
         char name[16];
         std::snprintf(name, sizeof(name), "z%04x", static_cast<unsigned>(tag));
         networkRoom = name;
     }
 
+    if (!paths_ && config_.discovery.paths && !config_.discovery.room.empty()) makePaths();
     network::AooSessionConfig aoo = config_.aoo;
     aoo.nodeId = config_.nodeId;
     aoo.sampleRate = config_.sampleRate;
@@ -506,7 +508,22 @@ void AudioNode::networkPump(uint64_t ntpNow) {
             std::lock_guard<std::mutex> lock(nameMutex_);
             discovery_->setName(pendingName_);
         }
+        if (addressesChanged_.exchange(false, std::memory_order_acquire)) {
+            std::lock_guard<std::mutex> lock(addressesMutex_);
+            discovery_->setAddresses(pendingAddresses_);
+        }
         const uint64_t nowMs = network::AooSession::microsFromNtp(ntpNow) / 1000;
+        if (paths_) {
+            paths_->pump(static_cast<int64_t>(network::AooSession::microsFromNtp(ntpNow)));
+            if (std::unique_lock<std::mutex> lock(pathStatusMutex_, std::try_to_lock); lock.owns_lock()) {
+                network::PathSelector::MemberStatus st[network::PathSelector::kMaxMembers];
+                const size_t k = paths_->status(st, network::PathSelector::kMaxMembers);
+                pathStatus_.clear();  // capacity reserved at prepare(): no allocation
+                for (size_t i = 0; i < k; ++i) {
+                    if (st[i].paths > 1) pathStatus_.push_back(st[i]);
+                }
+            }
+        }
         uint8_t announce[network::kLanAnnounceMaxBytes];
         const size_t n = discovery_->announceDue(nowMs, announce, sizeof(announce));
         if (n > 0) {
@@ -518,7 +535,7 @@ void AudioNode::networkPump(uint64_t ntpNow) {
             if (secure_) {
                 secure_->sendToAll(announce, static_cast<uint32_t>(n), to, count);
             } else {
-                for (size_t i = 0; i < count; ++i) transport_.sendPacket(announce, static_cast<uint32_t>(n), to[i]);
+                for (size_t i = 0; i < count; ++i) baseTransport().sendPacket(announce, static_cast<uint32_t>(n), to[i]);
             }
         }
         network::LanDiscovery::Event event;
@@ -550,7 +567,14 @@ void AudioNode::networkSend() {
     if (session_) session_->sendPending();
 }
 
-void AudioNode::onPacket(const uint8_t* data, uint32_t size, const network::Endpoint& from, uint64_t ntpNow) {
+void AudioNode::onPacket(const uint8_t* data, uint32_t size, const network::Endpoint& received, uint64_t ntpNow) {
+    // Path probes are answered and taken here (plain in an encrypted room too); a datagram that came on one of a member's
+    // other paths goes up as from the member's identity
+    network::Endpoint from = received;
+    if (paths_) {
+        const uint64_t at = ntpNow != 0 ? ntpNow : lastNtp_;
+        if (paths_->onDatagram(data, size, from, static_cast<int64_t>(network::AooSession::microsFromNtp(at)))) return;
+    }
     if (secure_) {
         // Encrypted room: envelopes are opened and dispatched, security datagrams go to the engine, the room server's own
         // messages to its client, and nothing else gets in (a plain AoO packet, an announce or a clock ping is dropped)
@@ -586,6 +610,8 @@ void AudioNode::dispatch(const uint8_t* data, uint32_t size, const network::Endp
             const uint64_t nowMs = network::AooSession::microsFromNtp(lastNtp_) / 1000;
             const size_t n = discovery_->onAnnounce(announce, from, nowMs, events);
             for (size_t i = 0; i < n; ++i) applyDiscovery(events[i]);
+            // A member's other paths: only for one in a slot (an announce of another room, or one with no slot, adds nothing)
+            if (paths_ && discovery_->isMember(from)) paths_->setPaths(from, announce.addresses.data(), announce.addresses.size());
         }
         return;  // never handed to AoO
     }
@@ -625,15 +651,37 @@ void AudioNode::applyDiscovery(const network::LanDiscovery::Event& event) {
             if (event.remoteSink != 0) session_->addDestination(stream, event.peer, event.remoteSink);
             break;
         case Kind::Moved:
+            if (paths_ && !discovery_->isMember(event.previous)) paths_->removeMember(event.previous);
             if (event.remoteSink != 0) {
                 remove(event.previous, event.remoteSink);
                 session_->addDestination(stream, event.peer, event.remoteSink);
             }
             break;
         case Kind::Left:
+            if (paths_ && !discovery_->isMember(event.peer)) paths_->removeMember(event.peer);
             if (event.remoteSink != 0) remove(event.peer, event.remoteSink);
             break;
     }
+}
+
+void AudioNode::makePaths() {
+    uint64_t seed = 0;
+    crypto::randomBytes(reinterpret_cast<uint8_t*>(&seed), sizeof(seed));  // probe nonces: not guessable off the path
+    paths_ = std::make_unique<network::PathSelector>(transport_, seed);
+    pathStatus_.reserve(network::PathSelector::kMaxMembers);
+}
+
+void AudioNode::setIpv6Addresses(const std::vector<network::Endpoint>& addresses) {
+    {
+        std::lock_guard<std::mutex> lock(addressesMutex_);
+        pendingAddresses_ = addresses;
+    }
+    addressesChanged_.store(true, std::memory_order_release);
+}
+
+std::vector<network::PathSelector::MemberStatus> AudioNode::pathStatus() const {
+    std::lock_guard<std::mutex> lock(pathStatusMutex_);
+    return pathStatus_;
 }
 
 metrics::Report AudioNode::buildReport(metrics::DataOrigin origin, metrics::DataOrigin costOrigin) const {

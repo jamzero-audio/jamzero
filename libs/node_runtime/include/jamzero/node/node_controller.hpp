@@ -107,6 +107,10 @@ public:
     // Everything the service thread does: the player and the tuner
     void service();
 
+    // Any thread: the node's global IPv6 addresses (with its UDP port), announced to the room's members as other paths to
+    // us; kept for the nodes built later (a mode, preset or room change)
+    void setIpv6Addresses(std::vector<network::Endpoint> addresses);
+
     // The preset as it is edited now (saved document, chosen files and every effect row); false without a guitar chain. Lets a
     // plugin keep unsaved edits in its host's project.
     bool editedPreset(config::PresetDoc& out) const;
@@ -199,6 +203,8 @@ private:
     std::array<uint8_t, 32> deviceSecret_{};  // drawn once and saved with the settings (member ids in encrypted rooms)
     bool deviceSecretSet_ = false;
     std::string playerName_ = "JamZero";
+    std::mutex ipv6Mutex_;
+    std::vector<network::Endpoint> ipv6Addresses_;
     bool screenTurned_ = false;
     bool settingsLoaded_ = false;  // the store was read (first import)
     // The preset being edited: the saved document with the model, cabinet and amp knobs chosen since (the other edits live

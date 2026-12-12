@@ -107,6 +107,20 @@ settings); the figures behind it, and what was tried and dropped, are in [doc/ME
   desktop nodes on loopback ports (so their announces never meet) find each other through AoO's server in process and
   one hears the other. Not tested: two members in different homes (only the hole punching then), a symmetric NAT on both
   sides (no relay fallback). Checks on the boards: `doc/MEASUREMENTS.md`.
+- Member paths (`path_selector.hpp`, `PathSelector`, `DiscoveryConfig::paths`, on): a node's UDP transport carries IPv4 and
+  IPv6 (desktop: an IPv6-only socket beside the IPv4 one, same port; the P4: one dual-stack raw pcb), and each room member
+  may be reached on several paths: its address (its identity: the one AoO, the clock and the room security know) and the
+  global IPv6 addresses it announces (announce version 3, at most 2; `NodeController::setIpv6Addresses`). The selector sits
+  below the room security and above the socket: datagrams to a member leave on its active path, those that come on any of
+  its paths go up from the identity, so a switch never restarts an AoO stream. Every path of a member with two or more is
+  probed 5 times a second ("JZPTH", 15 bytes, plain even in an encrypted room: an echo only counts for a nonce sent on that
+  path; at most 200 echoes a second). A path wins by 0.5 ms of shortest round trip over 5 s, held for 10 s; a dead active
+  path (1 s without an echo, under the security's 3 s peer timeout) hands over at once: about a second of audio is lost.
+  A member that never echoes (an older node) keeps its identity. All these figures are ASSUMED. Why: Paris to Nantes,
+  1.5 ms less round trip over IPv6 than IPv4 (`doc/MEASUREMENTS.md`). The room server stays IPv4; a node behind NAT66, or
+  whose peer's firewall only opens to an address it sent to, needs its public IPv6 address (not built yet: an address echo
+  on the room server). Tests: `test_path_selector`, `test_device_rooms` (an encrypted room moves to IPv6 with no gap, back to
+  IPv4 when it dies), `test_udp_socket` (AoO over ::1), `test_lan_discovery`, `test_sim_network`.
 - Network link: `ControllerSettings::linkUp` (the P4: `esp::ethernetLinkUp`, from the PHY's link events, or no link 3 s
   after the driver started) turns Connecting into `ConnectionState::NoLink`: the screens then hide the network status (the Home
   indicator, the state after the room's code) rather than say "connecting", and the Network row of Settings says

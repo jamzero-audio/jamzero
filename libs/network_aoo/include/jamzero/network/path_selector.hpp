@@ -16,7 +16,9 @@ bool isPathDatagram(const uint8_t* data, uint32_t size) noexcept;
 struct PathSelectorConfig {
     int64_t probeIntervalUs = 200000;  // 5 probes a second on every path of a member
     int64_t windowUs = 5000000;        // a path's round trip is the shortest of its last 5 s (ASSUMED)
-    int64_t lossUs = 2000000;          // a path without an echo for this long is dead (ASSUMED)
+    // A path without an echo for this long is dead (5 probes; ASSUMED). Well under the room security's peer timeout (3 s,
+    // with a ping each second), or a member would leave over a path that died
+    int64_t lossUs = 1000000;
     int64_t marginUs = 500;            // a path wins by at least this much on its shortest round trip (ASSUMED)
     int64_t stableUs = 10000000;       // ... without a break for this long (ASSUMED)
     uint32_t echoesPerSecond = 200;    // at most this many probes answered a second (a flood is not echoed)

@@ -19,7 +19,7 @@ if(NOT CMAKE_BUILD_EARLY_EXPANSION)
 
     include(${JAMZERO_ROOT}/cmake/JamZeroOptions.cmake)
     include(${JAMZERO_ROOT}/cmake/ThirdParty.cmake)
-    foreach(lib audio_core metrics crypto domain dsp guitar config player tuner audiobus audio_device network_aoo node_runtime control ui)
+    foreach(lib audio_core metrics crypto domain dsp guitar config player tuner audiobus audio_device network_aoo node_runtime control notices ui)
         add_subdirectory(${JAMZERO_ROOT}/libs/${lib} ${CMAKE_BINARY_DIR}/jamzero/${lib})
     endforeach()
 endif()

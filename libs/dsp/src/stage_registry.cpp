@@ -11,6 +11,7 @@
 #include "jamzero/dsp/pitch_sequencer_effect.hpp"
 #include "jamzero/dsp/reverb_effect.hpp"
 #include "jamzero/dsp/spring_reverb_effect.hpp"
+#include "jamzero/dsp/treble_booster_effect.hpp"
 
 namespace jamzero::dsp {
 
@@ -49,6 +50,7 @@ std::unique_ptr<StageEffect> makeStageEffect(StageType type) {
         case StageType::Ambience: return std::make_unique<ReverbEffect>(ReverbEffect::Kind::Ambience);
         case StageType::Spring: return std::make_unique<SpringReverbEffect>();
         case StageType::Compressor: return std::make_unique<CompressorEffect>();
+        case StageType::TrebleBooster: return std::make_unique<TrebleBoosterEffect>();
         default: return std::make_unique<NullEffect>();
     }
 }

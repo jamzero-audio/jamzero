@@ -1325,6 +1325,7 @@ float stageLoad(dsp::StageType type) {
         case dsp::StageType::Ambience: return 0.19f;
         case dsp::StageType::Spring: return 0.18f;
         case dsp::StageType::Compressor: return 0.03f;
+        case dsp::StageType::TrebleBooster: return 0.06f;  // ASSUMED, not measured on the board
         case dsp::StageType::FuzzMaker:  // not built here (95 to 114% of a block)
         case dsp::StageType::Count: break;
     }

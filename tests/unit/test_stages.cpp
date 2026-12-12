@@ -14,6 +14,7 @@
 #include "jamzero/dsp/spring_reverb_effect.hpp"
 #include "jamzero/dsp/stage_registry.hpp"
 #include "jamzero/dsp/stage_slot.hpp"
+#include "jamzero/dsp/treble_booster_effect.hpp"
 #include "jamzero/testkit/alloc_guard.hpp"
 #include "jamzero/testkit/wav.hpp"
 #include "jamzero/tuner/pitch_detector.hpp"
@@ -1596,4 +1597,96 @@ TEST_CASE("a compressor never pushes a pick past full scale, whatever the block 
     testkit::AllocGuard guard;
     for (int i = 0; i < 100; ++i) fx.process(block, block, params);
     CHECK(guard.allocations() == 0);
+}
+
+namespace {
+
+// Runs a signal through a treble booster in blocks of `blockSize`
+std::vector<float> boostTreble(const std::vector<float>& in, const dsp::StageParams& params, uint32_t blockSize = kBlock) {
+    dsp::TrebleBoosterEffect fx;
+    fx.prepare(kRate, blockSize);
+    std::vector<float> out = in;
+    for (size_t offset = 0; offset < out.size(); offset += blockSize) {
+        float* chans[1] = {out.data() + offset};
+        AudioBlock block{chans, 1, static_cast<uint32_t>(std::min<size_t>(blockSize, out.size() - offset)), offset};
+        fx.process(block, block, params);
+    }
+    return out;
+}
+
+// Power of one frequency over the second half of a one-second signal (a whole number of periods for a multiple of 2 Hz)
+double tonePower(const std::vector<float>& x, double hz) {
+    double s = 0, c = 0;
+    const size_t from = x.size() / 2, n = x.size() - from;
+    for (size_t i = from; i < x.size(); ++i) {
+        const double w = 2.0 * kPi * hz * static_cast<double>(i) / kRate;
+        s += x[i] * std::sin(w);
+        c += x[i] * std::cos(w);
+    }
+    return 2.0 * (s * s + c * c) / (static_cast<double>(n) * static_cast<double>(n));
+}
+
+double smallGainDb(double hz, float boost, float tone) {
+    const auto in = sine(hz, 1.0, 0.001);
+    return 10.0 * std::log10(tonePower(boostTreble(in, {boost, tone, 0.0f}), hz) / tonePower(in, hz));
+}
+
+}  // namespace
+
+TEST_CASE("a treble booster boosts the treble, and Tone sets how much of the lows stays") {
+    MESSAGE("gain at boost 6: 100 Hz " << smallGainDb(100, 6, 10) << " / " << smallGainDb(100, 6, 0) << " dB, 4 kHz " << smallGainDb(4000, 6, 10) << " / "
+                                       << smallGainDb(4000, 6, 0) << " dB (tone 10 / 0)");
+    CHECK(smallGainDb(1000, 10, 0) == doctest::Approx(30.0).epsilon(0.03));
+    CHECK(smallGainDb(1000, 10, 0) - smallGainDb(1000, 0, 0) == doctest::Approx(30.0).epsilon(0.01));
+    CHECK(smallGainDb(4000, 6, 10) - smallGainDb(100, 6, 10) > 24.0);
+    CHECK(smallGainDb(4000, 6, 0) - smallGainDb(100, 6, 0) < 6.0);
+}
+
+TEST_CASE("a pushed treble booster adds even and odd harmonics, stays within full scale and hardly aliases") {
+    const auto out = boostTreble(sine(1000.0, 1.0, 0.3), {7.0f, 5.0f, 0.0f});
+    const double h1 = tonePower(out, 1000), h2 = tonePower(out, 2000), h3 = tonePower(out, 3000);
+    MESSAGE("1 kHz pushed: second harmonic " << 10 * std::log10(h2 / h1) << " dB, third " << 10 * std::log10(h3 / h1) << " dB");
+    CHECK(10 * std::log10(h2 / h1) > -30.0);
+    CHECK(10 * std::log10(h3 / h1) > -30.0);
+
+    // A high note at full boost: everything that is not a harmonic is aliasing
+    const auto high = boostTreble(sine(2618.0, 1.0, 0.5), {10.0f, 10.0f, 0.0f});
+    double total = 0, harmonics = 0, mean = 0;
+    for (size_t i = high.size() / 2; i < high.size(); ++i) {
+        total += static_cast<double>(high[i]) * high[i] / (kRate / 2);
+        mean += high[i] / (kRate / 2.0);
+        REQUIRE(std::fabs(high[i]) < 1.2f);
+    }
+    for (double hz = 2618.0; hz < kRate / 2.0; hz += 2618.0) harmonics += tonePower(high, hz);
+    const double aliasDb = 10.0 * std::log10((total - harmonics) / total);
+    MESSAGE("2618 Hz at full boost: aliasing " << aliasDb << " dB, mean " << mean);
+    CHECK(aliasDb < -45.0);
+    CHECK(std::fabs(mean) < 1e-3);
+}
+
+TEST_CASE("a treble booster changes its knobs without clicks, plays the same at any block size and does not allocate") {
+    const auto in = note(196.0, 0.5);
+    const auto out = boostTreble(in, {6.0f, 7.0f, 0.0f}), odd = boostTreble(in, {6.0f, 7.0f, 0.0f}, 13);
+    for (size_t i = 0; i < out.size(); ++i) REQUIRE(odd[i] == out[i]);
+
+    dsp::TrebleBoosterEffect fx;
+    fx.prepare(kRate, kBlock);
+    const auto tone = sine(196.0, 1.0, 0.05);
+    float last = 0.0f, worst = 0.0f;
+    testkit::AllocGuard guard;
+    for (size_t offset = 0; offset + kBlock <= tone.size(); offset += kBlock) {
+        float buffer[kBlock];
+        std::copy(tone.begin() + static_cast<long>(offset), tone.begin() + static_cast<long>(offset + kBlock), buffer);
+        float* chans[1] = {buffer};
+        AudioBlock block{chans, 1, kBlock, offset};
+        const bool up = (offset / 4800) % 2 == 0;
+        fx.process(block, block, {up ? 5.0f : 0.0f, up ? 0.0f : 10.0f, 0.0f});
+        for (float y : buffer) {
+            worst = std::max(worst, std::fabs(y - last));
+            last = y;
+        }
+    }
+    CHECK(guard.allocations() == 0);
+    // At boost 5 the tone (0.28 at most) steps by about 0.007 a sample
+    CHECK(worst < 0.012f);
 }

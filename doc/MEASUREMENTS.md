@@ -623,6 +623,12 @@ Board without a card nor a room (live firmware, AC30 Top Boost: NAM A2-Lite and 
 at 55.6% mean without it, 57.8% with it before the amp (the same at intensity 5 and 10), 55.6% again once bypassed: 2.2% of a block. Late
 blocks: 0-1 per 5 s with and without.
 
+### Treble booster
+
+Host, 48 kHz, synthetic tones (`test_stages`): small-signal gain at boost 6 of -13.4 dB at 100 Hz and 13.6 dB at 4 kHz with Tone at
+10, 12.7 and 17.2 dB with Tone at 0; a 1 kHz tone at -10 dBFS, boost 7, tone 5: second harmonic -21.1 dB, third -11.4 dB; a 2618 Hz tone at full
+boost: -59.3 dB of aliasing. Not measured on the P4, not listened to.
+
 ### Pitch: quality and latency
 
 Measured (host, 48 kHz, 64-frame blocks, `test_stages`): a pure tone lands within 0.017 cent with -67 to -120 dB elsewhere, also

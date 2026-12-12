@@ -195,6 +195,11 @@ const EffectInfo kStages[static_cast<int>(dsp::StageType::Count)] = {
       {"Attack", "", 0.0f, 10.0f, 0.1f, "attack", 5.0f},
       {"Volume", "dB", -24.0f, 12.0f, 1.0f, "volume_db", 0.0f},
       {"Mix", "%", 0.0f, 100.0f, 5.0f, "mix", 100.0f}}},
+    // Order of dsp::TrebleBoosterEffect::Param
+    {"treble_booster", "Treble booster", true, EffectNeeds::Nothing, 3,
+     {{"Boost", "", 0.0f, 10.0f, 0.1f, "boost", 6.0f},
+      {"Tone", "", 0.0f, 10.0f, 0.1f, "tone", 7.0f},
+      {"Volume", "dB", -24.0f, 12.0f, 1.0f, "volume_db", 0.0f}}},
 };
 
 // The amp row with the knobs of the one kind of model that has some
@@ -456,7 +461,8 @@ const std::vector<StageCategory>& stageCategories() noexcept { return kCategorie
 
 const StageCategory& stageCategory(dsp::StageType type) noexcept {
     switch (type) {
-        case dsp::StageType::FuzzMaker: return kCategories[0];
+        case dsp::StageType::FuzzMaker:
+        case dsp::StageType::TrebleBooster: return kCategories[0];
         case dsp::StageType::DelaySingle:
         case dsp::StageType::DelayDual:
         case dsp::StageType::DelayTwoTap:
@@ -484,6 +490,7 @@ const char* stageModelName(dsp::StageType type) noexcept {
         case dsp::StageType::Ambience: return "Ambience";
         case dsp::StageType::Spring: return "Spring";
         case dsp::StageType::Compressor: return "Compressor";
+        case dsp::StageType::TrebleBooster: return "Treble Booster";
         default: return "";
     }
 }

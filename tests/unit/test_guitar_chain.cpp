@@ -317,6 +317,8 @@ TEST_CASE("moveStage moves a stage within its zone and across the amp when the o
     CHECK(stageTypeFromId("compressor") == dsp::StageType::Compressor);
     CHECK(stageCategory(dsp::StageType::Compressor).id == std::string("dynamics"));
     CHECK(stageMainParams(dsp::StageType::Compressor) == 3);
+    CHECK(stageTypeFromId("treble_booster") == dsp::StageType::TrebleBooster);
+    CHECK(stageCategory(dsp::StageType::TrebleBooster).id == std::string("drive"));
 }
 
 namespace {

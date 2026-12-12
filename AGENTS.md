@@ -432,7 +432,9 @@ One firmware; the mode is configuration (it selects the audio graph, controls an
   stops the configure. Once AoO merges one, update the vendored AoO and delete the patch. `JAMZERO_AOO_DIR` builds another
   AoO checkout as it is, without the patches. The series: 0001 single precision (resampler, int24 encoder), 0002 ESP-IDF's
   64-bit atomics, 0003 no busy-waiting lock for the emulated atomics, 0004 builds where int32_t is `long`, 0005
-  `addInterfaceAddress` (rejected every address; not called by the node).
+  `addInterfaceAddress` (rejected every address; not called by the node), 0006 ESP-IDF's lookup of a host with an
+  AAAA record (lwIP ignores `AI_ALL` and gave the IPv6 addresses only: the board reached the room server over IPv6 alone,
+  and lost it once IPv6 failed; the IPv4 addresses are now asked for too, and AoO tries them first).
 
 
 ## Neural models

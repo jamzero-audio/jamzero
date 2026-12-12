@@ -13,9 +13,9 @@ namespace jamzero::ui {
 // Library has no tab either: it opens from the model or cabinet of the Effects screen and lists the files to choose from
 // Audio (the devices of a standalone node on a computer) opens from Settings
 // EffectPage (one block of the chain) and EffectPicker (category then model of a new or replaced effect) open from Effects
-enum class Screen : uint8_t { Home, Presets, Effects, Player, Rooms, Volume, Settings, Mix, Tuner, Library, Audio, EffectPage, EffectPicker };
+enum class Screen : uint8_t { Home, Presets, Effects, Player, Rooms, Volume, Settings, Mix, Tuner, Library, Audio, EffectPage, EffectPicker, Licenses };
 
-inline constexpr int kScreenCount = 13;
+inline constexpr int kScreenCount = 14;
 inline constexpr int kNavCount = 7;  // buttons of the navigation bar; Mix shares the Presets button
 
 const char* screenName(Screen screen) noexcept;
@@ -250,6 +250,14 @@ struct ViewModel {
     std::string audioStatus;        // "MacBook Pro Speakers, 44100 Hz, 64 frames"
     bool audioChannelVisible = false;
     std::string audioChannelText;   // "Input channel 1 of 2"
+
+    // Licenses (opened from Settings): the third-party software of this build, then the text of one, a page at a time
+    std::vector<Row> licenseRows;
+    std::string licenseTitle;     // "Open source licenses", or the software and its license
+    std::string licenseText;      // empty while the list shows
+    std::string licensePageText;  // "Page 2 of 6"
+    bool licensePrev = false;
+    bool licenseNext = false;
 
     // Settings
     std::vector<Row> modes;

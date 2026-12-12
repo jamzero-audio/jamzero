@@ -1079,6 +1079,23 @@ TEST_CASE("the audio devices of a standalone node are chosen from Settings") {
     CHECK(h.presenter.view().screen == Screen::Settings);
 }
 
+TEST_CASE("Settings lists the open source licenses of the build and shows each text") {
+    Harness h;
+    h.tap("nav_settings");
+    h.tap("licenses");
+    h.step(50);
+    CHECK(h.presenter.view().screen == Screen::Licenses);
+    checkScreenshot(h.view, "licenses");
+    h.tap("license_row_0");  // AoO: the first of every build
+    h.step(50);
+    CHECK(h.presenter.view().licenseText.find("Winfried Ritsch") != std::string::npos);
+    checkScreenshot(h.view, "license_text");
+    h.tap("licenses_back");
+    CHECK(h.presenter.view().licenseText.empty());
+    h.tap("licenses_back");
+    CHECK(h.presenter.view().screen == Screen::Settings);
+}
+
 TEST_CASE("the device itself has no audio device button") {
     Harness h;
     h.tap("nav_settings");

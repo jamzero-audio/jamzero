@@ -418,7 +418,8 @@ One firmware; the mode is configuration (it selects the audio graph, controls an
 - `libs/`: portable libraries (no platform includes). `audio_core` (audio interfaces), `audio_device` (ES8388 driver, shield, I2S adapter),
   `audiobus`, `dsp`, `guitar`, `player` (MP3 and WAV playback, recording), `tuner` (pitch detector and note logic), `domain`, `config`, `metrics`, `crypto` (the room encryption's primitives), `network_aoo`, `node_runtime`,
   `control` (the control model every controller drives a node through: stable identifiers, describe; see Control protocol), `testkit`,
-  `ui` (`ui_core`: presenter and view model without LVGL; `ui`: LVGL 9 screens rendered into a framebuffer).
+  `ui` (`ui_core`: presenter and view model without LVGL; `ui`: LVGL 9 screens rendered into a framebuffer), `notices`
+  (the third-party licenses of the build, generated; see UI).
 - `platforms/sim/`: simulation only, no real I/O (virtual audio devices, virtual time, simulated network, ES8388 + analog board model in `board/`); namespace `jamzero::sim`, target `jamzero::sim_platform`.
 - `platforms/desktop/`: a real computer. `jamzero::desktop_io` = files, settings file, PNG and live audio rings (shared by the simulators and the node);
   `jamzero::desktop` = the standalone node (miniaudio duplex device, UDP network thread, service thread); `desktop_window` = the window loop (Pugl + OpenGL, vendored in `third_party/pugl`, no system dependency).
@@ -971,6 +972,18 @@ not run: no Rosetta on the development Mac).
   false: the plugin, no network) hides the actions. Settings has the player name (a keyboard dialog) and, on a device whose
   screen can be turned (`DeviceState::screenTurnable`: `ControllerSettings::onScreenTurned` set, the P4 in live mode), the
   Screen card (a tap turns it by 180 degrees or back).
+- Open source licenses (Settings, About): `Screen::Licenses` lists the third-party software built into this binary with its
+  license, a row shows the whole text, a page of 2400 characters at a time (Previous / Next; the panel's fonts are ASCII:
+  `licensePages` spells out a few UTF-8 signs and writes '?' for the others). The list is `libs/notices`, generated at
+  configure time by `cmake/Notices.cmake` from the license files themselves (a license kept in a source header is cut out
+  between two markers): every product (AoO, oscpack, MD5, LVGL with its TLSF allocator and printf, the Montserrat and Font
+  Awesome fonts, PFFFT, nlohmann JSON, minimp3, Monocypher, mlkem-native), then the firmware's ESP-IDF, FreeRTOS, lwIP,
+  Mbed TLS, its C library (Picolibc or Newlib, from sdkconfig), FatFs and ESP-IDF's TLSF, or a computer's BearSSL,
+  miniaudio and Pugl, and the plugin's CLAP, clap-wrapper, VST 3 SDK and Audio Unit SDK. The fonts' license texts are in
+  `third_party/notices` (downloaded from their projects; LVGL ships the fonts without them). A dependency added to a
+  product needs its line in the manifest. Not listed: the compilers' runtime libraries (libgcc, libstdc++, libc++: runtime
+  exceptions, no notice required), the Fuzz Maker (our own project), test-only code (doctest). The macOS zip carries no
+  separate notice file: the app shows them.
 - The last mode, preset and room, the player name, the device rooms and the way up of the screen are saved through `node::ISettingsStore`
  (`ControllerSettings::store`) and restored on the first import after boot; the desktop platform has `FileSettingsStore`,
  the ESP32-P4 `esp::NvsSettingsStore` (the text form as one string in the `nvs` partition, live mode only, so the benches

@@ -12,6 +12,10 @@
 
 namespace jamzero::ui {
 
+// A license text as the screen shows it: printable ASCII (a few UTF-8 signs spelled out, others as '?'), cut at line ends into
+// pages of at most `pageChars` characters (a longer line is cut where it must)
+std::vector<std::string> licensePages(const char* text, size_t pageChars);
+
 // Turns device snapshots into a ViewModel and touch intents into ControlCommands. No LVGL, no audio, no network:
 //   snapshot -> UiPresenter -> ViewModel -> view          touch -> intent -> UiPresenter -> ControlCommand -> backend
 class UiPresenter {
@@ -111,6 +115,13 @@ public:
     // Input channel one up or down (within the open input device)
     void stepInputChannel(int delta);
     void closeAudioSettings();
+    // Settings: opens the list of the third-party software in this build
+    void openLicenses();
+    // Licenses screen: a row shows that license's text from its first page; a page step moves within it; Back returns to
+    // the list, then to Settings
+    void selectLicenseRow(int row);
+    void stepLicensePage(int delta);
+    void closeLicenses();
     // Drops the edits by loading the saved preset again
     void revertPreset();
     // Save bar: opens the overwrite confirmation (needs edits) or the name dialog for a copy; both need a writable card
@@ -178,6 +189,9 @@ private:
     bool audioInputs_ = false;
     // Moves the audio to `selection` and reports how it went
     void applyAudio(const AudioSelection& selection, const std::string& what);
+    int licenseIndex_ = -1;                  // the notice whose text shows (-1: the list)
+    size_t licensePage_ = 0;
+    std::vector<std::string> licensePages_;  // its text, made printable and cut into pages
     SaveDialog saveDialog_ = SaveDialog::None;
     int dialogPreset_ = -1;  // preset the dialog was opened for
     std::set<std::string> openEffects_;  // ids of the effects that show all their parameters

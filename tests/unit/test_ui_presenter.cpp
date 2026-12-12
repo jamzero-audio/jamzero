@@ -5,6 +5,7 @@
 #include <vector>
 
 #include "ui_fixtures.hpp"
+#include "jamzero/notices/notices.hpp"
 #include "jamzero/ui/presenter.hpp"
 
 using namespace jamzero;
@@ -1748,4 +1749,60 @@ TEST_CASE("a package room cannot be renamed or forgotten, and a node without roo
     q.requestPlayerName();
     CHECK(backend2.submitted == before);
     CHECK(q.view().saveDialog == SaveDialog::None);
+}
+
+TEST_CASE("Settings opens the licenses of this build; a row shows its text a page at a time, Back goes up") {
+    DeviceBackend backend;
+    UiPresenter p(backend);
+    p.refresh(0);
+    p.showScreen(Screen::Settings);
+    p.openLicenses();
+    CHECK(p.view().screen == Screen::Licenses);
+    const notices::NoticeList notices = notices::thirdParty();
+    REQUIRE(p.view().licenseRows.size() == notices.count);
+    CHECK(p.view().licenseText.empty());
+    bool aoo = false, lvgl = false;
+    size_t apache = notices.count;
+    for (size_t i = 0; i < notices.count; ++i) {
+        CHECK(std::string(notices.items[i].text).size() > 100);  // a whole license, not a name
+        aoo = aoo || p.view().licenseRows[i].text.find("AoO") == 0;
+        lvgl = lvgl || p.view().licenseRows[i].text == "LVGL";
+        if (std::string(notices.items[i].license).find("Apache-2.0") == 0) apache = i;
+    }
+    CHECK(aoo);
+    CHECK(lvgl);
+
+    // A long text (the Apache License) is cut into pages
+    REQUIRE(apache < notices.count);
+    p.selectLicenseRow(static_cast<int>(apache));
+    CHECK(p.view().licenseText.find("Apache License") != std::string::npos);
+    CHECK(p.view().licensePageText == "Page 1 of " + std::to_string(licensePages(notices.items[apache].text, 2400).size()));
+    CHECK_FALSE(p.view().licensePrev);
+    CHECK(p.view().licenseNext);
+    const std::string first = p.view().licenseText;
+    p.stepLicensePage(1);
+    CHECK(p.view().licenseText != first);
+    CHECK(p.view().licensePrev);
+    p.stepLicensePage(-5);
+    CHECK(p.view().licenseText == first);
+
+    p.closeLicenses();
+    CHECK(p.view().screen == Screen::Licenses);
+    CHECK(p.view().licenseText.empty());
+    p.selectLicenseRow(static_cast<int>(notices.count));  // no such row
+    CHECK(p.view().licenseText.empty());
+    p.closeLicenses();
+    CHECK(p.view().screen == Screen::Settings);
+}
+
+TEST_CASE("a license text becomes printable ASCII pages cut at line ends") {
+    CHECK(licensePages("", 10).empty());
+    CHECK(licensePages("Copyright \xC2\xA9 2020 J\xC3\xA9r\xC3\xB4me\r\n\t\xE2\x80\x9Cquoted\xE2\x80\x9D", 100) ==
+          std::vector<std::string>{"Copyright (c) 2020 J?r?me\n    \"quoted\""});
+    const auto pages = licensePages("aaaa\nbbbb\ncccc\n", 11);
+    CHECK(pages == std::vector<std::string>{"aaaa\nbbbb\n", "cccc\n"});
+    // A line longer than a page is cut where it must
+    CHECK(licensePages("abcdefghij", 4) == std::vector<std::string>{"abcd", "efgh", "ij"});
+    // A sequence cut short at the end of the text does not read past it
+    CHECK(licensePages("x\xE2\x80", 10) == std::vector<std::string>{"x?"});
 }

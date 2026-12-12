@@ -29,7 +29,8 @@ enum class IntentType : uint8_t {
     TrackRow, TrackToggle, TrackGain, TrackSeek, TrackLoop, TrackRecord, TrackRename, TrackDelete, PresetFolderOpen, LibraryOpen, LibraryRow, LibraryClose, LibraryFolderOpen,
     AudioOpen, AudioTab, AudioRow, AudioChannel, AudioClose,
     BlockOpen, BlockHold, MoveStep, MoveDone, PageBack, PageType, PageRemove, PickerCategory, PickerModel, PickerBack, StepAdd, StepRemove,
-    RoomCreate, RoomJoinAsk, RoomLeave, RoomRenameAsk, RoomForgetAsk, PlayerNameAsk, ScreenTurn
+    RoomCreate, RoomJoinAsk, RoomLeave, RoomRenameAsk, RoomForgetAsk, PlayerNameAsk, ScreenTurn,
+    LicensesOpen, LicenseRow, LicensePage, LicensesBack
 };
 
 // `value` is the row or screen it applies to (effect * 32 + parameter for EffectParam, effect * 32 + type + 1 for EffectType, 0 = remove), `arg` the level or state for the
@@ -257,6 +258,16 @@ struct UiView::Impl {
     lv_obj_t* audioChannelBar = nullptr;
     lv_obj_t* audioChannelLabel = nullptr;
     List audioList;
+    // Licenses
+    lv_obj_t* licenseTitleLabel = nullptr;
+    lv_obj_t* licenseTextBox = nullptr;
+    lv_obj_t* licenseTextLabel = nullptr;
+    lv_obj_t* licensePageBar = nullptr;
+    lv_obj_t* licensePrevButton = nullptr;
+    lv_obj_t* licenseNextButton = nullptr;
+    lv_obj_t* licensePageLabel = nullptr;
+    std::string licenseShown;  // the page the label points at (set_text_static: no copy into the LVGL pool)
+    List licenseList;
     // Settings
     List modeList;
     lv_obj_t* infoBox = nullptr;
@@ -503,6 +514,7 @@ struct UiView::Impl {
         buildAudio(screens[static_cast<int>(Screen::Audio)]);
         buildEffectPage(screens[static_cast<int>(Screen::EffectPage)]);
         buildEffectPicker(screens[static_cast<int>(Screen::EffectPicker)]);
+        buildLicenses(screens[static_cast<int>(Screen::Licenses)]);
         buildNav(root, w, h - navH, navH);
         buildDialogs(root, w, h);
         buildToast(root);
@@ -776,6 +788,42 @@ struct UiView::Impl {
         name("audio_channel_down", button(audioChannelBar, LV_SYMBOL_MINUS, false, makeStaticHook(IntentType::AudioChannel, -1)));
         name("audio_channel_up", button(audioChannelBar, LV_SYMBOL_PLUS, false, makeStaticHook(IntentType::AudioChannel, 1)));
         name("audio_channel", audioChannelLabel);
+    }
+
+    // The third-party software of this build, then the license text of one, a page at a time
+    void buildLicenses(lv_obj_t* s) {
+        lv_obj_set_style_pad_all(s, 12, 0);
+        lv_obj_t* bar = box(s, LV_FLEX_FLOW_ROW, 8);
+        lv_obj_set_size(bar, lv_pct(100), LV_SIZE_CONTENT);
+        lv_obj_set_flex_align(bar, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+        name("licenses_back", button(bar, LV_SYMBOL_LEFT, false, makeStaticHook(IntentType::LicensesBack, 0)));
+        licenseTitleLabel = label(bar, &lv_font_montserrat_20, colors.text);
+        lv_obj_set_flex_grow(licenseTitleLabel, 1);
+        lv_label_set_long_mode(licenseTitleLabel, LV_LABEL_LONG_MODE_DOTS);
+        name("licenses_title", licenseTitleLabel);
+        buildListScreen(s, licenseList, "license_list");
+        lv_obj_set_style_pad_all(s, 12, 0);
+
+        licenseTextBox = card(s);
+        lv_obj_set_flex_flow(licenseTextBox, LV_FLEX_FLOW_COLUMN);
+        lv_obj_set_size(licenseTextBox, lv_pct(100), 10);
+        lv_obj_set_flex_grow(licenseTextBox, 1);
+        lv_obj_set_scrollable(licenseTextBox, true);
+        lv_obj_set_scroll_dir(licenseTextBox, LV_DIR_VER);
+        licenseTextLabel = label(licenseTextBox, &lv_font_montserrat_14, colors.text);
+        lv_obj_set_width(licenseTextLabel, lv_pct(100));
+        lv_label_set_long_mode(licenseTextLabel, LV_LABEL_LONG_MODE_WRAP);
+        name("license_text", licenseTextLabel);
+
+        licensePageBar = box(s, LV_FLEX_FLOW_ROW, 8);
+        lv_obj_set_size(licensePageBar, lv_pct(100), LV_SIZE_CONTENT);
+        lv_obj_set_flex_align(licensePageBar, LV_FLEX_ALIGN_SPACE_BETWEEN, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+        licensePrevButton = button(licensePageBar, LV_SYMBOL_LEFT "  Previous", false, makeStaticHook(IntentType::LicensePage, -1));
+        licensePageLabel = label(licensePageBar, &lv_font_montserrat_16, colors.textDim);
+        licenseNextButton = button(licensePageBar, "Next  " LV_SYMBOL_RIGHT, false, makeStaticHook(IntentType::LicensePage, 1));
+        name("license_prev", licensePrevButton);
+        name("license_next", licenseNextButton);
+        name("license_page", licensePageLabel);
     }
 
     // The tracks of the card, and under them what is playing: progress, play or stop, level
@@ -1197,6 +1245,19 @@ struct UiView::Impl {
         label(screenCard, &lv_font_montserrat_16, colors.textDim, LV_SYMBOL_REFRESH);
         lv_obj_add_event_cb(screenCard, clickCallback, LV_EVENT_CLICKED, makeStaticHook(IntentType::ScreenTurn, 0));
         name("screen_turn", screenCard);
+
+        // The third-party software of this build and its licenses
+        label(s, &lv_font_montserrat_12, colors.textDim, "ABOUT");
+        lv_obj_t* licensesCard = card(s);
+        lv_obj_set_width(licensesCard, lv_pct(100));
+        lv_obj_set_style_bg_color(licensesCard, color(colors.surfaceRaised), 0);
+        lv_obj_set_style_bg_opa(licensesCard, LV_OPA_70, LV_STATE_PRESSED);
+        lv_obj_set_clickable(licensesCard, true);
+        lv_obj_t* licensesLabel = label(licensesCard, &lv_font_montserrat_16, colors.text, "Open source licenses");
+        lv_obj_set_flex_grow(licensesLabel, 1);
+        label(licensesCard, &lv_font_montserrat_16, colors.textDim, LV_SYMBOL_RIGHT);
+        lv_obj_add_event_cb(licensesCard, clickCallback, LV_EVENT_CLICKED, makeStaticHook(IntentType::LicensesOpen, 0));
+        name("licenses", licensesCard);
 
         label(s, &lv_font_montserrat_12, colors.textDim, "DEVICE");
         infoBox = card(s);
@@ -1664,7 +1725,7 @@ struct UiView::Impl {
         const int slot = v.screen == Screen::Mix       ? static_cast<int>(Screen::Presets)
                          : v.screen == Screen::Tuner   ? static_cast<int>(Screen::Home)
                          : v.screen == Screen::Library ? static_cast<int>(Screen::Effects)
-                         : v.screen == Screen::Audio   ? static_cast<int>(Screen::Settings)
+                         : v.screen == Screen::Audio || v.screen == Screen::Licenses ? static_cast<int>(Screen::Settings)
                          : v.screen == Screen::EffectPage || v.screen == Screen::EffectPicker ? static_cast<int>(Screen::Effects)
                                                        : static_cast<int>(v.screen);
         lv_obj_set_hidden(navButtons[static_cast<int>(Screen::Effects)], !v.effectsTab);
@@ -1772,6 +1833,23 @@ struct UiView::Impl {
         lv_obj_set_hidden(audioChannelBar, !v.audioChannelVisible);
         setText(audioChannelLabel, v.audioChannelText);
 
+        setText(licenseTitleLabel, v.licenseTitle);
+        const bool reading = !v.licenseText.empty();
+        lv_obj_set_hidden(licenseList.container, reading);
+        lv_obj_set_hidden(licenseTextBox, !reading);
+        lv_obj_set_hidden(licensePageBar, !reading);
+        applyList(licenseList, v.licenseRows, IntentType::LicenseRow, "license_row_", false);
+        if (reading && licenseShown != v.licenseText) {
+            licenseShown = v.licenseText;
+            lv_label_set_text_static(licenseTextLabel, licenseShown.c_str());
+            lv_obj_scroll_to_y(licenseTextBox, 0, LV_ANIM_OFF);
+        }
+        setText(licensePageLabel, v.licensePageText);
+        for (const auto& [b, on] : {std::pair{licensePrevButton, v.licensePrev}, std::pair{licenseNextButton, v.licenseNext}}) {
+            if (on) lv_obj_remove_state(b, LV_STATE_DISABLED);
+            else lv_obj_add_state(b, LV_STATE_DISABLED);
+        }
+
         applyList(modeList, v.modes, IntentType::Mode, "mode_", true);
         applyInfo(v);
 
@@ -1843,6 +1921,10 @@ struct UiView::Impl {
             case IntentType::AudioRow: presenter.selectAudioRow(i.value); break;
             case IntentType::AudioChannel: presenter.stepInputChannel(i.value); break;
             case IntentType::AudioClose: presenter.closeAudioSettings(); break;
+            case IntentType::LicensesOpen: presenter.openLicenses(); break;
+            case IntentType::LicenseRow: presenter.selectLicenseRow(i.value); break;
+            case IntentType::LicensePage: presenter.stepLicensePage(i.value); break;
+            case IntentType::LicensesBack: presenter.closeLicenses(); break;
             case IntentType::BlockOpen: presenter.openEffectBlock(i.value); break;
             case IntentType::BlockHold: presenter.holdEffectBlock(i.value); break;
             case IntentType::MoveStep: presenter.moveHeldEffect(i.value); break;

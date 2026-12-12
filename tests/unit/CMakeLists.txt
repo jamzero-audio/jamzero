@@ -56,5 +56,5 @@ jamzero_add_test(test_udp_socket SOURCES test_udp_socket.cpp LIBS jamzero::node_
 jamzero_add_test(test_audio_shield SOURCES test_audio_shield.cpp LIBS jamzero::sim_platform jamzero::audio_device)
 
 if(JAMZERO_BUILD_UI)
-    jamzero_add_test(test_ui_presenter SOURCES test_ui_presenter.cpp LIBS jamzero::ui_core)
+    jamzero_add_test(test_ui_presenter SOURCES test_ui_presenter.cpp LIBS jamzero::ui_core jamzero::notices)
 endif()

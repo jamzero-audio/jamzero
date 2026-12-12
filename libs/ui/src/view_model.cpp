@@ -17,6 +17,7 @@ const char* screenName(Screen screen) noexcept {
         case Screen::Audio: return "Audio";
         case Screen::EffectPage: return "EffectPage";
         case Screen::EffectPicker: return "EffectPicker";
+        case Screen::Licenses: return "Licenses";
     }
     return "?";
 }
@@ -103,6 +104,9 @@ std::string ViewModel::describe() const {
     s += std::string("audio: ") + (canSelectAudio ? "selectable " : "fixed ") + audioSummary + " | " + (audioInputTab ? "inputs" : "outputs") + " | " +
          audioStatus + " | " + (audioChannelVisible ? audioChannelText : std::string("-")) + "\n";
     addRows(s, "audio rows", audioRows);
+    s += "licenses: " + licenseTitle + " | " + licensePageText + (licensePrev ? " prev" : "") + (licenseNext ? " next" : "") + " | " +
+         std::to_string(licenseText.size()) + " chars\n";
+    addRows(s, "license rows", licenseRows);
     addRows(s, "modes", modes);
     s += "info:\n";
     for (const auto& kv : info) s += "  " + kv.first + ": " + kv.second + "\n";

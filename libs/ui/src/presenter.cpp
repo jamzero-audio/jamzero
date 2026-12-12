@@ -10,6 +10,7 @@
 
 #include "jamzero/domain/preset_name.hpp"
 #include "jamzero/domain/room_code.hpp"
+#include "jamzero/notices/notices.hpp"
 
 namespace jamzero::ui {
 
@@ -20,6 +21,9 @@ using domain::ConnectionState;
 using domain::DeviceMode;
 
 constexpr DeviceMode kModes[] = {DeviceMode::Guitar, DeviceMode::Audio, DeviceMode::Monitor};
+
+// A page of a license text: about a screen and a half of the 640-pixel panel (it scrolls)
+constexpr size_t kLicensePageChars = 2400;
 
 // printf into a std::string
 template <typename... Args>
@@ -887,6 +891,25 @@ void UiPresenter::rebuild() {
         v.audioChannelText = format("Input channel %u of %u", audio_.inputChannel + 1, audio_.inputChannelCount);
     }
 
+    const notices::NoticeList notices = notices::thirdParty();
+    if (licenseIndex_ < 0) {
+        v.licenseTitle = "Open source licenses";
+        for (size_t i = 0; i < notices.count; ++i) {
+            Row r;
+            r.text = notices.items[i].name;
+            r.detail = notices.items[i].license;
+            r.icon = RowIcon::File;
+            v.licenseRows.push_back(std::move(r));
+        }
+    } else {
+        const notices::Notice& n = notices.items[static_cast<size_t>(licenseIndex_)];
+        v.licenseTitle = std::string(n.name) + " (" + n.license + ")";
+        v.licenseText = licensePages_.empty() ? std::string(" ") : licensePages_[licensePage_];
+        v.licensePageText = format("Page %u of %u", static_cast<unsigned>(licensePage_ + 1), static_cast<unsigned>(std::max<size_t>(licensePages_.size(), 1)));
+        v.licensePrev = licensePage_ > 0;
+        v.licenseNext = licensePage_ + 1 < licensePages_.size();
+    }
+
     for (const DeviceMode m : kModes) {
         Row r;
         r.text = capitalized(domain::deviceModeName(m));
@@ -972,6 +995,10 @@ void UiPresenter::showScreen(Screen screen) {
     if (screen == Screen::Library || screen == Screen::EffectPage || screen == Screen::EffectPicker) return;  // open from the chain
     if (screen == Screen::Audio) {
         openAudioSettings();
+        return;
+    }
+    if (screen == Screen::Licenses) {
+        openLicenses();
         return;
     }
     if (screen == screen_) return;
@@ -1454,6 +1481,86 @@ void UiPresenter::stepInputChannel(int delta) {
     const int target = std::clamp(static_cast<int>(audio_.inputChannel) + delta, 0, static_cast<int>(audio_.inputChannelCount) - 1);
     if (target == static_cast<int>(audio_.inputChannel)) return;
     applyAudio(AudioSelection{audio_.output, audio_.input, true, static_cast<uint32_t>(target)}, format("Input channel %d", target + 1));
+}
+
+void UiPresenter::openLicenses() {
+    if (screen_ == Screen::Tuner) closeTuner();
+    screen_ = Screen::Licenses;
+    licenseIndex_ = -1;
+    licensePages_.clear();
+    saveDialog_ = SaveDialog::None;
+    rebuild();
+}
+
+void UiPresenter::selectLicenseRow(int row) {
+    const notices::NoticeList notices = notices::thirdParty();
+    if (screen_ != Screen::Licenses || licenseIndex_ >= 0 || row < 0 || static_cast<size_t>(row) >= notices.count) return;
+    licenseIndex_ = row;
+    licensePage_ = 0;
+    licensePages_ = licensePages(notices.items[static_cast<size_t>(row)].text, kLicensePageChars);
+    rebuild();
+}
+
+void UiPresenter::stepLicensePage(int delta) {
+    if (screen_ != Screen::Licenses || licenseIndex_ < 0 || licensePages_.empty()) return;
+    const int target = std::clamp(static_cast<int>(licensePage_) + delta, 0, static_cast<int>(licensePages_.size()) - 1);
+    if (target == static_cast<int>(licensePage_)) return;
+    licensePage_ = static_cast<size_t>(target);
+    rebuild();
+}
+
+void UiPresenter::closeLicenses() {
+    if (screen_ != Screen::Licenses) return;
+    if (licenseIndex_ >= 0) {
+        licenseIndex_ = -1;
+        licensePages_.clear();
+    } else {
+        screen_ = Screen::Settings;
+    }
+    rebuild();
+}
+
+std::vector<std::string> licensePages(const char* text, size_t pageChars) {
+    // Printable ASCII: the panel's fonts have nothing else
+    std::string plain;
+    for (const char* p = text; *p != '\0';) {
+        const auto c = static_cast<unsigned char>(*p);
+        if (c == '\r') {
+            ++p;
+        } else if (c == '\t') {
+            plain += "    ";
+            ++p;
+        } else if (c == '\n' || (c >= 0x20 && c < 0x7F)) {
+            plain += static_cast<char>(c);
+            ++p;
+        } else if (c < 0x80) {
+            ++p;  // other control characters
+        } else {
+            // One UTF-8 sequence: its length from the lead byte
+            const size_t length = c >= 0xF0 ? 4 : c >= 0xE0 ? 3 : c >= 0xC0 ? 2 : 1;
+            const std::string_view seq(p, std::min(length, std::char_traits<char>::length(p)));
+            if (seq == "\xC2\xA9") plain += "(c)";
+            else if (seq == "\xC2\xAE") plain += "(R)";
+            else if (seq == "\xE2\x80\x9C" || seq == "\xE2\x80\x9D") plain += '"';
+            else if (seq == "\xE2\x80\x98" || seq == "\xE2\x80\x99") plain += '\'';
+            else if (seq == "\xE2\x80\x93" || seq == "\xE2\x80\x94") plain += '-';
+            else if (seq == "\xC2\xA0") plain += ' ';
+            else plain += '?';
+            p += seq.size();
+        }
+    }
+    std::vector<std::string> pages;
+    size_t at = 0;
+    while (at < plain.size()) {
+        size_t end = std::min(plain.size(), at + pageChars);
+        if (end < plain.size()) {
+            const size_t cut = plain.rfind('\n', end);
+            if (cut != std::string::npos && cut > at) end = cut + 1;
+        }
+        pages.push_back(plain.substr(at, end - at));
+        at = end;
+    }
+    return pages;
 }
 
 void UiPresenter::closeAudioSettings() {

@@ -4,7 +4,7 @@
 #include <cmath>
 #include <cstring>
 
-#include <nlohmann/json.hpp>
+#include "jamzero/json.hpp"
 
 #include "design_cache.hpp"
 #include "jamzero/handoff.hpp"
@@ -13,7 +13,7 @@ namespace jamzero::guitar {
 
 namespace {
 
-using json = nlohmann::json;
+using json = jamzero::Json;
 
 constexpr double kPi = 3.14159265358979323846;
 constexpr double kRefRate = 44100.0;  // rate at which the per-sample constants of the reference model are stated

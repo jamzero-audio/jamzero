@@ -2,7 +2,7 @@
 
 #include <exception>
 
-#include <nlohmann/json.hpp>
+#include "jamzero/json.hpp"
 
 #include "fir_amp.hpp"
 #include "nam_model.hpp"
@@ -13,7 +13,7 @@ namespace jamzero::guitar {
 
 namespace {
 
-using json = nlohmann::json;
+using json = jamzero::Json;
 
 // Neural Amp Modeler WaveNet on the native block engine
 template <int C>
@@ -96,18 +96,24 @@ std::unique_ptr<NeuralModel> loadNeuralModel(std::string_view text, std::string*
         return nullptr;
     }
     try {
-        const json root = json::parse(text.begin(), text.end(), nullptr, /*allow_exceptions=*/false);
-        if (root.is_discarded()) {
-            fail(error, "model is not valid JSON");
-            return nullptr;
+        bool firAmp = false, nam = false;
+        {
+            // Only the kind of document here, freed before the model's own parser reads it again: never two in memory
+            const json root = json::parse(text.begin(), text.end(), nullptr, /*allow_exceptions=*/false);
+            if (root.is_discarded()) {
+                fail(error, "model is not valid JSON");
+                return nullptr;
+            }
+            firAmp = root.is_object() && root.contains("format") && root["format"].is_string() &&
+                     root["format"].get<std::string>() == kFirAmpFormat;
+            nam = root.is_object() && root.contains("architecture");
         }
         NeuralModelInfo info;
-        if (root.is_object() && root.contains("format") && root["format"].is_string() &&
-            root["format"].get<std::string>() == kFirAmpFormat) {
+        if (firAmp) {
             // FIR amp profile
             return makeFirAmpModel(text, sampleRate, error, load);
         }
-        if (root.is_object() && root.contains("architecture")) {
+        if (nam) {
             // Neural Amp Modeler document
             WaveNetSpec spec;
             if (!parseNamModel(text, spec, info, error)) return nullptr;

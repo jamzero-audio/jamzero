@@ -8,6 +8,7 @@
 #include <vector>
 
 #include "design_cache.hpp"
+#include "jamzero/fast_memory.hpp"
 #include "native_wavenet.hpp"
 #include "wavenet_int16_kernel.hpp"
 
@@ -41,8 +42,9 @@ public:
         buildPlan(spec, ranges);
 
         rings_.assign(ringElements_ + kLanes, 0);
-        act_.assign(static_cast<size_t>(kChunk) * kLanes + kLanes, 0);
-        headAcc_.assign(static_cast<size_t>(kChunk) * kLanes + kLanes, 0);
+        const size_t blockElements = Planar ? static_cast<size_t>(C) * kActStride : static_cast<size_t>(kChunk) * kLanes;
+        act_.assign(blockElements + kLanes, 0);
+        headAcc_.assign(blockElements + kLanes, 0);
         if constexpr (Planar) headRows_.assign(static_cast<size_t>(kChunk) * kLanes, 0);
         cond_.assign(kChunk + kLanes, 0);
 
@@ -58,6 +60,10 @@ public:
         captureSteady(head_, steady_.data() + layerCount * kLanes);
         reset();
         saturations_ = 0;
+
+        // The shortest histories move to fast memory first: they are read as much as the long ones and take less of it
+        for (size_t i = 0; i <= layerCount; ++i) moveOrder_.push_back(static_cast<uint8_t>(i));
+        std::sort(moveOrder_.begin(), moveOrder_.end(), [this](uint8_t a, uint8_t b) { return ring(a).elements < ring(b).elements; });
     }
 
     // Restores the state reached after a long silence
@@ -67,6 +73,7 @@ public:
     }
 
     void process(const float* in, float* out, uint32_t n) noexcept {
+        useFastMemory();
         for (uint32_t pos = 0; pos < n; pos += kChunk) processChunk(in + pos, out + pos, std::min(kChunk, n - pos));
     }
 
@@ -82,6 +89,8 @@ private:
         int size = 0;       // logical rows
         int pos = 0;        // next row to write
         size_t offset = 0;  // first element inside rings_; storage holds size + kChunk rows (mirrored tail)
+        size_t elements = 0;      // int16 of that storage
+        int16_t* fast = nullptr;  // the storage once it moved to fast memory
         int plane = 0;      // planar layer rings: int16 per channel plane (size + mirrored tail + read margin, 8-aligned)
     };
     static constexpr int kActStride = static_cast<int>(kChunk) + kLanes;  // planar act and head: int16 per channel plane
@@ -192,6 +201,7 @@ private:
             } else {
                 ringElements += static_cast<size_t>(L.ring.size + kChunk) * kLanes;
             }
+            L.ring.elements = ringElements - L.ring.offset;
 
             const size_t convCount = static_cast<size_t>(L.kernel) * C * C;
             const float* convW = w;
@@ -258,7 +268,8 @@ private:
         }
         head_.size = headKernel_ - 1 + static_cast<int>(kChunk);
         head_.offset = ringElements;
-        ringElements += static_cast<size_t>(head_.size + kChunk) * kLanes;
+        head_.elements = static_cast<size_t>(head_.size + kChunk) * kLanes;
+        ringElements += head_.elements;
         ringElements_ = ringElements;
 
         const size_t headCount = static_cast<size_t>(headKernel_) * C;
@@ -284,7 +295,38 @@ private:
         outBiasF_ = static_cast<float>(outBias_);
     }
 
-    int16_t* ringData(const Ring& r) noexcept { return rings_.data() + r.offset; }
+    int16_t* ringData(const Ring& r) noexcept { return r.fast != nullptr ? r.fast : rings_.data() + r.offset; }
+
+    // The history of a layer, or of the head after the last one
+    Ring& ring(size_t index) noexcept { return index < layers_.size() ? layers_[index].ring : head_; }
+
+    // Audio thread, once per call: takes the platform's fast memory over (if it has one) and moves one history into it, so
+    // no block pays for the whole copy. A model that lost it to another one restarts from silence in its own memory.
+    void useFastMemory() noexcept {
+        FastMemory& memory = fastMemory();
+        if (memory.data == nullptr) return;
+        if (memory.owner != this) {
+            if (fastBytes_ > 0) {
+                for (size_t i = 0; i <= layers_.size(); ++i) ring(i).fast = nullptr;
+                reset();
+            }
+            memory.owner = this;
+            moved_ = 0;
+            fastBytes_ = 0;
+        }
+        if (moved_ >= moveOrder_.size()) return;
+        Ring& r = ring(moveOrder_[moved_]);
+        const size_t bytes = r.elements * sizeof(int16_t);  // whole vectors: the next one stays aligned
+        if (fastBytes_ + bytes > memory.bytes) {
+            moved_ = moveOrder_.size();  // the others are longer still
+            return;
+        }
+        auto* to = reinterpret_cast<int16_t*>(static_cast<uint8_t*>(memory.data) + fastBytes_);
+        std::memcpy(to, ringData(r), bytes);
+        r.fast = to;
+        fastBytes_ += bytes;
+        ++moved_;
+    }
 
     // Appends m rows and keeps the mirrored tail equal to the first kChunk rows
     void writeRing(Ring& r, const int16_t* src, int m) noexcept {
@@ -500,6 +542,9 @@ private:
     size_t ringElements_ = 0;
     AlignedI16 rings_, act_, headAcc_, headRows_, cond_;
     std::vector<int16_t> steady_;
+    std::vector<uint8_t> moveOrder_;  // histories, shortest first
+    size_t moved_ = 0;                // of them, those in fast memory
+    size_t fastBytes_ = 0;
     WaveNetInt16LayerFn kernel_ = waveNetInt16Kernel(C);
     WaveNetInt16PlanarFn planar_ = waveNetInt16Planar(C);
     WaveNetInt16HeadFn headFn_ = waveNetInt16HeadKernel();

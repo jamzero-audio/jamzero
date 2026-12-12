@@ -2,13 +2,13 @@
 
 #include <cmath>
 
-#include <nlohmann/json.hpp>
+#include "jamzero/json.hpp"
 
 namespace jamzero::guitar {
 
 namespace {
 
-using json = nlohmann::json;
+using json = jamzero::Json;
 
 constexpr size_t kMaxWeights = 100000;
 constexpr size_t kMaxLayers = 32;

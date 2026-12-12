@@ -6,6 +6,7 @@
 #include <string>
 #include <vector>
 
+#include "jamzero/fast_memory.hpp"
 #include "jamzero/guitar/neural_model.hpp"
 #include "jamzero/testkit/analysis.hpp"
 #include "jamzero/testkit/signals.hpp"
@@ -182,4 +183,32 @@ TEST_CASE("the planar integer WaveNet gives the samples of the row layout, satur
     checkPlanarMatchesRows<3>(spec, input);
     checkPlanarMatchesRows<3>(randomSpec(3, 9, 4), scaled(makeNoise(1.0, 8000, 2), 4.0));  // driven into saturation
     checkPlanarMatchesRows<2>(randomSpec(2, 7, 6), makeNoise(0.4, 6000, 3));
+}
+
+TEST_CASE("a model plays the same samples from the platform's fast memory") {
+    const WaveNetSpec spec = randomSpec(3, 9, 4), other = randomSpec(3, 7, 8);
+    const WaveNetRanges ranges = calibrateWaveNet<3>(spec, 48000), otherRanges = calibrateWaveNet<3>(other, 48000);
+    const auto input = makeNoise(0.4, 8000, 2);
+    const auto run = [&](NativeWaveNetInt16<3>& net) {
+        std::vector<float> out(input.size());
+        for (size_t pos = 0; pos < input.size(); pos += 64) {
+            net.process(input.data() + pos, out.data() + pos, static_cast<uint32_t>(std::min<size_t>(64, input.size() - pos)));
+        }
+        return out;
+    };
+    NativeWaveNetInt16<3> plain(spec, ranges), otherPlain(other, otherRanges);
+    const auto expected = run(plain), otherExpected = run(otherPlain);
+
+    // A block for every history, one for some of them, one for none; a guard after its end
+    for (const size_t bytes : {size_t{64 * 1024}, size_t{6 * 1024}, size_t{16}}) {
+        CAPTURE(bytes);
+        AlignedI16 block(bytes / 2 + 8, int16_t{12345});
+        setFastMemory(block.data(), bytes);
+        NativeWaveNetInt16<3> a(spec, ranges), b(other, otherRanges);
+        CHECK(run(a) == expected);
+        CHECK(run(b) == otherExpected);  // takes the block over
+        if (bytes > 16) CHECK(run(a) == expected);  // lost it: starts again from silence, never from the other model's data
+        CHECK(std::all_of(block.end() - 8, block.end(), [](int16_t v) { return v == 12345; }));
+        setFastMemory(nullptr, 0);
+    }
 }

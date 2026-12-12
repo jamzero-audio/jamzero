@@ -83,7 +83,7 @@ settings); the figures behind it, and what was tried and dropped, are in [doc/ME
   second (magic "JZLAN", version 2, random instance id, room id, the player name (at most 24 printable ASCII characters,
   others become '?'), and per member it holds a slot for: that member's instance and the sink reserved for it). A node hearing another instance of its room gives it a free slot; once that member's
   announce lists a sink for us, our stream goes there (`AudioNode::applyDiscovery`), so each node only ever sends to a sink
-  the receiver reserved for it. A member silent for 3 s leaves and frees its slot; a new address moves the stream. A node
+  the receiver reserved for it. A member silent for 3 s leaves and frees its slot; a new address moves the stream. A route is removed only when no member still in a slot uses it: a member that restarts at the same address comes back as a new instance, often with the same sink for us, and the old instance leaving 3 s later used to remove its route (heard, never sent to again). A node
   with no free slot ignores the newcomer (nothing flows either way; the newcomer keeps its own slots ready). At most 8
   routes per announce; announces are validated and never reach AoO. `SimNetwork` delivers 255.255.255.255 to every node on
   the port (`test_lan_room`: three nodes hear each other, one leaves, a fourth takes its slot; a full room leaves the

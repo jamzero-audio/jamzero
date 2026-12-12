@@ -612,21 +612,26 @@ void AudioNode::applyDiscovery(const network::LanDiscovery::Event& event) {
 
     const uint32_t stream = config_.discovery.sendStreamId;
     if (stream == 0 || !session_) return;
+    // A route is removed only when no member still in a slot uses it: a member that restarted at the same address (new
+    // instance, often the same sink for us) holds the route of the instance that leaves 3 s later
+    auto remove = [&](const network::Endpoint& peer, uint32_t sink) {
+        if (!discovery_->routeInUse(peer, sink)) session_->removeDestination(stream, peer, sink);
+    };
     switch (event.kind) {
         case Kind::Joined: break;  // nothing to send until it tells us its sink
         case Kind::Named: break;
         case Kind::Route:
-            if (event.previousSink != 0) session_->removeDestination(stream, event.peer, event.previousSink);
+            if (event.previousSink != 0) remove(event.peer, event.previousSink);
             if (event.remoteSink != 0) session_->addDestination(stream, event.peer, event.remoteSink);
             break;
         case Kind::Moved:
             if (event.remoteSink != 0) {
-                session_->removeDestination(stream, event.previous, event.remoteSink);
+                remove(event.previous, event.remoteSink);
                 session_->addDestination(stream, event.peer, event.remoteSink);
             }
             break;
         case Kind::Left:
-            if (event.remoteSink != 0) session_->removeDestination(stream, event.peer, event.remoteSink);
+            if (event.remoteSink != 0) remove(event.peer, event.remoteSink);
             break;
     }
 }

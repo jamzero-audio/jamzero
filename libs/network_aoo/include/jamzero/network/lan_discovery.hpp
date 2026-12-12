@@ -79,6 +79,14 @@ public:
     const std::string& room() const noexcept { return room_; }
     size_t members() const noexcept;
     uint32_t remoteSink(size_t slot) const noexcept { return slots_[slot].remoteSink; }
+    // Whether a member still in a slot sends us its stream at that address and sink: a member that restarted at the same
+    // address can hold the route of the instance that is leaving
+    bool routeInUse(const Endpoint& peer, uint32_t sink) const noexcept {
+        for (const Slot& s : slots_) {
+            if (s.used && s.peer == peer && s.remoteSink == sink) return true;
+        }
+        return false;
+    }
     uint64_t announcesIgnored() const noexcept { return ignored_; }  // other rooms, our own echo, or no free slot
 
 private:

@@ -162,6 +162,22 @@ TEST_CASE("Three nodes on a local network hear each other through the sinks they
     CHECK(d.heard(500.0) > 0.2);
 }
 
+TEST_CASE("A member that restarts at the same address is heard again and still hears the others") {
+    // Seen between a board and a desktop node: the restarted member came back at the same address with a new instance and
+    // reserved the same sink for the board; 3 s later the old instance left, and removing its route removed the new one (same
+    // address, same sink): the board went on hearing it but never sent to it again
+    Band band;
+    Member& a = band.add(1, 0xA, 300.0);
+    band.add(2, 0xB, 500.0);
+    band.run(3.0);
+    band.members.back()->running = false;
+    Member& b2 = band.add(2, 0xB2, 600.0);  // same host and port, new instance, back before the old one timed out
+    band.run(8.0);
+    CHECK(a.node->discovery()->members() == 1);
+    CHECK(a.heard(600.0) > 0.2);
+    CHECK(b2.heard(300.0) > 0.2);
+}
+
 TEST_CASE("A full room leaves the newcomer out on both sides") {
     Band band;
     Member& a = band.add(1, 0xA, 300.0);

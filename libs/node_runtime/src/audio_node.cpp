@@ -667,7 +667,10 @@ void AudioNode::applyDiscovery(const network::LanDiscovery::Event& event) {
         if (!discovery_->routeInUse(peer, sink)) session_->removeDestination(stream, peer, sink);
     };
     switch (event.kind) {
-        case Kind::Joined: break;  // nothing to send until it tells us its sink
+        case Kind::Joined:
+            // A new instance (often a member that restarted at the same address): its paths are measured afresh
+            if (paths_) paths_->removeMember(event.peer);
+            break;  // nothing to send until it tells us its sink
         case Kind::Named: break;
         case Kind::Route:
             if (event.previousSink != 0) remove(event.peer, event.previousSink);

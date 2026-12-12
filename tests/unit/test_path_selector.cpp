@@ -147,6 +147,33 @@ TEST_CASE("an identity that never echoes while another path does is dead after t
     CHECK(p.a.activePath(p.b4) == p.b6);
 }
 
+TEST_CASE("a member that stops echoing on every path (restarted without probes) gets its identity back") {
+    Pair p(6.0, 4.0);
+    p.run(14.0);
+    REQUIRE(p.a.activePath(p.b4) == p.b6);
+    p.selectorB = false;  // B restarts as an older node: its blocks still come in, no echo any more
+    p.run(0.7);
+    CHECK(p.a.activePath(p.b4) == p.b6);
+    p.run(0.5);
+    CHECK(p.a.activePath(p.b4) == p.b4);
+    CHECK(p.statusOfB().switches == 2);
+    p.run(10.0);
+    CHECK(p.a.activePath(p.b4) == p.b4);
+    CHECK(p.statusOfB().switches == 2);
+}
+
+TEST_CASE("a member removed and given its paths again is measured afresh") {
+    Pair p(6.0, 4.0);
+    p.run(14.0);
+    REQUIRE(p.a.activePath(p.b4) == p.b6);
+    p.a.removeMember(p.b4);
+    REQUIRE(p.a.setPaths(p.b4, &p.b6, 1));
+    CHECK(p.a.activePath(p.b4) == p.b4);
+    CHECK(p.statusOfB().switches == 0);
+    p.run(14.0);
+    CHECK(p.a.activePath(p.b4) == p.b6);
+}
+
 TEST_CASE("a member that never answers probes (an older node) keeps its identity") {
     Pair p(6.0, 4.0, false);
     p.run(20.0);

@@ -234,6 +234,12 @@ void PathSelector::choose(Member& m, int64_t nowUs) noexcept {
     }
     if (best == kMaxPaths) {
         m.candidate = kMaxPaths;
+        // Every path dead (the member restarted without probes, or its IPv6 went away): back to its identity, the
+        // address AoO and the room know, whatever it answers
+        if (m.active != 0 && dead(m.path[m.active])) {
+            m.active = 0;
+            ++m.switches;
+        }
         return;
     }
     if (dead(m.path[m.active])) {

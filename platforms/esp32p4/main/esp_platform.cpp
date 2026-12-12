@@ -69,7 +69,11 @@ struct CardOp {
     char path[40] = {};
 };
 constexpr uint32_t kCardTraceSize = 64;
-CardOp gCardTrace[kCardTraceSize];
+// 6 KB, so in PSRAM (above CONFIG_SPIRAM_MALLOC_ALWAYSINTERNAL)
+std::vector<CardOp>& cardTrace() {
+    static std::vector<CardOp> trace(kCardTraceSize);
+    return trace;
+}
 uint32_t gCardTraceNext = 0;
 portMUX_TYPE gCardTraceLock = portMUX_INITIALIZER_UNLOCKED;
 
@@ -88,8 +92,9 @@ struct CardScope {
         std::snprintf(e.op, sizeof(e.op), "%s", op_);
         const size_t skip = path_.size() > sizeof(e.path) - 1 ? path_.size() - (sizeof(e.path) - 1) : 0;  // keep the file name
         std::snprintf(e.path, sizeof(e.path), "%s", path_.c_str() + skip);
+        std::vector<CardOp>& trace = cardTrace();
         portENTER_CRITICAL(&gCardTraceLock);
-        gCardTrace[gCardTraceNext++ % kCardTraceSize] = e;
+        trace[gCardTraceNext++ % kCardTraceSize] = e;
         portEXIT_CRITICAL(&gCardTraceLock);
     }
     bool ok = true;
@@ -153,10 +158,11 @@ private:
 }  // namespace
 
 void dumpCardTrace(const char* why) {
-    static CardOp copy[kCardTraceSize];  // off the caller's stack (5 KB); one dump at a time
+    std::vector<CardOp>& trace = cardTrace();
+    std::vector<CardOp> copy(kCardTraceSize);  // off the caller's stack
     uint32_t next = 0;
     portENTER_CRITICAL(&gCardTraceLock);
-    std::memcpy(copy, gCardTrace, sizeof(copy));
+    std::copy(trace.begin(), trace.end(), copy.begin());
     next = gCardTraceNext;
     portEXIT_CRITICAL(&gCardTraceLock);
     const uint32_t count = std::min(next, kCardTraceSize);

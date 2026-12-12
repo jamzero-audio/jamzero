@@ -23,6 +23,7 @@
 #include "esp_clk_tree.h"
 #include "esp_cpu.h"
 #include "esp_heap_caps.h"
+#include "jamzero/fast_memory.hpp"
 #include "esp_commands.hpp"
 #include "esp_control.hpp"
 #include "esp_display.hpp"
@@ -1916,9 +1917,17 @@ void controlTaskMain(void*) {
 }  // namespace
 
 // The control task runs every command of the live node (esp_commands.hpp): preparing presets and effects, as the benchmark does
-constexpr uint32_t kControlStackBytes = 49152;
+// (25 KB used at most over mode and preset changes, live log)
+constexpr uint32_t kControlStackBytes = 40960;
+
+// Internal RAM for the history of the NAM model that plays (all of an A2-Lite's, 61.4 KiB).
+// In PSRAM it went through the L2 cache, which every redraw of the screen empties: a block then took 125-150% of its time
+constexpr size_t kFastMemoryBytes = 62 * 1024;
 
 extern "C" void app_main(void) {
+    if (void* fast = heap_caps_aligned_alloc(64, kFastMemoryBytes, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT)) {
+        jamzero::setFastMemory(fast, kFastMemoryBytes);
+    }
     jamzero::guitar::registerWaveNetInt16Pie();  // before any model is built
 #if CONFIG_JAMZERO_NET_PROFILE
     jamzero::network::setProfiling(true);
@@ -1926,9 +1935,9 @@ extern "C" void app_main(void) {
     jamzero::network::setProfiling(false);  // the network thread's clock reads and 64-bit atomics cost about 6% of core 0
 #endif
     jamzero::esp::registerResamplePie();         // before any track is opened
-    // The control protocol's JSON documents (thousands of small blocks) go to PSRAM: in internal RAM a remote window's
-    // describe and state took it to 0 bytes free
-    jamzero::control::setJsonHeap({[](std::size_t n) -> void* {
+    // The JSON documents (thousands of small blocks) go to PSRAM: in internal RAM a remote window's describe and state took it
+    // to 0 bytes free, and a NAM model file 28 KiB
+    jamzero::setJsonHeap({[](std::size_t n) -> void* {
                                        void* p = heap_caps_malloc(n, MALLOC_CAP_SPIRAM);
                                        return p ? p : heap_caps_malloc(n, MALLOC_CAP_8BIT);
                                    },

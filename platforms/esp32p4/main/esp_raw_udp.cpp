@@ -28,10 +28,9 @@ RawUdp::~RawUdp() {
 bool RawUdp::open(uint16_t port, std::string* error) {
     close();
     if (!ring_) {
-        // Internal RAM first: both copies (in and out of the ring) run there
-        const size_t bytes = sizeof(Slot) * kSlots;
-        ring_ = static_cast<Slot*>(heap_caps_malloc(bytes, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT));
-        if (!ring_) ring_ = static_cast<Slot*>(heap_caps_malloc(bytes, MALLOC_CAP_8BIT));
+        // PSRAM: a datagram goes through once (a few hundred bytes), and these 48 KiB of internal RAM serve the amp model at
+        // every block (kFastMemoryBytes in main.cpp)
+        ring_ = static_cast<Slot*>(heap_caps_malloc(sizeof(Slot) * kSlots, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
         if (!ring_) {
             if (error) *error = "no memory for the receive ring";
             return false;

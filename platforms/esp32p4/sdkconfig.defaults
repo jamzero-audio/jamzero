@@ -19,6 +19,10 @@ CONFIG_SPIRAM_MALLOC_ALWAYSINTERNAL=1024
 # The L2 cache holds both flash code and PSRAM data: at 128 KiB the NAM history evicted the code (measured on the board:
 # nam-lite-amp p99 107% -> 71%, nam-lite-cab 182% -> 96%); it costs 128 KiB of internal RAM
 CONFIG_CACHE_L2_CACHE_256KB=y
+# 128-byte lines (64 by default): the model histories, spectra and code are read in longer runs, so half the misses once the
+# screen's drawing has emptied the cache (measured on the board, NAM A2-Lite + cab, 10 redraws a second: 92 -> 60 late
+# blocks per 5 s)
+CONFIG_CACHE_L2_CACHE_LINE_128B=y
 # The code runs from PSRAM (copied at boot), not from the flash (DIO, 80 MHz): every code miss costs far less. A chain whose
 # PSRAM data evicts the code from L2 paid it at every block (measured on the board, Marshall 1959 FIR + Reverb + TwoTap
 # delay: 92.4% of a block, about 1,050 blocks over budget per 5 s, the amp alone slowed from 38.7% to 43%; with it 68.4%

@@ -295,7 +295,7 @@ Building the whole view model at every frame (50 a second, about 4.4 ms each in 
 load by itself. Host: one count change redrew 37,560 pixels on Home (the tab bar restyled) and 166,320 on Presets (every row),
 now 4,152 and 0. Last run: no tx underrun in 60 s (the DMA's second buffer absorbs a block up to about 200%). The internal RAM
 bands were dropped (20 KiB of internal RAM, and a preset change then left 0 bytes free at worst). Not done: a redraw still
-costs one or two late blocks, so the count keeps itself alive.
+costs one or two late blocks, so the count keeps itself alive. Fixed: NAM history in internal RAM, below.
 
 ### Touch
 
@@ -544,6 +544,27 @@ the board: 167 KiB with the Ethernet link down, 73 KiB when the network phase ru
 the board (p99 of a 64-frame block): `nam-lite-amp` 71% (was 107%), `nam-lite-cab` 96% (was 182%), 0 blocks over budget; LSTM and
 FIR presets unchanged; paced run with live changes 82% (was 102%), with an MP3 playing 79% (was 158%). Both NAM presets are above
 the 60% target: they fit, without margin for stages.
+
+### NAM history in internal RAM
+
+Board with a card and in a room (alone in it), live firmware, "AC30 Top Boost" (NAM A2-Lite, 2048-sample cab IR), no
+guitar played. At rest: the Home screen untouched. Stress: the volume changed 10 times a second over the serial control, each a
+redraw. Late blocks per 5 s; internal RAM: the minimum since boot over preset and mode changes.
+
+| Build | Late, at rest | Late, stress | Worst block, stress | Mean at rest | Internal RAM minimum |
+|---|---|---|---|---|---|
+| Before | 16-17 | 152-174 | 163% | 62.6% | 28 KiB |
+| L2 lines of 128 bytes | 7-9 | 84-98 | 145% | 62% | 27 KiB |
+| + 36 KiB of fast memory | 1-2 | 50-57 | 133% | 61.3% | 0 |
+| + model JSON in PSRAM, one document at a time | 2-4 | 37-56 | 131% | 60.4% | 14 KiB |
+| + 62 KiB of fast memory, UDP ring in PSRAM | 0-4 | 19-28 | 121% | 59.2% | 0 |
+| + serial stack and card trace in PSRAM, control stack 40 KB | 0-1 | 7-12 | 114% | 59.4% | 24 KiB |
+
+Cause: a block reads about 40 KiB of history, 16 KiB of cabinet spectra and the code through the L2 cache; a redraw evicts them and
+the misses cost up to a block. Parsing a NAM file took 28 KiB of internal RAM, twice at once. Also tried (another board, 64-byte
+lines): the cabinet spectra in internal RAM too, 2-4 late under stress against about 10 with the histories alone, but 32 KiB
+more of it: not kept. Mode changes still give 1 to 4 tx underruns each, as before. Not measured: with a guitar played, with other
+members in the room (the UDP ring in PSRAM costs two copies through the cache per datagram).
 
 ### Code from PSRAM
 

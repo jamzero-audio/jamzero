@@ -65,7 +65,10 @@ void startSerialControl(control::Api& api, const control::SessionConfig& config)
     auto* s = new Serial;
     s->api = &api;
     s->config = config;
-    xTaskCreatePinnedToCore(serialTaskMain, "ctl-serial", kStackBytes, s, kPriority, nullptr, kCore);
+    // Its stack is in PSRAM, as ctl-tcp's: it only reads the UART and writes JSON, never the flash
+    if (xTaskCreatePinnedToCoreWithCaps(serialTaskMain, "ctl-serial", kStackBytes, s, kPriority, nullptr, kCore, MALLOC_CAP_SPIRAM) != pdPASS) {
+        std::printf("  control: could not start the serial task\n");
+    }
 }
 
 namespace {

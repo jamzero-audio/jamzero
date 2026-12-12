@@ -251,7 +251,7 @@ settings); the figures behind it, and what was tried and dropped, are in [doc/ME
 - Raw UDP on the P4 (`esp_raw_udp.hpp`, `CONFIG_JAMZERO_RAW_UDP`, on): the node's port is a pcb of lwIP's raw API, not a
   socket. A send runs `udp_sendto` under lwIP's core lock in the network task (`CONFIG_LWIP_TCPIP_CORE_LOCKING`); a datagram
   received is processed by the Ethernet receive task under the same lock (`..._CORE_LOCKING_INPUT`), whose callback copies
-  it into a ring of 32 slots in internal RAM and notifies the network task. No message to the tcpip task and back, no socket
+  it into a ring of 32 slots (in PSRAM) and notifies the network task. No message to the tcpip task and back, no socket
   mailbox, no second copy, no wake datagram. Room of two, two boards: core 0 without the screen 76 -> 49% (A), 62 -> 48%
   (B); a send 60 -> 32 us; idle 1.4 -> 30% (A). Live log: `sends:` (`raw input`, `ring full`). Other sockets (control
   TCP, the room server's TCP) are unchanged.
@@ -356,7 +356,7 @@ settings); the figures behind it, and what was tried and dropped, are in [doc/ME
 - P4 threads (`platforms/esp32p4/main/main.cpp`): audio on core 1 at the highest priority; network (priority 10), player (8) and control (5) on
   core 0. Placement stays configurable for benchmarks. ISRs only notify tasks and count: no DSP, JSON or networking there.
   In live mode every command (screen, USB cable, TCP) runs on the control task (`esp_commands.hpp`: the others hand it
-  over and wait), the only task with a large internal stack (48 KB). The serial and TCP control threads keep 16 KB; the
+  over and wait), the only task with a large internal stack (40 KB). The serial and TCP control threads keep 16 KB, in PSRAM; the
   screen has no worker of its own (a large internal stack created late fails once internal RAM is fragmented). The live
   status prints every control-side stack's unused bytes. Never `uxTaskGetSystemState` (nor `vTaskList` or
   `vTaskGetRunTimeStats`) in live mode: it scans every task's stack under the kernel lock (3.4-4 ms), and the audio task
@@ -484,14 +484,18 @@ One firmware; the mode is configuration (it selects the audio graph, controls an
  saturate. Cost per instruction is not one cycle there: a dependent load adds about 2 cycles, srcmb about 2.5, vmul.s16
  about 2.9, a taken loop branch about 5.
 - L2 cache: it caches both the flash code and the PSRAM data; `sdkconfig.defaults` sets 256 KiB (at 128 KiB the NAM history,
- about 110 KiB in PSRAM, evicted the code). Both NAM presets are above the 60% target: they fit, without margin for stages.
+ about 110 KiB in PSRAM, evicted the code) and 128-byte lines (fewer misses once the screen's drawing emptied it).
+- Fast memory (`audio_core/fast_memory.hpp`): the history of the NAM model that plays sits in one 62 KiB block of internal RAM
+ (`kFastMemoryBytes` in the P4's `main.cpp`: all of an A2-Lite's), out of reach of the screen's redraws. The block is taken
+ once at boot and lent: the audio thread moves one history per block into it, shortest first, and the next model (preset or
+ mode change) takes it over, so nothing is allocated twice. It needs a single thread running every model: the desktop and the
+ plugin set none. A longer model keeps the rest in PSRAM. Room for it came from the raw UDP ring, the serial control stack and
+ the card trace (now in PSRAM) and a smaller control stack. Figures: `doc/MEASUREMENTS.md`, NAM history in internal RAM. Both NAM presets are above the 60% target: they fit, without margin for stages.
 - Code from PSRAM (`CONFIG_SPIRAM_XIP_FROM_PSRAM`): the firmware is copied from the flash (DIO at 80 MHz) to PSRAM at boot
  (0.4 s, about 3 MB of PSRAM) and runs from there, so a chain whose PSRAM data evicts code lines does not pay flash misses.
  The stages' code in IRAM and the FIR amp's taps and histories in internal RAM gained nothing on top.
 - The ESP32-P4 emulator charges about one cycle per instruction and its timing moves by several percent with code layout, so
   compare variants on the same build and quote p99 from `run_emu.sh`; it is not silicon timing.
-- With `CONFIG_SPIRAM_MALLOC_ALWAYSINTERNAL=1024` the WaveNet history (about 110 KiB) lands in PSRAM on the board; place it in
-  internal RAM before judging real timing.
 - FIR amp (`fir_amp.hpp`, `fir_amp_design.hpp`): input FIR -> tube stage (gain computer, saturation curve at 16x, or 8x in two bands
   when Clarity is on) -> output FIR (amp x cab), with EQ, compressor, pick and noise gate stages (the noise gate is
   `dsp::NoiseReducerCore`, the chain's noise reduction). A profile is three tables of 256
@@ -992,9 +996,9 @@ not run: no Rosetta on the development Mac).
   late on the P4 (cold caches) and used to stay on screen for good; those from before the screen opened are not shown.
   The count moves only when a 500 ms sample is taken (a text changing at every frame made the P4 redraw 35-45 times a second,
   which through the shared L2 cache doubled the audio core's costs).
-  Every redraw on the P4 still makes one or two audio blocks late on a heavy preset (a NAM model with a cab IR, 64% mean;
+  Every redraw on the P4 used to make one or two audio blocks late on a heavy preset (a NAM model with a cab IR, 64% mean;
   live log: `late blocks while the screen draws`), so a count on screen keeps itself alive: about 10-25 over per 5 s there,
-  none while nothing is drawn. The UI keeps its work small for that reason: the presenter builds the view model again only
+  none while nothing is drawn; with the model's history in fast memory 0-1, and the count dies out. The UI keeps its work small for that reason: the presenter builds the view model again only
   on a new state snapshot, after an intent or every 500 ms (`UiPresenter::kIdleRebuildMs`; at every frame it cost 4 points
   of the audio core's mean), and the view sets a style only when it changes (`setStyle`: LVGL invalidates an object at
   every set, and a count that changed redrew the tab bar and every list row; `test_ui_screens` checks that only its label is
@@ -1093,7 +1097,7 @@ cd platforms/esp32p4 && ./run_emu.sh   # builds, runs in the emulator, prints JA
   the recorder calls `ControllerSettings::recoverMedia` (the P4 powers the card off through GPIO45 for 300 ms, lines held
   low, and remounts it under `PosixFileSource::remount`, which every card access waits for) and goes on in the same file
   (`IFileSource::reopen`), the unsynced audio counted as lost; the remount does not bring a failed card back (only a reset
-  does). The JSON of the control protocol lives in PSRAM on the P4 (`control::setJsonHeap`) and the SD driver's bounce
+  does). The JSON of the control protocol and of the model files lives in PSRAM on the P4 (`jamzero::setJsonHeap`) and the SD driver's bounce
   buffer is preallocated (8 KiB internal). Card trace (`esp::dumpCardTrace`, `esp_platform.cpp`): every card access (task,
   operation, file, offset, size) in a ring of 64, printed when a recording write or a remount fails. Why multi-block writes
   fail on this board and not in a MacBook's reader is not known (a limitation of the card supply, ASSUMED).

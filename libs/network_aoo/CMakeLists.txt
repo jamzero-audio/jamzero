@@ -4,6 +4,7 @@ add_library(jamzero_network_aoo STATIC
     src/clock_sync.cpp
     src/lan_discovery.cpp
     src/latency_policy.cpp
+    src/path_selector.cpp
     src/room_server.cpp
     src/room_security.cpp
     src/secure_envelope.cpp

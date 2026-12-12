@@ -2,7 +2,6 @@
 if(NOT CMAKE_BUILD_EARLY_EXPANSION)
     get_filename_component(JAMZERO_ROOT ${CMAKE_CURRENT_LIST_DIR}/../../.. ABSOLUTE)
     set(CMAKE_CXX_STANDARD 17)
-    set(JAMZERO_WITH_RTNEURAL OFF CACHE BOOL "" FORCE)
     # int16 WaveNet models run on the PIE kernels of wavenet_int16_pie.cpp (the portable int16 kernel is about 5x slower than float32 here)
     set(JAMZERO_WAVENET_INT16 ON CACHE BOOL "" FORCE)
     # AoO's client: rooms on an AoO server over the Internet (relay.jamzero.audio)

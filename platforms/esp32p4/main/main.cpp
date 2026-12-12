@@ -1844,7 +1844,7 @@ void controlTaskMain(void*) {
     vTaskDelay(pdMS_TO_TICKS(50));
     runBurst(400, "audio (no neural chain)");
     pass &= command("change_mode guitar", Command::changeMode(DeviceMode::Guitar));
-    pass &= command("select_preset lstm12-cab", Command::selectPreset(0));
+    pass &= command("select_preset fir-crunch", Command::selectPreset(0));
     vTaskDelay(pdMS_TO_TICKS(50));
 
     // 2. Paced run with changes while audio is flowing
@@ -1852,7 +1852,7 @@ void controlTaskMain(void*) {
     a.output.resetPeak();
     startPacing();
     vTaskDelay(pdMS_TO_TICKS(1000));
-    pass &= command("select_preset lstm12-amp", Command::selectPreset(1));
+    pass &= command("select_preset fir-lead", Command::selectPreset(1));
     vTaskDelay(pdMS_TO_TICKS(1000));
     pass &= command("set_volume -12 dB", Command::setVolume(-12.0f));
     vTaskDelay(pdMS_TO_TICKS(1000));
@@ -1860,10 +1860,10 @@ void controlTaskMain(void*) {
     vTaskDelay(pdMS_TO_TICKS(1000));
     pass &= command("select_preset 999 (invalid)", Command::selectPreset(999), CommandStatus::InvalidArgument);
     pass &= command("change_mode guitar", Command::changeMode(DeviceMode::Guitar));
-    pass &= command("select_preset lstm12-cab", Command::selectPreset(0));
+    pass &= command("select_preset fir-crunch", Command::selectPreset(0));
     vTaskDelay(pdMS_TO_TICKS(2000));
     stopPacing();
-    printStats("paced (lstm12)", a.stats, a.budgetCycles);
+    printStats("paced (fir-crunch)", a.stats, a.budgetCycles);
     const uint64_t late = a.lateBlocks.load();
     std::printf("  blocks played: %u frames, wake-ups with a backlog: %u, peak %.3f, datagrams sent: %u\n",
                 static_cast<unsigned>(a.output.frames()), static_cast<unsigned>(late), a.output.peak(),

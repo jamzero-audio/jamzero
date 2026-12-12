@@ -711,7 +711,7 @@ One firmware; the mode is configuration (it selects the audio graph, controls an
   - The makeup never pushes a pick past full scale (times the volume): what comes before the gain follows, at most 16 samples, is clipped.
   - Gain computed every 8 samples in dB, ramped over the next 8, the same at any block size; no latency, 88 bytes of state. One channel (a
     stereo input is folded to mono). It raises the noise between notes by the makeup; the noise block before it counts that gain
-    (`followingGainDb`). Cost ASSUMED 3% of the block in `stageLoad`, not measured on the P4. `test_stages`.
+    (`followingGainDb`). Cost on the P4: 2.2% of a block. `test_stages`.
 - Stereo chain: `StageEffect::stereoOutput` marks an effect whose first two output channels differ (the three reverbs only). `GuitarChain` runs the fixed stages
   (trim, gate, amp, cab, EQ) on the first channel alone; the stages get two channels, and `StageSlot::setStereoInput` / `stereoOutput` tell whether they
   differ. A mono effect after a stereo one hears their mean (`StageSlot` writes it into the first channel and copies the effect's output to the others),

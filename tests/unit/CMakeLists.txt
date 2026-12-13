@@ -58,3 +58,4 @@ jamzero_add_test(test_audio_shield SOURCES test_audio_shield.cpp LIBS jamzero::s
 if(JAMZERO_BUILD_UI)
     jamzero_add_test(test_ui_presenter SOURCES test_ui_presenter.cpp LIBS jamzero::ui_core jamzero::notices)
 endif()
+target_compile_definitions(test_stages PRIVATE JAMZERO_CENTAUR_FIXTURE_DIR="${CMAKE_SOURCE_DIR}/tests/fixtures/centaur")

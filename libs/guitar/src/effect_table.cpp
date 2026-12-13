@@ -215,6 +215,11 @@ const EffectInfo kStages[static_cast<int>(dsp::StageType::Count)] = {
      {{"Speed", "", 0.0f, 10.0f, 0.1f, "speed", 6.0f},
       {"Depth", "", 0.0f, 10.0f, 0.1f, "depth", 6.0f},
       {"Wave", "", 0.0f, 1.0f, 1.0f, "wave", 0.0f, kWaveLabels}}},
+    // Order of dsp::CentaurEffect::Param
+    {"centaur", "Centaur", true, EffectNeeds::Nothing, 3,
+     {{"Gain", "", 0.0f, 10.0f, 0.1f, "gain", 4.0f},
+      {"Treble", "", 0.0f, 10.0f, 0.1f, "treble", 5.0f},
+      {"Output", "", 0.0f, 10.0f, 0.1f, "output", 2.5f}}},
 };
 
 // The amp row with the knobs of the one kind of model that has some
@@ -477,7 +482,8 @@ const std::vector<StageCategory>& stageCategories() noexcept { return kCategorie
 const StageCategory& stageCategory(dsp::StageType type) noexcept {
     switch (type) {
         case dsp::StageType::FuzzMaker:
-        case dsp::StageType::TrebleBooster: return kCategories[0];
+        case dsp::StageType::TrebleBooster:
+        case dsp::StageType::Centaur: return kCategories[0];
         case dsp::StageType::DelaySingle:
         case dsp::StageType::DelayDual:
         case dsp::StageType::DelayTwoTap:
@@ -512,6 +518,7 @@ const char* stageModelName(dsp::StageType type) noexcept {
         case dsp::StageType::Phaser90: return "Phaser 90";
         case dsp::StageType::Chorus: return "Chorus";
         case dsp::StageType::Tremolo: return "Tremolo";
+        case dsp::StageType::Centaur: return "Centaur";
         default: return "";
     }
 }

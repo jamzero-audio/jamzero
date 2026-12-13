@@ -1330,6 +1330,7 @@ float stageLoad(dsp::StageType type) {
         case dsp::StageType::Phaser90:
         case dsp::StageType::Chorus: return 0.05f;
         case dsp::StageType::Tremolo: return 0.02f;
+        case dsp::StageType::Centaur: return 0.12f;
         case dsp::StageType::FuzzMaker:  // not built here (95 to 114% of a block)
         case dsp::StageType::Count: break;
     }

@@ -14,10 +14,6 @@ constexpr float kLowestCornerHz = 150.0f, kCornerRange = 20.0f;  // 150 Hz (near
 constexpr float kFizzHz = 9000.0f;
 constexpr float kDcHz = 15.0f;
 
-// Elliptic polyphase half-bands (Valenzuela and Constantinides): 63 dB from 0.29 of the higher rate, 44 dB from 0.4
-constexpr float kOuter[5] = {0.091568949f, 0.309729602f, 0.550548128f, 0.754282163f, 0.920493704f};
-constexpr float kInner[2] = {0.190465904f, 0.660093643f};
-
 // Cubic soft clip, flat from 1.5 on, around a bias: one side saturates before the other, which gives the even harmonics
 constexpr float cubic(float x) noexcept { return x - (4.0f / 27.0f) * x * x * x; }
 constexpr float kBias = 0.35f;
@@ -45,8 +41,10 @@ void TrebleBoosterEffect::prepare(uint32_t sampleRate, uint32_t) {
 
 void TrebleBoosterEffect::reset() noexcept {
     low_ = fizz_ = dc_ = 0.0f;
-    outerUp_ = outerDown_ = {};
-    innerUp_ = innerDown_ = {};
+    outerUp_.reset();
+    outerDown_.reset();
+    innerUp_.reset();
+    innerDown_.reset();
     first_ = true;
 }
 
@@ -78,15 +76,13 @@ void TrebleBoosterEffect::process(const ConstAudioBlock& input, AudioBlock& outp
 
         // Up to twice the rate, then each of the two samples through the curve at four times the rate
         float two[2];
-        two[0] = outerUp_[4].run(kOuter[4], outerUp_[2].run(kOuter[2], outerUp_[0].run(kOuter[0], x)));
-        two[1] = outerUp_[3].run(kOuter[3], outerUp_[1].run(kOuter[1], x));
+        outerUp_.up(x, two[0], two[1]);
         for (float& s : two) {
-            const float a = germanium(innerUp_[0].run(kInner[0], s));
-            const float b = germanium(innerUp_[1].run(kInner[1], s));
-            s = 0.5f * (innerDown_[0].run(kInner[0], b) + innerDown_[1].run(kInner[1], a));
+            float a, b;
+            innerUp_.up(s, a, b);
+            s = innerDown_.down(germanium(a), germanium(b));
         }
-        const float y = 0.5f * (outerDown_[4].run(kOuter[4], outerDown_[2].run(kOuter[2], outerDown_[0].run(kOuter[0], two[1]))) +
-                                outerDown_[3].run(kOuter[3], outerDown_[1].run(kOuter[1], two[0])));
+        const float y = outerDown_.down(two[0], two[1]);
 
         fizz_ += fizzStep_ * (y - fizz_);
         dc_ += dcStep_ * (fizz_ - dc_);

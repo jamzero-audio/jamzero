@@ -2,6 +2,7 @@
 
 #include <algorithm>
 
+#include "jamzero/dsp/centaur_effect.hpp"
 #include "jamzero/dsp/chorus_effect.hpp"
 #include "jamzero/dsp/compressor_effect.hpp"
 #include "jamzero/dsp/delay_effect.hpp"
@@ -57,6 +58,7 @@ std::unique_ptr<StageEffect> makeStageEffect(StageType type) {
         case StageType::Phaser90: return std::make_unique<PhaserEffect>();
         case StageType::Chorus: return std::make_unique<ChorusEffect>();
         case StageType::Tremolo: return std::make_unique<TremoloEffect>();
+        case StageType::Centaur: return std::make_unique<CentaurEffect>();
         default: return std::make_unique<NullEffect>();
     }
 }

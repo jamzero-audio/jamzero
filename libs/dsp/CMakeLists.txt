@@ -21,6 +21,7 @@ add_library(jamzero_dsp STATIC
     src/phaser_effect.cpp
     src/chorus_effect.cpp
     src/tremolo_effect.cpp
+    src/centaur_effect.cpp
     src/stage_slot.cpp
     src/stage_registry.cpp
     src/rate_converter.cpp

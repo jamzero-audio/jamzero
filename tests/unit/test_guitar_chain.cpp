@@ -320,6 +320,7 @@ TEST_CASE("moveStage moves a stage within its zone and across the amp when the o
     CHECK(stageTypeFromId("phaser_90") == dsp::StageType::Phaser90);
     CHECK(stageCategory(dsp::StageType::Phaser90).id == std::string("modulation"));
     CHECK(stageMainParams(dsp::StageType::Phaser90) == 1);
+    CHECK(stageCategory(stageTypeFromId("centaur")).id == std::string("drive"));
     for (const char* id : {"chorus", "tremolo"}) {
         CHECK(stageCategory(stageTypeFromId(id)).id == std::string("modulation"));
         CHECK(stageMainParams(stageTypeFromId(id)) == 2);

@@ -3,8 +3,10 @@
 #include <algorithm>
 #include <cmath>
 #include <complex>
+#include <fstream>
 #include <vector>
 
+#include "jamzero/dsp/centaur_effect.hpp"
 #include "jamzero/dsp/chorus_effect.hpp"
 #include "jamzero/dsp/compressor_effect.hpp"
 #include "jamzero/dsp/delay_effect.hpp"
@@ -1908,4 +1910,98 @@ TEST_CASE("chorus and tremolo play the same at any block size, take knob changes
         CHECK(guard.allocations() == 0);
         CHECK(worst < 0.025f);  // the tone itself steps by 0.013 a sample, 0.018 with both at their loudest
     }
+}
+
+namespace {
+
+std::vector<float> centaur(const std::vector<float>& in, const dsp::StageParams& params, uint32_t blockSize = kBlock) {
+    dsp::CentaurEffect fx;
+    return runStereo(fx, in, params, blockSize).first;
+}
+
+}  // namespace
+
+TEST_CASE("the Centaur follows a simulation of its whole circuit") {
+    struct Run { const char* name; float gain, treble; };
+    for (const Run& run : {Run{"pluck_g0.0_t0.5_a0.3", 0, 5}, Run{"pluck_g0.4_t0.5_a0.3", 4, 5}, Run{"pluck_g0.5_t1.0_a0.1", 5, 10}, Run{"pluck_g1.0_t0.5_a1.0", 10, 5}}) {
+        // Input and output in volts, from ngspice (reference.py in the same folder)
+        std::ifstream file(std::string(JAMZERO_CENTAUR_FIXTURE_DIR) + "/" + run.name + ".f32", std::ios::binary);
+        std::vector<float> in, wanted;
+        for (float pair[2]; file.read(reinterpret_cast<char*>(pair), sizeof(pair));) {
+            in.push_back(pair[0] / dsp::CentaurEffect::kVoltsFullScale);
+            wanted.push_back(pair[1]);
+        }
+        REQUIRE(in.size() > 4000);
+        const auto out = centaur(in, {run.gain, run.treble, 10.0f});
+        // The half-bands delay by about 1.7 samples in the middle of the band: compared there, between two samples
+        double best = 1e9, power = 0;
+        for (double delay = 1.0; delay < 2.5; delay += 0.05) {
+            const auto whole = static_cast<size_t>(delay);
+            const double t = delay - static_cast<double>(whole);
+            double error = 0;
+            power = 0;
+            for (size_t i = 8; i + 8 < in.size(); ++i) {
+                const double a = out[i + whole - 1], b = out[i + whole], c = out[i + whole + 1], d = out[i + whole + 2];
+                const double c1 = 0.5 * (c - a), c3 = 1.5 * (b - c) + 0.5 * (d - a), c2 = a - b + c1 - c3;
+                const double y = (((c3 * t + c2) * t + c1) * t + b) * dsp::CentaurEffect::kVoltsFullScale * 1.056;  // the output pot's divider undone
+                error += (y - wanted[i]) * (y - wanted[i]);
+                power += static_cast<double>(wanted[i]) * wanted[i];
+            }
+            best = std::min(best, error);
+        }
+        MESSAGE(std::string(run.name) << ": error " << 10 * std::log10(best / power) << " dB");
+        CHECK(10 * std::log10(best / power) < -38.0);
+    }
+}
+
+TEST_CASE("the Centaur keeps its aliases low at full gain") {
+    // Partials sit at the multiples of the tone, everything else is folded. 0.05 is already loud for a guitar up there, 0.3 is the worst case
+    const double hz = 2500.0 + 1.0 / 3.0;
+    for (const auto& [level, limit] : {std::pair{0.05, -45.0}, std::pair{0.3, -35.0}}) {
+        const auto out = centaur(sine(hz, 2.0, level), {10.0f, 5.0f, 2.0f});
+        double worst = 0;
+        const double tone = tonePower(out, hz);
+        for (int k = 3; k < 60; k += 2) {
+            double folded = std::fmod(hz * k, 48000.0);
+            if (folded > 24000.0) folded = 48000.0 - folded;
+            if (hz * k > 24000.0 && folded < 20000.0) worst = std::max(worst, tonePower(out, folded));
+        }
+        MESSAGE("level " << level << ": strongest alias " << 10 * std::log10(worst / tone) << " dB");
+        CHECK(10 * std::log10(worst / tone) < limit);
+    }
+}
+
+TEST_CASE("the Centaur plays the same at any block size, glides its knobs, rests in silence and does not allocate") {
+    const auto in = note(196.0, 0.5);
+    const auto a = centaur(in, {7.0f, 6.0f, 3.0f}), b = centaur(in, {7.0f, 6.0f, 3.0f}, 13);
+    for (size_t i = 0; i < in.size(); ++i) REQUIRE(a[i] == b[i]);
+    for (float y : centaur(std::vector<float>(kRate / 10, 0.0f), {10.0f, 10.0f, 10.0f})) REQUIRE(y == 0.0f);
+
+    dsp::CentaurEffect fx;
+    fx.prepare(kRate, kBlock);
+    const auto tone = sine(110.0, 2.0, 0.3);
+    float last = 0.0f, worst = 0.0f, steady = 0.0f;
+    for (float y : centaur(tone, {10.0f, 10.0f, 2.0f})) {
+        steady = std::max(steady, std::fabs(y - last));
+        last = y;
+    }
+    last = 0.0f;
+    testkit::AllocGuard guard;
+    for (size_t offset = 0; offset + kBlock <= tone.size(); offset += kBlock) {
+        float block[kBlock];
+        for (uint32_t i = 0; i < kBlock; ++i) block[i] = tone[offset + i];
+        float* chans[1] = {block};
+        AudioBlock io{chans, 1, kBlock, offset};
+        const float knob = (offset / 4800) % 2 == 0 ? 10.0f : 0.0f;
+        fx.process(io, io, {knob, knob, 2.0f});
+        for (float y : block) {
+            REQUIRE(std::isfinite(y));
+            worst = std::max(worst, std::fabs(y - last));
+            last = y;
+        }
+    }
+    const auto allocations = guard.allocations();  // before the message, which allocates
+    CHECK(allocations == 0);
+    MESSAGE("largest step: " << steady << " steady, " << worst << " while the knobs jump");
+    CHECK(worst < 1.5f * steady);
 }

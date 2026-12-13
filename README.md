@@ -44,7 +44,7 @@ No subscription, no account: rooms run on your local network without any server,
 
 **Effects** (up to four before and four after the amp, reorderable)
 - Pitch: a two-voice whammy and harmonizer, and a step pitch sequencer.
-- Drive: Treble Booster, and Fuzz Maker, a transient circuit simulation (computer only: too heavy for the pedal).
+- Drive: Centaur (an overdrive modelled on the circuit of the well-known pedal), Treble Booster, and Fuzz Maker, a transient circuit simulation (computer only: too heavy for the pedal).
 - Delay: Single, Dual, TwoTap, Serial TwoTap and Rhythm, sharing modulation, flutter, grit, ducking, swell, reverse, infinity and freeze.
 - Reverb: Reverb, Ambience and Spring (after J. Parker's efficient dispersion structures), all three in stereo.
 - Mod: Phaser 90 (a four-stage phaser with one Speed knob), a stereo Chorus and a Tremolo.

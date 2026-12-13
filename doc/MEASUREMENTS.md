@@ -639,6 +639,24 @@ Host, 48 kHz, synthetic tones (`test_stages`), over a sweep at speed 4: a 500 Hz
 version and from 2.1 down to -17.8 dB in the Block version, a 1 kHz tone from 0.0 to -48.2 and from 2.1 to -17.8 dB. Not measured on the P4,
 not compared with the pedal, not listened to.
 
+### Centaur
+
+Host, 48 kHz, against ngspice on the whole circuit with the same diodes and op amp limits. Error is what is left once the constant
+delay of the half-bands (about 1.7 samples) is taken out, over the first 100 ms of a plucked 110 Hz note (`test_stages`):
+
+| Gain | Treble | Input peak factor | Error |
+|---|---|---|---|
+| 0 | 5 | 0.3 V | -57 dB |
+| 4 | 5 | 0.3 V | -50 dB |
+| 5 | 10 | 0.1 V | -45 dB |
+| 10 | 5 | 1.0 V | -44 dB |
+
+On 14 longer notes (gain 0 to 10, 0.05 to 1 V) the energy from 60 Hz to 4 kHz is within 0.21 dB of ngspice's. Tried first without the path from the
+diodes through R15 and C11 to the gain pot: -2.0 to -2.8 dB between 1 and 4 kHz at gain 3 to 6, right at 0 and 10.
+Aliasing at gain 10, strongest folded partial against the tone: 1 kHz -75 dB at 0.05 of full scale and -50 dB at 0.3; 2.5 kHz -47 and -36 dB; 4 kHz
+-43 and -35 dB. It comes from the op amp's hard limit; four times the rate was not tried (nearly twice the cost). Not measured on the P4, not
+listened to, not compared with a real pedal.
+
 ### Chorus and tremolo
 
 Host, 48 kHz (`test_stages`). Chorus: the copy of a 1 kHz tone moves by -41.0 to +40.0 cents at depth 10 and -20.4 to +20.1 at 5 (speed 6;

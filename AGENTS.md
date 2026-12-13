@@ -720,6 +720,21 @@ One firmware; the mode is configuration (it selects the audio graph, controls an
   polyphase half-bands), a fixed 9 kHz first-order high cut and a DC block. At volume 0 dB the output stays around full scale, the most a
   NAM model's input takes. All the constants are ASSUMED (no listening test). Before the amp it is meant to push it. No mix. Cost on
   the P4: 4.1% of a block. `test_stages`.
+- Centaur (`CentaurEffect`, `StageType::Centaur`, key `centaur`, category Drive): Gain, Treble, Output (0..10), the overdrive whose gain knob also
+  mixes the clean sound in, after its published schematic (two independent analyses agree on every part value). The whole circuit but the input
+  buffer (a 1.6 Hz high-pass, left out) and the bypass.
+  - Linear networks: solved by hand with trapezoidal capacitors, one state per capacitor, so a knob can move at any time (stepped every 16 samples
+    over 20 ms). Gain op amp: the same at twice the rate, saturating with its capacitors (the output stuck at the supply drives them). Diodes: a wave
+    digital filter at twice the rate whose root, the antiparallel pair, is a 512-step table (its port resistance never changes): no exponential or
+    iteration while it plays.
+  - The two clean paths go through `HalfBand::through`, the exact delay of the half-bands (`dsp/half_band.hpp`, shared with the treble booster), and
+    meet the saturated one in phase. The treble of the diodes that R15 and C11 bring back to the second half of the gain pot counts: without it the
+    middle of the knob loses 2 to 6 dB above 1 kHz.
+  - Full scale is 1.414 V (the codec's 1 Vrms). Output 10 is the pedal's own maximum, about 18 dB above its input at gain 0: the default is 2.5.
+  - ASSUMED: the diodes (Is 2.6 uA, N 1.6, 6.5 ohm: 0.25 V at 1 mA, as those picked for this circuit measure) and the op amps' swing (1.5 V short
+    of the supplies). Not modelled: part tolerances, the op amps' speed and noise. No listening test, no comparison with a real pedal.
+  - Checked against ngspice: `tests/fixtures/centaur/reference.py` holds the netlist and writes the reference runs; `test_stages`. Cost on the P4
+    ASSUMED 12% of a block, not measured.
 - Phaser 90 (`PhaserEffect`, `StageType::Phaser90`, key `phaser_90`, category Mod): after the one-knob JFET phasers. Four first-order allpasses
   swept together, mixed with the dry signal in equal parts: two notches 2.5 octaves apart. Speed (0.1 to 8 Hz) is the only control shown; Version
   in More settings: Script (no feedback, softer) or Block (default; feedback 0.35 around the four stages, solved without a delay in the loop,
@@ -747,7 +762,7 @@ One firmware; the mode is configuration (it selects the audio graph, controls an
   absent keys take the type's defaults. The older `whammy` and `processors.whammy` keys are gone.
 - Commands: `SetEffectType(row, type id)` puts a type on an empty slot, replaces the type of a used slot (defaults restored) or removes the stage (empty id);
   `MoveEffect(row, ±1)` moves a stage one place (`guitar::moveStage`: within its zone, across the amp at the edge when the other zone has room). The rows
-  then change; `EffectState::zone` / `position` let a surface follow a stage. Types belong to a category (`guitar::stageCategories`: Drive (Fuzz Maker, Treble Booster), Delay, Pitch (Pitch and Sequencer), Reverb (Reverb, Ambience and Spring), Mod (Phaser 90, Chorus, Tremolo), Dynamics (Compressor);
+  then change; `EffectState::zone` / `position` let a surface follow a stage. Types belong to a category (`guitar::stageCategories`: Drive (Fuzz Maker, Treble Booster, Centaur), Delay, Pitch (Pitch and Sequencer), Reverb (Reverb, Ambience and Spring), Mod (Phaser 90, Chorus, Tremolo), Dynamics (Compressor);
   `EffectTypeInfo::category`, `categoryName`, `model`) and the controller lists them grouped by category; `stageMainParams` gives the controls a page shows
   first (a delay's own, the Fuzz Maker's five knobs, the Compressor's three, the Phaser 90's speed, the Chorus's and the Tremolo's speed and depth).
 - The Fuzz Maker is left out of the P4 firmware (`JAMZERO_FUZZ_MAKER` OFF in its CMake; `dsp::stageTypeBuilt`): it does
@@ -764,7 +779,7 @@ One firmware; the mode is configuration (it selects the audio graph, controls an
   stages accepted in the last 2 s count until the smoothed load shows them. The P4 sets both (`stageLoad` in `main.cpp`: the
   stage cost table, rounded up); the desktop and the plugin leave the guard off. Not guarded: a preset whose stages do not fit
   (selected as saved), a model or cab change (`SetModel`, `SetCabinet`).
-- Not built: a flanger, a rotary speaker, an expression pedal, other circuit simulations than the Fuzz Maker.
+- Not built: a flanger, a rotary speaker, an expression pedal, other circuit simulations than the Fuzz Maker and the Centaur.
 
 ## Editing and saving presets
 

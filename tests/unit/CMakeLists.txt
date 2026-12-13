@@ -59,4 +59,5 @@ if(JAMZERO_BUILD_UI)
     jamzero_add_test(test_ui_presenter SOURCES test_ui_presenter.cpp LIBS jamzero::ui_core jamzero::notices)
 endif()
 target_compile_definitions(test_stages PRIVATE JAMZERO_CENTAUR_FIXTURE_DIR="${CMAKE_SOURCE_DIR}/tests/fixtures/centaur"
-    JAMZERO_SCREAMER_FIXTURE_DIR="${CMAKE_SOURCE_DIR}/tests/fixtures/screamer")
+    JAMZERO_SCREAMER_FIXTURE_DIR="${CMAKE_SOURCE_DIR}/tests/fixtures/screamer"
+    JAMZERO_BIG_FUZZ_FIXTURE_DIR="${CMAKE_SOURCE_DIR}/tests/fixtures/big_fuzz")

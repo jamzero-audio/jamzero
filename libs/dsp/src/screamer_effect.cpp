@@ -24,6 +24,7 @@ constexpr ScreamerEffect::Parts kScreamer = {20e-9f, 1000.0f, 510e3f, 1e-6f, 10e
 constexpr ScreamerEffect::Parts kSuperDrive = {47e-9f, 10e3f, 470e3f, 18e-9f, 100e3f, 4700.0f, 47e-9f, 33e3f, 1e6f, 47e-12f, 2, 1,
                                                10e3f, 18e-9f, 0.0f, 20e3f, 470.0f, 27e-9f, 10e3f, 10e-9f, 10e3f, 4700.0f, false};
 constexpr float kEnd = 1.0f;  // what is left of a pot at the end of its track (ohm)
+constexpr float kTableAmps = 1.2e-3f;  // more than a full-scale step sends
 
 // Silicon diode: the 1N4148's usual model
 constexpr float kIs = 2.52e-9f, kNVt = 1.752f * 0.02585f, kRs = 0.568f;
@@ -58,25 +59,20 @@ void ScreamerEffect::prepare(uint32_t sampleRate, uint32_t) {
 
     // The feedback's voltage against the current sent into C4, R5 and the diodes: each point by bisection on the junctions
     const float g = g4_ + 1.0f / parts_.r5;
-    for (size_t way = 0; way < table_.size(); ++way) {
-        const auto ahead = static_cast<float>(way == 0 ? parts_.diodesUp : parts_.diodesDown), behind = static_cast<float>(way == 0 ? parts_.diodesDown : parts_.diodesUp);
+    feedback_.fill(kTableAmps, [&](float amps) {
+        const float sign = amps < 0.0f ? -1.0f : 1.0f;
+        const auto ahead = static_cast<float>(amps < 0.0f ? parts_.diodesDown : parts_.diodesUp), behind = static_cast<float>(amps < 0.0f ? parts_.diodesUp : parts_.diodesDown);
         const auto pair = [=](float v) { return kIs * (std::exp(v / (ahead * kNVt)) - std::exp(-v / (behind * kNVt))); };
         const float rs = ahead * kRs;
-        for (int i = 0; i <= kTable; ++i) {
-            const float amps = kTableAmps * static_cast<float>(i) / kTable;
-            float a = 0.0f, b = 0.8f * ahead;
-            for (int k = 0; k < 24; ++k) {
-                const float v = 0.5f * (a + b);
-                (g * (v + rs * pair(v)) + pair(v) < amps ? a : b) = v;
-            }
+        float a = 0.0f, b = 0.8f * ahead;
+        for (int k = 0; k < 24; ++k) {
             const float v = 0.5f * (a + b);
-            const float slope = kIs / kNVt * (std::exp(v / (ahead * kNVt)) / ahead + std::exp(-v / (behind * kNVt)) / behind), rise = 1.0f + rs * slope;
-            const auto at = static_cast<size_t>(2 * i);
-            table_[way][at] = v + rs * pair(v);
-            table_[way][at + 1] = (kTableAmps / kTable) * rise / (g * rise + slope);
+            (g * (v + rs * pair(v)) + pair(v) < sign * amps ? a : b) = v;
         }
-        table_[way][0] = 0.0f;  // silence stays silence
-    }
+        const float v = amps == 0.0f ? 0.0f : 0.5f * (a + b);  // silence stays silence
+        const float slope = kIs / kNVt * (std::exp(v / (ahead * kNVt)) / ahead + std::exp(-v / (behind * kNVt)) / behind), rise = 1.0f + rs * slope;
+        return CurveTable<1024>::Point{sign * (v + rs * pair(v)), rise / (g * rise + slope)};
+    });
     reset();
 }
 
@@ -103,20 +99,11 @@ void ScreamerEffect::setTone(float tone) noexcept {
 
 // Solves (g - spare) v + diodes(v) = amps from the table of g v + diodes(v): v = table(amps + spare v), by Newton's method
 inline float ScreamerEffect::clip(float amps) noexcept {
-    constexpr float kPerAmp = kTable / kTableAmps;
     const float feed = amps + s4_;
     float v = volts_;
     for (int k = 0; k < 2; ++k) {
-        const float x = feed + spare_ * v;
-        const float at = std::min(std::fabs(x) * kPerAmp, static_cast<float>(kTable) - 0.001f);
-        const int i = static_cast<int>(at);
-        const float t = at - static_cast<float>(i);
-        const float* p = &table_[x < 0.0f ? 1 : 0][static_cast<size_t>(2 * i)];
-        const float rise = p[2] - p[0];
-        const float c2 = 3.0f * rise - 2.0f * p[1] - p[3], c3 = p[1] + p[3] - 2.0f * rise;
-        const float y = p[0] + t * (p[1] + t * (c2 + t * c3));
-        const float slope = kPerAmp * (p[1] + t * (2.0f * c2 + t * 3.0f * c3));
-        v -= (v - (x < 0.0f ? -y : y)) / (1.0f - spare_ * slope);
+        const auto [y, slope] = feedback_.at(feed + spare_ * v);
+        v -= (v - y) / (1.0f - spare_ * slope);
     }
     volts_ = v;
     s4_ = 2.0f * g4_ * v - s4_;

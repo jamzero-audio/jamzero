@@ -234,6 +234,9 @@ const EffectInfo kStages[static_cast<int>(dsp::StageType::Count)] = {
      {{"Drive", "", 0.0f, 10.0f, 0.1f, "drive", 4.0f}, {"Tone", "", 0.0f, 10.0f, 0.1f, "tone", 5.0f}, {"Level", "", 0.0f, 10.0f, 0.1f, "level", 6.0f}}},
     {"super_drive", "Super drive", true, EffectNeeds::Nothing, 3,
      {{"Drive", "", 0.0f, 10.0f, 0.1f, "drive", 4.0f}, {"Tone", "", 0.0f, 10.0f, 0.1f, "tone", 5.0f}, {"Level", "", 0.0f, 10.0f, 0.1f, "level", 4.0f}}},
+    // Order of dsp::BigFuzzEffect::Param
+    {"big_fuzz", "Big fuzz", true, EffectNeeds::Nothing, 3,
+     {{"Sustain", "", 0.0f, 10.0f, 0.1f, "sustain", 6.0f}, {"Tone", "", 0.0f, 10.0f, 0.1f, "tone", 5.0f}, {"Volume", "", 0.0f, 10.0f, 0.1f, "volume", 3.0f}}},
 };
 
 // The amp row with the knobs of the one kind of model that has some
@@ -499,6 +502,7 @@ const StageCategory& stageCategory(dsp::StageType type) noexcept {
         case dsp::StageType::TrebleBooster:
         case dsp::StageType::Screamer:
         case dsp::StageType::SuperDrive:
+        case dsp::StageType::BigFuzz:
         case dsp::StageType::Centaur: return kCategories[0];
         case dsp::StageType::DelaySingle:
         case dsp::StageType::DelayDual:
@@ -539,6 +543,7 @@ const char* stageModelName(dsp::StageType type) noexcept {
         case dsp::StageType::Equalizer: return "Equalizer";
         case dsp::StageType::Screamer: return "Screamer";
         case dsp::StageType::SuperDrive: return "Super Drive";
+        case dsp::StageType::BigFuzz: return "Big Fuzz";
         default: return "";
     }
 }

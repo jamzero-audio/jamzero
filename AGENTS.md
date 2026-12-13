@@ -748,6 +748,17 @@ One firmware; the mode is configuration (it selects the audio graph, controls an
     usual model. Left out: the buffers (but for their high-passes), the op amp's speed, swing and noise. No listening test, no comparison
     with a real pedal.
   - Checked against ngspice: `tests/fixtures/screamer/reference.py`, `test_stages`. Cost on the P4: 7.8% of a block each.
+- Big Fuzz (`BigFuzzEffect`, `StageType::BigFuzz`, key `big_fuzz`, category Drive): Sustain, Tone, Volume (0..10), the sustaining four-transistor fuzz,
+  after its published schematic (the values of the modern reissues). The whole circuit: booster, sustain pot, two transistor stages with a
+  diode pair in their feedback, the tone control (a fade from a low-pass to a high-pass: the mids dip in the middle), the output stage.
+  - Everything up to the tone control runs at twice the rate, around the quiescent point solved in `prepare` (so silence is exactly zero). Each of the
+    three stages is one equation in one unknown (base less collector) from two tables (`dsp/curve_table.hpp`, shared with the Screamer: the
+    transistor with its emitter resistor, the diodes with the feedback) and two Newton steps (eight give the same output). A stage sees the next
+    one's base half a sample late; the coupling capacitors are explicit (time constants of 1 ms or more).
+  - ASSUMED: the transistors (Is 1e-14, gain 590) and diodes are the usual models, the pots are linear; the booster saturates 0.6 V from
+    base to collector; the output stage is linear. Left out: the transistors' own capacitances and noise. No listening test, no comparison
+    with a real pedal. It brings up whatever is quiet, noise included: keep the noise reduction on.
+  - Checked against ngspice: `tests/fixtures/big_fuzz/reference.py`, `test_stages`. Cost on the P4: ASSUMED 18% of a block, not measured.
 - Phaser 90 (`PhaserEffect`, `StageType::Phaser90`, key `phaser_90`, category Mod): after the one-knob JFET phasers. Four first-order allpasses
   swept together, mixed with the dry signal in equal parts: two notches 2.5 octaves apart. Speed (0.1 to 8 Hz) is the only control shown; Version
   in More settings: Script (no feedback, softer) or Block (default; feedback 0.35 around the four stages, solved without a delay in the loop,
@@ -781,7 +792,7 @@ One firmware; the mode is configuration (it selects the audio graph, controls an
   absent keys take the type's defaults. The older `whammy` and `processors.whammy` keys are gone.
 - Commands: `SetEffectType(row, type id)` puts a type on an empty slot, replaces the type of a used slot (defaults restored) or removes the stage (empty id);
   `MoveEffect(row, ±1)` moves a stage one place (`guitar::moveStage`: within its zone, across the amp at the edge when the other zone has room). The rows
-  then change; `EffectState::zone` / `position` let a surface follow a stage. Types belong to a category (`guitar::stageCategories`: Drive (Fuzz Maker, Treble Booster, Centaur, Screamer, Super Drive), Delay, Pitch (Pitch and Sequencer), Reverb (Reverb, Ambience and Spring), Mod (Phaser 90, Chorus, Tremolo), Dynamics (Compressor; "Dyn" on the screen), EQ (Equalizer);
+  then change; `EffectState::zone` / `position` let a surface follow a stage. Types belong to a category (`guitar::stageCategories`: Drive (Fuzz Maker, Treble Booster, Centaur, Screamer, Super Drive, Big Fuzz), Delay, Pitch (Pitch and Sequencer), Reverb (Reverb, Ambience and Spring), Mod (Phaser 90, Chorus, Tremolo), Dynamics (Compressor; "Dyn" on the screen), EQ (Equalizer);
   `EffectTypeInfo::category`, `categoryName`, `model`) and the controller lists them grouped by category; `stageMainParams` gives the controls a page shows
   first (a delay's own, the Fuzz Maker's five knobs, the Compressor's three, the Phaser 90's speed, the Chorus's and the Tremolo's speed and depth, the
   Equalizer's three bands and volume).
@@ -799,7 +810,7 @@ One firmware; the mode is configuration (it selects the audio graph, controls an
   stages accepted in the last 2 s count until the smoothed load shows them. The P4 sets both (`stageLoad` in `main.cpp`: the
   stage cost table, rounded up); the desktop and the plugin leave the guard off. Not guarded: a preset whose stages do not fit
   (selected as saved), a model or cab change (`SetModel`, `SetCabinet`).
-- Not built: a flanger, a rotary speaker, an expression pedal, other circuit simulations than the Fuzz Maker, the Centaur, the Screamer and the Super Drive.
+- Not built: a flanger, a rotary speaker, an expression pedal, other circuit simulations than the Fuzz Maker, the Centaur, the Screamer, the Super Drive and the Big Fuzz.
 
 ## Editing and saving presets
 

@@ -2,6 +2,7 @@
 
 #include <algorithm>
 
+#include "jamzero/dsp/big_fuzz_effect.hpp"
 #include "jamzero/dsp/centaur_effect.hpp"
 #include "jamzero/dsp/chorus_effect.hpp"
 #include "jamzero/dsp/compressor_effect.hpp"
@@ -64,6 +65,7 @@ std::unique_ptr<StageEffect> makeStageEffect(StageType type) {
         case StageType::Equalizer: return std::make_unique<EqualizerEffect>();
         case StageType::Screamer: return std::make_unique<ScreamerEffect>(ScreamerEffect::Kind::Screamer);
         case StageType::SuperDrive: return std::make_unique<ScreamerEffect>(ScreamerEffect::Kind::SuperDrive);
+        case StageType::BigFuzz: return std::make_unique<BigFuzzEffect>();
         default: return std::make_unique<NullEffect>();
     }
 }

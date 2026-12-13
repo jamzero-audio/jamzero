@@ -7,6 +7,7 @@
 #include <vector>
 
 #include "jamzero/dsp/centaur_effect.hpp"
+#include "jamzero/dsp/big_fuzz_effect.hpp"
 #include "jamzero/dsp/chorus_effect.hpp"
 #include "jamzero/dsp/compressor_effect.hpp"
 #include "jamzero/dsp/delay_effect.hpp"
@@ -653,7 +654,7 @@ TEST_CASE("the pitch stage plays two voices at once") {
 TEST_CASE("a pitch voice that is switched off and on again stays clean") {
     dsp::PitchEffect fx;
     fx.prepare(kRate, kBlock);
-    const auto in = note(196.0, 3.0, 0.1);
+    const auto in = note(196.0, 3.0, 1.7);
     dsp::StageParams params = {7.0f, 50.0f, -5.0f, 0.0f, 100.0f};
     std::vector<float> out(in.size());
     for (size_t offset = 0; offset + kBlock <= in.size(); offset += kBlock) {
@@ -2239,4 +2240,102 @@ TEST_CASE("the Super Drive adds the even harmonics its three diodes make, the Sc
     MESSAGE("second harmonic: " << yellow << " dB, against " << green);
     CHECK(yellow > -30.0);
     CHECK(green < -70.0);
+}
+
+namespace {
+
+std::vector<float> bigFuzz(const std::vector<float>& in, const dsp::StageParams& params, uint32_t blockSize = kBlock) {
+    dsp::BigFuzzEffect fx;
+    return runStereo(fx, in, params, blockSize).first;
+}
+
+}  // namespace
+
+TEST_CASE("the Big Fuzz follows a simulation of its whole circuit") {
+    struct Run { const char* name; float sustain, tone; double limit; };
+    // The last run has only treble left, which the half-bands delay by more than the rest: its levels are right, its shape is not compared as closely
+    for (const Run& run : {Run{"pluck_s0.0_t0.5_a0.3", 0, 5, -45}, Run{"pluck_s0.5_t0.5_a0.1", 5, 5, -45}, Run{"pluck_s0.7_t0.2_a0.3", 7, 2, -45}, Run{"pluck_s1.0_t1.0_a0.3", 10, 10, -25}}) {
+        const double error = circuitErrorDb(std::string(JAMZERO_BIG_FUZZ_FIXTURE_DIR) + "/" + run.name + ".f32", dsp::BigFuzzEffect::kVoltsFullScale,
+                                            dsp::BigFuzzEffect::kVoltsFullScale, [&](const std::vector<float>& in) { return bigFuzz(in, {run.sustain, run.tone, 10.0f}); });
+        MESSAGE(std::string(run.name) << ": error " << error << " dB");
+        CHECK(error < run.limit);
+    }
+}
+
+TEST_CASE("the Big Fuzz sustains a note, goes from dark to bright with Tone and keeps its aliases low") {
+    // A note that decays by 26 dB comes out with a level that hardly moves
+    const auto string = note(196.0, 3.0, 1.7);
+    const auto out = bigFuzz(string, {8.0f, 5.0f, 4.0f});
+    const double fallIn = 20 * std::log10(rms(string, 0.2, 0.4) / rms(string, 2.0, 2.2)), fallOut = 20 * std::log10(rms(out, 0.2, 0.4) / rms(out, 2.0, 2.2));
+    MESSAGE("a note that falls by " << fallIn << " dB comes out falling by " << fallOut << " dB");
+    CHECK(fallOut < 0.25 * fallIn);
+
+    const auto gain = [](double hz, float tone) {
+        const auto in = sine(hz, 0.5, 2.0e-5);  // too soft to clip
+        return 20 * std::log10(rms(bigFuzz(in, {0.0f, tone, 10.0f}), 0.25, 0.5) / rms(in, 0.25, 0.5));
+    };
+    MESSAGE("soft gain at sustain 0, at 100, 800 and 3000 Hz: tone 0 " << gain(100, 0) << ", " << gain(800, 0) << ", " << gain(3000, 0) << " dB; tone 5 " << gain(100, 5) << ", "
+                                                                       << gain(800, 5) << ", " << gain(3000, 5) << "; tone 10 " << gain(100, 10) << ", " << gain(800, 10) << ", " << gain(3000, 10));
+    CHECK(gain(100, 0) > gain(100, 10) + 10);
+    CHECK(gain(3000, 10) > gain(3000, 0) + 8);
+    CHECK(gain(800, 5) < std::min(gain(800, 0), gain(800, 10)) - 3);  // the mids go down in the middle
+
+    const double hz = 2500.0 + 1.0 / 3.0;
+    for (double level : {0.05, 0.3}) {
+        const double alias = aliasDb(bigFuzz(sine(hz, 2.0, level), {10.0f, 5.0f, 4.0f}), hz);
+        MESSAGE("level " << level << ": strongest alias " << alias << " dB");
+        CHECK(alias < -30.0);
+    }
+    for (double level : {0.05, 0.1, 0.25}) {
+        auto quiet = note(196.0, 1.0);
+        for (float& x : quiet) x *= static_cast<float>(level / 0.25);
+        MESSAGE("default settings, a note at " << level << ": " << 20 * std::log10(rms(bigFuzz(quiet, {6.0f, 5.0f, 3.0f}), 0, 1) / rms(quiet, 0, 1)) << " dB");
+    }
+}
+
+TEST_CASE("the Big Fuzz plays the same at any block size, glides its knobs, rests in silence and does not allocate") {
+    const auto in = note(196.0, 0.5);
+    const auto a = bigFuzz(in, {7.0f, 6.0f, 5.0f}), b = bigFuzz(in, {7.0f, 6.0f, 5.0f}, 13);
+    for (size_t i = 0; i < in.size(); ++i) REQUIRE(a[i] == b[i]);
+    for (float y : bigFuzz(std::vector<float>(kRate / 10, 0.0f), {10.0f, 10.0f, 10.0f})) REQUIRE(y == 0.0f);
+
+    dsp::BigFuzzEffect fx;
+    fx.prepare(kRate, kBlock);
+    const auto tone = sine(110.0, 2.0, 0.3);
+    float last = 0.0f, worst = 0.0f, steady = 0.0f;
+    for (float y : bigFuzz(tone, {10.0f, 10.0f, 5.0f})) {
+        steady = std::max(steady, std::fabs(y - last));
+        last = y;
+    }
+    last = 0.0f;
+    testkit::AllocGuard guard;
+    for (size_t offset = 0; offset + kBlock <= tone.size(); offset += kBlock) {
+        float block[kBlock];
+        for (uint32_t i = 0; i < kBlock; ++i) block[i] = tone[offset + i];
+        float* chans[1] = {block};
+        AudioBlock io{chans, 1, kBlock, offset};
+        const float knob = (offset / 4800) % 2 == 0 ? 10.0f : 0.0f;
+        fx.process(io, io, {knob, knob, 5.0f});
+        for (float y : block) {
+            REQUIRE(std::isfinite(y));
+            worst = std::max(worst, std::fabs(y - last));
+            last = y;
+        }
+    }
+    const auto allocations = guard.allocations();  // before the message, which allocates
+    CHECK(allocations == 0);
+    MESSAGE("largest step: " << steady << " steady, " << worst << " while the knobs jump");
+    CHECK(worst < 1.5f * steady);
+
+    // Full-scale noise and square waves, then silence: bounded, and back to rest
+    auto harsh = noiseOf(2.0, 1.0f);
+    for (size_t i = harsh.size() / 4; i < harsh.size() / 2; ++i) harsh[i] = (i / 7) % 2 == 0 ? 1.0f : -1.0f;
+    std::fill(harsh.begin() + static_cast<long>(harsh.size() / 2), harsh.end(), 0.0f);
+    for (float sustain : {0.0f, 5.0f, 10.0f}) {
+        for (float t : {0.0f, 10.0f}) {
+            const auto out = bigFuzz(harsh, {sustain, t, 10.0f});
+            for (float y : out) REQUIRE(std::fabs(y) < 5.0f);
+            CHECK(std::fabs(out.back()) < 0.01f);
+        }
+    }
 }

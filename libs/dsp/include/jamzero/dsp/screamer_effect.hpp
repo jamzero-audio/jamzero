@@ -1,7 +1,6 @@
 #pragma once
 
-#include <array>
-
+#include "jamzero/dsp/curve_table.hpp"
 #include "jamzero/dsp/half_band.hpp"
 #include "jamzero/dsp/stage_effect.hpp"
 
@@ -34,8 +33,6 @@ public:
 
 private:
     static constexpr int kGroup = 16;             // samples between two steps of a gliding knob
-    static constexpr int kTable = 512;
-    static constexpr float kTableAmps = 1.2e-3f;  // more than a full-scale step sends
 
     void setDrive(float drive) noexcept;
     void setTone(float tone) noexcept;
@@ -61,8 +58,7 @@ private:
     float s1_ = 0, s2_ = 0, z5_ = 0, s4_ = 0, s3_ = 0, z6_ = 0, s7_ = 0, volts_ = 0;
 
     HalfBand<5> up_{kHalfBandSteep}, down_{kHalfBandSteep}, clean_{kHalfBandSteep};
-    // Voltage and slope (per step) of the feedback at drive 0, for the currents one way then the other
-    std::array<std::array<float, 2 * (kTable + 1)>, 2> table_{};
+    CurveTable<1024> feedback_;  // its voltage at drive 0 against the current sent into it
 };
 
 }  // namespace jamzero::dsp

@@ -675,6 +675,15 @@ Super Drive, the same runs: -58.4, -54.4, -48.8 and -52.2 dB of error; 6.3 dB at
 tone at 0 and 10); aliases at -56 and -41 dB; second harmonic of a 440 Hz tone at 0.1, drive 6: -27.5 dB (none from the Screamer). Not
 listened to. Cost on the board: below.
 
+### Big Fuzz
+
+Host, 48 kHz (`test_stages`). Against ngspice on a plucked 110 Hz note, the half-bands' delay taken out: error of -49.3 dB at sustain 0,
+tone 5, 0.3 V; -50.8 at 5, 5, 0.1 V; -52.2 at 7, 2, 0.3 V. At 10, 10, 0.3 V the error is -26.3 dB: only treble is left, which the half-bands
+delay by more than the rest; the level is within 0.02 dB up to 6 kHz and 0.13 dB up to 10 kHz. Eight Newton steps instead of two change
+nothing. A 196 Hz note that falls by 26.5 dB comes out falling by 1.8 dB (sustain 8). Gain of a soft tone at 800 Hz: 24.4, 16.7 and 20.3 dB
+with the tone at 0, 5 and 10. Strongest alias of a 2.5 kHz tone at full sustain: -47 dB at level 0.05, -53 dB at 0.3. Default settings:
+1.1 dB louder for a note at a peak of 0.25 of full scale, 14.4 dB at 0.05. Not measured on the P4, not listened to.
+
 ### Equalizer
 
 Host, 48 kHz, synthetic tones (`test_stages`): each band within 0.03 dB of its gain where it stands, under 0.1 dB of it away from it,
@@ -695,7 +704,7 @@ its default settings, four 5 s status lines that agree within 0.1%. No late bloc
 | Centaur | 62.9% | 71.4% | 7.4% |
 | Equalizer, flat | 56.6% | 65.7% | 1.1% |
 | Equalizer, three bands and two cuts | 58.5% | 67.0% | 3.0% |
-| Screamer | 63.3% | 71.6% | 7.8% |
+| Screamer (before its table moved to `CurveTable`) | 63.3% | 71.6% | 7.8% |
 | Super Drive | 63.3% | 72.1% | 7.8% |
 
 ### Pitch: quality and latency

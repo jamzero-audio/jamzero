@@ -637,7 +637,7 @@ the Compressor after it. Worst block 72.5%, no late block.
 
 Host, 48 kHz, synthetic tones (`test_stages`), over a sweep at speed 4: a 500 Hz tone goes from 0.0 down to -40.5 dB in the Script
 version and from 2.1 down to -17.8 dB in the Block version, a 1 kHz tone from 0.0 to -48.2 and from 2.1 to -17.8 dB. Not compared
-with the pedal, not listened to. Cost on the board: below (Phaser 90, Chorus, Tremolo and Centaur on the board).
+with the pedal, not listened to. Cost on the board: below (The later stages, on the board).
 
 ### Centaur
 
@@ -672,16 +672,16 @@ tone 5, 0.3 V; -59.0 at 4, 5, 0.1 V; -50.9 at 6, 10, 0.3 V; -58.7 at 10, 2, 1 V.
 -43 dB at 0.3. A 196 Hz note at the default settings comes out 0.6 dB lower at a peak of 0.25 of full scale, 6.4 dB louder at 0.05.
 
 Super Drive, the same runs: -58.4, -54.4, -48.8 and -52.2 dB of error; 6.3 dB at 80 Hz, 23.7 at 720 Hz, 13.5 at 5 kHz (5.5 and 23.4 with the
-tone at 0 and 10); aliases at -56 and -41 dB; second harmonic of a 440 Hz tone at 0.1, drive 6: -27.5 dB (none from the Screamer). Neither
-measured on the P4 nor listened to.
+tone at 0 and 10); aliases at -56 and -41 dB; second harmonic of a 440 Hz tone at 0.1, drive 6: -27.5 dB (none from the Screamer). Not
+listened to. Cost on the board: below.
 
 ### Equalizer
 
 Host, 48 kHz, synthetic tones (`test_stages`): each band within 0.03 dB of its gain where it stands, under 0.1 dB of it away from it,
 cuts at -3.0 dB on their frequency; with every knob jumping from one end to the other five times a second on a 196 Hz tone at -14 dBFS, what
-passes above 6 kHz stays under -65 dBFS (-41 dBFS before the coefficients moved at each sample). Not measured on the P4, not listened to.
+passes above 6 kHz stays under -65 dBFS (-41 dBFS before the coefficients moved at each sample). Not listened to. Cost on the board: below.
 
-### Phaser 90, Chorus, Tremolo and Centaur on the board
+### The later stages, on the board
 
 Board without a card nor a room (live firmware, AC30 Top Boost, no guitar played, no screen plugged in), each alone before the amp with
 its default settings, four 5 s status lines that agree within 0.1%. No late block in any of them.
@@ -693,6 +693,10 @@ its default settings, four 5 s status lines that agree within 0.1%. No late bloc
 | Phaser 90 | 57.7% | 67.0% | 2.2% |
 | Chorus | 58.5% | 68.3% | 3.0% |
 | Centaur | 62.9% | 71.4% | 7.4% |
+| Equalizer, flat | 56.6% | 65.7% | 1.1% |
+| Equalizer, three bands and two cuts | 58.5% | 67.0% | 3.0% |
+| Screamer | 63.3% | 71.6% | 7.8% |
+| Super Drive | 63.3% | 72.1% | 7.8% |
 
 ### Pitch: quality and latency
 

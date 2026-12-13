@@ -747,7 +747,7 @@ One firmware; the mode is configuration (it selects the audio graph, controls an
   - ASSUMED: the drive pots (and the Screamer's level pot) turn as the square of the knob, the others are linear; the diodes are the 1N4148's
     usual model. Left out: the buffers (but for their high-passes), the op amp's speed, swing and noise. No listening test, no comparison
     with a real pedal.
-  - Checked against ngspice: `tests/fixtures/screamer/reference.py`, `test_stages`. Cost on the P4: ASSUMED 8% of a block each, not measured.
+  - Checked against ngspice: `tests/fixtures/screamer/reference.py`, `test_stages`. Cost on the P4: 7.8% of a block each.
 - Phaser 90 (`PhaserEffect`, `StageType::Phaser90`, key `phaser_90`, category Mod): after the one-knob JFET phasers. Four first-order allpasses
   swept together, mixed with the dry signal in equal parts: two notches 2.5 octaves apart. Speed (0.1 to 8 Hz) is the only control shown; Version
   in More settings: Script (no feedback, softer) or Block (default; feedback 0.35 around the four stages, solved without a delay in the loop,
@@ -765,8 +765,8 @@ One firmware; the mode is configuration (it selects the audio graph, controls an
   chain's own EQ stays where it is, after the cabinet). Low, Mid, High (+-15 dB) and Volume; in More settings the middle's frequency (200 to
   5000 Hz), a low cut and a high cut (12 dB per octave, off at 20 Hz and 20 kHz). Shelves at 150 Hz and 3 kHz, bell Q 0.8: ASSUMED (no listening
   test). State variable filters whose knobs glide with a time constant of 8 ms; a flat band is not run, so a flat equalizer changes no sample.
-  It keeps the two sides of a stereo effect before it (`StageEffect::perChannel`) and runs one channel otherwise. Cost on the P4: ASSUMED
-  5% of a block at most, not measured. `test_stages`.
+  It keeps the two sides of a stereo effect before it (`StageEffect::perChannel`) and runs one channel otherwise. Cost on the P4: 1.1% of
+  a block flat, 3.0% with everything on. `test_stages`.
 - Stereo chain: `StageEffect::perChannel` marks an effect that treats each channel alone (the equalizer): it keeps the two sides it is given. `StageEffect::stereoOutput` marks an effect whose first two output channels differ (the three reverbs and the chorus). `GuitarChain` runs the fixed stages
   (trim, gate, amp, cab, EQ) on the first channel alone; the stages get two channels, and `StageSlot::setStereoInput` / `stereoOutput` tell whether they
   differ. A mono effect after a stereo one hears their mean (`StageSlot` writes it into the first channel and copies the effect's output to the others),

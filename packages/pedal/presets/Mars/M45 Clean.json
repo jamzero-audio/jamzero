@@ -1,0 +1,10 @@
+{
+  "schema_version": 1,
+  "id": "mars-m45-clean",
+  "name": "Mars M45 Clean",
+  "model": {
+    "path": "models/Mars/M45 Clean.json"
+  },
+  "input_trim_db": -17,
+  "output_gain_db": 11.5
+}

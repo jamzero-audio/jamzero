@@ -1,0 +1,10 @@
+{
+  "schema_version": 1,
+  "id": "mars-blues-crunch",
+  "name": "Mars Blues Crunch",
+  "model": {
+    "path": "models/Mars/Blues Crunch.json"
+  },
+  "input_trim_db": -17,
+  "output_gain_db": 11.5
+}

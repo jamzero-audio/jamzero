@@ -1,0 +1,10 @@
+{
+  "schema_version": 1,
+  "id": "mars-59-drive",
+  "name": "Mars 59 Drive",
+  "model": {
+    "path": "models/Mars/59 Drive.json"
+  },
+  "input_trim_db": -17,
+  "output_gain_db": 6.0
+}

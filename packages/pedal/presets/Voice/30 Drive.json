@@ -1,0 +1,10 @@
+{
+  "schema_version": 1,
+  "id": "voice-30-drive",
+  "name": "Voice 30 Drive",
+  "model": {
+    "path": "models/Voice/30 Drive.json"
+  },
+  "input_trim_db": -17,
+  "output_gain_db": 6.5
+}

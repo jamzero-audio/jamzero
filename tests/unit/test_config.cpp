@@ -2,6 +2,9 @@
 
 #include <algorithm>
 #include <cstring>
+#include <filesystem>
+#include <fstream>
+#include <iterator>
 #include <string>
 
 #include "jamzero/config/authoring.hpp"
@@ -793,4 +796,25 @@ TEST_CASE("The control block sets the port and an optional password") {
     CHECK_FALSE(parseDeviceConfig(R"({"schema_version": 1, "control": {"port": 70000}})", PackageLimits{}, c, nullptr));
     CHECK_FALSE(parseDeviceConfig(R"({"schema_version": 1, "control": {"key": "x"}})", PackageLimits{}, c, nullptr));
     CHECK_FALSE(parseDeviceConfig(R"({"schema_version": 1, "control": {"password": 5}})", PackageLimits{}, c, nullptr));
+}
+
+TEST_CASE("the pedal's default package loads, every preset with its model") {
+    PackageBuilder b;
+    const std::filesystem::path root(JAMZERO_PEDAL_PACKAGE_DIR);
+    for (const auto& entry : std::filesystem::recursive_directory_iterator(root)) {
+        if (!entry.is_regular_file() || entry.path().filename().string()[0] == '.') continue;
+        std::ifstream file(entry.path(), std::ios::binary);
+        b.add(entry.path().lexically_relative(root).generic_string(), std::string(std::istreambuf_iterator<char>(file), {}));
+    }
+    PackageReport report;
+    LoadedPackage pkg;
+    REQUIRE_MESSAGE(load(b, report, &pkg), report.message());
+    CHECK(report.warnings.empty());
+    REQUIRE(pkg.config.presets.size() == 9);
+    for (size_t i = 0; i < pkg.config.presets.size(); ++i) {
+        PreparedPreset prepared;
+        std::string err;
+        CHECK_MESSAGE(preparePreset(b.source, pkg, i, prepared, &err), err);
+        CHECK_FALSE(pkg.config.presets[i].folder.empty());
+    }
 }

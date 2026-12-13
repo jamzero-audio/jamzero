@@ -991,6 +991,11 @@ One firmware; the mode is configuration (it selects the audio graph, controls an
 - Limits: a found preset's model and IR are not checked before it is chosen, and it is not counted in the memory estimate of the package; files
   are not watched (the screens poll); dropping files into the folders of the card while the P4 runs is not a use case (no screen button there).
 
+- Default amps of the pedal (`packages/pedal`): nine presets on FIR amp profiles, in folders named after no brand: Fan (Super Clean), Mars (M45 Clean,
+  M45 Crunch, Blues Crunch, 59 Crunch, 59 Drive), Voice (30 Crunch, 30 Drive), Deez (D4 Lead). Amps only: no artist or song presets. Input trim -17 dB, output
+  gains set so that a recorded guitar comes out at the same level (Super Clean 3 dB lower, at the 12 dB limit). The profiles are converted from Kemper
+  rigs made by others (toomi for most): not covered by the MIT license of the code.
+
 ## Build and test
 
 Short commands (`Makefile`; `make` lists them): `make mac`, `make run`, `make install` and `make test` for the computer (the `host` preset);
@@ -998,7 +1003,7 @@ Short commands (`Makefile`; `make` lists them): `make mac`, `make run`, `make in
 loads ESP-IDF itself and finds the board's port (`PORT=` when there are several). The pedal's firmware is `sdkconfig.defaults` +
 `sdkconfig.pedal` (live audio) in `platforms/esp32p4/build-pedal`; a plain `idf.py build` is the benchmark for the emulator. Its
 generated sdkconfig is named after a checksum of its sources, so a changed default is never missed; change settings there, not
-in menuconfig. `PACKAGE=` is the package baked into the flash (default: `p4bench`); `local.mk` (git-ignored) keeps personal values.
+in menuconfig. `PACKAGE=` is the package baked into the flash (default: `packages/pedal`, below; a plain `idf.py build` bakes `p4bench`); `local.mk` (git-ignored) keeps personal values.
 Flashing leaves the saved settings (`nvs`) alone. Below is what these commands call.
 
 Every native build lives under `build/<preset>` (git-ignored), configured by `CMakePresets.json`; the presets are `host` (Release), `asan` (Debug, sanitizers, warnings as errors)

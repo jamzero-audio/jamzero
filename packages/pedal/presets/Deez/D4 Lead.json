@@ -1,0 +1,10 @@
+{
+  "schema_version": 1,
+  "id": "deez-d4-lead",
+  "name": "Deez D4 Lead",
+  "model": {
+    "path": "models/Deez/D4 Lead.json"
+  },
+  "input_trim_db": -17,
+  "output_gain_db": 5.0
+}

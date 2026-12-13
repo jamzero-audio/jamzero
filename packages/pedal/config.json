@@ -1,0 +1,61 @@
+{
+  "schema_version": 1,
+  "device": {
+    "name": "JamZero",
+    "mode": "guitar"
+  },
+  "audio": {
+    "sample_rate": 48000,
+    "bit_depth": 24,
+    "block_frames": 64
+  },
+  "preset": {
+    "id": "mars-59-crunch",
+    "path": "presets/Mars/59 Crunch.json"
+  },
+  "presets": [
+    {
+      "id": "fan-super-clean",
+      "path": "presets/Fan/Super Clean.json"
+    },
+    {
+      "id": "mars-m45-clean",
+      "path": "presets/Mars/M45 Clean.json"
+    },
+    {
+      "id": "mars-m45-crunch",
+      "path": "presets/Mars/M45 Crunch.json"
+    },
+    {
+      "id": "mars-blues-crunch",
+      "path": "presets/Mars/Blues Crunch.json"
+    },
+    {
+      "id": "mars-59-crunch",
+      "path": "presets/Mars/59 Crunch.json"
+    },
+    {
+      "id": "mars-59-drive",
+      "path": "presets/Mars/59 Drive.json"
+    },
+    {
+      "id": "voice-30-crunch",
+      "path": "presets/Voice/30 Crunch.json"
+    },
+    {
+      "id": "voice-30-drive",
+      "path": "presets/Voice/30 Drive.json"
+    },
+    {
+      "id": "deez-d4-lead",
+      "path": "presets/Deez/D4 Lead.json"
+    }
+  ],
+  "monitor": {
+    "local": true,
+    "remote": true
+  },
+  "aoo": {
+    "latency_ms": 10
+  }
+}

@@ -1,0 +1,10 @@
+{
+  "schema_version": 1,
+  "id": "fan-super-clean",
+  "name": "Fan Super Clean",
+  "model": {
+    "path": "models/Fan/Super Clean.json"
+  },
+  "input_trim_db": -17,
+  "output_gain_db": 12.0
+}

@@ -1,0 +1,10 @@
+{
+  "schema_version": 1,
+  "id": "voice-30-crunch",
+  "name": "Voice 30 Crunch",
+  "model": {
+    "path": "models/Voice/30 Crunch.json"
+  },
+  "input_trim_db": -17,
+  "output_gain_db": 8.5
+}

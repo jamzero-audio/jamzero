@@ -6,7 +6,7 @@
 # Where `make install` puts the app and the plugins
 APP_DIR    ?= /Applications
 PLUGIN_DIR ?= $(HOME)/Library/Audio/Plug-Ins
-# The board's serial port (empty: found by itself) and the package baked into its flash (empty: the example presets)
+# The board's serial port (empty: found by itself) and the package baked into its flash (empty: packages/pedal, nine amps)
 PORT       ?=
 PACKAGE    ?=
 

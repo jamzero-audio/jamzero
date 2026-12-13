@@ -9,7 +9,7 @@ root=$(cd "$(dirname "$0")/.." && pwd)
 project=$root/platforms/esp32p4
 build=$project/build-pedal
 idf=${IDF_PATH:-$HOME/esp/esp-idf}
-package=${PACKAGE:-$root/tests/fixtures/packages/p4bench}
+package=${PACKAGE:-$root/packages/pedal}
 
 die() { echo "error: $*" >&2; exit 1; }
 

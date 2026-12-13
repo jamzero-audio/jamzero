@@ -1,0 +1,112 @@
+From 3734cb869cc36858f9542e886f0adaebb1494704 Mon Sep 17 00:00:00 2001
+From: Baptiste Jamin <baptiste@crisp.chat>
+Date: Sat, 12 Dec 2026 14:29:15 +0100
+Subject: [PATCH] TCP sockets: don't raise SIGPIPE when the peer has closed the
+ connection
+
+Writing to a TCP connection that the other side has already closed raises SIGPIPE, which
+terminates the process by default. In AooServer this happens when a client goes away without
+the server having read the end of the connection yet (a ping or a reply is sent first): one
+client could stop the whole server. The error handling was already there but never reached:
+send() now returns EPIPE (MSG_NOSIGNAL, or SO_NOSIGPIPE on macOS).
+---
+ aoo/src/net/tcp_server.cpp |  2 +-
+ common/net_utils.cpp       | 15 ++++++++++++++-
+ common/net_utils.hpp       |  9 +++++++++
+ 3 files changed, 24 insertions(+), 2 deletions(-)
+
+diff --git a/aoo/src/net/tcp_server.cpp b/aoo/src/net/tcp_server.cpp
+index 642fe1e..52e5845 100644
+--- a/aoo/src/net/tcp_server.cpp
++++ b/aoo/src/net/tcp_server.cpp
+@@ -295,7 +295,7 @@ void tcp_server::accept_client() {
+         auto replyfn = [sockfd](const AooByte *data, AooSize size) {
+             AooSize nbytes = 0;
+             while (nbytes < size) {
+-                auto result = ::send(sockfd, (const char *)data + nbytes, size - nbytes, 0);
++                auto result = ::send(sockfd, (const char *)data + nbytes, size - nbytes, send_flags);
+                 if (result >= 0) {
+                     nbytes += result;
+                 } else {
+diff --git a/common/net_utils.cpp b/common/net_utils.cpp
+index f2b9b2d..cc806fc 100644
+--- a/common/net_utils.cpp
++++ b/common/net_utils.cpp
+@@ -779,7 +779,7 @@ void base_socket::bind(const ip_address& addr) {
+ }
+ 
+ int base_socket::send(const void *buf, int size) {
+-    auto ret = ::send(socket_, (const char *)buf, size, 0);
++    auto ret = ::send(socket_, (const char *)buf, size, send_flags);
+     if (ret >= 0) {
+         return ret;
+     } else {
+@@ -1068,11 +1068,21 @@ static void enable_nodelay(socket_type sock) {
+     }
+ }
+ 
++static void disable_sigpipe(socket_type sock) {
++    // see send_flags
++#ifdef SO_NOSIGPIPE
++    if (set_int_option(sock, SOL_SOCKET, SO_NOSIGPIPE, true) != 0) {
++        socket::print_last_error("tcp_socket: could not set SO_NOSIGPIPE");
++    }
++#endif
++}
++
+ } // namespace
+ 
+ tcp_socket::tcp_socket(family_tag, ip_address::ip_type family, bool dualstack) {
+     auto sock = create_from_family(SOCK_STREAM, family, dualstack);
+     enable_nodelay(sock);
++    disable_sigpipe(sock);
+     socket_ = sock;
+ }
+ 
+@@ -1080,6 +1090,7 @@ tcp_socket::tcp_socket(const ip_address& addr, bool reuse_port) {
+     auto sock = create_from_family(SOCK_STREAM, addr.type(), true);
+     try_bind(sock, addr, reuse_port);
+     enable_nodelay(sock);
++    disable_sigpipe(sock);
+     socket_ = sock;
+ }
+ 
+@@ -1087,6 +1098,7 @@ tcp_socket::tcp_socket(port_tag, port_type port, bool reuse_port) {
+     auto [sock, bindaddr] = create_from_port(SOCK_STREAM, port);
+     try_bind(sock, bindaddr, reuse_port);
+     enable_nodelay(sock);
++    disable_sigpipe(sock);
+     socket_ = sock;
+ }
+ 
+@@ -1119,6 +1131,7 @@ std::pair<tcp_socket, ip_address> tcp_socket::accept() {
+         // disable Nagle's algorithm
+         enable_nodelay(sock);
+ #endif
++        disable_sigpipe(sock);
+         return { tcp_socket(socket_tag{}, sock), addr };
+     } else {
+         // address might be valid!
+diff --git a/common/net_utils.hpp b/common/net_utils.hpp
+index 84fc038..0e18cff 100644
+--- a/common/net_utils.hpp
++++ b/common/net_utils.hpp
+@@ -62,6 +62,15 @@ using socket_type = int;
+ constexpr socket_type invalid_socket = -1;
+ #endif
+ 
++// Flags for every send() on a stream socket: writing to a connection closed by the peer must
++// return an error (EPIPE) instead of raising SIGPIPE, which terminates the process by default.
++// Systems without MSG_NOSIGNAL (macOS) set SO_NOSIGPIPE on the socket instead, see tcp_socket.
++#ifdef MSG_NOSIGNAL
++constexpr int send_flags = MSG_NOSIGNAL;
++#else
++constexpr int send_flags = 0;
++#endif
++
+ //-------------- socket_error --------------//
+ 
+ class socket_error : public std::exception {
+-- 
+2.54.0 (Apple Git-157)
+

@@ -440,7 +440,9 @@ One firmware; the mode is configuration (it selects the audio graph, controls an
   AAAA record (lwIP ignores `AI_ALL` and gave the IPv6 addresses only: the board reached the room server over IPv6 alone,
   and lost it once IPv6 failed; the IPv4 addresses are now asked for too, and AoO tries them first), 0007 `AooClient::run()` after a server ping timeout (the timer's wait of -1 became
   poll's timeout: run() blocked for good, the disconnect was never delivered, and a node whose router restarted stayed
-  out of its room until a reset; `test_room_server` freezes a server in a child process).
+  out of its room until a reset; `test_room_server` freezes a server in a child process), 0008 no SIGPIPE on TCP sockets
+  (writing to a connection the other side had closed killed the process: one client could stop AoO's server, about one run
+  in five of that test; `jamzero-relay` fetches AoO without our patches and needs the same protection).
 
 
 ## Neural models

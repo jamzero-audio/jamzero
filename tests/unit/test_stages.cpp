@@ -5,6 +5,7 @@
 #include <complex>
 #include <vector>
 
+#include "jamzero/dsp/chorus_effect.hpp"
 #include "jamzero/dsp/compressor_effect.hpp"
 #include "jamzero/dsp/delay_effect.hpp"
 #include "jamzero/dsp/phaser_effect.hpp"
@@ -16,6 +17,7 @@
 #include "jamzero/dsp/stage_registry.hpp"
 #include "jamzero/dsp/stage_slot.hpp"
 #include "jamzero/dsp/treble_booster_effect.hpp"
+#include "jamzero/dsp/tremolo_effect.hpp"
 #include "jamzero/testkit/alloc_guard.hpp"
 #include "jamzero/testkit/wav.hpp"
 #include "jamzero/tuner/pitch_detector.hpp"
@@ -1773,4 +1775,137 @@ TEST_CASE("the Phaser 90 plays the same at any block size, switches version with
     CHECK(guard.allocations() == 0);
     // The tone itself steps by 0.013 a sample, 0.017 at the top of the block version
     CHECK(worst < 0.022f);
+}
+
+namespace {
+
+using Stereo = std::pair<std::vector<float>, std::vector<float>>;
+
+// Runs a mono signal through an effect on two channels in blocks of `blockSize`
+Stereo runStereo(dsp::StageEffect& fx, const std::vector<float>& in, const dsp::StageParams& params, uint32_t blockSize = kBlock) {
+    fx.prepare(kRate, blockSize);
+    Stereo out{in, in};
+    for (size_t offset = 0; offset < in.size(); offset += blockSize) {
+        float* chans[2] = {out.first.data() + offset, out.second.data() + offset};
+        AudioBlock block{chans, 2, static_cast<uint32_t>(std::min<size_t>(blockSize, in.size() - offset)), offset};
+        fx.process(block, block, params);
+    }
+    return out;
+}
+
+Stereo chorus(const std::vector<float>& in, const dsp::StageParams& params, uint32_t blockSize = kBlock) {
+    dsp::ChorusEffect fx;
+    return runStereo(fx, in, params, blockSize);
+}
+
+// Lowest and highest pitch of a tone against its own (cents), from the time between upward zero crossings 10 periods apart
+std::pair<double, double> detune(const std::vector<float>& x, double hz) {
+    std::vector<double> crossings;
+    for (size_t i = kRate / 4; i + 1 < x.size(); ++i) {
+        if (x[i] < 0.0f && x[i + 1] >= 0.0f) crossings.push_back(static_cast<double>(i) + x[i] / (x[i] - x[i + 1]));
+    }
+    double low = 1e9, high = -1e9;
+    for (size_t i = 0; i + 10 < crossings.size(); ++i) {
+        const double cents = 1200.0 * std::log2(10.0 * kRate / (crossings[i + 10] - crossings[i]) / hz);
+        low = std::min(low, cents);
+        high = std::max(high, cents);
+    }
+    return {low, high};
+}
+
+}  // namespace
+
+TEST_CASE("the chorus detunes its copy as far as Depth asks, at any speed") {
+    const auto in = sine(1000.0, 4.0, 0.5);
+    for (float speed : {6.0f, 10.0f}) {
+        const auto full = detune(chorus(in, {speed, 10.0f, 100.0f}).first, 1000.0), half = detune(chorus(in, {speed, 5.0f, 100.0f}).first, 1000.0);
+        MESSAGE("speed " << speed << " (" << dsp::ChorusEffect::rateHz(speed) << " Hz): " << full.first << " to " << full.second << " cents at depth 10, "
+                         << half.first << " to " << half.second << " at 5");
+        CHECK(full.second == doctest::Approx(40.0).epsilon(0.1));
+        CHECK(full.first == doctest::Approx(-40.0).epsilon(0.1));
+        CHECK(half.second == doctest::Approx(20.0).epsilon(0.1));
+    }
+}
+
+TEST_CASE("the chorus keeps the level, spreads its two sides and is transparent with its mix at zero") {
+    // Noise: no frequency is favoured by the comb
+    std::vector<float> noise(kRate * 4);
+    uint32_t seed = 1;
+    for (float& x : noise) {
+        seed = seed * 1664525u + 1013904223u;
+        x = 0.2f * (static_cast<float>(seed >> 8) / 8388608.0f - 1.0f);
+    }
+    const auto out = chorus(noise, {4.0f, 5.0f, 50.0f});
+    double in2 = 0, l2 = 0, r2 = 0, lr = 0;
+    for (size_t i = kRate; i < noise.size(); ++i) {
+        in2 += static_cast<double>(noise[i]) * noise[i];
+        l2 += static_cast<double>(out.first[i]) * out.first[i];
+        r2 += static_cast<double>(out.second[i]) * out.second[i];
+        lr += static_cast<double>(out.first[i]) * out.second[i];
+    }
+    MESSAGE("noise: left " << 10 * std::log10(l2 / in2) << " dB, right " << 10 * std::log10(r2 / in2) << " dB, correlation " << lr / std::sqrt(l2 * r2));
+    // White noise is mostly treble, which the copy's high cut takes part of
+    CHECK(std::fabs(10 * std::log10(l2 / in2)) < 2.0);
+    CHECK(std::fabs(10 * std::log10(r2 / in2)) < 2.0);
+    CHECK(lr / std::sqrt(l2 * r2) < 0.8);
+
+    const auto dry = chorus(noise, {4.0f, 5.0f, 0.0f});
+    for (size_t i = 0; i < noise.size(); ++i) REQUIRE(dry.first[i] == noise[i]);
+}
+
+TEST_CASE("the tremolo moves the level between Depth and full, at its speed") {
+    // A constant shows the gain itself; 12 Hz is 4000 samples
+    const std::vector<float> ones(kRate * 2, 1.0f);
+    for (float wave : {0.0f, 1.0f}) {
+        dsp::TremoloEffect fx;
+        const auto out = runStereo(fx, ones, {10.0f, 6.0f, wave}).first;
+        const auto [low, high] = std::minmax_element(out.begin() + kRate, out.end());
+        CAPTURE(wave);
+        CHECK(*low == doctest::Approx(0.4f).epsilon(0.03));
+        CHECK(*high == doctest::Approx(1.0f).epsilon(0.02));
+        float same = 0.0f, worst = 0.0f;
+        for (size_t i = kRate; i + 4000 < out.size(); ++i) {
+            same = std::max(same, std::fabs(out[i + 4000] - out[i]));
+            worst = std::max(worst, std::fabs(out[i + 1] - out[i]));
+        }
+        CHECK(same < 0.02f);
+        CHECK(worst < 0.006f);  // even chopped, no jump
+    }
+    dsp::TremoloEffect still;
+    const auto flat = runStereo(still, ones, {5.0f, 0.0f, 1.0f}).first;
+    for (float y : flat) REQUIRE(y == 1.0f);
+}
+
+TEST_CASE("chorus and tremolo play the same at any block size, take knob changes without a click and do not allocate") {
+    const auto in = note(196.0, 1.0);
+    const auto a = chorus(in, {7.0f, 8.0f, 50.0f}), b = chorus(in, {7.0f, 8.0f, 50.0f}, 13);
+    dsp::TremoloEffect t1, t2;
+    const auto c = runStereo(t1, in, {7.0f, 8.0f, 1.0f}), d = runStereo(t2, in, {7.0f, 8.0f, 1.0f}, 13);
+    for (size_t i = 0; i < in.size(); ++i) {
+        REQUIRE(a.first[i] == doctest::Approx(b.first[i]).epsilon(1e-4));
+        REQUIRE(c.first[i] == d.first[i]);
+    }
+
+    for (dsp::StageType type : {dsp::StageType::Chorus, dsp::StageType::Tremolo}) {
+        auto fx = dsp::makeStageEffect(type);
+        fx->prepare(kRate, kBlock);
+        const auto tone = sine(196.0, 2.0, 0.5);
+        float last = 0.0f, worst = 0.0f;
+        testkit::AllocGuard guard;
+        for (size_t offset = 0; offset + kBlock <= tone.size(); offset += kBlock) {
+            float left[kBlock], right[kBlock];
+            for (uint32_t i = 0; i < kBlock; ++i) left[i] = right[i] = tone[offset + i];
+            float* chans[2] = {left, right};
+            AudioBlock block{chans, 2, kBlock, offset};
+            const bool one = (offset / 4800) % 2 == 0;
+            fx->process(block, block, {one ? 10.0f : 2.0f, one ? 10.0f : 0.0f, type == dsp::StageType::Tremolo ? (one ? 1.0f : 0.0f) : (one ? 100.0f : 20.0f)});
+            for (float y : left) {
+                worst = std::max(worst, std::fabs(y - last));
+                last = y;
+            }
+        }
+        CAPTURE(static_cast<int>(type));
+        CHECK(guard.allocations() == 0);
+        CHECK(worst < 0.025f);  // the tone itself steps by 0.013 a sample, 0.018 with both at their loudest
+    }
 }

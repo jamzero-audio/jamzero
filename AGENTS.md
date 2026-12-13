@@ -726,7 +726,14 @@ One firmware; the mode is configuration (it selects the audio graph, controls an
   2 dB louder at its peaks). The sweep is a triangle in octaves, its corner from 150 Hz to 1.6 kHz (notches 62-660 Hz and 0.36-3.8 kHz). The
   structure is the pedal's; the range, the speed law, the sweep's shape and the feedback are ASSUMED, not measured on one, and the JFETs' own
   distortion is left out. One channel. `test_stages`.
-- Stereo chain: `StageEffect::stereoOutput` marks an effect whose first two output channels differ (the three reverbs only). `GuitarChain` runs the fixed stages
+- Chorus (`ChorusEffect`, `StageType::Chorus`, key `chorus`, category Mod): Speed (0.1 to 8 Hz) and Depth, Mix in More settings (equal power; 50%
+  = as much of each, 100% a vibrato). One delay line around 7 ms, a sine sway of at most 4 ms either way, shortened at fast speeds so the detune
+  never passes Depth's (40 cents at 10), cubic interpolation, a 7 kHz first-order high cut on the copy. Stereo: the two sides sway in opposite
+  directions; folded to mono (a stage or the amp after it) it is a two-voice chorus. Latency: none on the dry signal. `test_stages`.
+- Tremolo (`TremoloEffect`, `StageType::Tremolo`, key `tremolo`, category Mod): Speed (1 to 12 Hz) and Depth (10 = down to silence), Wave (sine or square,
+  its edges rounded over 3 ms) in More settings. The loudest moment keeps the input's level, so the average goes down with Depth (no makeup).
+  One channel. No tempo sync (the node has no clock). `test_stages`. The constants of both are ASSUMED (no listening test).
+- Stereo chain: `StageEffect::stereoOutput` marks an effect whose first two output channels differ (the three reverbs and the chorus). `GuitarChain` runs the fixed stages
   (trim, gate, amp, cab, EQ) on the first channel alone; the stages get two channels, and `StageSlot::setStereoInput` / `stereoOutput` tell whether they
   differ. A mono effect after a stereo one hears their mean (`StageSlot` writes it into the first channel and copies the effect's output to the others),
   and so does a fixed stage, so a delay after the reverb folds it back to mono (stereo delays are not built). The output gain runs on two channels while
@@ -740,9 +747,9 @@ One firmware; the mode is configuration (it selects the audio graph, controls an
   absent keys take the type's defaults. The older `whammy` and `processors.whammy` keys are gone.
 - Commands: `SetEffectType(row, type id)` puts a type on an empty slot, replaces the type of a used slot (defaults restored) or removes the stage (empty id);
   `MoveEffect(row, ±1)` moves a stage one place (`guitar::moveStage`: within its zone, across the amp at the edge when the other zone has room). The rows
-  then change; `EffectState::zone` / `position` let a surface follow a stage. Types belong to a category (`guitar::stageCategories`: Drive (Fuzz Maker, Treble Booster), Delay, Pitch (Pitch and Sequencer), Reverb (Reverb, Ambience and Spring), Mod (Phaser 90), Dynamics (Compressor);
+  then change; `EffectState::zone` / `position` let a surface follow a stage. Types belong to a category (`guitar::stageCategories`: Drive (Fuzz Maker, Treble Booster), Delay, Pitch (Pitch and Sequencer), Reverb (Reverb, Ambience and Spring), Mod (Phaser 90, Chorus, Tremolo), Dynamics (Compressor);
   `EffectTypeInfo::category`, `categoryName`, `model`) and the controller lists them grouped by category; `stageMainParams` gives the controls a page shows
-  first (a delay's own, the Fuzz Maker's five knobs, the Compressor's three, the Phaser 90's speed).
+  first (a delay's own, the Fuzz Maker's five knobs, the Compressor's three, the Phaser 90's speed, the Chorus's and the Tremolo's speed and depth).
 - The Fuzz Maker is left out of the P4 firmware (`JAMZERO_FUZZ_MAKER` OFF in its CMake; `dsp::stageTypeBuilt`): it does
   not fit a core there, and preparing it needs about 20 KB of stack (`CircuitT::dc_point()`), which overflowed the control
   task. Without the option the type is in no list, `describe` or command, and a preset naming it is refused at load. Known,
@@ -757,7 +764,7 @@ One firmware; the mode is configuration (it selects the audio graph, controls an
   stages accepted in the last 2 s count until the smoothed load shows them. The P4 sets both (`stageLoad` in `main.cpp`: the
   stage cost table, rounded up); the desktop and the plugin leave the guard off. Not guarded: a preset whose stages do not fit
   (selected as saved), a model or cab change (`SetModel`, `SetCabinet`).
-- Not built: other modulations than the Phaser 90 (chorus, flanger, tremolo), an expression pedal, other circuit simulations than the Fuzz Maker.
+- Not built: a flanger, a rotary speaker, an expression pedal, other circuit simulations than the Fuzz Maker.
 
 ## Editing and saving presets
 

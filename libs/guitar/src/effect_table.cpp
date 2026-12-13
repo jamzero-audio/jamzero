@@ -11,6 +11,7 @@ namespace {
 
 const char* const kOffOn[] = {"Off", "On"};
 const char* const kMainsLabels[] = {"50 Hz", "60 Hz"};
+const char* const kWaveLabels[] = {"Sine", "Square"};
 const char* const kPhaserLabels[] = {"Script", "Block"};  // the two versions of the pedal, by their logo
 
 const EffectInfo kCore[static_cast<int>(CoreEffect::Count)] = {
@@ -204,6 +205,16 @@ const EffectInfo kStages[static_cast<int>(dsp::StageType::Count)] = {
     // Order of dsp::PhaserEffect::Param
     {"phaser_90", "Phaser 90", true, EffectNeeds::Nothing, 2,
      {{"Speed", "", 0.0f, 10.0f, 0.1f, "speed", 4.0f}, {"Version", "", 0.0f, 1.0f, 1.0f, "version", 1.0f, kPhaserLabels}}},
+    // Order of dsp::ChorusEffect::Param
+    {"chorus", "Chorus", true, EffectNeeds::Nothing, 3,
+     {{"Speed", "", 0.0f, 10.0f, 0.1f, "speed", 4.0f},
+      {"Depth", "", 0.0f, 10.0f, 0.1f, "depth", 5.0f},
+      {"Mix", "%", 0.0f, 100.0f, 5.0f, "mix", 50.0f}}},
+    // Order of dsp::TremoloEffect::Param
+    {"tremolo", "Tremolo", true, EffectNeeds::Nothing, 3,
+     {{"Speed", "", 0.0f, 10.0f, 0.1f, "speed", 6.0f},
+      {"Depth", "", 0.0f, 10.0f, 0.1f, "depth", 6.0f},
+      {"Wave", "", 0.0f, 1.0f, 1.0f, "wave", 0.0f, kWaveLabels}}},
 };
 
 // The amp row with the knobs of the one kind of model that has some
@@ -476,7 +487,9 @@ const StageCategory& stageCategory(dsp::StageType type) noexcept {
         case dsp::StageType::Ambience:
         case dsp::StageType::Spring: return kCategories[3];
         case dsp::StageType::Compressor: return kCategories[5];
-        case dsp::StageType::Phaser90: return kCategories[4];
+        case dsp::StageType::Phaser90:
+        case dsp::StageType::Chorus:
+        case dsp::StageType::Tremolo: return kCategories[4];
         default: return kCategories[2];
     }
 }
@@ -497,6 +510,8 @@ const char* stageModelName(dsp::StageType type) noexcept {
         case dsp::StageType::Compressor: return "Compressor";
         case dsp::StageType::TrebleBooster: return "Treble Booster";
         case dsp::StageType::Phaser90: return "Phaser 90";
+        case dsp::StageType::Chorus: return "Chorus";
+        case dsp::StageType::Tremolo: return "Tremolo";
         default: return "";
     }
 }
@@ -513,6 +528,8 @@ int stageMainParams(dsp::StageType type) noexcept {
         case dsp::StageType::Ambience: return 4;     // mix, size, pre-delay, width; the cuts on request
         case dsp::StageType::Spring: return 5;       // mix, decay, dwell, size, dispersion; width and low cut on request
         case dsp::StageType::Compressor: return 3;   // intensity, attack, volume; the mix on request
+        case dsp::StageType::Chorus:                 // speed and depth; the mix on request
+        case dsp::StageType::Tremolo: return 2;      // speed and depth; the wave on request
         case dsp::StageType::Phaser90: return 1;     // the speed, as on the pedal; the version on request
         default: return 0;
     }

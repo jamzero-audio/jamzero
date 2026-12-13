@@ -639,6 +639,13 @@ Host, 48 kHz, synthetic tones (`test_stages`), over a sweep at speed 4: a 500 Hz
 version and from 2.1 down to -17.8 dB in the Block version, a 1 kHz tone from 0.0 to -48.2 and from 2.1 to -17.8 dB. Not measured on the P4,
 not compared with the pedal, not listened to.
 
+### Chorus and tremolo
+
+Host, 48 kHz (`test_stages`). Chorus: the copy of a 1 kHz tone moves by -41.0 to +40.0 cents at depth 10 and -20.4 to +20.1 at 5 (speed 6;
+the same within half a cent at speed 10); on white noise at the default settings each side is 1.6 dB under the input (the copy's high cut takes part
+of the treble) and the sides' correlation is 0.72. Tremolo: the gain goes from 0.40 to 1.00 at depth 6 with both waves, and the
+square wave never steps by more than 0.006 a sample. Not measured on the P4, not listened to.
+
 ### Pitch: quality and latency
 
 Measured (host, 48 kHz, 64-frame blocks, `test_stages`): a pure tone lands within 0.017 cent with -67 to -120 dB elsewhere, also

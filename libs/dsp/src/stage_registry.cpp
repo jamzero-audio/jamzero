@@ -2,6 +2,7 @@
 
 #include <algorithm>
 
+#include "jamzero/dsp/chorus_effect.hpp"
 #include "jamzero/dsp/compressor_effect.hpp"
 #include "jamzero/dsp/delay_effect.hpp"
 #if JAMZERO_FUZZ_MAKER
@@ -13,6 +14,7 @@
 #include "jamzero/dsp/reverb_effect.hpp"
 #include "jamzero/dsp/spring_reverb_effect.hpp"
 #include "jamzero/dsp/treble_booster_effect.hpp"
+#include "jamzero/dsp/tremolo_effect.hpp"
 
 namespace jamzero::dsp {
 
@@ -53,6 +55,8 @@ std::unique_ptr<StageEffect> makeStageEffect(StageType type) {
         case StageType::Compressor: return std::make_unique<CompressorEffect>();
         case StageType::TrebleBooster: return std::make_unique<TrebleBoosterEffect>();
         case StageType::Phaser90: return std::make_unique<PhaserEffect>();
+        case StageType::Chorus: return std::make_unique<ChorusEffect>();
+        case StageType::Tremolo: return std::make_unique<TremoloEffect>();
         default: return std::make_unique<NullEffect>();
     }
 }

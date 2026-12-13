@@ -23,6 +23,7 @@ add_library(jamzero_dsp STATIC
     src/tremolo_effect.cpp
     src/centaur_effect.cpp
     src/equalizer_effect.cpp
+    src/screamer_effect.cpp
     src/stage_slot.cpp
     src/stage_registry.cpp
     src/rate_converter.cpp

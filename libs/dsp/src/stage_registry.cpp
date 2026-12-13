@@ -14,6 +14,7 @@
 #include "jamzero/dsp/pitch_effect.hpp"
 #include "jamzero/dsp/pitch_sequencer_effect.hpp"
 #include "jamzero/dsp/reverb_effect.hpp"
+#include "jamzero/dsp/screamer_effect.hpp"
 #include "jamzero/dsp/spring_reverb_effect.hpp"
 #include "jamzero/dsp/treble_booster_effect.hpp"
 #include "jamzero/dsp/tremolo_effect.hpp"
@@ -61,6 +62,7 @@ std::unique_ptr<StageEffect> makeStageEffect(StageType type) {
         case StageType::Tremolo: return std::make_unique<TremoloEffect>();
         case StageType::Centaur: return std::make_unique<CentaurEffect>();
         case StageType::Equalizer: return std::make_unique<EqualizerEffect>();
+        case StageType::Screamer: return std::make_unique<ScreamerEffect>();
         default: return std::make_unique<NullEffect>();
     }
 }

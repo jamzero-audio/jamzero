@@ -229,6 +229,9 @@ const EffectInfo kStages[static_cast<int>(dsp::StageType::Count)] = {
       {"Mid frequency", "Hz", 200.0f, 5000.0f, 50.0f, "mid_hz", 800.0f},
       {"Low cut", "Hz", 20.0f, 500.0f, 10.0f, "low_cut", 20.0f},
       {"High cut", "Hz", 1000.0f, 20000.0f, 250.0f, "high_cut", 20000.0f}}},
+    // Order of dsp::ScreamerEffect::Param
+    {"screamer", "Screamer", true, EffectNeeds::Nothing, 3,
+     {{"Drive", "", 0.0f, 10.0f, 0.1f, "drive", 4.0f}, {"Tone", "", 0.0f, 10.0f, 0.1f, "tone", 5.0f}, {"Level", "", 0.0f, 10.0f, 0.1f, "level", 6.0f}}},
 };
 
 // The amp row with the knobs of the one kind of model that has some
@@ -492,6 +495,7 @@ const StageCategory& stageCategory(dsp::StageType type) noexcept {
     switch (type) {
         case dsp::StageType::FuzzMaker:
         case dsp::StageType::TrebleBooster:
+        case dsp::StageType::Screamer:
         case dsp::StageType::Centaur: return kCategories[0];
         case dsp::StageType::DelaySingle:
         case dsp::StageType::DelayDual:
@@ -530,6 +534,7 @@ const char* stageModelName(dsp::StageType type) noexcept {
         case dsp::StageType::Tremolo: return "Tremolo";
         case dsp::StageType::Centaur: return "Centaur";
         case dsp::StageType::Equalizer: return "Equalizer";
+        case dsp::StageType::Screamer: return "Screamer";
         default: return "";
     }
 }

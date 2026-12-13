@@ -664,6 +664,14 @@ the same within half a cent at speed 10); on white noise at the default settings
 of the treble) and the sides' correlation is 0.72. Tremolo: the gain goes from 0.40 to 1.00 at depth 6 with both waves, and the
 square wave never steps by more than 0.006 a sample. Not listened to.
 
+### Screamer
+
+Host, 48 kHz (`test_stages`). Against ngspice on a plucked 110 Hz note, the half-bands' delay taken out: error of -59.5 dB at drive 0,
+tone 5, 0.3 V; -59.0 at 4, 5, 0.1 V; -50.9 at 6, 10, 0.3 V; -58.7 at 10, 2, 1 V. Gain of a tone too soft to clip (drive 4, tone 5): 9.1 dB at
+80 Hz, 22.8 at 720 Hz, 12.2 at 5 kHz (8.5 with the tone at 0, 24.9 at 10). Strongest alias of a 2.5 kHz tone at full drive: -52 dB at level 0.05,
+-43 dB at 0.3. A 196 Hz note at the default settings comes out 0.6 dB lower at a peak of 0.25 of full scale, 6.4 dB louder at 0.05. Not
+measured on the P4, not listened to.
+
 ### Equalizer
 
 Host, 48 kHz, synthetic tones (`test_stages`): each band within 0.03 dB of its gain where it stands, under 0.1 dB of it away from it,

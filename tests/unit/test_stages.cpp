@@ -17,6 +17,7 @@
 #include "jamzero/dsp/biquad.hpp"
 #include "jamzero/dsp/reverb_effect.hpp"
 #include "jamzero/dsp/spring_reverb_effect.hpp"
+#include "jamzero/dsp/screamer_effect.hpp"
 #include "jamzero/dsp/stage_registry.hpp"
 #include "jamzero/dsp/stage_slot.hpp"
 #include "jamzero/dsp/treble_booster_effect.hpp"
@@ -1920,38 +1921,63 @@ std::vector<float> centaur(const std::vector<float>& in, const dsp::StageParams&
     return runStereo(fx, in, params, blockSize).first;
 }
 
+// Error of an effect against an ngspice run (input and output in volts, from reference.py in the same folder), in dB of the wanted output.
+// `render` takes the input and gives the output, `scale` brings it to volts
+template <typename Render>
+double circuitErrorDb(const std::string& path, float voltsFullScale, double scale, Render render) {
+    std::ifstream file(path, std::ios::binary);
+    std::vector<float> in, wanted;
+    for (float pair[2]; file.read(reinterpret_cast<char*>(pair), sizeof(pair));) {
+        in.push_back(pair[0] / voltsFullScale);
+        wanted.push_back(pair[1]);
+    }
+    REQUIRE(in.size() > 4000);
+    const std::vector<float> out = render(in);
+    // The half-bands delay by about 1.7 samples in the middle of the band: compared there, between two samples
+    double best = 1e9, power = 0;
+    for (double delay = 1.0; delay < 2.5; delay += 0.05) {
+        const auto whole = static_cast<size_t>(delay);
+        const double t = delay - static_cast<double>(whole);
+        double error = 0;
+        power = 0;
+        for (size_t i = 8; i + 8 < in.size(); ++i) {
+            const double a = out[i + whole - 1], b = out[i + whole], c = out[i + whole + 1], d = out[i + whole + 2];
+            const double c1 = 0.5 * (c - a), c3 = 1.5 * (b - c) + 0.5 * (d - a), c2 = a - b + c1 - c3;
+            const double y = (((c3 * t + c2) * t + c1) * t + b) * scale;
+            error += (y - wanted[i]) * (y - wanted[i]);
+            power += static_cast<double>(wanted[i]) * wanted[i];
+        }
+        best = std::min(best, error);
+    }
+    return 10 * std::log10(best / power);
+}
+
+// Strongest folded partial of a distorted tone, in dB of the tone
+double aliasDb(const std::vector<float>& out, double hz) {
+    double worst = 0;
+    for (int k = 3; k < 60; k += 2) {
+        double folded = std::fmod(hz * k, 48000.0);
+        if (folded > 24000.0) folded = 48000.0 - folded;
+        if (hz * k > 24000.0 && folded < 20000.0) worst = std::max(worst, tonePower(out, folded));
+    }
+    return 10 * std::log10(worst / tonePower(out, hz));
+}
+
+std::vector<float> screamer(const std::vector<float>& in, const dsp::StageParams& params, uint32_t blockSize = kBlock) {
+    dsp::ScreamerEffect fx;
+    return runStereo(fx, in, params, blockSize).first;
+}
+
 }  // namespace
 
 TEST_CASE("the Centaur follows a simulation of its whole circuit") {
     struct Run { const char* name; float gain, treble; };
     for (const Run& run : {Run{"pluck_g0.0_t0.5_a0.3", 0, 5}, Run{"pluck_g0.4_t0.5_a0.3", 4, 5}, Run{"pluck_g0.5_t1.0_a0.1", 5, 10}, Run{"pluck_g1.0_t0.5_a1.0", 10, 5}}) {
-        // Input and output in volts, from ngspice (reference.py in the same folder)
-        std::ifstream file(std::string(JAMZERO_CENTAUR_FIXTURE_DIR) + "/" + run.name + ".f32", std::ios::binary);
-        std::vector<float> in, wanted;
-        for (float pair[2]; file.read(reinterpret_cast<char*>(pair), sizeof(pair));) {
-            in.push_back(pair[0] / dsp::CentaurEffect::kVoltsFullScale);
-            wanted.push_back(pair[1]);
-        }
-        REQUIRE(in.size() > 4000);
-        const auto out = centaur(in, {run.gain, run.treble, 10.0f});
-        // The half-bands delay by about 1.7 samples in the middle of the band: compared there, between two samples
-        double best = 1e9, power = 0;
-        for (double delay = 1.0; delay < 2.5; delay += 0.05) {
-            const auto whole = static_cast<size_t>(delay);
-            const double t = delay - static_cast<double>(whole);
-            double error = 0;
-            power = 0;
-            for (size_t i = 8; i + 8 < in.size(); ++i) {
-                const double a = out[i + whole - 1], b = out[i + whole], c = out[i + whole + 1], d = out[i + whole + 2];
-                const double c1 = 0.5 * (c - a), c3 = 1.5 * (b - c) + 0.5 * (d - a), c2 = a - b + c1 - c3;
-                const double y = (((c3 * t + c2) * t + c1) * t + b) * dsp::CentaurEffect::kVoltsFullScale * 1.056;  // the output pot's divider undone
-                error += (y - wanted[i]) * (y - wanted[i]);
-                power += static_cast<double>(wanted[i]) * wanted[i];
-            }
-            best = std::min(best, error);
-        }
-        MESSAGE(std::string(run.name) << ": error " << 10 * std::log10(best / power) << " dB");
-        CHECK(10 * std::log10(best / power) < -38.0);
+        const double error = circuitErrorDb(std::string(JAMZERO_CENTAUR_FIXTURE_DIR) + "/" + run.name + ".f32", dsp::CentaurEffect::kVoltsFullScale,
+                                            dsp::CentaurEffect::kVoltsFullScale * 1.056,  // the output pot's divider undone
+                                            [&](const std::vector<float>& in) { return centaur(in, {run.gain, run.treble, 10.0f}); });
+        MESSAGE(std::string(run.name) << ": error " << error << " dB");
+        CHECK(error < -38.0);
     }
 }
 
@@ -1960,15 +1986,9 @@ TEST_CASE("the Centaur keeps its aliases low at full gain") {
     const double hz = 2500.0 + 1.0 / 3.0;
     for (const auto& [level, limit] : {std::pair{0.05, -45.0}, std::pair{0.3, -35.0}}) {
         const auto out = centaur(sine(hz, 2.0, level), {10.0f, 5.0f, 2.0f});
-        double worst = 0;
-        const double tone = tonePower(out, hz);
-        for (int k = 3; k < 60; k += 2) {
-            double folded = std::fmod(hz * k, 48000.0);
-            if (folded > 24000.0) folded = 48000.0 - folded;
-            if (hz * k > 24000.0 && folded < 20000.0) worst = std::max(worst, tonePower(out, folded));
-        }
-        MESSAGE("level " << level << ": strongest alias " << 10 * std::log10(worst / tone) << " dB");
-        CHECK(10 * std::log10(worst / tone) < limit);
+        const double alias = aliasDb(out, hz);
+        MESSAGE("level " << level << ": strongest alias " << alias << " dB");
+        CHECK(alias < limit);
     }
 }
 
@@ -2119,4 +2139,82 @@ TEST_CASE("an equalizer after a stereo effect keeps its two sides, and continues
     CHECK(worst < 0.0025f);  // the left tone goes on: 0.1 at 40 Hz, 11.9 dB louder, steps by 0.0021
     CHECK(rms(l, 0.7, 0.95) / rms(left, 0.7, 0.95) == doctest::Approx(3.9).epsilon(0.05));
     CHECK(rms(r, 0.7, 0.95) / rms(right, 0.7, 0.95) == doctest::Approx(1.0).epsilon(0.02));
+}
+
+TEST_CASE("the Screamer follows a simulation of its circuit") {
+    struct Run { const char* name; float drive, tone; };
+    for (const Run& run : {Run{"pluck_d0_t5_a0.3", 0, 5}, Run{"pluck_d4_t5_a0.1", 4, 5}, Run{"pluck_d6_t10_a0.3", 6, 10}, Run{"pluck_d10_t2_a1.0", 10, 2}}) {
+        const double error = circuitErrorDb(std::string(JAMZERO_SCREAMER_FIXTURE_DIR) + "/" + run.name + ".f32", dsp::ScreamerEffect::kVoltsFullScale,
+                                            dsp::ScreamerEffect::kVoltsFullScale * 1.01,  // the level pot's divider undone
+                                            [&](const std::vector<float>& in) { return screamer(in, {run.drive, run.tone, 10.0f}); });
+        MESSAGE(std::string(run.name) << ": error " << error << " dB");
+        CHECK(error < -38.0);
+    }
+}
+
+TEST_CASE("the Screamer has its mid hump and keeps its aliases low at full drive") {
+    const auto gain = [](double hz, float tone) {
+        const auto in = sine(hz, 0.5, 0.002);  // too soft to clip
+        return 20 * std::log10(rms(screamer(in, {4.0f, tone, 10.0f}), 0.25, 0.5) / rms(in, 0.25, 0.5));
+    };
+    MESSAGE("soft gain at drive 4, tone 5: " << gain(80, 5) << " dB at 80 Hz, " << gain(720, 5) << " at 720, " << gain(5000, 5) << " at 5000; tone 0 and 10 at 5000: "
+                                             << gain(5000, 0) << ", " << gain(5000, 10));
+    CHECK(gain(720, 5) > gain(80, 5) + 10);
+    CHECK(gain(720, 5) > gain(5000, 5) + 5);
+    CHECK(gain(5000, 10) > gain(5000, 0) + 15);
+
+    const double hz = 2500.0 + 1.0 / 3.0;
+    for (const auto& [level, limit] : {std::pair{0.05, -45.0}, std::pair{0.3, -35.0}}) {
+        const double alias = aliasDb(screamer(sine(hz, 2.0, level), {10.0f, 5.0f, 5.0f}), hz);
+        MESSAGE("level " << level << ": strongest alias " << alias << " dB");
+        CHECK(alias < limit);
+    }
+    for (double level : {0.05, 0.1, 0.25}) {
+        const auto in = note(196.0, 1.0);
+        auto quiet = in;
+        for (float& x : quiet) x *= static_cast<float>(level / 0.25);
+        MESSAGE("default settings, a note at " << level << ": " << 20 * std::log10(rms(screamer(quiet, {4.0f, 5.0f, 6.0f}), 0, 1) / rms(quiet, 0, 1)) << " dB");
+    }
+}
+
+TEST_CASE("the Screamer plays the same at any block size, glides its knobs, rests in silence and does not allocate") {
+    const auto in = note(196.0, 0.5);
+    const auto a = screamer(in, {7.0f, 6.0f, 5.0f}), b = screamer(in, {7.0f, 6.0f, 5.0f}, 13);
+    for (size_t i = 0; i < in.size(); ++i) REQUIRE(a[i] == b[i]);
+    for (float y : screamer(std::vector<float>(kRate / 10, 0.0f), {10.0f, 10.0f, 10.0f})) REQUIRE(y == 0.0f);
+
+    dsp::ScreamerEffect fx;
+    fx.prepare(kRate, kBlock);
+    const auto tone = sine(110.0, 2.0, 0.3);
+    float last = 0.0f, worst = 0.0f, steady = 0.0f;
+    for (float y : screamer(tone, {10.0f, 10.0f, 5.0f})) {
+        steady = std::max(steady, std::fabs(y - last));
+        last = y;
+    }
+    last = 0.0f;
+    testkit::AllocGuard guard;
+    for (size_t offset = 0; offset + kBlock <= tone.size(); offset += kBlock) {
+        float block[kBlock];
+        for (uint32_t i = 0; i < kBlock; ++i) block[i] = tone[offset + i];
+        float* chans[1] = {block};
+        AudioBlock io{chans, 1, kBlock, offset};
+        const float knob = (offset / 4800) % 2 == 0 ? 10.0f : 0.0f;
+        fx.process(io, io, {knob, knob, 5.0f});
+        for (float y : block) {
+            REQUIRE(std::isfinite(y));
+            worst = std::max(worst, std::fabs(y - last));
+            last = y;
+        }
+    }
+    const auto allocations = guard.allocations();  // before the message, which allocates
+    CHECK(allocations == 0);
+    MESSAGE("largest step: " << steady << " steady, " << worst << " while the knobs jump");
+    CHECK(worst < 1.5f * steady);
+
+    // Full-scale noise and square waves stay bounded (the diodes' equation is solved in two steps)
+    auto harsh = noiseOf(1.0, 1.0f);
+    for (size_t i = harsh.size() / 2; i < harsh.size(); ++i) harsh[i] = (i / 7) % 2 == 0 ? 1.0f : -1.0f;
+    for (float drive : {0.0f, 3.0f, 10.0f}) {
+        for (float y : screamer(harsh, {drive, 10.0f, 10.0f})) REQUIRE(std::fabs(y) < 8.0f);
+    }
 }

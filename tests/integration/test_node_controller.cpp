@@ -1803,3 +1803,27 @@ TEST_CASE("a preset has one tempo: set on one stage it reaches the others, and a
     CHECK(stateOf(rig)->effects[kEffectAddPre].params[2].value == steps);
     CHECK(stateOf(rig)->effects[kEffectAddPre].params[1].value == 3.0f);
 }
+
+TEST_CASE("a preset found in the folder has the knobs of its amp after a boot and after a mode change, as when it is chosen") {
+    PackageBuilder b;
+    jamzero::testing::makeKnobAmpPackage(b);
+    b.add("presets/Amps/found.json", R"({"schema_version": 1, "id": "found", "name": "Found", "model": {"path": "models/crunch-amp.json"}})");
+    auto store = std::make_shared<node::MemorySettingsStore>();
+    node::ControllerSettings settings;
+    settings.store = store;
+    {
+        Rig rig(b, settings);
+        REQUIRE_MESSAGE(rig.import(), rig.error);
+        REQUIRE(rig.controller.submit(Command::selectPreset(presetIndexOf(*stateOf(rig), "found"))) == CommandStatus::Ok);
+        REQUIRE(stateOf(rig)->effects[kEffectAmp].params.size() == 20);
+    }
+    Rig rig(b, settings);
+    REQUIRE_MESSAGE(rig.import(), rig.error);
+    const auto s = stateOf(rig);
+    CHECK(s->presetIndex == presetIndexOf(*s, "found"));
+    CHECK(s->effects[kEffectAmp].params.size() == 20);
+    CHECK_FALSE(s->presetModified);
+    REQUIRE(rig.controller.submit(Command::changeMode(DeviceMode::Audio)) == CommandStatus::Ok);
+    REQUIRE(rig.controller.submit(Command::changeMode(DeviceMode::Guitar)) == CommandStatus::Ok);
+    CHECK(stateOf(rig)->effects[kEffectAmp].params.size() == 20);
+}

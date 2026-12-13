@@ -267,7 +267,7 @@ ControllerStats NodeController::stats() const {
     return stats_;
 }
 
-std::shared_ptr<NodeInstance> NodeController::build(const config::LoadedPackage& package, domain::DeviceMode mode,
+std::shared_ptr<NodeInstance> NodeController::build(config::LoadedPackage& package, domain::DeviceMode mode,
                                                     const std::string& room, int32_t presetIndex,
                                                     const std::shared_ptr<player::TrackPlayer>& track, std::string* error) {
     auto fail = [&](const std::string& msg) -> std::shared_ptr<NodeInstance> {
@@ -327,6 +327,8 @@ std::shared_ptr<NodeInstance> NodeController::build(const config::LoadedPackage&
         if (!config::preparePreset(*source_, package, static_cast<size_t>(plan.config.presetIndex), prepared, &err)) {
             return fail("preset: " + err);
         }
+        // A preset found in the folder gets the knobs of its model file here, as when it is chosen (selectPreset)
+        package.presets[static_cast<size_t>(plan.config.presetIndex)].settings.amp = prepared.settings.amp;
         instance->chain = std::make_unique<guitar::GuitarChain>();
         instance->chain->prepare(rate, package.config.audio.blockFrames);
         if (!config::installPreset(*instance->chain, std::move(prepared), rate, &err)) return fail("preset: " + err);

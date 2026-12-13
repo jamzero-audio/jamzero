@@ -128,7 +128,7 @@ public:
 
 private:
     // Builds and starts an instance; no state of the controller is modified
-    std::shared_ptr<NodeInstance> build(const config::LoadedPackage& package, domain::DeviceMode mode, const std::string& room,
+    std::shared_ptr<NodeInstance> build(config::LoadedPackage& package, domain::DeviceMode mode, const std::string& room,
                                         int32_t presetIndex, const std::shared_ptr<player::TrackPlayer>& track, std::string* error);
     void carryState(const domain::DeviceState& previous, domain::Device& next);
     domain::CommandStatus rebuild(domain::DeviceMode mode, const std::string& room);

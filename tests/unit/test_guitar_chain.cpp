@@ -4,6 +4,7 @@
 #include <cmath>
 
 #include "jamzero/dsp/stage_effect.hpp"
+#include "jamzero/dsp/delay_effect.hpp"
 #include "jamzero/guitar/effect_table.hpp"
 #include "jamzero/guitar/guitar_chain.hpp"
 #include "jamzero/guitar/neural_model.hpp"
@@ -311,7 +312,7 @@ TEST_CASE("moveStage moves a stage within its zone and across the amp when the o
     CHECK(moveStage(p, row, -1) == -1);
     CHECK(stageCategory(dsp::StageType::DelayDual).id == std::string("delay"));
     CHECK(std::string(stageModelName(dsp::StageType::DelayDual)) == "Dual");
-    CHECK(stageMainParams(dsp::StageType::DelaySingle) == 3);
+    CHECK(stageMainParams(dsp::StageType::DelaySingle) == 6);
     CHECK(stageMainParams(dsp::StageType::FuzzMaker) == 5);
     CHECK(stageMainParams(dsp::StageType::Pitch) == 0);
     CHECK(stageTypeFromId("compressor") == dsp::StageType::Compressor);
@@ -370,11 +371,21 @@ TEST_CASE("the chain turns stereo after a reverb and a mono stage after it hears
         const auto [l, r] = runStereo(*chain, in, 64);
         CHECK(l != r);
     }
-    // A delay after the reverb: one signal on both sides again, the delayed mean of the room
-    GuitarPreset folded = wide;
+    // A delay after the reverb keeps its two sides
+    GuitarPreset kept = wide;
     StageSettings echo = defaultStage(dsp::StageType::DelaySingle);
-    echo.params[2] = 0.0f;  // Mix 0: the delay passes what it hears
-    REQUIRE(appendStage(folded.post, echo));
+    echo.params[dsp::DelayEffect::kSingleMix] = 0.0f;  // the delay passes what it hears
+    REQUIRE(appendStage(kept.post, echo));
+    {
+        auto chain = makeChain(64, kept, false, false);
+        auto reference = makeChain(64, wide, false, false);
+        CHECK(runStereo(*chain, in, 64) == runStereo(*reference, in, 64));
+    }
+    // A tremolo after the reverb: one signal on both sides again, the mean of the room
+    GuitarPreset folded = wide;
+    StageSettings still = defaultStage(dsp::StageType::Tremolo);
+    still.params[1] = 0.0f;  // no depth
+    REQUIRE(appendStage(folded.post, still));
     {
         auto chain = makeChain(64, folded, false, false);
         auto reference = makeChain(64, wide, false, false);

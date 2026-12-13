@@ -28,7 +28,7 @@ enum class IntentType : uint8_t {
     EffectToggle, EffectParam, EffectType, EffectDetails, PresetRevert, SaveOverwriteAsk, SaveCloneAsk, SaveConfirm, SaveCancel, CloneText,
     TrackRow, TrackToggle, TrackGain, TrackSeek, TrackLoop, TrackRecord, TrackRename, TrackDelete, PresetFolderOpen, LibraryOpen, LibraryRow, LibraryClose, LibraryFolderOpen,
     AudioOpen, AudioTab, AudioRow, AudioChannel, AudioClose,
-    BlockOpen, BlockHold, MoveStep, MoveDone, PageBack, PageType, PageRemove, PickerCategory, PickerModel, PickerBack, StepAdd, StepRemove,
+    BlockOpen, BlockHold, MoveStep, MoveDone, PageBack, PageType, PageRemove, PickerCategory, PickerModel, PickerBack, StepAdd, StepRemove, TempoTap,
     RoomCreate, RoomJoinAsk, RoomLeave, RoomRenameAsk, RoomForgetAsk, PlayerNameAsk, ScreenTurn,
     LicensesOpen, LicenseRow, LicensePage, LicensesBack
 };
@@ -418,14 +418,14 @@ struct UiView::Impl {
     // at every change of the view model (a whole nav bar or list redrawn for a counter's text, about 37k pixels instead of 6k)
     static void setStyle(lv_style_prop_t prop, lv_obj_t* obj, lv_color_t value, lv_style_selector_t selector) {
         lv_style_value_t now;
-        if (lv_obj_get_local_style_prop(obj, prop, &now, selector) == LV_RESULT_OK && lv_color_eq(now.color, value)) return;
+        if (lv_obj_get_local_style_prop(obj, prop, &now, selector) == LV_STYLE_RES_FOUND && lv_color_eq(now.color, value)) return;
         lv_style_value_t v{};
         v.color = value;
         lv_obj_set_local_style_prop(obj, prop, v, selector);
     }
     static void setStyle(lv_style_prop_t prop, lv_obj_t* obj, int32_t value, lv_style_selector_t selector) {
         lv_style_value_t now;
-        if (lv_obj_get_local_style_prop(obj, prop, &now, selector) == LV_RESULT_OK && now.num == value) return;
+        if (lv_obj_get_local_style_prop(obj, prop, &now, selector) == LV_STYLE_RES_FOUND && now.num == value) return;
         lv_style_value_t v{};
         v.num = value;
         lv_obj_set_local_style_prop(obj, prop, v, selector);
@@ -1582,7 +1582,7 @@ struct UiView::Impl {
         if (signature != pageSignature) {
             pageSignature = signature;
             for (auto it = named.begin(); it != named.end();) {
-                it = it->first.compare(0, 12, "page_slider_") == 0 || it->first == "page_more" ? named.erase(it) : std::next(it);
+                it = it->first.compare(0, 12, "page_slider_") == 0 || it->first == "page_more" || it->first == "page_tap" ? named.erase(it) : std::next(it);
             }
             lv_obj_clean(pageList);
             pageParams.clear();
@@ -1593,6 +1593,15 @@ struct UiView::Impl {
                 lv_obj_set_size(line, lv_pct(100), LV_SIZE_CONTENT);
                 lv_obj_set_flex_align(line, LV_FLEX_ALIGN_SPACE_BETWEEN, LV_FLEX_ALIGN_END, LV_FLEX_ALIGN_CENTER);
                 label(line, &lv_font_montserrat_14, colors.textDim, e.params[p].name.c_str());
+                if (e.params[p].tap) {
+                    // It counts when the finger lands, not when it leaves
+                    pageHooks.push_back(std::make_unique<Hook>(Hook{this, IntentType::TempoTap, idx}));
+                    lv_obj_t* tap = button(line, "Tap", false, pageHooks.back().get());
+                    lv_obj_remove_event_cb(tap, clickCallback);
+                    lv_obj_add_event_cb(tap, clickCallback, LV_EVENT_PRESSED, pageHooks.back().get());
+                    lv_obj_set_style_pad_hor(tap, 40, 0);
+                    named["page_tap"] = tap;
+                }
                 pw.value = label(line, &lv_font_montserrat_16, colors.text);
                 pageHooks.push_back(std::make_unique<Hook>(Hook{this, IntentType::EffectParam, idx * 32 + static_cast<int>(p)}));
                 pw.slider = lv_slider_create(pageList);
@@ -1626,7 +1635,7 @@ struct UiView::Impl {
         for (size_t p = 0; p < e.params.size() && p < pageParams.size(); ++p) {
             const EffectParamRow& r = e.params[p];
             setText(pageParams[p].value, r.valueText);
-            setStyle(LV_STYLE_TEXT_COLOR, pageParams[p].value, color(off ? colors.textDim : colors.text), 0);
+            setStyle(LV_STYLE_TEXT_COLOR, pageParams[p].value, color(off || r.idle ? colors.textDim : colors.text), 0);
             if (!lv_slider_is_dragged(pageParams[p].slider)) {
                 lv_slider_set_value(pageParams[p].slider, static_cast<int32_t>(std::lround((r.value - r.min) / r.step)), LV_ANIM_OFF);
             }
@@ -1955,6 +1964,7 @@ struct UiView::Impl {
             case IntentType::PickerModel: presenter.pickModel(i.value); break;
             case IntentType::PickerBack: presenter.closePicker(); break;
             case IntentType::StepAdd: presenter.addStep(i.value); break;
+            case IntentType::TempoTap: presenter.tapTempo(i.value); break;
             case IntentType::StepRemove: presenter.removeStep(i.value); break;
             case IntentType::Mode: {
                 constexpr domain::DeviceMode modes[] = {domain::DeviceMode::Guitar, domain::DeviceMode::Audio, domain::DeviceMode::Monitor};

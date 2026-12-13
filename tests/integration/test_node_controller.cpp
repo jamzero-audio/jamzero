@@ -821,7 +821,7 @@ TEST_CASE("Stages are added, edited, replaced and removed around the amp") {
     CHECK(state->effects[kEffectAddPre + 1].id == "amp");
 
     // Save, then a restart brings the stage back with its values
-    REQUIRE(rig.controller.submit(Command::setEffectParam(6, 0, 250.0f)) == CommandStatus::Ok);
+    REQUIRE(rig.controller.submit(Command::setEffectParam(6, 2, 250.0f)) == CommandStatus::Ok);
     REQUIRE(rig.controller.submit(Command::savePreset()) == CommandStatus::Ok);
     Rig again(b);
     again.source = rig.source;
@@ -829,7 +829,7 @@ TEST_CASE("Stages are added, edited, replaced and removed around the amp") {
     const auto reloaded = stateOf(again);
     REQUIRE(reloaded->effects.size() == 9);
     CHECK(reloaded->effects[6].type == "delay_single");
-    CHECK(reloaded->effects[6].params[0].value == doctest::Approx(250.0f));
+    CHECK(reloaded->effects[6].params[2].value == doctest::Approx(250.0f));
     CHECK_FALSE(reloaded->presetModified);
 }
 
@@ -1775,4 +1775,31 @@ TEST_CASE("The stage guard refuses a stage the audio thread has no time left for
     rig.clock.now = 9'000'000'000ull;
     load->store(-1.0f);
     CHECK(rig.controller.submit(Command::setEffectType(reverb, "reverb")) == CommandStatus::Ok);
+}
+
+TEST_CASE("a preset has one tempo: set on one stage it reaches the others, and a new stage takes it") {
+    PackageBuilder b = standardPackage();
+    Rig rig(b);
+    REQUIRE_MESSAGE(rig.import(), rig.error);
+    const auto tempoOf = [&](const std::string& type) {
+        for (const auto& e : stateOf(rig)->effects) {
+            if (e.type != type) continue;
+            for (const auto& p : e.params) {
+                if (p.key == "tempo") return p.value;
+            }
+        }
+        return -1.0f;
+    };
+    REQUIRE(rig.controller.submit(Command::setEffectType(kEffectAddPre, "pitch_sequencer")) == CommandStatus::Ok);
+    REQUIRE(rig.controller.submit(Command::setEffectParam(kEffectAddPre, 0, 97.0f)) == CommandStatus::Ok);
+    REQUIRE(rig.controller.submit(Command::setEffectType(kEffectAddPre + 1, "delay_dual")) == CommandStatus::Ok);
+    CHECK(tempoOf("delay_dual") == 97.0f);
+    REQUIRE(rig.controller.submit(Command::setEffectParam(kEffectAddPre + 1, 2, 140.0f)) == CommandStatus::Ok);
+    CHECK(tempoOf("delay_dual") == 140.0f);
+    CHECK(tempoOf("pitch_sequencer") == 140.0f);
+    // Another parameter stays where it is
+    const float steps = stateOf(rig)->effects[kEffectAddPre].params[2].value;
+    REQUIRE(rig.controller.submit(Command::setEffectParam(kEffectAddPre + 1, 1, 4.0f)) == CommandStatus::Ok);
+    CHECK(stateOf(rig)->effects[kEffectAddPre].params[2].value == steps);
+    CHECK(stateOf(rig)->effects[kEffectAddPre].params[1].value == 3.0f);
 }

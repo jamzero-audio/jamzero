@@ -1134,6 +1134,14 @@ TEST_CASE("a sequencer's steps are added by touch on its page") {
     REQUIRE(h.view.widgetBounds("page_slider_9", x, y, w, hh));  // the fifth step is there
     h.tap("page_remove_step");
     CHECK(h.backend.device().snapshot()->effects[2].params[2].value == 4.0f);
+
+    // Its tempo by taps
+    h.tap("page_tap");
+    h.step(400);
+    h.tap("page_tap");
+    CHECK(h.backend.last.param == 0);
+    CHECK(h.backend.last.value > 100.0f);
+    CHECK(h.backend.last.value < 160.0f);
 }
 
 TEST_CASE("a health counter that changes redraws its label, not the screen") {

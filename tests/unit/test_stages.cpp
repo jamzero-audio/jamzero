@@ -683,12 +683,21 @@ struct Common {
           reverse = 0.0f, infinity = 0.0f, freeze = 0.0f;
 };
 
-// Kind specific values first, then the shared block, as the effect table lays them out
-dsp::StageParams delayParams(Kind kind, std::initializer_list<float> specific, const Common& c = {}) {
+// The note, the tempo and the width of a delay: by default its time in ms and everything in the middle
+struct Place {
+    float note = 0.0f, tempo = 120.0f, width = 0.0f, note2 = 0.0f;
+};
+
+// Note and tempo, kind specific values, width, then the shared block, as the effect table lays them out
+dsp::StageParams delayParams(Kind kind, std::initializer_list<float> specific, const Common& c = {}, const Place& place = {}) {
     dsp::StageParams p{};
-    REQUIRE(static_cast<int>(specific.size()) == dsp::DelayEffect::specificCount(kind));
+    REQUIRE(static_cast<int>(specific.size()) + (kind == Kind::Dual ? 4 : 3) == dsp::DelayEffect::specificCount(kind));
     size_t i = 0;
+    p[i++] = place.note;
+    if (kind == Kind::Dual) p[i++] = place.note2;
+    p[i++] = place.tempo;
     for (float v : specific) p[i++] = v;
+    p[i++] = place.width;
     for (float v : {c.lowCut, c.highCut, c.modulation, c.flutter, c.flutterRate, c.grit, c.ducking, c.swell, c.reverse, c.infinity, c.freeze}) p[i++] = v;
     return p;
 }
@@ -2436,4 +2445,104 @@ TEST_CASE("the Round Fuzz plays the same at any block size, glides its knobs, re
             CHECK(std::fabs(out.back()) < 0.01f);
         }
     }
+}
+
+// Largest sample around a time in milliseconds after an impulse()
+static float peakAt(const std::vector<float>& x, double ms) {
+    float most = 0.0f;
+    const auto at = 64 + static_cast<size_t>(ms * 0.001 * kRate);
+    for (size_t i = at > 24 ? at - 24 : 0; i < std::min(x.size(), at + 24); ++i) most = std::max(most, std::fabs(x[i]));
+    return most;
+}
+
+TEST_CASE("a delay follows a note at a tempo, halved when the line cannot hold it") {
+    CHECK(dsp::DelayEffect::noteMs(3, 120.0f) == doctest::Approx(500.0f));
+    CHECK(dsp::DelayEffect::noteMs(5, 100.0f) == doctest::Approx(450.0f));
+    CHECK(dsp::DelayEffect::noteMs(7, 120.0f) == doctest::Approx(166.667f));
+    CHECK(dsp::DelayEffect::noteMs(1, 60.0f) == doctest::Approx(2000.0f));
+    CHECK(dsp::DelayEffect::noteMs(1, 40.0f) == doctest::Approx(1500.0f));  // 3 s
+    // The time knob (100 ms) does not count then
+    const auto out = delayRun(Kind::Single, delayParams(Kind::Single, {100.0f, 0.0f, 100.0f}, {}, {5, 100}), impulse(kRate));
+    CHECK(peakAt(out, 450) > 0.4f);
+    CHECK(peakAt(out, 100) < 0.01f);
+    const auto longest = delayRun(Kind::Single, delayParams(Kind::Single, {100.0f, 0.0f, 100.0f}, {}, {1, 60}), impulse(3 * kRate));
+    CHECK(peakAt(longest, 2000) > 0.4f);
+    const auto dual = delayRun(Kind::Dual, delayParams(Kind::Dual, {100.0f, 150.0f, 0.0f, 0.0f, 0.0f, 50.0f, 100.0f}, {}, {3, 120, 0, 5}), impulse(kRate));
+    CHECK(peakAt(dual, 500) > 0.4f);
+    CHECK(peakAt(dual, 375) > 0.4f);
+}
+
+TEST_CASE("the width of a delay puts its echoes on the sides in turn") {
+    const auto play = [](Kind kind, std::initializer_list<float> specific, float width) {
+        dsp::DelayEffect fx(kind);
+        return runStereo(fx, impulse(kRate), delayParams(kind, specific, {}, {0, 120, width}));
+    };
+    // Single: left, right, left, each weaker than the last as in the middle
+    const auto [left, right] = play(Kind::Single, {100.0f, 50.0f, 100.0f}, 100.0f);
+    CHECK(peakAt(left, 100) > 0.5f);
+    CHECK(peakAt(right, 100) < 1e-4f);
+    CHECK(peakAt(right, 200) > 0.2f);
+    CHECK(peakAt(left, 200) < 1e-4f);
+    CHECK(peakAt(left, 300) > 0.1f);
+    CHECK(peakAt(right, 300) < 1e-4f);
+    const auto half = play(Kind::Single, {100.0f, 50.0f, 100.0f}, 50.0f);
+    CHECK(peakAt(half.first, 100) > 2.5f * peakAt(half.second, 100));
+    CHECK(peakAt(half.second, 100) > 0.1f);
+    const auto dual = play(Kind::Dual, {100.0f, 150.0f, 0.0f, 0.0f, 0.0f, 50.0f, 100.0f}, 100.0f);
+    CHECK(peakAt(dual.first, 100) > 0.5f);
+    CHECK(peakAt(dual.second, 100) < 1e-4f);
+    CHECK(peakAt(dual.second, 150) > 0.5f);
+    const auto four = play(Kind::Rhythm, {400.0f, 75.0f, 50.0f, 25.0f, 100.0f, 100.0f, 100.0f, 100.0f, 0.0f, 100.0f}, 100.0f);
+    for (int k = 0; k < 4; ++k) {
+        CHECK(peakAt(k % 2 == 0 ? four.first : four.second, 100.0 * (k + 1)) > 0.5f);
+        CHECK(peakAt(k % 2 == 0 ? four.second : four.first, 100.0 * (k + 1)) < 1e-4f);
+    }
+    // In the middle: the two sides are the same, and the same as on one channel
+    for (Kind kind : {Kind::Single, Kind::TwoTap}) {
+        const auto p = kind == Kind::Single ? delayParams(kind, {100.0f, 50.0f, 100.0f}) : delayParams(kind, {100.0f, 50.0f, 50.0f, 100.0f});
+        dsp::DelayEffect fx(kind);
+        const auto both = runStereo(fx, impulse(kRate), p);
+        const auto one = delayRun(kind, p, impulse(kRate));
+        for (size_t i = 0; i < one.size(); ++i) REQUIRE((both.first[i] == one[i] && both.second[i] == one[i]));
+    }
+}
+
+TEST_CASE("a delay keeps the two sides of what comes in, and its width moves without a click") {
+    dsp::DelayEffect fx(Kind::Single);
+    fx.prepare(kRate, kBlock);
+    const auto tone = sine(110.0, 4.0, 0.3);
+    const double quietest = 2.0 * kPi * 110.0 / kRate * 0.3;
+    float last[2] = {0, 0}, worst = 0.0f;
+    testkit::AllocGuard guard;
+    for (size_t offset = 0; offset + kBlock <= tone.size(); offset += kBlock) {
+        float l[kBlock], r[kBlock];
+        for (uint32_t i = 0; i < kBlock; ++i) {
+            l[i] = tone[offset + i];
+            r[i] = 0.5f * tone[offset + i];
+        }
+        float* chans[2] = {l, r};
+        AudioBlock io{chans, 2, kBlock, offset};
+        // Dry only at first, then echoes in the middle, on the sides, and back
+        const bool dry = offset < kRate / 2;
+        const float width = offset >= kRate && offset < 2 * kRate ? 100.0f : offset >= 2 * kRate && offset < 5 * kRate / 2 ? 50.0f : 0.0f;
+        dsp::StageParams p{};
+        p[dsp::DelayEffect::kSingleTempo] = 120.0f;
+        p[dsp::DelayEffect::kSingleTime] = 100.0f;
+        p[dsp::DelayEffect::kSingleFeedback] = 40.0f;
+        p[dsp::DelayEffect::kSingleMix] = dry ? 0.0f : 50.0f;
+        p[dsp::DelayEffect::kSingleWidth] = width;
+        p[dsp::DelayEffect::kSingleCount + dsp::DelayEffect::kLowCut] = 20.0f;
+        p[dsp::DelayEffect::kSingleCount + dsp::DelayEffect::kHighCut] = 20000.0f;
+        fx.process(io, io, p);
+        for (uint32_t i = 0; i < kBlock; ++i) {
+            if (dry && (l[i] != tone[offset + i] || r[i] != 0.5f * tone[offset + i])) FAIL("the dry signal changed");
+            worst = std::max({worst, std::fabs(l[i] - last[0]), std::fabs(r[i] - last[1])});
+            last[0] = l[i];
+            last[1] = r[i];
+        }
+    }
+    const auto allocations = guard.allocations();
+    CHECK(allocations == 0);
+    MESSAGE("largest step while the width moves: " << worst << ", the tone's own " << quietest);
+    CHECK(worst < 2.5 * quietest);
 }

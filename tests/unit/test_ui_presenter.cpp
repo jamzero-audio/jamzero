@@ -1824,3 +1824,55 @@ TEST_CASE("a license text becomes printable ASCII pages cut at line ends") {
     // A sequence cut short at the end of the text does not read past it
     CHECK(licensePages("x\xE2\x80", 10) == std::vector<std::string>{"x?"});
 }
+
+TEST_CASE("a delay's tempo is tapped, its note takes the place of the time, and a time set by hand takes over again") {
+    using domain::EffectParamState;
+    domain::DeviceState s = testing::makeUiDeviceState();
+    domain::EffectState e{"delay_single", "Single delay", "delay_single", true, true, true, {}};
+    e.params = {EffectParamState{"Note", "", 0.0f, 10.0f, 1.0f, 0.0f, {"Off", "1/2", "1/4 dotted", "1/4", "1/4 triplet", "1/8 dotted", "1/8", "1/8 triplet", "1/16 dotted", "1/16", "1/16 triplet"}, "note"},
+                EffectParamState{"Tempo", "BPM", 40.0f, 300.0f, 1.0f, 120.0f, {}, "tempo"},
+                EffectParamState{"Time", "ms", 20.0f, 1000.0f, 10.0f, 380.0f, {}, "time_ms"}};
+    s.effects.insert(s.effects.begin() + 2, e);
+    testing::numberSlots(s.effects);
+    DeviceBackend backend(s);
+    UiPresenter p(backend);
+    const auto value = [&](size_t param) { return backend.state()->effects[2].params[param].value; };
+    uint64_t now = 10000;
+    const auto tapAfter = [&](uint64_t ms) {
+        now += ms;
+        p.refresh(now);
+        p.tapTempo(2);
+    };
+    p.refresh(now);
+    CHECK(p.view().effects[2].params[1].tap);
+    CHECK_FALSE(p.view().effects[2].params[2].idle);
+
+    tapAfter(0);
+    CHECK(value(1) == 120.0f);  // one beat says nothing
+    tapAfter(600);
+    CHECK(value(1) == 100.0f);
+    CHECK(value(0) == 3.0f);  // the delay follows: a quarter note
+    CHECK(p.view().effects[2].params[2].idle);
+    CHECK(p.view().effects[2].params[2].valueText == "set by the note");
+    tapAfter(40);  // a bounce does not count
+    tapAfter(590);
+    tapAfter(570);
+    CHECK(value(1) == 100.0f);  // the mean of the beats
+    tapAfter(400);              // another tempo begins
+    tapAfter(400);
+    CHECK(value(1) == 150.0f);
+    tapAfter(5000);  // after a pause too
+    CHECK(value(1) == 150.0f);
+    tapAfter(500);
+    CHECK(value(1) == 120.0f);
+
+    p.setEffectParam(2, 0, 5.0f);
+    tapAfter(500);
+    CHECK(value(0) == 5.0f);  // a chosen note stays
+    p.setEffectParam(2, 2, 400.0f);
+    CHECK(value(0) == 0.0f);
+    CHECK(value(2) == 400.0f);
+    p.tapTempo(0);  // an effect without a tempo, or no effect at all
+    p.tapTempo(-1);
+    p.tapTempo(99);
+}

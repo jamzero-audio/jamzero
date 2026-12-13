@@ -84,6 +84,21 @@ std::vector<domain::EffectTypeInfo> makeEffectTypes() {
     return out;
 }
 
+// One tempo for the whole preset: the one just set on a stage goes to every other stage that has a tempo
+void shareTempo(const Command& command, domain::Device& device) {
+    const auto state = device.snapshot();
+    const auto& set = state->effects[static_cast<size_t>(command.index)].params[static_cast<size_t>(command.param)];
+    if (set.key != "tempo") return;
+    for (size_t e = 0; e < state->effects.size(); ++e) {
+        const auto& params = state->effects[e].params;
+        for (size_t p = 0; p < params.size(); ++p) {
+            if (params[p].key == "tempo" && params[p].value != set.value) {
+                device.apply(Command::setEffectParam(static_cast<int32_t>(e), static_cast<int32_t>(p), set.value));
+            }
+        }
+    }
+}
+
 // Writes the edited rows over a preset: the values of the fixed stages and the whole list of free stages
 void applyEffectStates(const std::vector<domain::EffectState>& effects, guitar::GuitarPreset& preset) {
     preset.pre = guitar::StageList{};
@@ -596,6 +611,7 @@ CommandStatus NodeController::editEffect(const Command& command, const std::shar
     }
     const CommandStatus status = current->node->device().apply(command);
     if (!domain::isAccepted(status)) return status;
+    if (command.type == CommandType::SetEffectParam) shareTempo(command, current->node->device());
     const auto state = current->node->device().snapshot();
     if (state->presetIndex < 0 || static_cast<size_t>(state->presetIndex) >= package_->presets.size()) return status;
     guitar::GuitarPreset working = working_.settings;
@@ -621,6 +637,7 @@ CommandStatus NodeController::editEffectType(const Command& command, const std::
     config::PresetDoc doc = working_;
     applyEffectStates(state->effects, doc.settings);
     if (!guitar::setEffectType(doc.settings, command.index, type)) return CommandStatus::Unsupported;
+    guitar::shareTempo(doc.settings, command.index);
     current->chain->applyPreset(doc.settings);
     current->node->device().setEffects(makeEffectStates(doc), true);
     return CommandStatus::Ok;

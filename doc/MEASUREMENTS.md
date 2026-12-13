@@ -767,6 +767,10 @@ from 54 to 17 ms; `test_stages` checks every octave step of the pattern on a sus
 
 ### Delays
 
+With the tempo and the width (host, `test_stages`): the notes fall on their times (within 24 samples), up to 2 s; at width 100% nothing of an
+echo is on the other side; at width 0 both sides are the one-channel output sample for sample. The width's cost on the P4 is not measured: the figures
+below are from before.
+
 Measured (host, Apple silicon, 64-frame blocks): about 0.7-0.8 us mean per block plain and 1.0-1.3 us with modulation, flutter,
 grit, ducking and reverse on, p99 under 1.4 us per 1333 us block. On the board 5.4 to 7.8% of a block (see the table of stage
 costs); `estimateStageCost` is ASSUMED. Per-block cost does not depend on the delay time.

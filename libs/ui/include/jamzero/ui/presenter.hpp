@@ -81,6 +81,9 @@ public:
     void setEffectEnabled(int effect, bool enabled);
     void toggleEffect(int effect);
     void setEffectParam(int effect, int param, float value);
+    // One beat tapped for the tempo of an effect: from the second one on, the tempo of the beats tapped so far. A delay whose note is off
+    // takes a quarter note, so that it follows
+    void tapTempo(int effect);
     // Shows or hides the parameters beyond the main ones of an effect that has such a split
     void toggleEffectDetails(int effect);
     // Puts the stage type `typeIndex` (ViewModel::effectTypes) on a slot row; -1 removes the stage
@@ -200,6 +203,7 @@ private:
     int dialogPreset_ = -1;  // preset the dialog was opened for
     std::set<std::string> openEffects_;  // ids of the effects that show all their parameters
     std::string cloneName_;
+    std::vector<uint64_t> taps_;  // times of the beats tapped last (ms)
     std::string message_;
     Severity messageSeverity_ = Severity::Neutral;
     bool dirty_ = true;

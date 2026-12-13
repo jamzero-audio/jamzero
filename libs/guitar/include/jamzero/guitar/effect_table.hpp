@@ -70,6 +70,9 @@ int stageMainParams(dsp::StageType type) noexcept;
 // true with that parameter and the first step; a control surface shows only the used steps
 bool stageSteps(dsp::StageType type, int& countParam, int& firstStep) noexcept;
 
+// A preset has one tempo: the parameter "tempo" of every stage that has one (the node keeps them equal); -1 for a type without
+int stageTempoParam(dsp::StageType type) noexcept;
+
 // Adds a stage at the end of a zone; false when the zone is full or the type is None
 bool appendStage(StageList& list, const StageSettings& stage) noexcept;
 void removeStage(StageList& list, int index) noexcept;
@@ -95,6 +98,8 @@ float effectParam(const GuitarPreset& preset, int effect, int param);
 void setEffectParam(GuitarPreset& preset, int effect, int param, float value);
 // Puts a stage of `type` on a stage row (None removes it) or on an "add" row (None does nothing); false for any other row
 bool setEffectType(GuitarPreset& preset, int effect, dsp::StageType type);
+// Gives the stage of row `effect` the tempo the other stages of the preset already have, if any
+void shareTempo(GuitarPreset& preset, int effect);
 // Moves the stage of row `effect` one place towards the input (delta -1) or the output (+1). The first stage after the amp moves
 // to the end of the zone before it and the last one before the amp to the start of the zone after it, when that zone has room.
 // Returns the row the stage is on afterwards, or -1 when it cannot move (not a stage, already at an end, the other zone full).

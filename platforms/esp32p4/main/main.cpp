@@ -1316,7 +1316,7 @@ float stageLoad(dsp::StageType type) {
         case dsp::StageType::None: return 0.0f;
         case dsp::StageType::Pitch: return 0.16f;
         case dsp::StageType::PitchSequencer: return 0.15f;
-        case dsp::StageType::DelaySingle: return 0.055f;
+        case dsp::StageType::DelaySingle: return 0.08f;  // with some width (two lines), ASSUMED; 0.055 in the middle
         case dsp::StageType::DelayDual: return 0.08f;
         case dsp::StageType::DelayTwoTap: return 0.065f;
         case dsp::StageType::DelaySerial: return 0.08f;

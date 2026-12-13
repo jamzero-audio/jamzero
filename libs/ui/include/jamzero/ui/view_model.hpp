@@ -55,6 +55,8 @@ struct EffectParamRow {
     float min = 0.0f;
     float max = 1.0f;
     float step = 1.0f;
+    bool tap = false;   // the tempo: it can also be tapped
+    bool idle = false;  // another parameter decides for it now (a delay's time while a note is chosen)
 };
 
 // One effect of the chain: a switch (when it has one) and its parameters

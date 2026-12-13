@@ -113,7 +113,7 @@ inline domain::DeviceState makeUiSequencerState() {
     domain::DeviceState s = makeUiDeviceState();
     s.effectTypes.push_back({"pitch_sequencer", "Pitch sequencer", "pitch", "Pitch", "Sequencer"});
     domain::EffectState e{"pitch_sequencer", "Pitch sequencer", "pitch_sequencer", true, true, true, {}};
-    e.params = {EffectParamState{"Tempo", "BPM", 40.0f, 300.0f, 1.0f, 120.0f, {}, {}},
+    e.params = {EffectParamState{"Tempo", "BPM", 40.0f, 300.0f, 1.0f, 120.0f, {}, "tempo"},
                 EffectParamState{"Division", "", 0.0f, 5.0f, 1.0f, 3.0f, {"1/4", "1/8", "1/8T", "1/16", "1/16T", "1/32"}, {}},
                 EffectParamState{"Steps", "", 1.0f, 16.0f, 1.0f, 4.0f, {}, {}},
                 EffectParamState{"Glide", "ms", 1.0f, 200.0f, 1.0f, 1.0f, {}, {}},

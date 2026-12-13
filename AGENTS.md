@@ -660,8 +660,17 @@ One firmware; the mode is configuration (it selects the audio graph, controls an
   flutter and flutter rate (fast, up to 0.6 ms), grit (saturation, linear for small signals), ducking (echoes lowered while the input is loud), swell (the input rises
   over up to 800 ms after a pause), reverse (blend of a backwards-read echo: two windowed heads, window = delay time capped at 0.6 s), infinity (feedback 100%) and freeze (input off,
   loop held, cuts bypassed). Mix is additive: the dry signal is always unity. Times 20..1000 ms, feedback up to 95%, ratios 25..100% of the time, smoothed over 30 ms (a change bends the echoes).
-  A line is 1.25 s of float (about 235 KiB, two lines for Dual and Serial: PSRAM on the board). Analog or tape character is a setting of the cuts, flutter and grit, not a type.
-  Not built: tempo sync (the node has no clock), stereo spread and panorama (mono chain), Chorus, Crystal, Quad and Legacy delays, anything with pitch or chromatic voices.
+  A line is 2 s of float (about 390 KiB, two lines for Single, Dual and Serial: PSRAM on the board); a reset clears none of it, nothing is read
+  beyond what was written since.
+  - Tempo: `note` (Off, 1/2 to 1/16 with dotted and triplet; Dual has one per line) replaces the time at `tempo` (40..300 BPM), halved while longer than
+    2 s. A preset has one tempo: every stage with a `tempo` parameter (the delays, the pitch sequencer) has the same, `NodeController` copies a change to
+    the others and a new stage takes it (a file with several keeps them until one is set). The page has a Tap button beside the tempo
+    (`UiPresenter::tapTempo`: the mean of the last 8 beats at most, a pause of 2 s or a beat 25% off starts again; it counts when the finger lands; the first
+    tempo tapped puts a delay whose note is off on 1/4); moving the time turns the note off. The tempo only sets a length: no beat phase, no host tempo in the plugin.
+  - `width` (0, the default, to 100%): the echoes leave the middle, at the same power. Single: one side then the other (ping-pong, through a second line that
+    runs only then); Dual: line 1 left, line 2 right; the taps of the others in turn, the shortest on the left; the serial line stays in the
+    middle. The dry signal keeps its own two sides (`perChannel`); before the amp everything is folded to mono. Analog or tape character is a setting of the cuts, flutter and grit, not a type.
+  Not built: a pan per tap, Chorus, Crystal, Quad and Legacy delays, anything with pitch or chromatic voices.
   `estimateStageCost` is ASSUMED. Per-block cost does not depend on the delay time.
 - Fuzz Maker (`FuzzMakerEffect`, `StageType::FuzzMaker`, key `fuzz_maker`): a transient circuit simulation of a fuzz pedal, vendored from the separate fuzz-maker project
   (`cpp/fuzzcore` at commit b8efb76, in `libs/dsp/src/fuzz_maker/`; the only local change is `EngineT::recover()`, so a diverged circuit restarts on the audio thread without allocating).
@@ -784,17 +793,17 @@ One firmware; the mode is configuration (it selects the audio graph, controls an
   directions; folded to mono (a stage or the amp after it) it is a two-voice chorus. Latency: none on the dry signal. Cost on the P4: 3.0% of a block. `test_stages`.
 - Tremolo (`TremoloEffect`, `StageType::Tremolo`, key `tremolo`, category Mod): Speed (1 to 12 Hz) and Depth (10 = down to silence), Wave (sine or square,
   its edges rounded over 3 ms) in More settings. The loudest moment keeps the input's level, so the average goes down with Depth (no makeup).
-  One channel. No tempo sync (the node has no clock). Cost on the P4: 0.8% of a block. `test_stages`. The constants of both are ASSUMED (no listening test).
+  One channel. No tempo sync. Cost on the P4: 0.8% of a block. `test_stages`. The constants of both are ASSUMED (no listening test).
 - Equalizer (`EqualizerEffect`, `StageType::Equalizer`, key `equalizer`, category EQ): an EQ to place anywhere, before the amp or after it (the
   chain's own EQ stays where it is, after the cabinet). Low, Mid, High (+-15 dB) and Volume; in More settings the middle's frequency (200 to
   5000 Hz), a low cut and a high cut (12 dB per octave, off at 20 Hz and 20 kHz). Shelves at 150 Hz and 3 kHz, bell Q 0.8: ASSUMED (no listening
   test). State variable filters whose knobs glide with a time constant of 8 ms; a flat band is not run, so a flat equalizer changes no sample.
   It keeps the two sides of a stereo effect before it (`StageEffect::perChannel`) and runs one channel otherwise. Cost on the P4: 1.1% of
   a block flat, 3.0% with everything on. `test_stages`.
-- Stereo chain: `StageEffect::perChannel` marks an effect that treats each channel alone (the equalizer): it keeps the two sides it is given. `StageEffect::stereoOutput` marks an effect whose first two output channels differ (the three reverbs and the chorus). `GuitarChain` runs the fixed stages
+- Stereo chain: `StageEffect::perChannel` marks an effect that keeps the two sides it is given (the equalizer, the delays). `StageEffect::stereoOutput` marks an effect whose first two output channels differ (the three reverbs, the chorus, a delay with some width). `GuitarChain` runs the fixed stages
   (trim, gate, amp, cab, EQ) on the first channel alone; the stages get two channels, and `StageSlot::setStereoInput` / `stereoOutput` tell whether they
   differ. A mono effect after a stereo one hears their mean (`StageSlot` writes it into the first channel and copies the effect's output to the others),
-  and so does a fixed stage, so a delay after the reverb folds it back to mono (stereo delays are not built). The output gain runs on two channels while
+  and so does a fixed stage. The output gain runs on two channels while
   they differ. The node's guitar input has two channels fed from one capture channel (`LocalInputMap::captureChannels`); the stream sent to the room
   is stereo in every mode (`SendStreamConfig::channels` 0: the input's), so a stereo effect or a track on the card reaches
   the room as it is heard here. A room slot has two channels and a mono stream (an older node, a one-channel line input) is

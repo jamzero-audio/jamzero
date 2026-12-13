@@ -81,6 +81,19 @@ std::string volumeText(float db, bool muted) { return muted ? "MUTED" : format("
 std::string gainText(float db) { return format("%+.0f dB", static_cast<double>(db)); }
 
 // "+3 dB", "120 ms", "0.5 s", "6.5" (no unit): decimals follow the parameter step
+int findParam(const domain::EffectState& e, const std::string& key) {
+    for (size_t i = 0; i < e.params.size(); ++i) {
+        if (e.params[i].key == key) return static_cast<int>(i);
+    }
+    return -1;
+}
+
+// The note that replaces a delay's time when it is not off; -1 for any other parameter
+int noteOf(const domain::EffectState& e, int param) {
+    const std::string& key = e.params[static_cast<size_t>(param)].key;
+    return key == "time_ms" ? findParam(e, "note") : key == "time_1_ms" ? findParam(e, "note_1") : key == "time_2_ms" ? findParam(e, "note_2") : -1;
+}
+
 std::string paramText(const domain::EffectParamState& p) {
     if (!p.labels.empty()) {
         const long i = p.step > 0.0f ? std::lround((p.value - p.min) / p.step) : 0;
@@ -470,7 +483,12 @@ void UiPresenter::rebuild() {
         }
         for (size_t k = 0; k < shown; ++k) {
             const domain::EffectParamState& p = e.params[k];
-            r.params.push_back({p.name, paramText(p), p.value, p.min, p.max, p.step});
+            EffectParamRow row{p.name, paramText(p), p.value, p.min, p.max, p.step};
+            row.tap = p.key == "tempo";
+            const int note = noteOf(e, static_cast<int>(k));
+            row.idle = note >= 0 && e.params[static_cast<size_t>(note)].value > 0.0f;
+            if (row.idle) row.valueText = "set by the note";
+            r.params.push_back(std::move(row));
         }
         if (split) r.moreText = open ? "Fewer settings" : "More settings";
         if (!e.slot && e.id == "amp") {
@@ -1399,11 +1417,46 @@ void UiPresenter::setEffectParam(int effect, int param, float value) {
     const float snapped = p.step > 0.0f ? p.min + std::round((value - p.min) / p.step) * p.step : value;
     const float target = std::clamp(snapped, p.min, p.max);
     if (target == p.value) return;
+    // A time set by hand takes over from the note
+    const int note = noteOf(e, param);
+    if (note >= 0 && e.params[static_cast<size_t>(note)].value > 0.0f) send(domain::Command::setEffectParam(effect, note, 0.0f), [&] { return e.name + " note off"; });
     const std::string label = e.name + " " + p.name;
     send(domain::Command::setEffectParam(effect, param, target), [&] {
         const auto now = backend_.state();
         return label + " " + paramText(now->effects[static_cast<size_t>(effect)].params[static_cast<size_t>(param)]);
     });
+}
+
+void UiPresenter::tapTempo(int effect) {
+    constexpr uint64_t kShortestMs = 150, kLongestMs = 2000;
+    constexpr size_t kMostTaps = 8;
+    const auto state = backend_.state();
+    if (effect < 0 || effect >= static_cast<int>(state->effects.size())) return;
+    const domain::EffectState& e = state->effects[static_cast<size_t>(effect)];
+    const int tempo = findParam(e, "tempo");
+    if (tempo < 0) return;
+    if (!taps_.empty()) {
+        const uint64_t gap = nowMs_ - taps_.back();
+        if (gap < kShortestMs) return;  // a bounce
+        // A pause, or a beat far from the others: another tempo begins
+        if (gap > kLongestMs) {
+            taps_.clear();
+        } else if (taps_.size() > 1) {
+            const double mean = static_cast<double>(taps_.back() - taps_.front()) / static_cast<double>(taps_.size() - 1);
+            if (std::fabs(static_cast<double>(gap) - mean) > 0.25 * mean) taps_.assign(1, taps_.back());
+        }
+    }
+    taps_.push_back(nowMs_);
+    if (taps_.size() > kMostTaps) taps_.erase(taps_.begin());
+    if (taps_.size() < 2) return;
+    const double beat = static_cast<double>(taps_.back() - taps_.front()) / static_cast<double>(taps_.size() - 1);
+    constexpr float kQuarter = 3.0f;  // index of 1/4 in the notes of the delays
+    if (const int time = std::max(findParam(e, "time_ms"), findParam(e, "time_1_ms")); time >= 0) {
+        const int note = noteOf(e, time), second = findParam(e, "note_2");
+        const bool off = note >= 0 && e.params[static_cast<size_t>(note)].value == 0.0f && (second < 0 || e.params[static_cast<size_t>(second)].value == 0.0f);
+        if (off) send(domain::Command::setEffectParam(effect, note, kQuarter), [&] { return e.name + " note 1/4"; });
+    }
+    setEffectParam(effect, tempo, static_cast<float>(60000.0 / beat));
 }
 
 void UiPresenter::toggleEffectDetails(int effect) {

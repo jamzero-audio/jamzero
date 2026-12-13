@@ -121,7 +121,7 @@ TEST_CASE("serializePreset keeps the stages before and after the amp") {
     REQUIRE(guitar::appendStage(doc.settings.pre, pitch));
     guitar::StageSettings echo = guitar::defaultStage(dsp::StageType::DelayRhythm);
     echo.enabled = false;
-    echo.params[0] = 555.0f;
+    echo.params[2] = 555.0f;
     REQUIRE(guitar::appendStage(doc.settings.post, echo));
     REQUIRE(guitar::appendStage(doc.settings.post, guitar::defaultStage(dsp::StageType::DelaySerial)));
 
@@ -137,7 +137,7 @@ TEST_CASE("serializePreset keeps the stages before and after the amp") {
     REQUIRE(back.settings.post.count == 2);
     CHECK(back.settings.post.items[0].type == dsp::StageType::DelayRhythm);
     CHECK_FALSE(back.settings.post.items[0].enabled);
-    CHECK(back.settings.post.items[0].params[0] == 555.0f);
+    CHECK(back.settings.post.items[0].params[2] == 555.0f);
     CHECK(back.settings.post.items[1].type == dsp::StageType::DelaySerial);
 }
 

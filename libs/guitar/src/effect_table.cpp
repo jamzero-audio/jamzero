@@ -12,6 +12,8 @@ namespace {
 const char* const kOffOn[] = {"Off", "On"};
 const char* const kMainsLabels[] = {"50 Hz", "60 Hz"};
 const char* const kWaveLabels[] = {"Sine", "Square"};
+// Order of dsp::DelayEffect::kNotes
+const char* const kNoteLabels[] = {"Off", "1/2", "1/4 dotted", "1/4", "1/4 triplet", "1/8 dotted", "1/8", "1/8 triplet", "1/16 dotted", "1/16", "1/16 triplet"};
 const char* const kTransistorLabels[] = {"Germanium", "Silicon"};
 const char* const kPhaserLabels[] = {"Script", "Block"};  // the two versions of the pedal, by their logo
 
@@ -44,10 +46,13 @@ const EffectInfo kStages[static_cast<int>(dsp::StageType::Count)] = {
       {"Interval 2", "st", -24.0f, 24.0f, 1.0f, "interval_2", -12.0f},
       {"Level 2", "%", 0.0f, 100.0f, 5.0f, "level_2", 0.0f},
       {"Dry", "%", 0.0f, 100.0f, 5.0f, "dry", 100.0f}}},
-    {"delay_single", "Single delay", true, EffectNeeds::Nothing, 14,
-     {{"Time", "ms", 20.0f, 1000.0f, 10.0f, "time_ms", 380.0f},
+    {"delay_single", "Single delay", true, EffectNeeds::Nothing, 17,
+     {{"Note", "", 0.0f, 10.0f, 1.0f, "note", 0.0f, kNoteLabels},
+      {"Tempo", "BPM", 40.0f, 300.0f, 1.0f, "tempo", 120.0f},
+      {"Time", "ms", 20.0f, 1000.0f, 10.0f, "time_ms", 380.0f},
       {"Feedback", "%", 0.0f, 95.0f, 5.0f, "feedback", 35.0f},
       {"Mix", "%", 0.0f, 100.0f, 5.0f, "mix", 35.0f},
+      {"Width", "%", 0.0f, 100.0f, 5.0f, "width", 0.0f},
       {"Low cut", "Hz", 20.0f, 2000.0f, 10.0f, "low_cut", 80.0f},
       {"High cut", "Hz", 1000.0f, 20000.0f, 250.0f, "high_cut", 7000.0f},
       {"Modulation", "%", 0.0f, 100.0f, 5.0f, "modulation", 0.0f},
@@ -59,14 +64,18 @@ const EffectInfo kStages[static_cast<int>(dsp::StageType::Count)] = {
       {"Reverse", "%", 0.0f, 100.0f, 5.0f, "reverse", 0.0f},
       {"Infinity", "", 0.0f, 1.0f, 1.0f, "infinity", 0.0f},
       {"Freeze", "", 0.0f, 1.0f, 1.0f, "freeze", 0.0f}}},
-    {"delay_dual", "Dual delay", true, EffectNeeds::Nothing, 18,
-     {{"Time 1", "ms", 20.0f, 1000.0f, 10.0f, "time_1_ms", 380.0f},
+    {"delay_dual", "Dual delay", true, EffectNeeds::Nothing, 22,
+     {{"Note 1", "", 0.0f, 10.0f, 1.0f, "note_1", 0.0f, kNoteLabels},
+      {"Note 2", "", 0.0f, 10.0f, 1.0f, "note_2", 0.0f, kNoteLabels},
+      {"Tempo", "BPM", 40.0f, 300.0f, 1.0f, "tempo", 120.0f},
+      {"Time 1", "ms", 20.0f, 1000.0f, 10.0f, "time_1_ms", 380.0f},
       {"Time 2", "ms", 20.0f, 1000.0f, 10.0f, "time_2_ms", 570.0f},
       {"Feedback 1", "%", 0.0f, 95.0f, 5.0f, "feedback_1", 35.0f},
       {"Feedback 2", "%", 0.0f, 95.0f, 5.0f, "feedback_2", 35.0f},
       {"Cross feedback", "%", 0.0f, 95.0f, 5.0f, "cross_feedback", 20.0f},
       {"Balance", "%", 0.0f, 100.0f, 5.0f, "balance", 50.0f},
       {"Mix", "%", 0.0f, 100.0f, 5.0f, "mix", 35.0f},
+      {"Width", "%", 0.0f, 100.0f, 5.0f, "width", 0.0f},
       {"Low cut", "Hz", 20.0f, 2000.0f, 10.0f, "low_cut", 80.0f},
       {"High cut", "Hz", 1000.0f, 20000.0f, 250.0f, "high_cut", 7000.0f},
       {"Modulation", "%", 0.0f, 100.0f, 5.0f, "modulation", 0.0f},
@@ -78,11 +87,14 @@ const EffectInfo kStages[static_cast<int>(dsp::StageType::Count)] = {
       {"Reverse", "%", 0.0f, 100.0f, 5.0f, "reverse", 0.0f},
       {"Infinity", "", 0.0f, 1.0f, 1.0f, "infinity", 0.0f},
       {"Freeze", "", 0.0f, 1.0f, 1.0f, "freeze", 0.0f}}},
-    {"delay_twotap", "TwoTap delay", true, EffectNeeds::Nothing, 15,
-     {{"Time", "ms", 20.0f, 1000.0f, 10.0f, "time_ms", 480.0f},
-      {"Tap 2", "%", 25.0f, 100.0f, 5.0f, "tap_2", 75.0f},
+    {"delay_twotap", "TwoTap delay", true, EffectNeeds::Nothing, 18,
+     {{"Note", "", 0.0f, 10.0f, 1.0f, "note", 0.0f, kNoteLabels},
+      {"Tempo", "BPM", 40.0f, 300.0f, 1.0f, "tempo", 120.0f},
+      {"Time", "ms", 20.0f, 1000.0f, 10.0f, "time_ms", 480.0f},
+      {"Tap 2", "%", 25.0f, 100.0f, 1.0f, "tap_2", 75.0f},
       {"Feedback", "%", 0.0f, 95.0f, 5.0f, "feedback", 35.0f},
       {"Mix", "%", 0.0f, 100.0f, 5.0f, "mix", 35.0f},
+      {"Width", "%", 0.0f, 100.0f, 5.0f, "width", 0.0f},
       {"Low cut", "Hz", 20.0f, 2000.0f, 10.0f, "low_cut", 80.0f},
       {"High cut", "Hz", 1000.0f, 20000.0f, 250.0f, "high_cut", 7000.0f},
       {"Modulation", "%", 0.0f, 100.0f, 5.0f, "modulation", 0.0f},
@@ -94,14 +106,17 @@ const EffectInfo kStages[static_cast<int>(dsp::StageType::Count)] = {
       {"Reverse", "%", 0.0f, 100.0f, 5.0f, "reverse", 0.0f},
       {"Infinity", "", 0.0f, 1.0f, 1.0f, "infinity", 0.0f},
       {"Freeze", "", 0.0f, 1.0f, 1.0f, "freeze", 0.0f}}},
-    {"delay_serial", "Serial TwoTap delay", true, EffectNeeds::Nothing, 18,
-     {{"Time", "ms", 20.0f, 1000.0f, 10.0f, "time_ms", 400.0f},
-      {"Tap 2", "%", 25.0f, 100.0f, 5.0f, "tap_2", 75.0f},
-      {"Serial time", "%", 25.0f, 100.0f, 5.0f, "serial_time", 50.0f},
+    {"delay_serial", "Serial TwoTap delay", true, EffectNeeds::Nothing, 21,
+     {{"Note", "", 0.0f, 10.0f, 1.0f, "note", 0.0f, kNoteLabels},
+      {"Tempo", "BPM", 40.0f, 300.0f, 1.0f, "tempo", 120.0f},
+      {"Time", "ms", 20.0f, 1000.0f, 10.0f, "time_ms", 400.0f},
+      {"Tap 2", "%", 25.0f, 100.0f, 1.0f, "tap_2", 75.0f},
+      {"Serial time", "%", 25.0f, 100.0f, 1.0f, "serial_time", 50.0f},
       {"Feedback", "%", 0.0f, 95.0f, 5.0f, "feedback", 30.0f},
       {"Serial feedback", "%", 0.0f, 95.0f, 5.0f, "serial_feedback", 30.0f},
       {"Mix", "%", 0.0f, 100.0f, 5.0f, "mix", 35.0f},
       {"Serial mix", "%", 0.0f, 100.0f, 5.0f, "serial_mix", 30.0f},
+      {"Width", "%", 0.0f, 100.0f, 5.0f, "width", 0.0f},
       {"Low cut", "Hz", 20.0f, 2000.0f, 10.0f, "low_cut", 80.0f},
       {"High cut", "Hz", 1000.0f, 20000.0f, 250.0f, "high_cut", 7000.0f},
       {"Modulation", "%", 0.0f, 100.0f, 5.0f, "modulation", 0.0f},
@@ -113,17 +128,20 @@ const EffectInfo kStages[static_cast<int>(dsp::StageType::Count)] = {
       {"Reverse", "%", 0.0f, 100.0f, 5.0f, "reverse", 0.0f},
       {"Infinity", "", 0.0f, 1.0f, 1.0f, "infinity", 0.0f},
       {"Freeze", "", 0.0f, 1.0f, 1.0f, "freeze", 0.0f}}},
-    {"delay_rhythm", "Rhythm delay", true, EffectNeeds::Nothing, 21,
-     {{"Time", "ms", 20.0f, 1000.0f, 10.0f, "time_ms", 500.0f},
-      {"Tap 2", "%", 25.0f, 100.0f, 5.0f, "tap_2", 75.0f},
-      {"Tap 3", "%", 25.0f, 100.0f, 5.0f, "tap_3", 50.0f},
-      {"Tap 4", "%", 25.0f, 100.0f, 5.0f, "tap_4", 25.0f},
+    {"delay_rhythm", "Rhythm delay", true, EffectNeeds::Nothing, 24,
+     {{"Note", "", 0.0f, 10.0f, 1.0f, "note", 0.0f, kNoteLabels},
+      {"Tempo", "BPM", 40.0f, 300.0f, 1.0f, "tempo", 120.0f},
+      {"Time", "ms", 20.0f, 1000.0f, 10.0f, "time_ms", 500.0f},
+      {"Tap 2", "%", 25.0f, 100.0f, 1.0f, "tap_2", 75.0f},
+      {"Tap 3", "%", 25.0f, 100.0f, 1.0f, "tap_3", 50.0f},
+      {"Tap 4", "%", 25.0f, 100.0f, 1.0f, "tap_4", 25.0f},
       {"Volume 1", "%", 0.0f, 100.0f, 5.0f, "volume_1", 100.0f},
       {"Volume 2", "%", 0.0f, 100.0f, 5.0f, "volume_2", 70.0f},
       {"Volume 3", "%", 0.0f, 100.0f, 5.0f, "volume_3", 50.0f},
       {"Volume 4", "%", 0.0f, 100.0f, 5.0f, "volume_4", 35.0f},
       {"Feedback", "%", 0.0f, 95.0f, 5.0f, "feedback", 30.0f},
       {"Mix", "%", 0.0f, 100.0f, 5.0f, "mix", 35.0f},
+      {"Width", "%", 0.0f, 100.0f, 5.0f, "width", 0.0f},
       {"Low cut", "Hz", 20.0f, 2000.0f, 10.0f, "low_cut", 80.0f},
       {"High cut", "Hz", 1000.0f, 20000.0f, 250.0f, "high_cut", 7000.0f},
       {"Modulation", "%", 0.0f, 100.0f, 5.0f, "modulation", 0.0f},
@@ -582,6 +600,26 @@ bool stageSteps(dsp::StageType type, int& countParam, int& firstStep) noexcept {
     countParam = 2;  // PitchSequencerEffect::kSteps
     firstStep = 5;   // PitchSequencerEffect::kFirstStep
     return true;
+}
+
+int stageTempoParam(dsp::StageType type) noexcept {
+    const EffectInfo& info = stageTypeInfo(type);
+    for (int i = 0; i < info.paramCount; ++i) {
+        if (std::string_view(info.params[i].key) == "tempo") return i;
+    }
+    return -1;
+}
+
+void shareTempo(GuitarPreset& p, int effect) {
+    const int own = stageTempoParam(effectType(p, effect));
+    if (own < 0) return;
+    const int rows = static_cast<int>(effectLayout(p).size());
+    for (int e = 0; e < rows; ++e) {
+        const int other = e == effect ? -1 : stageTempoParam(effectType(p, e));
+        if (other < 0) continue;
+        setEffectParam(p, effect, own, effectParam(p, e, other));
+        return;
+    }
 }
 
 int moveStage(GuitarPreset& p, int effect, int delta) {

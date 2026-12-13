@@ -735,15 +735,19 @@ One firmware; the mode is configuration (it selects the audio graph, controls an
     of the supplies). Not modelled: part tolerances, the op amps' speed and noise. No listening test, no comparison with a real pedal.
   - Checked against ngspice: `tests/fixtures/centaur/reference.py` holds the netlist and writes the reference runs; `test_stages`. Cost on the P4:
     7.4% of a block.
-- Screamer (`ScreamerEffect`, `StageType::Screamer`, key `screamer`, category Drive): Drive, Tone, Level (0..10), the green overdrive with the
-  mid hump, after its published schematic (the 808 version), from the input capacitors to the tone stage and the level pot. Only what is above
-  720 Hz gets the full gain, two silicon diodes in the op amp's feedback round it, and the clean sound is always added to it.
-  - Linear networks: trapezoidal capacitors at the node's rate. The feedback (51 pF, the drive pot, the diodes) at twice the rate: a 512-step
-    table made for drive 0, corrected for the drive by two Newton steps on the same table, so no exponential while it plays.
-  - Full scale is 1.414 V, as for the Centaur. Level 6 (default) gives a loud note back at its level at the default drive.
-  - ASSUMED: the drive and level pots turn as the square of the knob, the tone pot is linear; the diodes are the 1N4148's usual model. Left out:
-    the buffers (but for their 16 Hz high-passes), the op amp's speed, swing and noise. No listening test, no comparison with a real pedal.
-  - Checked against ngspice: `tests/fixtures/screamer/reference.py`, `test_stages`. Cost on the P4: ASSUMED 8% of a block, not measured.
+- Screamer and Super Drive (`ScreamerEffect`, two kinds: `StageType::Screamer` and `SuperDrive`, keys `screamer` and `super_drive`, category Drive):
+  the two overdrives with a mid hump, the same three knobs on both (Drive, Tone, Level, 0..10), after the published schematics of the green 808 and
+  of the yellow SD-1 (the OD-1 with a tone knob), from the input capacitors to the tone stage and the level pot. Only what is above 720 Hz
+  gets the full gain, silicon diodes in the op amp's feedback round it, and the clean sound is always added to it. Screamer: one diode each
+  way. Super Drive: two one way and one the other (even harmonics), more gain (47 dB against 41), less lows, another tone stage.
+  - One code, one table of parts per pedal (`ScreamerEffect::Parts`). Linear networks: trapezoidal capacitors at the node's rate. The feedback
+    (its capacitor, the drive pot, the diodes) at twice the rate: a 512-step table each way made for drive 0, corrected for the drive by two
+    Newton steps on the same table, so no exponential while it plays.
+  - Full scale is 1.414 V, as for the Centaur. The default levels give a loud note back at its level at the default drive.
+  - ASSUMED: the drive pots (and the Screamer's level pot) turn as the square of the knob, the others are linear; the diodes are the 1N4148's
+    usual model. Left out: the buffers (but for their high-passes), the op amp's speed, swing and noise. No listening test, no comparison
+    with a real pedal.
+  - Checked against ngspice: `tests/fixtures/screamer/reference.py`, `test_stages`. Cost on the P4: ASSUMED 8% of a block each, not measured.
 - Phaser 90 (`PhaserEffect`, `StageType::Phaser90`, key `phaser_90`, category Mod): after the one-knob JFET phasers. Four first-order allpasses
   swept together, mixed with the dry signal in equal parts: two notches 2.5 octaves apart. Speed (0.1 to 8 Hz) is the only control shown; Version
   in More settings: Script (no feedback, softer) or Block (default; feedback 0.35 around the four stages, solved without a delay in the loop,
@@ -777,7 +781,7 @@ One firmware; the mode is configuration (it selects the audio graph, controls an
   absent keys take the type's defaults. The older `whammy` and `processors.whammy` keys are gone.
 - Commands: `SetEffectType(row, type id)` puts a type on an empty slot, replaces the type of a used slot (defaults restored) or removes the stage (empty id);
   `MoveEffect(row, ±1)` moves a stage one place (`guitar::moveStage`: within its zone, across the amp at the edge when the other zone has room). The rows
-  then change; `EffectState::zone` / `position` let a surface follow a stage. Types belong to a category (`guitar::stageCategories`: Drive (Fuzz Maker, Treble Booster, Centaur, Screamer), Delay, Pitch (Pitch and Sequencer), Reverb (Reverb, Ambience and Spring), Mod (Phaser 90, Chorus, Tremolo), Dynamics (Compressor; "Dyn" on the screen), EQ (Equalizer);
+  then change; `EffectState::zone` / `position` let a surface follow a stage. Types belong to a category (`guitar::stageCategories`: Drive (Fuzz Maker, Treble Booster, Centaur, Screamer, Super Drive), Delay, Pitch (Pitch and Sequencer), Reverb (Reverb, Ambience and Spring), Mod (Phaser 90, Chorus, Tremolo), Dynamics (Compressor; "Dyn" on the screen), EQ (Equalizer);
   `EffectTypeInfo::category`, `categoryName`, `model`) and the controller lists them grouped by category; `stageMainParams` gives the controls a page shows
   first (a delay's own, the Fuzz Maker's five knobs, the Compressor's three, the Phaser 90's speed, the Chorus's and the Tremolo's speed and depth, the
   Equalizer's three bands and volume).
@@ -795,7 +799,7 @@ One firmware; the mode is configuration (it selects the audio graph, controls an
   stages accepted in the last 2 s count until the smoothed load shows them. The P4 sets both (`stageLoad` in `main.cpp`: the
   stage cost table, rounded up); the desktop and the plugin leave the guard off. Not guarded: a preset whose stages do not fit
   (selected as saved), a model or cab change (`SetModel`, `SetCabinet`).
-- Not built: a flanger, a rotary speaker, an expression pedal, other circuit simulations than the Fuzz Maker, the Centaur and the Screamer.
+- Not built: a flanger, a rotary speaker, an expression pedal, other circuit simulations than the Fuzz Maker, the Centaur, the Screamer and the Super Drive.
 
 ## Editing and saving presets
 

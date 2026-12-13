@@ -1963,8 +1963,10 @@ double aliasDb(const std::vector<float>& out, double hz) {
     return 10 * std::log10(worst / tonePower(out, hz));
 }
 
-std::vector<float> screamer(const std::vector<float>& in, const dsp::StageParams& params, uint32_t blockSize = kBlock) {
-    dsp::ScreamerEffect fx;
+using DriveKind = dsp::ScreamerEffect::Kind;
+
+std::vector<float> screamer(const std::vector<float>& in, const dsp::StageParams& params, uint32_t blockSize = kBlock, DriveKind kind = DriveKind::Screamer) {
+    dsp::ScreamerEffect fx(kind);
     return runStereo(fx, in, params, blockSize).first;
 }
 
@@ -2141,80 +2143,100 @@ TEST_CASE("an equalizer after a stereo effect keeps its two sides, and continues
     CHECK(rms(r, 0.7, 0.95) / rms(right, 0.7, 0.95) == doctest::Approx(1.0).epsilon(0.02));
 }
 
-TEST_CASE("the Screamer follows a simulation of its circuit") {
+TEST_CASE("the Screamer and the Super Drive follow a simulation of their circuits") {
     struct Run { const char* name; float drive, tone; };
     for (const Run& run : {Run{"pluck_d0_t5_a0.3", 0, 5}, Run{"pluck_d4_t5_a0.1", 4, 5}, Run{"pluck_d6_t10_a0.3", 6, 10}, Run{"pluck_d10_t2_a1.0", 10, 2}}) {
-        const double error = circuitErrorDb(std::string(JAMZERO_SCREAMER_FIXTURE_DIR) + "/" + run.name + ".f32", dsp::ScreamerEffect::kVoltsFullScale,
-                                            dsp::ScreamerEffect::kVoltsFullScale * 1.01,  // the level pot's divider undone
-                                            [&](const std::vector<float>& in) { return screamer(in, {run.drive, run.tone, 10.0f}); });
-        MESSAGE(std::string(run.name) << ": error " << error << " dB");
-        CHECK(error < -38.0);
-    }
-}
-
-TEST_CASE("the Screamer has its mid hump and keeps its aliases low at full drive") {
-    const auto gain = [](double hz, float tone) {
-        const auto in = sine(hz, 0.5, 0.002);  // too soft to clip
-        return 20 * std::log10(rms(screamer(in, {4.0f, tone, 10.0f}), 0.25, 0.5) / rms(in, 0.25, 0.5));
-    };
-    MESSAGE("soft gain at drive 4, tone 5: " << gain(80, 5) << " dB at 80 Hz, " << gain(720, 5) << " at 720, " << gain(5000, 5) << " at 5000; tone 0 and 10 at 5000: "
-                                             << gain(5000, 0) << ", " << gain(5000, 10));
-    CHECK(gain(720, 5) > gain(80, 5) + 10);
-    CHECK(gain(720, 5) > gain(5000, 5) + 5);
-    CHECK(gain(5000, 10) > gain(5000, 0) + 15);
-
-    const double hz = 2500.0 + 1.0 / 3.0;
-    for (const auto& [level, limit] : {std::pair{0.05, -45.0}, std::pair{0.3, -35.0}}) {
-        const double alias = aliasDb(screamer(sine(hz, 2.0, level), {10.0f, 5.0f, 5.0f}), hz);
-        MESSAGE("level " << level << ": strongest alias " << alias << " dB");
-        CHECK(alias < limit);
-    }
-    for (double level : {0.05, 0.1, 0.25}) {
-        const auto in = note(196.0, 1.0);
-        auto quiet = in;
-        for (float& x : quiet) x *= static_cast<float>(level / 0.25);
-        MESSAGE("default settings, a note at " << level << ": " << 20 * std::log10(rms(screamer(quiet, {4.0f, 5.0f, 6.0f}), 0, 1) / rms(quiet, 0, 1)) << " dB");
-    }
-}
-
-TEST_CASE("the Screamer plays the same at any block size, glides its knobs, rests in silence and does not allocate") {
-    const auto in = note(196.0, 0.5);
-    const auto a = screamer(in, {7.0f, 6.0f, 5.0f}), b = screamer(in, {7.0f, 6.0f, 5.0f}, 13);
-    for (size_t i = 0; i < in.size(); ++i) REQUIRE(a[i] == b[i]);
-    for (float y : screamer(std::vector<float>(kRate / 10, 0.0f), {10.0f, 10.0f, 10.0f})) REQUIRE(y == 0.0f);
-
-    dsp::ScreamerEffect fx;
-    fx.prepare(kRate, kBlock);
-    const auto tone = sine(110.0, 2.0, 0.3);
-    float last = 0.0f, worst = 0.0f, steady = 0.0f;
-    for (float y : screamer(tone, {10.0f, 10.0f, 5.0f})) {
-        steady = std::max(steady, std::fabs(y - last));
-        last = y;
-    }
-    last = 0.0f;
-    testkit::AllocGuard guard;
-    for (size_t offset = 0; offset + kBlock <= tone.size(); offset += kBlock) {
-        float block[kBlock];
-        for (uint32_t i = 0; i < kBlock; ++i) block[i] = tone[offset + i];
-        float* chans[1] = {block};
-        AudioBlock io{chans, 1, kBlock, offset};
-        const float knob = (offset / 4800) % 2 == 0 ? 10.0f : 0.0f;
-        fx.process(io, io, {knob, knob, 5.0f});
-        for (float y : block) {
-            REQUIRE(std::isfinite(y));
-            worst = std::max(worst, std::fabs(y - last));
-            last = y;
+        for (DriveKind kind : {DriveKind::Screamer, DriveKind::SuperDrive}) {
+            const std::string name = (kind == DriveKind::Screamer ? "" : "super_") + std::string(run.name);
+            const double error = circuitErrorDb(std::string(JAMZERO_SCREAMER_FIXTURE_DIR) + "/" + name + ".f32", dsp::ScreamerEffect::kVoltsFullScale,
+                                                dsp::ScreamerEffect::kVoltsFullScale * (kind == DriveKind::Screamer ? 1.01 : 1.47),  // the level pot's divider undone
+                                                [&](const std::vector<float>& in) { return screamer(in, {run.drive, run.tone, 10.0f}, kBlock, kind); });
+            MESSAGE(name << ": error " << error << " dB");
+            CHECK(error < -38.0);
         }
     }
-    const auto allocations = guard.allocations();  // before the message, which allocates
-    CHECK(allocations == 0);
-    MESSAGE("largest step: " << steady << " steady, " << worst << " while the knobs jump");
-    CHECK(worst < 1.5f * steady);
+}
 
-    // Full-scale noise and square waves stay bounded (the diodes' equation is solved in two steps)
-    auto harsh = noiseOf(1.0, 1.0f);
-    for (size_t i = harsh.size() / 2; i < harsh.size(); ++i) harsh[i] = (i / 7) % 2 == 0 ? 1.0f : -1.0f;
-    for (float drive : {0.0f, 3.0f, 10.0f}) {
-        for (float y : screamer(harsh, {drive, 10.0f, 10.0f})) REQUIRE(std::fabs(y) < 8.0f);
+TEST_CASE("the Screamer and the Super Drive have their mid hump and keep their aliases low at full drive") {
+    for (DriveKind kind : {DriveKind::Screamer, DriveKind::SuperDrive}) {
+        CAPTURE(static_cast<int>(kind));
+        const auto gain = [kind](double hz, float tone) {
+            const auto in = sine(hz, 0.5, 0.002);  // too soft to clip
+            return 20 * std::log10(rms(screamer(in, {4.0f, tone, 10.0f}, kBlock, kind), 0.25, 0.5) / rms(in, 0.25, 0.5));
+        };
+        MESSAGE("soft gain at drive 4, tone 5: " << gain(80, 5) << " dB at 80 Hz, " << gain(720, 5) << " at 720, " << gain(5000, 5) << " at 5000; tone 0 and 10 at 5000: "
+                                                 << gain(5000, 0) << ", " << gain(5000, 10));
+        CHECK(gain(720, 5) > gain(80, 5) + 10);
+        CHECK(gain(720, 5) > gain(5000, 5) + 5);
+        CHECK(gain(5000, 10) > gain(5000, 0) + 15);
+
+        const double hz = 2500.0 + 1.0 / 3.0;
+        for (const auto& [level, limit] : {std::pair{0.05, -45.0}, std::pair{0.3, -35.0}}) {
+            const double alias = aliasDb(screamer(sine(hz, 2.0, level), {10.0f, 5.0f, 5.0f}, kBlock, kind), hz);
+            MESSAGE("level " << level << ": strongest alias " << alias << " dB");
+            CHECK(alias < limit);
+        }
+        for (double level : {0.05, 0.1, 0.25}) {
+            const auto in = note(196.0, 1.0);
+            auto quiet = in;
+            for (float& x : quiet) x *= static_cast<float>(level / 0.25);
+            MESSAGE("default settings, a note at " << level << ": " << 20 * std::log10(rms(screamer(quiet, {4.0f, 5.0f, kind == DriveKind::Screamer ? 6.0f : 4.0f}, kBlock, kind), 0, 1) / rms(quiet, 0, 1)) << " dB");
+        }
     }
+}
+
+TEST_CASE("the two overdrives play the same at any block size, glide their knobs, rest in silence and do not allocate") {
+    for (DriveKind kind : {DriveKind::Screamer, DriveKind::SuperDrive}) {
+        CAPTURE(static_cast<int>(kind));
+        const auto in = note(196.0, 0.5);
+        const auto a = screamer(in, {7.0f, 6.0f, 5.0f}, kBlock, kind), b = screamer(in, {7.0f, 6.0f, 5.0f}, 13, kind);
+        for (size_t i = 0; i < in.size(); ++i) REQUIRE(a[i] == b[i]);
+        for (float y : screamer(std::vector<float>(kRate / 10, 0.0f), {10.0f, 10.0f, 10.0f}, kBlock, kind)) REQUIRE(y == 0.0f);
+
+        dsp::ScreamerEffect fx(kind);
+        fx.prepare(kRate, kBlock);
+        const auto tone = sine(110.0, 2.0, 0.3);
+        float last = 0.0f, worst = 0.0f, steady = 0.0f;
+        for (float y : screamer(tone, {10.0f, 10.0f, 5.0f}, kBlock, kind)) {
+            steady = std::max(steady, std::fabs(y - last));
+            last = y;
+        }
+        last = 0.0f;
+        testkit::AllocGuard guard;
+        for (size_t offset = 0; offset + kBlock <= tone.size(); offset += kBlock) {
+            float block[kBlock];
+            for (uint32_t i = 0; i < kBlock; ++i) block[i] = tone[offset + i];
+            float* chans[1] = {block};
+            AudioBlock io{chans, 1, kBlock, offset};
+            const float knob = (offset / 4800) % 2 == 0 ? 10.0f : 0.0f;
+            fx.process(io, io, {knob, knob, 5.0f});
+            for (float y : block) {
+                REQUIRE(std::isfinite(y));
+                worst = std::max(worst, std::fabs(y - last));
+                last = y;
+            }
+        }
+        const auto allocations = guard.allocations();  // before the message, which allocates
+        CHECK(allocations == 0);
+        MESSAGE("largest step: " << steady << " steady, " << worst << " while the knobs jump");
+        CHECK(worst < 1.5f * steady);
+
+        // Full-scale noise and square waves stay bounded (the diodes' equation is solved in two steps)
+        auto harsh = noiseOf(1.0, 1.0f);
+        for (size_t i = harsh.size() / 2; i < harsh.size(); ++i) harsh[i] = (i / 7) % 2 == 0 ? 1.0f : -1.0f;
+        for (float drive : {0.0f, 3.0f, 10.0f}) {
+            for (float y : screamer(harsh, {drive, 10.0f, 10.0f}, kBlock, kind)) REQUIRE(std::fabs(y) < 8.0f);
+        }
+    }
+}
+
+TEST_CASE("the Super Drive adds the even harmonics its three diodes make, the Screamer does not") {
+    const auto second = [](DriveKind kind) {
+        const auto out = screamer(sine(440.0, 1.0, 0.1), {6.0f, 5.0f, 5.0f}, kBlock, kind);
+        return 10 * std::log10(tonePower(out, 880.0) / tonePower(out, 440.0));
+    };
+    const double yellow = second(DriveKind::SuperDrive), green = second(DriveKind::Screamer);
+    MESSAGE("second harmonic: " << yellow << " dB, against " << green);
+    CHECK(yellow > -30.0);
+    CHECK(green < -70.0);
 }

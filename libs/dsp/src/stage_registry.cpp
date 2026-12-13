@@ -62,7 +62,8 @@ std::unique_ptr<StageEffect> makeStageEffect(StageType type) {
         case StageType::Tremolo: return std::make_unique<TremoloEffect>();
         case StageType::Centaur: return std::make_unique<CentaurEffect>();
         case StageType::Equalizer: return std::make_unique<EqualizerEffect>();
-        case StageType::Screamer: return std::make_unique<ScreamerEffect>();
+        case StageType::Screamer: return std::make_unique<ScreamerEffect>(ScreamerEffect::Kind::Screamer);
+        case StageType::SuperDrive: return std::make_unique<ScreamerEffect>(ScreamerEffect::Kind::SuperDrive);
         default: return std::make_unique<NullEffect>();
     }
 }

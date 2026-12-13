@@ -261,6 +261,28 @@ const EffectInfo kStages[static_cast<int>(dsp::StageType::Count)] = {
      {{"Fuzz", "", 0.0f, 10.0f, 0.1f, "fuzz", 8.0f},
       {"Volume", "", 0.0f, 10.0f, 0.1f, "volume", 5.0f},
       {"Transistors", "", 0.0f, 1.0f, 1.0f, "transistors", 0.0f, kTransistorLabels}}},
+    // Order of dsp::DelayEffect::CrystalParam; its reverse is the share of the crystal in the echoes
+    {"delay_crystal", "Crystal delay", true, EffectNeeds::Nothing, 20,
+     {{"Note", "", 0.0f, 10.0f, 1.0f, "note", 0.0f, kNoteLabels},
+      {"Tempo", "BPM", 40.0f, 300.0f, 1.0f, "tempo", 120.0f},
+      {"Time", "ms", 20.0f, 1000.0f, 10.0f, "time_ms", 500.0f},
+      {"Tap 2", "%", 25.0f, 100.0f, 1.0f, "tap_2", 75.0f},
+      {"Pitch 1", "st", -24.0f, 24.0f, 1.0f, "pitch_1", 12.0f},
+      {"Pitch 2", "st", -24.0f, 24.0f, 1.0f, "pitch_2", 12.0f},
+      {"Feedback", "%", 0.0f, 95.0f, 5.0f, "feedback", 50.0f},
+      {"Mix", "%", 0.0f, 100.0f, 5.0f, "mix", 35.0f},
+      {"Width", "%", 0.0f, 100.0f, 5.0f, "width", 0.0f},
+      {"Low cut", "Hz", 20.0f, 2000.0f, 10.0f, "low_cut", 80.0f},
+      {"High cut", "Hz", 1000.0f, 20000.0f, 250.0f, "high_cut", 7000.0f},
+      {"Modulation", "%", 0.0f, 100.0f, 5.0f, "modulation", 0.0f},
+      {"Flutter", "%", 0.0f, 100.0f, 5.0f, "flutter", 0.0f},
+      {"Flutter rate", "%", 0.0f, 100.0f, 5.0f, "flutter_rate", 50.0f},
+      {"Grit", "%", 0.0f, 100.0f, 5.0f, "grit", 0.0f},
+      {"Ducking", "%", 0.0f, 100.0f, 5.0f, "ducking", 0.0f},
+      {"Swell", "%", 0.0f, 100.0f, 5.0f, "swell", 0.0f},
+      {"Reverse", "%", 0.0f, 100.0f, 5.0f, "reverse", 100.0f},
+      {"Infinity", "", 0.0f, 1.0f, 1.0f, "infinity", 0.0f},
+      {"Freeze", "", 0.0f, 1.0f, 1.0f, "freeze", 0.0f}}},
 };
 
 // The amp row with the knobs of the one kind of model that has some
@@ -533,7 +555,8 @@ const StageCategory& stageCategory(dsp::StageType type) noexcept {
         case dsp::StageType::DelayDual:
         case dsp::StageType::DelayTwoTap:
         case dsp::StageType::DelaySerial:
-        case dsp::StageType::DelayRhythm: return kCategories[1];
+        case dsp::StageType::DelayRhythm:
+        case dsp::StageType::DelayCrystal: return kCategories[1];
         case dsp::StageType::Reverb:
         case dsp::StageType::Ambience:
         case dsp::StageType::Spring: return kCategories[3];
@@ -554,6 +577,7 @@ const char* stageModelName(dsp::StageType type) noexcept {
         case dsp::StageType::DelayTwoTap: return "TwoTap";
         case dsp::StageType::DelaySerial: return "Serial TwoTap";
         case dsp::StageType::DelayRhythm: return "Rhythm";
+        case dsp::StageType::DelayCrystal: return "Crystal";
         case dsp::StageType::FuzzMaker: return "Fuzz Maker";
         case dsp::StageType::PitchSequencer: return "Sequencer";
         case dsp::StageType::Reverb: return "Reverb";
@@ -580,7 +604,8 @@ int stageMainParams(dsp::StageType type) noexcept {
         case dsp::StageType::DelayDual:
         case dsp::StageType::DelayTwoTap:
         case dsp::StageType::DelaySerial:
-        case dsp::StageType::DelayRhythm: return stageTypeInfo(type).paramCount - kDelayCommonParams;  // the kind's own; the character block on request
+        case dsp::StageType::DelayRhythm:
+        case dsp::StageType::DelayCrystal: return stageTypeInfo(type).paramCount - kDelayCommonParams;  // the kind's own; the character block on request
         case dsp::StageType::FuzzMaker: return 5;  // the five knobs; the levels on request
         case dsp::StageType::Reverb: return 5;       // mix, decay, size, pre-delay, width; the cuts and modulation on request
         case dsp::StageType::Ambience: return 4;     // mix, size, pre-delay, width; the cuts on request

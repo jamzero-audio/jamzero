@@ -8,13 +8,14 @@
 namespace jamzero::dsp {
 
 // Multi-tap echo stage with a shared character section (cuts, modulation, flutter, grit, ducking, swell, reverse, infinity, freeze).
-// Five topologies: Single (one tap), Dual (two lines with cross feedback), TwoTap (two taps of one line),
+// Six topologies: Single (one tap), Dual (two lines with cross feedback), TwoTap (two taps of one line),
 // Serial (two taps, then a second line fed by the first tap) and Rhythm (four taps with their own volumes).
+// Crystal is a TwoTap played backwards, faster or slower, so transposed, and that goes round the loop: each repeat moves by the interval again.
 // Times in ms or as a note at a tempo. With some width the echoes leave the middle: one side then the other.
 // The parameter vocabulary comes from the effect analysis; the sound is our own model, not a measured copy of any unit.
 class DelayEffect final : public StageEffect {
 public:
-    enum class Kind : uint8_t { Single, Dual, TwoTap, Serial, Rhythm };
+    enum class Kind : uint8_t { Single, Dual, TwoTap, Serial, Rhythm, Crystal };
 
     // Shared block, always the last 11 parameters of every kind: filters in Hz, the rest in percent, the two switches 0 or 1
     enum Common { kLowCut, kHighCut, kModulation, kFlutter, kFlutterRate, kGrit, kDucking, kSwell, kReverse, kInfinity, kFreeze, kCommonCount };
@@ -27,6 +28,7 @@ public:
     enum DualParam { kDualNote1, kDualNote2, kDualTempo, kDualTime1, kDualTime2, kDualFeedback1, kDualFeedback2, kDualCross, kDualBalance, kDualMix, kDualWidth, kDualCount };
     enum RhythmParam { kRhythmNote, kRhythmTempo, kRhythmTime, kRhythmRatio1, kRhythmRatio2, kRhythmRatio3, kRhythmVolume1, kRhythmVolume2, kRhythmVolume3,
                        kRhythmVolume4, kRhythmFeedback, kRhythmMix, kRhythmWidth, kRhythmCount };
+    enum CrystalParam { kCrystalNote, kCrystalTempo, kCrystalTime, kCrystalRatio, kCrystalPitch1, kCrystalPitch2, kCrystalFeedback, kCrystalMix, kCrystalWidth, kCrystalCount };
     // Lengths in quarter notes: off, 1/2, 1/4 dotted, 1/4, 1/4 triplet, 1/8 dotted, 1/8, 1/8 triplet, 1/16 dotted, 1/16, 1/16 triplet
     static constexpr float kNotes[11] = {0.0f, 2.0f, 1.5f, 1.0f, 2.0f / 3.0f, 0.75f, 0.5f, 1.0f / 3.0f, 0.375f, 0.25f, 1.0f / 6.0f};
     // Time of a note at a tempo; halved until the delay line holds it
@@ -47,6 +49,8 @@ public:
     static int specificCount(Kind kind) noexcept;
     // Longest delay time of a tap, in milliseconds
     static constexpr float kMaxTimeMs = 2000.0f;
+    // Crystal: a slice read backwards reaches back twice its time
+    static constexpr float kMaxCrystalMs = 1000.0f;
 
 private:
     // One delay line with its loop filters
@@ -63,6 +67,7 @@ private:
         float ratio[4] = {1, 1, 1, 1};          // tap times as a share of timeA
         float volume[4] = {1, 0, 0, 0};         // tap gains
         int taps = 1;
+        float speed[2] = {1, 1};                // Crystal: of each tap, 2 = one octave up
         float feedbackA = 0.0f, feedbackB = 0.0f, cross = 0.0f, balance = 0.5f;
         float mix = 0.0f, mixSerial = 0.0f, width = 0.0f;
         float lowCut = 20.0f, highCut = 20000.0f;
@@ -92,6 +97,7 @@ private:
     // Modulation, reverse heads, envelopes
     std::array<float, 3> phase_ = {0.0f, 0.0f, 0.0f};
     float reversePhase_ = 0.0f;
+    std::array<float, 2> crystalPhase_ = {0.0f, 0.0f};
     float envelope_ = 0.0f, duckGain_ = 1.0f, swellGain_ = 1.0f, quietSamples_ = 0.0f;
     bool first_ = true;
 };

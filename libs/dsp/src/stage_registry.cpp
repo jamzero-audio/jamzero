@@ -50,6 +50,7 @@ std::unique_ptr<StageEffect> makeStageEffect(StageType type) {
         case StageType::DelayTwoTap: return std::make_unique<DelayEffect>(DelayEffect::Kind::TwoTap);
         case StageType::DelaySerial: return std::make_unique<DelayEffect>(DelayEffect::Kind::Serial);
         case StageType::DelayRhythm: return std::make_unique<DelayEffect>(DelayEffect::Kind::Rhythm);
+        case StageType::DelayCrystal: return std::make_unique<DelayEffect>(DelayEffect::Kind::Crystal);
 #if JAMZERO_FUZZ_MAKER
         case StageType::FuzzMaker: return std::make_unique<FuzzMakerEffect>();
 #endif

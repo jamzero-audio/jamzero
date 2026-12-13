@@ -654,7 +654,7 @@ One firmware; the mode is configuration (it selects the audio graph, controls an
   unison steps, and each step restarts the head next to the write head with the shortest fade (`PitchShifter::restart`; a fade
   sized for the step before let the head run into the write head and play the note unshifted). `test_stages` checks the
   tempo at any block size, transparency, clicks and every octave step of the pattern on a sustained note.
-- Delays (`DelayEffect`, five kinds, one shared character block): Single (one tap), Dual (two lines with cross feedback and a balance), TwoTap (two taps of one line),
+- Delays (`DelayEffect`, six kinds, one shared character block): Single (one tap), Dual (two lines with cross feedback and a balance), TwoTap (two taps of one line),
   Serial TwoTap (two taps, then a second line fed by the first tap) and Rhythm (four taps with their own ratios and volumes). Parameter names and grouping follow common multi-effect practice; the sound is our own model.
   Every kind ends with the same 11 parameters: low cut, high cut (Hz, on everything written to a line, so the first echo is shaped like the repeats), modulation (slow wobble, up to 3 ms),
   flutter and flutter rate (fast, up to 0.6 ms), grit (saturation, linear for small signals), ducking (echoes lowered while the input is loud), swell (the input rises
@@ -670,8 +670,14 @@ One firmware; the mode is configuration (it selects the audio graph, controls an
   - `width` (0, the default, to 100%): the echoes leave the middle, at the same power. Single: one side then the other (ping-pong, through a second line that
     runs only then); Dual: line 1 left, line 2 right; the taps of the others in turn, the shortest on the left; the serial line stays in the
     middle. The dry signal keeps its own two sides (`perChannel`); before the amp everything is folded to mono. Analog or tape character is a setting of the cuts, flutter and grit, not a type.
-  Not built: a pan per tap, Chorus, Crystal, Quad and Legacy delays, anything with pitch or chromatic voices.
+  Not built: a pan per tap, smear, Chorus, Dual Crystal, Quad and Legacy delays, anything with chromatic voices.
   `estimateStageCost` is ASSUMED. Per-block cost does not depend on the delay time.
+  - Crystal (`Kind::Crystal`, key `delay_crystal`, category Delay): a TwoTap whose echoes play backwards, faster or slower, inside the loop, so each repeat moves by
+    the interval again (an octave: 400 Hz comes back at 800, 1600, 3200 Hz). The principle is the Kemper manual's; the sound is our own. Pitch 1
+    and Pitch 2 (one per tap, -24..24 st, both +12 by default; +7 is the other usual choice), and `reverse` (100% by default) is its share against the
+    plain echoes. Each tap reads slices under two complementary windows, the middle of a slice its time back, so a slice reaches twice the
+    time: 1 s at most (a longer note is halved). Infinity and freeze hold the loop without the transposition. Linear reads: what passes
+    24 kHz once transposed folds back (the high cut, 7 kHz by default, holds it). No smear (a diffusion), no second crystal loop. Cost: ASSUMED 10%.
 - Fuzz Maker (`FuzzMakerEffect`, `StageType::FuzzMaker`, key `fuzz_maker`): a transient circuit simulation of a fuzz pedal, vendored from the separate fuzz-maker project
   (`cpp/fuzzcore` at commit b8efb76, in `libs/dsp/src/fuzz_maker/`; the only local change is `EngineT::recover()`, so a diverged circuit restarts on the audio thread without allocating).
   3 transistors (2N3904 + two AC128 germanium), 17 nodes, port-reduced Newton solver in single precision at 2x oversampling, knob laws and parts fitted on the real pedal by that project.

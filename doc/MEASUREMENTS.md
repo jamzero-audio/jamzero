@@ -771,6 +771,10 @@ With the tempo and the width (host, `test_stages`): the notes fall on their time
 echo is on the other side; at width 0 both sides are the one-channel output sample for sample. The width's cost on the P4 is not measured: the figures
 below are from before.
 
+Crystal (same test): a 400 Hz note at +12 st comes back at 800 Hz, 38 dB above what is left at 400; with 70% of feedback 1600 Hz is 4 dB under
+it and 3200 Hz 8 dB. Backwards: a note that dies away is at 0.48 before the loudest moment of its echo and under 0.001 after it. Not measured on the P4,
+not listened to.
+
 Measured (host, Apple silicon, 64-frame blocks): about 0.7-0.8 us mean per block plain and 1.0-1.3 us with modulation, flutter,
 grit, ducking and reverse on, p99 under 1.4 us per 1333 us block. On the board 5.4 to 7.8% of a block (see the table of stage
 costs); `estimateStageCost` is ASSUMED. Per-block cost does not depend on the delay time.

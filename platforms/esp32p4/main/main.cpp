@@ -1321,6 +1321,7 @@ float stageLoad(dsp::StageType type) {
         case dsp::StageType::DelayTwoTap: return 0.065f;
         case dsp::StageType::DelaySerial: return 0.08f;
         case dsp::StageType::DelayRhythm: return 0.075f;
+        case dsp::StageType::DelayCrystal: return 0.10f;  // ASSUMED, not measured on the board
         case dsp::StageType::Reverb: return 0.12f;
         case dsp::StageType::Ambience: return 0.19f;
         case dsp::StageType::Spring: return 0.18f;

@@ -36,6 +36,7 @@ int DelayEffect::specificCount(Kind kind) noexcept {
         case Kind::Serial: return kSerialCount;
         case Kind::Dual: return kDualCount;
         case Kind::Rhythm: return kRhythmCount;
+        case Kind::Crystal: return kCrystalCount;
     }
     return 0;
 }
@@ -47,6 +48,7 @@ StageType DelayEffect::type() const noexcept {
         case Kind::TwoTap: return StageType::DelayTwoTap;
         case Kind::Serial: return StageType::DelaySerial;
         case Kind::Rhythm: return StageType::DelayRhythm;
+        case Kind::Crystal: return StageType::DelayCrystal;
     }
     return StageType::None;
 }
@@ -69,6 +71,7 @@ void DelayEffect::reset() noexcept {
     a_.lowpass = a_.highpass = b_.lowpass = b_.highpass = 0.0f;
     phase_ = {0.0f, 0.31f, 0.67f};
     reversePhase_ = 0.0f;
+    crystalPhase_ = {0.0f, 0.0f};
     envelope_ = 0.0f;
     duckGain_ = 1.0f;
     swellGain_ = 1.0f;
@@ -134,6 +137,17 @@ DelayEffect::Config DelayEffect::decode(const StageParams& p) const noexcept {
             for (int k = 0; k < 4; ++k) c.volume[k] = pct(at(kRhythmVolume1 + k));
             c.feedbackA = pct(at(kRhythmFeedback), 0.0f, 95.0f);
             c.mix = pct(at(kRhythmMix));
+            break;
+        case Kind::Crystal:
+            c.timeA = timeOf(kCrystalTime, kCrystalNote, kCrystalTempo);
+            while (c.timeA > timeSamples(kMaxCrystalMs)) c.timeA *= 0.5f;
+            c.width = pct(at(kCrystalWidth));
+            c.taps = 2;
+            c.ratio[1] = pct(at(kCrystalRatio), 12.5f, 100.0f);
+            c.volume[1] = 1.0f;
+            for (int k = 0; k < 2; ++k) c.speed[k] = std::exp2(std::clamp(at(kCrystalPitch1 + k), -24.0f, 24.0f) / 12.0f);
+            c.feedbackA = pct(at(kCrystalFeedback), 0.0f, 95.0f);
+            c.mix = pct(at(kCrystalMix));
             break;
     }
     c.lowCut = std::clamp(at(base + kLowCut), 20.0f, 2000.0f);
@@ -293,11 +307,31 @@ void DelayEffect::process(const ConstAudioBlock& input, AudioBlock& output, cons
             sides += (k & 1) != 0 ? -part : part;
             weights += volume_[ks];
         }
-        const float forwardSource = weights > 1.0e-3f ? weighted / weights : 0.0f;  // the loop repeats the forward taps
+        float forwardSource = weights > 1.0e-3f ? weighted / weights : 0.0f;  // the loop repeats the forward taps
+        if (kind_ == Kind::Crystal && c.reverse > 0.0f) {
+            // Each tap reads slices backwards at its speed under two complementary windows; the middle of a slice is the tap's time back
+            float turned = 0.0f, turnedSides = 0.0f;
+            for (int k = 0; k < 2; ++k) {
+                const size_t ks = static_cast<size_t>(k);
+                const float reach = 2.0f * timeA_ * ratio_[ks];
+                float slices = 0.0f;
+                for (int h = 0; h < 2; ++h) {
+                    const float ph = wrap(crystalPhase_[ks] + 0.5f * static_cast<float>(h));
+                    slices += read(a_, reach * ph + 2.0f + mod) * 0.5f * (1.0f + wave(wrap(ph + 0.25f)));
+                }
+                crystalPhase_[ks] = wrap(crystalPhase_[ks] + std::min(0.5f, (1.0f + c.speed[k]) / reach));
+                turned += slices;
+                turnedSides += k == 0 ? slices : -slices;
+            }
+            weighted += (turned - weighted) * c.reverse;
+            sides += (turnedSides - sides) * c.reverse;
+            // The loop takes the transposed sound; a held one (infinity, freeze) stays where it is, or it would climb out of hearing
+            forwardSource += (0.5f * weighted - forwardSource) * (1.0f - hold_);
+        }
         const float forwardTap0 = tap[0];
         float bTap = twoLines ? read(b_, (kind_ == Kind::Single ? timeA_ : timeB_) + mod) : 0.0f;
         const float forwardB = bTap;
-        if (c.reverse > 0.0f) {
+        if (c.reverse > 0.0f && kind_ != Kind::Crystal) {
             // Two heads read the line backwards under complementary windows
             float rev = 0.0f, revB = 0.0f;
             const bool both = kind_ == Kind::Single && twoLines;
@@ -382,8 +416,9 @@ CostEstimate DelayEffect::estimateCost() const {
         case Kind::TwoTap: c.name = "delay_twotap"; break;
         case Kind::Serial: c.name = "delay_serial"; lines = 2; break;
         case Kind::Rhythm: c.name = "delay_rhythm"; break;
+        case Kind::Crystal: c.name = "delay_crystal"; break;
     }
-    const double taps = kind_ == Kind::Rhythm ? 4.0 : kind_ == Kind::TwoTap || kind_ == Kind::Serial || kind_ == Kind::Dual ? 2.0 : 1.0;
+    const double taps = kind_ == Kind::Crystal ? 6.0 : kind_ == Kind::Rhythm ? 4.0 : kind_ == Kind::TwoTap || kind_ == Kind::Serial || kind_ == Kind::Dual ? 2.0 : 1.0;
     c.macsPerSample = 8.0 + 4.0 * taps + 6.0 * lines;  // ASSUMED: interpolated taps, loop filters, reverse heads (when used) and smoothing
     c.otherOpsPerSample = 30.0 + 8.0 * taps;
     c.stateBytes = static_cast<uint64_t>(lines) * static_cast<uint64_t>(kLineSeconds * 48000.0 + 128.0) * sizeof(float);

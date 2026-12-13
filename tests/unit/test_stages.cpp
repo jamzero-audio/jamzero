@@ -906,7 +906,7 @@ TEST_CASE("the reverse mix plays the repeat backwards") {
 }
 
 TEST_CASE("a delay with its mix at zero is transparent and long feedback stays bounded") {
-    const struct { Kind kind; int specific; } kinds[] = {{Kind::Single, 3}, {Kind::Dual, 7}, {Kind::TwoTap, 4}, {Kind::Serial, 7}, {Kind::Rhythm, 10}};
+    const struct { Kind kind; int specific; } kinds[] = {{Kind::Single, 3}, {Kind::Dual, 7}, {Kind::TwoTap, 4}, {Kind::Serial, 7}, {Kind::Rhythm, 10}, {Kind::Crystal, 6}};
     for (const auto& k : kinds) {
         CAPTURE(static_cast<int>(k.kind));
         const auto in = note(220.0, 0.5);
@@ -918,6 +918,7 @@ TEST_CASE("a delay with its mix at zero is transparent and long feedback stays b
                 case Kind::Serial: p = delayParams(k.kind, {200.0f, 50.0f, 50.0f, feedback, feedback, mix, mix}, c); break;
                 case Kind::Dual: p = delayParams(k.kind, {200.0f, 300.0f, feedback, feedback, feedback, 50.0f, mix}, c); break;
                 case Kind::Rhythm: p = delayParams(k.kind, {200.0f, 75.0f, 50.0f, 25.0f, 100.0f, 100.0f, 100.0f, 100.0f, feedback, mix}, c); break;
+                case Kind::Crystal: p = delayParams(k.kind, {200.0f, 75.0f, 12.0f, 7.0f, feedback, mix}, c); break;
             }
             return p;
         };
@@ -2545,4 +2546,72 @@ TEST_CASE("a delay keeps the two sides of what comes in, and its width moves wit
     CHECK(allocations == 0);
     MESSAGE("largest step while the width moves: " << worst << ", the tone's own " << quietest);
     CHECK(worst < 2.5 * quietest);
+}
+
+TEST_CASE("the Crystal delay plays the echo backwards and moves it by its interval at each repeat") {
+    const auto crystal = [](float pitch, float feedback, const Common& character = {}) {
+        Common c = character;
+        c.reverse = 100.0f;
+        return delayParams(Kind::Crystal, {300.0f, 100.0f, pitch, pitch, feedback, 100.0f}, c);
+    };
+    // A short note at 400 Hz: its first echoes an octave up, the next ones two, the next ones three
+    const auto in = toneBurst(400.0, 0.1, 0.3, 4.0);
+    const auto power = [](const std::vector<float>& x, double hz, double from, double to) {
+        double re = 0, im = 0;
+        for (auto i = static_cast<size_t>(from * kRate); i < static_cast<size_t>(to * kRate); ++i) {
+            re += x[i] * std::cos(2 * kPi * hz * static_cast<double>(i) / kRate);
+            im += x[i] * std::sin(2 * kPi * hz * static_cast<double>(i) / kRate);
+        }
+        return std::sqrt(re * re + im * im);
+    };
+    const auto once = wetOf(delayRun(Kind::Crystal, crystal(12.0f, 0.0f), in), in);
+    // Over the whole echo, whose slices change phase: the energy near each octave
+    const auto band = [&](const std::vector<float>& x, double hz) {
+        double sum = 0;
+        for (double f = hz * 0.97; f <= hz * 1.03; f += 1.0) sum += std::pow(power(x, f, 0.0, 2.5), 2);
+        return 10 * std::log10(sum + 1e-12);
+    };
+    MESSAGE("one repeat: " << band(once, 400) << ", " << band(once, 800) << ", " << band(once, 1600) << " dB at one, two and four times the note");
+    CHECK(band(once, 800) > band(once, 400) + 20);
+    CHECK(band(once, 800) > band(once, 1600) + 20);
+    const auto many = wetOf(delayRun(Kind::Crystal, crystal(12.0f, 70.0f), in), in);
+    MESSAGE("feedback 70%: " << band(many, 400) << ", " << band(many, 800) << ", " << band(many, 1600) << ", " << band(many, 3200));
+    CHECK(band(many, 1600) > band(once, 1600) + 15);
+    CHECK(band(many, 3200) > band(once, 3200) + 15);
+    const auto down = wetOf(delayRun(Kind::Crystal, crystal(-12.0f, 0.0f), in), in);
+    CHECK(band(down, 200) > band(down, 400) + 20);
+
+    // Backwards: a note that dies away comes back swelling, quiet before its loudest moment and cut after it (the same at any interval)
+    std::vector<float> dying(2 * kRate, 0.0f);
+    for (size_t i = 0; i < kRate / 5; ++i) {
+        const double t = static_cast<double>(i) / kRate;
+        dying[i] = static_cast<float>(0.5 * std::exp(-t / 0.04) * std::sin(2.0 * kPi * 500.0 * t));
+    }
+    for (float pitch : {0.0f, 7.0f}) {
+        const auto back = wetOf(delayRun(Kind::Crystal, delayParams(Kind::Crystal, {200.0f, 100.0f, pitch, pitch, 0.0f, 100.0f}, [] { Common c; c.reverse = 100.0f; return c; }()), dying), dying);
+        double loudest = 0.0, at = 0.0;
+        for (double t = 0.05; t < 0.9; t += 0.001) {
+            if (const double level = rms(back, t, t + 0.002); level > loudest) loudest = level, at = t;
+        }
+        MESSAGE("interval " << pitch << ": " << rms(back, at - 0.02, at - 0.005) << " before the loudest moment, " << rms(back, at + 0.007, at + 0.022) << " after");
+        CHECK(rms(back, at - 0.02, at - 0.005) > 4.0 * rms(back, at + 0.007, at + 0.022));
+    }
+
+    // Without its crystal it is the TwoTap
+    auto p = delayParams(Kind::Crystal, {200.0f, 50.0f, 12.0f, 7.0f, 40.0f, 60.0f});
+    const auto plain = delayRun(Kind::Crystal, p, in), twoTap = delayRun(Kind::TwoTap, delayParams(Kind::TwoTap, {200.0f, 50.0f, 40.0f, 60.0f}), in);
+    CHECK(plain == twoTap);
+
+    // Loud noise, the most feedback, the longest note, held or not: bounded
+    Common held;
+    held.infinity = 1.0f;
+    const auto noise = noiseOf(3.0, 0.5f);
+    for (const Common& character : {Common{}, held}) {
+        for (float pitch : {-24.0f, 0.0f, 7.0f, 24.0f}) {
+            auto wild = crystal(pitch, 95.0f, character);
+            wild[dsp::DelayEffect::kCrystalNote] = 1.0f;
+            wild[dsp::DelayEffect::kCrystalTempo] = 60.0f;
+            for (float y : delayRun(Kind::Crystal, wild, noise)) REQUIRE(std::fabs(y) < 20.0f);
+        }
+    }
 }

@@ -326,6 +326,7 @@ TEST_CASE("moveStage moves a stage within its zone and across the amp when the o
     CHECK(stageCategory(stageTypeFromId("super_drive")).id == std::string("drive"));
     CHECK(stageCategory(stageTypeFromId("big_fuzz")).id == std::string("drive"));
     CHECK(stageCategory(stageTypeFromId("round_fuzz")).id == std::string("drive"));
+    CHECK(stageCategory(stageTypeFromId("delay_crystal")).id == std::string("delay"));
     for (const char* id : {"chorus", "tremolo"}) {
         CHECK(stageCategory(stageTypeFromId(id)).id == std::string("modulation"));
         CHECK(stageMainParams(stageTypeFromId(id)) == 2);

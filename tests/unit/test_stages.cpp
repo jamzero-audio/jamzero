@@ -8,6 +8,7 @@
 
 #include "jamzero/dsp/centaur_effect.hpp"
 #include "jamzero/dsp/big_fuzz_effect.hpp"
+#include "jamzero/dsp/rodent_effect.hpp"
 #include "jamzero/dsp/round_fuzz_effect.hpp"
 #include "jamzero/dsp/chorus_effect.hpp"
 #include "jamzero/dsp/compressor_effect.hpp"
@@ -2613,5 +2614,89 @@ TEST_CASE("the Crystal delay plays the echo backwards and moves it by its interv
             wild[dsp::DelayEffect::kCrystalTempo] = 60.0f;
             for (float y : delayRun(Kind::Crystal, wild, noise)) REQUIRE(std::fabs(y) < 20.0f);
         }
+    }
+}
+
+namespace {
+
+std::vector<float> rodent(const std::vector<float>& in, const dsp::StageParams& params, uint32_t blockSize = kBlock) {
+    dsp::RodentEffect fx;
+    return runStereo(fx, in, params, blockSize).first;
+}
+
+}  // namespace
+
+TEST_CASE("the Rodent follows a simulation of its circuit") {
+    struct Run { const char* name; float distortion, filter; };
+    for (const Run& run : {Run{"pluck_d0_f0_a0.3", 0, 0}, Run{"pluck_d3_f3_a0.05", 3, 3}, Run{"pluck_d6_f5_a0.3", 6, 5}, Run{"pluck_d10_f2_a0.3", 10, 2}, Run{"pluck_d10_f8_a1.0", 10, 8}}) {
+        const double error = circuitErrorDb(std::string(JAMZERO_RODENT_FIXTURE_DIR) + "/" + run.name + ".f32", dsp::RodentEffect::kVoltsFullScale, dsp::RodentEffect::kVoltsFullScale,
+                                            [&](const std::vector<float>& in) { return rodent(in, {run.distortion, run.filter, 10.0f}); });
+        MESSAGE(std::string(run.name) << ": error " << error << " dB");
+        CHECK(error < -38.0);
+    }
+}
+
+TEST_CASE("the Rodent's gain, filter, aliases and default level") {
+    const auto gain = [](double hz, float distortion, float filter) {
+        const auto in = sine(hz, 0.5, 0.0002);  // too soft to clip
+        return 20 * std::log10(rms(rodent(in, {distortion, filter, 10.0f}), 0.25, 0.5) / rms(in, 0.25, 0.5));
+    };
+    MESSAGE("soft gain at distortion 5, filter 0: " << gain(100, 5, 0) << " dB at 100 Hz, " << gain(1000, 5, 0) << " at 1000, " << gain(5000, 5, 0) << " at 5000; filter 10 at 5000: " << gain(5000, 5, 10)
+                                                    << "; distortion 10 at 1000 and 5000: " << gain(1000, 10, 0) << ", " << gain(5000, 10, 0));
+    CHECK(gain(1000, 5, 0) > gain(100, 5, 0) + 5);
+    CHECK(gain(5000, 5, 0) > gain(5000, 5, 10) + 15);
+    CHECK(gain(5000, 10, 0) < gain(1000, 10, 0));  // the op amp has no treble left
+    const double hz = 2500.0 + 1.0 / 3.0;
+    for (double level : {0.05, 0.3}) {
+        const double alias = aliasDb(rodent(sine(hz, 2.0, level), {10.0f, 0.0f, 5.0f}), hz);
+        MESSAGE("level " << level << ": strongest alias " << alias << " dB");
+        CHECK(alias < (level < 0.1 ? -38.0 : -33.0));
+    }
+    for (double level : {0.05, 0.1, 0.25}) {
+        auto in = note(196.0, 1.0);
+        for (float& x : in) x *= static_cast<float>(level / 0.25);
+        MESSAGE("default settings, a note at " << level << ": " << 20 * std::log10(rms(rodent(in, {5.0f, 3.0f, 4.5f}), 0, 1) / rms(in, 0, 1)) << " dB");
+    }
+}
+
+TEST_CASE("the Rodent plays the same at any block size, glides its knobs, rests in silence and does not allocate") {
+    const auto in = note(196.0, 0.5);
+    const auto a = rodent(in, {7.0f, 4.0f, 5.0f}), b = rodent(in, {7.0f, 4.0f, 5.0f}, 13);
+    for (size_t i = 0; i < in.size(); ++i) REQUIRE(a[i] == b[i]);
+    for (float y : rodent(std::vector<float>(kRate / 10, 0.0f), {10.0f, 0.0f, 10.0f})) REQUIRE(y == 0.0f);
+
+    dsp::RodentEffect fx;
+    fx.prepare(kRate, kBlock);
+    const auto tone = sine(110.0, 2.0, 0.3);
+    float last = 0.0f, worst = 0.0f, steady = 0.0f;
+    for (float y : rodent(tone, {10.0f, 0.0f, 5.0f})) {
+        steady = std::max(steady, std::fabs(y - last));
+        last = y;
+    }
+    last = 0.0f;
+    testkit::AllocGuard guard;
+    for (size_t offset = 0; offset + kBlock <= tone.size(); offset += kBlock) {
+        float block[kBlock];
+        std::copy_n(tone.begin() + static_cast<long>(offset), kBlock, block);
+        float* chans[1] = {block};
+        AudioBlock io{chans, 1, kBlock, offset};
+        const float knob = (offset / 4800) % 2 == 0 ? 10.0f : 0.0f;
+        fx.process(io, io, {knob, 10.0f - knob, 5.0f});
+        for (float y : block) {
+            REQUIRE(std::isfinite(y));
+            worst = std::max(worst, std::fabs(y - last));
+            last = y;
+        }
+    }
+    const auto allocations = guard.allocations();  // before the message, which allocates
+    CHECK(allocations == 0);
+    MESSAGE("largest step: " << steady << " steady, " << worst << " while the knobs jump");
+    CHECK(worst < 1.5f * steady);
+
+    // Full-scale noise and square waves stay bounded
+    auto harsh = noiseOf(1.0, 1.0f);
+    for (size_t i = harsh.size() / 2; i < harsh.size(); ++i) harsh[i] = (i / 7) % 2 == 0 ? 1.0f : -1.0f;
+    for (float distortion : {0.0f, 3.0f, 10.0f}) {
+        for (float y : rodent(harsh, {distortion, 0.0f, 10.0f})) REQUIRE(std::fabs(y) < 1.5f);
     }
 }

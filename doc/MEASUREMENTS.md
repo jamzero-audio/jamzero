@@ -702,6 +702,15 @@ Cost on the board (AC30, no guitar, no late block): 11.7% of a block at rest. It
 was also measured behind a Screamer with every knob at 10, noise reduction off and the trim at +12 dB, which turns the input's own noise into a loud one
 (60.5% without the Round Fuzz): germanium 13.3, 14.8 and 16.9% at fuzz 0, 5 and 10; silicon 11.9, 13.2 and 16.4%. Worst block 87.7%.
 
+### Rodent
+
+Host, 48 kHz (`test_stages`). Against ngspice on a plucked 110 Hz note, the half-bands' delay taken out (distortion, filter, volts): -59.1 dB of
+error at 0, 0, 0.3; -50.8 at 3, 3, 0.05; -48.3 at 6, 5, 0.3; -41.0 at 10, 2, 0.3; -47.0 at 10, 8, 1.0. Leaving out the 1 nF at the input and the 1 Mohm
+behind the filter cost 4 and 6% of the level (-27 and -24 dB of error). One Newton step instead of two, in the op amp or the diodes: the same within 0.1 dB.
+Gain of a soft tone at distortion 5, filter 0: 34.5 dB at 100 Hz, 50.6 at 1 kHz, 43.3 at 5 kHz (22.9 with the filter at 10); at distortion 10: 60.7 at
+1 kHz, 43.1 at 5 kHz, the op amp's limit. Strongest alias of a 2.5 kHz tone, filter open, full distortion: -40.6 dB at level 0.05, -35.5 dB at 0.3. Default
+settings: 0.1 dB louder for a note at a peak of 0.25 of full scale, 12.1 dB at 0.05. Not listened to, not measured on the P4.
+
 ### Equalizer
 
 Host, 48 kHz, synthetic tones (`test_stages`): each band within 0.03 dB of its gain where it stands, under 0.1 dB of it away from it,

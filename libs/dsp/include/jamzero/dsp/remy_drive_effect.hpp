@@ -6,10 +6,10 @@
 
 namespace jamzero::dsp {
 
-// The hard-clipping distortion named after a rodent, after its published schematic: an old, slow op amp with up to 67 dB of gain (more above 1.5 kHz
+// The hard-clipping distortion of the rat pedal, after its published schematic: an old, slow op amp with up to 67 dB of gain (more above 1.5 kHz
 // than below), silicon diodes to ground, a low-pass set by the filter knob and a JFET follower. The op amp's slowness is part of the sound: its
 // output never moves by more than 0.3 V a microsecond, and at full gain it has no treble left. Checked against ngspice.
-class RodentEffect final : public StageEffect {
+class RemyDriveEffect final : public StageEffect {
 public:
     // 0..10, as on the pedal: the filter takes the treble away as it goes up
     enum Param { kDistortion, kFilter, kVolume, kParamCount };
@@ -17,7 +17,7 @@ public:
     // A digital full scale is 1 Vrms at the jack (the ES8388's)
     static constexpr float kVoltsFullScale = 1.41421356f;
 
-    StageType type() const noexcept override { return StageType::Rodent; }
+    StageType type() const noexcept override { return StageType::RemyDrive; }
     void prepare(uint32_t sampleRate, uint32_t maxBlockSize) override;
     void reset() noexcept override;
     void process(const ConstAudioBlock& input, AudioBlock& output, const StageParams& params) noexcept override;

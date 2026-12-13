@@ -702,7 +702,7 @@ Cost on the board (AC30, no guitar, no late block): 11.7% of a block at rest. It
 was also measured behind a Screamer with every knob at 10, noise reduction off and the trim at +12 dB, which turns the input's own noise into a loud one
 (60.5% without the Round Fuzz): germanium 13.3, 14.8 and 16.9% at fuzz 0, 5 and 10; silicon 11.9, 13.2 and 16.4%. Worst block 87.7%.
 
-### Rodent
+### Remy Drive
 
 Host, 48 kHz (`test_stages`). Against ngspice on a plucked 110 Hz note, the half-bands' delay taken out (distortion, filter, volts): -59.1 dB of
 error at 0, 0, 0.3; -50.8 at 3, 3, 0.05; -48.3 at 6, 5, 0.3; -41.0 at 10, 2, 0.3; -47.0 at 10, 8, 1.0. Leaving out the 1 nF at the input and the 1 Mohm

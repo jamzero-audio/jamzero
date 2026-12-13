@@ -283,8 +283,8 @@ const EffectInfo kStages[static_cast<int>(dsp::StageType::Count)] = {
       {"Reverse", "%", 0.0f, 100.0f, 5.0f, "reverse", 100.0f},
       {"Infinity", "", 0.0f, 1.0f, 1.0f, "infinity", 0.0f},
       {"Freeze", "", 0.0f, 1.0f, 1.0f, "freeze", 0.0f}}},
-    // Order of dsp::RodentEffect::Param
-    {"rodent", "Rodent", true, EffectNeeds::Nothing, 3,
+    // Order of dsp::RemyDriveEffect::Param
+    {"remy_drive", "Remy drive", true, EffectNeeds::Nothing, 3,
      {{"Distortion", "", 0.0f, 10.0f, 0.1f, "distortion", 5.0f}, {"Filter", "", 0.0f, 10.0f, 0.1f, "filter", 3.0f}, {"Volume", "", 0.0f, 10.0f, 0.1f, "volume", 4.5f}}},
 };
 
@@ -553,7 +553,7 @@ const StageCategory& stageCategory(dsp::StageType type) noexcept {
         case dsp::StageType::SuperDrive:
         case dsp::StageType::BigFuzz:
         case dsp::StageType::RoundFuzz:
-        case dsp::StageType::Rodent:
+        case dsp::StageType::RemyDrive:
         case dsp::StageType::Centaur: return kCategories[0];
         case dsp::StageType::DelaySingle:
         case dsp::StageType::DelayDual:
@@ -598,7 +598,7 @@ const char* stageModelName(dsp::StageType type) noexcept {
         case dsp::StageType::SuperDrive: return "Super Drive";
         case dsp::StageType::BigFuzz: return "Big Fuzz";
         case dsp::StageType::RoundFuzz: return "Round Fuzz";
-        case dsp::StageType::Rodent: return "Rodent";
+        case dsp::StageType::RemyDrive: return "Remy Drive";
         default: return "";
     }
 }

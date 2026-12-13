@@ -787,8 +787,8 @@ One firmware; the mode is configuration (it selects the audio graph, controls an
     also adds resistance in front of the input, which cleans the sound more. Best as the first effect. No listening test, no comparison with a real pedal.
   - Checked against ngspice: `tests/fixtures/round_fuzz/reference.py`, `test_stages`. Cost on the P4: 11.7% of a block at rest,
     up to 16.9% on loud noise.
-- Rodent (`RodentEffect`, `StageType::Rodent`, key `rodent`, category Drive): Distortion, Filter, Volume (0..10; the filter takes the treble away as it goes
-  up, as on the pedal), the hard-clipping distortion named after a rodent, after its published schematic (two netlists that agree but for one coupling
+- Remy Drive (`RemyDriveEffect`, `StageType::RemyDrive`, key `remy_drive`, category Drive): Distortion, Filter, Volume (0..10; the filter takes the treble away as it goes
+  up, as on the pedal), the hard-clipping distortion of the rat pedal, after its published schematic (two netlists that agree but for one coupling
   capacitor, 4.7 uF here). The whole circuit: the op amp and its two legs to ground (67 dB, more above 1.5 kHz), the diodes to ground, the filter, the JFET follower.
   - The op amp (an LM308) is slow and that is part of the sound: its input pair (a tanh) can give 0.3 V a microsecond at most, so 0.9 MHz of gain-bandwidth,
     400 Hz of bandwidth at full gain. One equation per half sample, u + K tanh(u) = q, one Newton step from the larger of its two
@@ -798,7 +798,7 @@ One firmware; the mode is configuration (it selects the audio graph, controls an
     open, one Newton step for the others). The follower is its curve's first three terms.
   - ASSUMED: the op amp's figures and its swing (3.5 V each way), the pots (the square of the knob). Left out: noise, the output's load. No listening test, no
     comparison with a real pedal. The default volume gives a loud note back at its level.
-  - Checked against ngspice: `tests/fixtures/rodent/reference.py`, `test_stages`. Cost on the P4: ASSUMED 14% of a block, not measured.
+  - Checked against ngspice: `tests/fixtures/remy_drive/reference.py`, `test_stages`. Cost on the P4: ASSUMED 14% of a block, not measured.
 - Phaser 90 (`PhaserEffect`, `StageType::Phaser90`, key `phaser_90`, category Mod): after the one-knob JFET phasers. Four first-order allpasses
   swept together, mixed with the dry signal in equal parts: two notches 2.5 octaves apart. Speed (0.1 to 8 Hz) is the only control shown; Version
   in More settings: Script (no feedback, softer) or Block (default; feedback 0.35 around the four stages, solved without a delay in the loop,
@@ -832,7 +832,7 @@ One firmware; the mode is configuration (it selects the audio graph, controls an
   absent keys take the type's defaults. The older `whammy` and `processors.whammy` keys are gone.
 - Commands: `SetEffectType(row, type id)` puts a type on an empty slot, replaces the type of a used slot (defaults restored) or removes the stage (empty id);
   `MoveEffect(row, ±1)` moves a stage one place (`guitar::moveStage`: within its zone, across the amp at the edge when the other zone has room). The rows
-  then change; `EffectState::zone` / `position` let a surface follow a stage. Types belong to a category (`guitar::stageCategories`: Drive (Fuzz Maker, Treble Booster, Centaur, Screamer, Super Drive, Big Fuzz, Round Fuzz, Rodent), Delay, Pitch (Pitch and Sequencer), Reverb (Reverb, Ambience and Spring), Mod (Phaser 90, Chorus, Tremolo), Dynamics (Compressor; "Dyn" on the screen), EQ (Equalizer);
+  then change; `EffectState::zone` / `position` let a surface follow a stage. Types belong to a category (`guitar::stageCategories`: Drive (Fuzz Maker, Treble Booster, Centaur, Screamer, Super Drive, Big Fuzz, Round Fuzz, Remy Drive), Delay, Pitch (Pitch and Sequencer), Reverb (Reverb, Ambience and Spring), Mod (Phaser 90, Chorus, Tremolo), Dynamics (Compressor; "Dyn" on the screen), EQ (Equalizer);
   `EffectTypeInfo::category`, `categoryName`, `model`) and the controller lists them grouped by category; `stageMainParams` gives the controls a page shows
   first (a delay's own, the Fuzz Maker's five knobs, the Round Fuzz's fuzz and volume, the Compressor's three, the Phaser 90's speed, the Chorus's and the Tremolo's speed and depth, the
   Equalizer's three bands and volume).
@@ -850,7 +850,7 @@ One firmware; the mode is configuration (it selects the audio graph, controls an
   stages accepted in the last 2 s count until the smoothed load shows them. The P4 sets both (`stageLoad` in `main.cpp`: the
   stage cost table, rounded up); the desktop and the plugin leave the guard off. Not guarded: a preset whose stages do not fit
   (selected as saved), a model or cab change (`SetModel`, `SetCabinet`).
-- Not built: a flanger, a rotary speaker, an expression pedal, other circuit simulations than the Fuzz Maker, the Centaur, the Screamer, the Super Drive, the Big Fuzz, the Round Fuzz and the Rodent.
+- Not built: a flanger, a rotary speaker, an expression pedal, other circuit simulations than the Fuzz Maker, the Centaur, the Screamer, the Super Drive, the Big Fuzz, the Round Fuzz and the Remy Drive.
 
 ## Editing and saving presets
 

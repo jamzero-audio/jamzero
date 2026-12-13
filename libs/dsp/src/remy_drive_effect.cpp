@@ -1,4 +1,4 @@
-#include "jamzero/dsp/rodent_effect.hpp"
+#include "jamzero/dsp/remy_drive_effect.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -7,7 +7,7 @@ namespace jamzero::dsp {
 
 namespace {
 
-// Parts of the published schematic, named as in reference.py (tests/fixtures/rodent). Left out: R1 (with C2, a low-pass at 160 kHz)
+// Parts of the published schematic, named as in reference.py (tests/fixtures/remy_drive). Left out: R1 (with C2, a low-pass at 160 kHz)
 constexpr float kC3 = 22e-9f, kR2 = 1e6f, kC2 = 1e-9f;  // C2 also divides what C3 lets through
 constexpr float kC7 = 2.2e-6f, kR7 = 47.0f, kC8 = 4.7e-6f, kR8 = 560.0f, kDistortionPot = 100e3f, kC9 = 100e-12f;
 constexpr float kC10 = 4.7e-6f, kR10 = 1000.0f;
@@ -25,7 +25,7 @@ constexpr float kJfetOff = 2.882f, kJfetBeta = 488.9e-6f;
 
 }  // namespace
 
-void RodentEffect::prepare(uint32_t sampleRate, uint32_t) {
+void RemyDriveEffect::prepare(uint32_t sampleRate, uint32_t) {
     sampleRate_ = static_cast<float>(sampleRate);
     const float two = 2.0f * sampleRate_, four = 2.0f * two;  // 2/T at the node's rate and at twice that
     const auto leg = [four](float r, float c, float& g, float& back) {
@@ -79,7 +79,7 @@ void RodentEffect::prepare(uint32_t sampleRate, uint32_t) {
     reset();
 }
 
-void RodentEffect::reset() noexcept {
+void RemyDriveEffect::reset() noexcept {
     s3_ = sA_ = sB_ = s9_ = s10_ = s11_ = s12_ = s13_ = amp_ = pair_ = volts_ = 0.0f;
     up_.reset();
     down_.reset();
@@ -87,7 +87,7 @@ void RodentEffect::reset() noexcept {
     first_ = true;
 }
 
-void RodentEffect::setDistortion(float knob) noexcept {
+void RemyDriveEffect::setDistortion(float knob) noexcept {
     feed_ = 1.0f / (kDistortionPot * knob * knob + kEnd) + g9_;
     node_ = 1.0f / (legA_ + legB_ + feed_);
     share_ = feed_ * node_;
@@ -100,7 +100,7 @@ void RodentEffect::setDistortion(float knob) noexcept {
     ease_ = 1.0f / (1.0f + pull_);
 }
 
-void RodentEffect::setFilter(float knob) noexcept {
+void RemyDriveEffect::setFilter(float knob) noexcept {
     // C11 with the 1 Mohm behind it, which takes up to 9% of the level when the pot is at its end
     const float free = 1.0f / (4.0f * sampleRate_ * kC11);
     loaded_ = 1.0f / (1.0f + free / kR12);
@@ -110,7 +110,7 @@ void RodentEffect::setFilter(float knob) noexcept {
     back11_ = z * branch_;
 }
 
-inline float RodentEffect::half(float plus) noexcept {
+inline float RemyDriveEffect::half(float plus) noexcept {
     // The op amp: its output moves by slew x tanh(u), u its input over the pair's 52 mV, which depends on that output: u + K tanh(u) = q
     const float held = (legA_ * sA_ + legB_ * sB_ - s9_) * node_, from = amp_ + before_ * pair_;
     const float q = (plus - held - share_ * from) * (1.0f / kPairVolts), size = std::fabs(q);
@@ -139,7 +139,7 @@ inline float RodentEffect::half(float plus) noexcept {
     return out;
 }
 
-inline float RodentEffect::tick(float x) noexcept {
+inline float RemyDriveEffect::tick(float x) noexcept {
     const float plus = in3_ * x - s3_;
     s3_ += back3_ * plus;
     float first, second;
@@ -156,7 +156,7 @@ inline float RodentEffect::tick(float x) noexcept {
     return out;
 }
 
-void RodentEffect::process(const ConstAudioBlock& input, AudioBlock& output, const StageParams& params) noexcept {
+void RemyDriveEffect::process(const ConstAudioBlock& input, AudioBlock& output, const StageParams& params) noexcept {
     const uint32_t frames = std::min(input.frames, output.frames);
     const uint32_t channels = std::min(input.channelCount, output.channelCount);
     if (channels == 0 || frames == 0) return;
@@ -196,9 +196,9 @@ void RodentEffect::process(const ConstAudioBlock& input, AudioBlock& output, con
     for (uint32_t c = 1; c < channels; ++c) std::copy(out, out + frames, output.channels[c]);
 }
 
-CostEstimate RodentEffect::estimateCost() const {
+CostEstimate RemyDriveEffect::estimateCost() const {
     CostEstimate c;
-    c.name = "rodent";
+    c.name = "remy_drive";
     c.macsPerSample = 12.0 + 2.0 * 40.0 + 10.0;  // the ends, the op amp and the diodes twice, the half-bands
     c.otherOpsPerSample = 110.0;                 // ASSUMED: the states, four table reads and four divisions, the clamps
     c.stateBytes = sizeof(*this);

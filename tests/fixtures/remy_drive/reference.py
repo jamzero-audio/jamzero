@@ -1,9 +1,9 @@
-# Writes the reference runs of the Rodent test: the circuit from the input to the output jack in ngspice (input and output, volts, float32 pairs at 48 kHz).
+# Writes the reference runs of the Remy Drive test: the circuit from the input to the output jack in ngspice (input and output, volts, float32 pairs at 48 kHz).
 # python3 reference.py <folder>; needs ngspice and numpy
 import subprocess,sys,math,os
 import numpy as np
 out=sys.argv[1]; os.makedirs(out,exist_ok=True)
-NET='''* Rodent
+NET='''* Remy Drive
 .param r={d} rt={t}
 Bin b 0 V = {src}
 Vcc vcc 0 9

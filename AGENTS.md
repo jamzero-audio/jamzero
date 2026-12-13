@@ -760,6 +760,17 @@ One firmware; the mode is configuration (it selects the audio graph, controls an
     base to collector; the output stage is linear. Left out: the transistors' own capacitances and noise. No listening test, no comparison
     with a real pedal. It brings up whatever is quiet, noise included: keep the noise reduction on.
   - Checked against ngspice: `tests/fixtures/big_fuzz/reference.py`, `test_stages`. Cost on the P4: 17.5% of a block.
+- Round Fuzz (`RoundFuzzEffect`, `StageType::RoundFuzz`, key `round_fuzz`, category Drive): Fuzz and Volume (0..10), Transistors in More settings (Germanium,
+  the default, or Silicon): the two-transistor fuzz in a round case, after its published schematic. The whole circuit and the guitar's
+  pickup in front of it, which its low input loads (the treble goes down, as with the pedal).
+  - At twice the rate, around the quiescent point solved in `prepare` (silence is exactly zero). One equation for the loop of the two transistors, from
+    tables of each with its collector resistor (when the first saturates the second is off, so one variable is enough), solved by Newton steps
+    kept between two bounds: 1.3 to 1.8 on average, at most 10 (`kMostSteps`). Plain Newton jumps from one side to the other for good. A change of
+    transistors fades the sound out and back.
+  - ASSUMED: a single coil pickup (7 kohm, 2.5 H); the transistors (germanium: Is 1e-7, gains 80 and 120; silicon: Is 1e-14, gain 300); linear pots.
+    Left out: their capacitances, the germanium's drift with temperature. The guitar's volume knob only lowers the level here: on the pedal it
+    also adds resistance in front of the input, which cleans the sound more. Best as the first effect. No listening test, no comparison with a real pedal.
+  - Checked against ngspice: `tests/fixtures/round_fuzz/reference.py`, `test_stages`. Cost on the P4: ASSUMED 15% of a block, not measured.
 - Phaser 90 (`PhaserEffect`, `StageType::Phaser90`, key `phaser_90`, category Mod): after the one-knob JFET phasers. Four first-order allpasses
   swept together, mixed with the dry signal in equal parts: two notches 2.5 octaves apart. Speed (0.1 to 8 Hz) is the only control shown; Version
   in More settings: Script (no feedback, softer) or Block (default; feedback 0.35 around the four stages, solved without a delay in the loop,
@@ -793,9 +804,9 @@ One firmware; the mode is configuration (it selects the audio graph, controls an
   absent keys take the type's defaults. The older `whammy` and `processors.whammy` keys are gone.
 - Commands: `SetEffectType(row, type id)` puts a type on an empty slot, replaces the type of a used slot (defaults restored) or removes the stage (empty id);
   `MoveEffect(row, ±1)` moves a stage one place (`guitar::moveStage`: within its zone, across the amp at the edge when the other zone has room). The rows
-  then change; `EffectState::zone` / `position` let a surface follow a stage. Types belong to a category (`guitar::stageCategories`: Drive (Fuzz Maker, Treble Booster, Centaur, Screamer, Super Drive, Big Fuzz), Delay, Pitch (Pitch and Sequencer), Reverb (Reverb, Ambience and Spring), Mod (Phaser 90, Chorus, Tremolo), Dynamics (Compressor; "Dyn" on the screen), EQ (Equalizer);
+  then change; `EffectState::zone` / `position` let a surface follow a stage. Types belong to a category (`guitar::stageCategories`: Drive (Fuzz Maker, Treble Booster, Centaur, Screamer, Super Drive, Big Fuzz, Round Fuzz), Delay, Pitch (Pitch and Sequencer), Reverb (Reverb, Ambience and Spring), Mod (Phaser 90, Chorus, Tremolo), Dynamics (Compressor; "Dyn" on the screen), EQ (Equalizer);
   `EffectTypeInfo::category`, `categoryName`, `model`) and the controller lists them grouped by category; `stageMainParams` gives the controls a page shows
-  first (a delay's own, the Fuzz Maker's five knobs, the Compressor's three, the Phaser 90's speed, the Chorus's and the Tremolo's speed and depth, the
+  first (a delay's own, the Fuzz Maker's five knobs, the Round Fuzz's fuzz and volume, the Compressor's three, the Phaser 90's speed, the Chorus's and the Tremolo's speed and depth, the
   Equalizer's three bands and volume).
 - The Fuzz Maker is left out of the P4 firmware (`JAMZERO_FUZZ_MAKER` OFF in its CMake; `dsp::stageTypeBuilt`): it does
   not fit a core there, and preparing it needs about 20 KB of stack (`CircuitT::dc_point()`), which overflowed the control
@@ -811,7 +822,7 @@ One firmware; the mode is configuration (it selects the audio graph, controls an
   stages accepted in the last 2 s count until the smoothed load shows them. The P4 sets both (`stageLoad` in `main.cpp`: the
   stage cost table, rounded up); the desktop and the plugin leave the guard off. Not guarded: a preset whose stages do not fit
   (selected as saved), a model or cab change (`SetModel`, `SetCabinet`).
-- Not built: a flanger, a rotary speaker, an expression pedal, other circuit simulations than the Fuzz Maker, the Centaur, the Screamer, the Super Drive and the Big Fuzz.
+- Not built: a flanger, a rotary speaker, an expression pedal, other circuit simulations than the Fuzz Maker, the Centaur, the Screamer, the Super Drive, the Big Fuzz and the Round Fuzz.
 
 ## Editing and saving presets
 

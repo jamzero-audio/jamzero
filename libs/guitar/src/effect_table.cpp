@@ -12,6 +12,7 @@ namespace {
 const char* const kOffOn[] = {"Off", "On"};
 const char* const kMainsLabels[] = {"50 Hz", "60 Hz"};
 const char* const kWaveLabels[] = {"Sine", "Square"};
+const char* const kTransistorLabels[] = {"Germanium", "Silicon"};
 const char* const kPhaserLabels[] = {"Script", "Block"};  // the two versions of the pedal, by their logo
 
 const EffectInfo kCore[static_cast<int>(CoreEffect::Count)] = {
@@ -237,6 +238,11 @@ const EffectInfo kStages[static_cast<int>(dsp::StageType::Count)] = {
     // Order of dsp::BigFuzzEffect::Param
     {"big_fuzz", "Big fuzz", true, EffectNeeds::Nothing, 3,
      {{"Sustain", "", 0.0f, 10.0f, 0.1f, "sustain", 6.0f}, {"Tone", "", 0.0f, 10.0f, 0.1f, "tone", 5.0f}, {"Volume", "", 0.0f, 10.0f, 0.1f, "volume", 3.0f}}},
+    // Order of dsp::RoundFuzzEffect::Param
+    {"round_fuzz", "Round fuzz", true, EffectNeeds::Nothing, 3,
+     {{"Fuzz", "", 0.0f, 10.0f, 0.1f, "fuzz", 8.0f},
+      {"Volume", "", 0.0f, 10.0f, 0.1f, "volume", 5.0f},
+      {"Transistors", "", 0.0f, 1.0f, 1.0f, "transistors", 0.0f, kTransistorLabels}}},
 };
 
 // The amp row with the knobs of the one kind of model that has some
@@ -503,6 +509,7 @@ const StageCategory& stageCategory(dsp::StageType type) noexcept {
         case dsp::StageType::Screamer:
         case dsp::StageType::SuperDrive:
         case dsp::StageType::BigFuzz:
+        case dsp::StageType::RoundFuzz:
         case dsp::StageType::Centaur: return kCategories[0];
         case dsp::StageType::DelaySingle:
         case dsp::StageType::DelayDual:
@@ -544,6 +551,7 @@ const char* stageModelName(dsp::StageType type) noexcept {
         case dsp::StageType::Screamer: return "Screamer";
         case dsp::StageType::SuperDrive: return "Super Drive";
         case dsp::StageType::BigFuzz: return "Big Fuzz";
+        case dsp::StageType::RoundFuzz: return "Round Fuzz";
         default: return "";
     }
 }
@@ -563,6 +571,7 @@ int stageMainParams(dsp::StageType type) noexcept {
         case dsp::StageType::Equalizer: return 4;    // three bands and the volume; the middle's frequency and the cuts on request
         case dsp::StageType::Chorus:                 // speed and depth; the mix on request
         case dsp::StageType::Tremolo: return 2;      // speed and depth; the wave on request
+        case dsp::StageType::RoundFuzz: return 2;    // fuzz and volume; the transistors on request
         case dsp::StageType::Phaser90: return 1;     // the speed, as on the pedal; the version on request
         default: return 0;
     }

@@ -8,6 +8,7 @@
 
 #include "jamzero/dsp/centaur_effect.hpp"
 #include "jamzero/dsp/big_fuzz_effect.hpp"
+#include "jamzero/dsp/round_fuzz_effect.hpp"
 #include "jamzero/dsp/chorus_effect.hpp"
 #include "jamzero/dsp/compressor_effect.hpp"
 #include "jamzero/dsp/delay_effect.hpp"
@@ -2335,6 +2336,103 @@ TEST_CASE("the Big Fuzz plays the same at any block size, glides its knobs, rest
         for (float t : {0.0f, 10.0f}) {
             const auto out = bigFuzz(harsh, {sustain, t, 10.0f});
             for (float y : out) REQUIRE(std::fabs(y) < 5.0f);
+            CHECK(std::fabs(out.back()) < 0.01f);
+        }
+    }
+}
+
+namespace {
+
+std::vector<float> roundFuzz(const std::vector<float>& in, const dsp::StageParams& params, uint32_t blockSize = kBlock) {
+    dsp::RoundFuzzEffect fx;
+    return runStereo(fx, in, params, blockSize).first;
+}
+
+}  // namespace
+
+TEST_CASE("the Round Fuzz follows a simulation of its whole circuit and the pickup") {
+    struct Run { const char* name; float fuzz; double limit; };
+    // At full fuzz the output is a square wave: the error is the place of its edges, a part of a sample
+    for (const Run& run : {Run{"f0.0_a0.1", 0, -33}, Run{"f0.6_a0.05", 6, -33}, Run{"f1.0_a0.3", 10, -24}}) {
+        for (float kind : {0.0f, 1.0f}) {
+            const std::string name = std::string(kind > 0 ? "si_" : "ge_") + run.name;
+            const double error = circuitErrorDb(std::string(JAMZERO_ROUND_FUZZ_FIXTURE_DIR) + "/" + name + ".f32", dsp::RoundFuzzEffect::kVoltsFullScale,
+                                                dsp::RoundFuzzEffect::kVoltsFullScale, [&](const std::vector<float>& in) { return roundFuzz(in, {run.fuzz, 10.0f, kind}); });
+            MESSAGE(name << ": error " << error << " dB");
+            CHECK(error < run.limit);
+        }
+    }
+}
+
+TEST_CASE("the Round Fuzz leaves a soft signal cleaner at a low fuzz, and keeps its aliases low") {
+    for (float kind : {0.0f, 1.0f}) {
+        const auto gain = [&](double level, float fuzz) {
+            const auto in = sine(220.0, 0.5, level);
+            return 20 * std::log10(rms(roundFuzz(in, {fuzz, 10.0f, kind}), 0.25, 0.5) / rms(in, 0.25, 0.5));
+        };
+        MESSAGE("transistors " << kind << ": gain of 220 Hz at 0.0001, 0.01 and 0.3: fuzz 0 " << gain(1e-4, 0) << ", " << gain(0.01, 0) << ", " << gain(0.3, 0) << " dB; fuzz 10 "
+                               << gain(1e-4, 10) << ", " << gain(0.01, 10) << ", " << gain(0.3, 10));
+        CHECK(gain(1e-4, 10) > gain(1e-4, 0) + 10);
+        const double hz = 2500.0 + 1.0 / 3.0;
+        for (double level : {0.05, 0.3}) {
+            const double alias = aliasDb(roundFuzz(sine(hz, 2.0, level), {10.0f, 8.0f, kind}), hz);
+            MESSAGE("level " << level << ": strongest alias " << alias << " dB");
+            CHECK(alias < -25.0);
+        }
+        for (double level : {0.05, 0.1, 0.25}) {
+            auto quiet = note(196.0, 1.0);
+            for (float& x : quiet) x *= static_cast<float>(level / 0.25);
+            MESSAGE("default settings, a note at " << level << ": " << 20 * std::log10(rms(roundFuzz(quiet, {8.0f, 5.0f, kind}), 0, 1) / rms(quiet, 0, 1)) << " dB");
+        }
+    }
+}
+
+TEST_CASE("the Round Fuzz plays the same at any block size, glides its knobs, rests in silence and does not allocate") {
+    const auto in = note(196.0, 0.5);
+    for (float kind : {0.0f, 1.0f}) {
+        const auto a = roundFuzz(in, {7.0f, 6.0f, kind}), b = roundFuzz(in, {7.0f, 6.0f, kind}, 13);
+        for (size_t i = 0; i < in.size(); ++i) REQUIRE(a[i] == b[i]);
+        for (float y : roundFuzz(std::vector<float>(kRate / 10, 0.0f), {10.0f, 10.0f, kind})) REQUIRE(y == 0.0f);
+    }
+
+    dsp::RoundFuzzEffect fx;
+    fx.prepare(kRate, kBlock);
+    const auto tone = sine(110.0, 2.0, 0.3);
+    float last = 0.0f, worst = 0.0f, steady = 0.0f;
+    for (float kind : {0.0f, 1.0f}) {
+        last = 0.0f;
+        for (float y : roundFuzz(tone, {10.0f, 10.0f, kind})) {
+            steady = std::max(steady, std::fabs(y - last));
+            last = y;
+        }
+    }
+    last = 0.0f;
+    testkit::AllocGuard guard;
+    for (size_t offset = 0; offset + kBlock <= tone.size(); offset += kBlock) {
+        float block[kBlock];
+        for (uint32_t i = 0; i < kBlock; ++i) block[i] = tone[offset + i];
+        float* chans[1] = {block};
+        AudioBlock io{chans, 1, kBlock, offset};
+        fx.process(io, io, {(offset / 4800) % 2 == 0 ? 10.0f : 0.0f, 10.0f, (offset / 19200) % 2 == 0 ? 0.0f : 1.0f});
+        for (float y : block) {
+            REQUIRE(std::isfinite(y));
+            worst = std::max(worst, std::fabs(y - last));
+            last = y;
+        }
+    }
+    const auto allocations = guard.allocations();  // before the message, which allocates
+    CHECK(allocations == 0);
+    MESSAGE("largest step: " << steady << " steady, " << worst << " while the fuzz and the transistors change");
+    CHECK(worst < 1.5f * steady);
+
+    // Full-scale noise and square waves, then silence: bounded, and back to rest
+    auto harsh = noiseOf(3.0, 1.0f);
+    for (size_t i = harsh.size() / 4; i < harsh.size() / 2; ++i) harsh[i] = (i / 7) % 2 == 0 ? 1.0f : -1.0f;
+    std::fill(harsh.begin() + static_cast<long>(harsh.size() / 2), harsh.end(), 0.0f);
+    for (float fuzz : {0.0f, 5.0f, 10.0f}) {
+        for (float kind : {0.0f, 1.0f}) {
+            const auto out = roundFuzz(harsh, {fuzz, 10.0f, kind});
+            for (float y : out) REQUIRE(std::fabs(y) < 1.0f);
             CHECK(std::fabs(out.back()) < 0.01f);
         }
     }

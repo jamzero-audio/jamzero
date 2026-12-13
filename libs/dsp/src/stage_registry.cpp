@@ -15,6 +15,7 @@
 #include "jamzero/dsp/pitch_effect.hpp"
 #include "jamzero/dsp/pitch_sequencer_effect.hpp"
 #include "jamzero/dsp/reverb_effect.hpp"
+#include "jamzero/dsp/round_fuzz_effect.hpp"
 #include "jamzero/dsp/screamer_effect.hpp"
 #include "jamzero/dsp/spring_reverb_effect.hpp"
 #include "jamzero/dsp/treble_booster_effect.hpp"
@@ -66,6 +67,7 @@ std::unique_ptr<StageEffect> makeStageEffect(StageType type) {
         case StageType::Screamer: return std::make_unique<ScreamerEffect>(ScreamerEffect::Kind::Screamer);
         case StageType::SuperDrive: return std::make_unique<ScreamerEffect>(ScreamerEffect::Kind::SuperDrive);
         case StageType::BigFuzz: return std::make_unique<BigFuzzEffect>();
+        case StageType::RoundFuzz: return std::make_unique<RoundFuzzEffect>();
         default: return std::make_unique<NullEffect>();
     }
 }

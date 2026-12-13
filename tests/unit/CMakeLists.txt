@@ -60,4 +60,5 @@ if(JAMZERO_BUILD_UI)
 endif()
 target_compile_definitions(test_stages PRIVATE JAMZERO_CENTAUR_FIXTURE_DIR="${CMAKE_SOURCE_DIR}/tests/fixtures/centaur"
     JAMZERO_SCREAMER_FIXTURE_DIR="${CMAKE_SOURCE_DIR}/tests/fixtures/screamer"
-    JAMZERO_BIG_FUZZ_FIXTURE_DIR="${CMAKE_SOURCE_DIR}/tests/fixtures/big_fuzz")
+    JAMZERO_BIG_FUZZ_FIXTURE_DIR="${CMAKE_SOURCE_DIR}/tests/fixtures/big_fuzz"
+    JAMZERO_ROUND_FUZZ_FIXTURE_DIR="${CMAKE_SOURCE_DIR}/tests/fixtures/round_fuzz")

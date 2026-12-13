@@ -688,6 +688,16 @@ Cost on the board (same setup as below): the first version took 37.5% of a block
 One Newton step instead of two, no division by a constant and the cubic pieces of the tables computed beforehand: 17.5%, the same precision.
 The tables alone took the Screamer from 7.8 to 6.9%.
 
+### Round Fuzz
+
+Host, 48 kHz (`test_stages`). Against ngspice on a plucked 110 Hz note (pickup included; computed at 384 kHz and filtered down to 48, since
+sampling the square wave as it is moves its edges by up to half a sample), germanium then silicon: -41.1 and -36.7 dB at fuzz 0, 0.1 V; -43.9
+and -38.8 dB at fuzz 6, 0.05 V; -29.2 and -27.0 dB at fuzz 10, 0.3 V, where the output is a square wave and the error is the place of its
+edges. The levels of three bands from 40 Hz to 10 kHz are within 0.25 dB. The junction capacitances given to ngspice (10 and 2 pF, it does
+not converge without) do not count: 50 times less gives the same. Newton steps per half sample: 1.3 to 1.8 on average. Gain of a soft
+220 Hz: 15 dB at fuzz 0, 41 to 43 dB at fuzz 10. Strongest alias of a 2.5 kHz tone at full fuzz: -31 to -38 dB. Default settings:
+the same level for a note at a peak of 0.25 of full scale, 13 dB louder at 0.05. Not measured on the P4, not listened to.
+
 ### Equalizer
 
 Host, 48 kHz, synthetic tones (`test_stages`): each band within 0.03 dB of its gain where it stands, under 0.1 dB of it away from it,

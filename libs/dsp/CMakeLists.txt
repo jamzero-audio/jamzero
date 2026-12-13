@@ -25,6 +25,7 @@ add_library(jamzero_dsp STATIC
     src/equalizer_effect.cpp
     src/screamer_effect.cpp
     src/big_fuzz_effect.cpp
+    src/round_fuzz_effect.cpp
     src/stage_slot.cpp
     src/stage_registry.cpp
     src/rate_converter.cpp

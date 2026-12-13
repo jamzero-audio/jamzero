@@ -770,7 +770,8 @@ One firmware; the mode is configuration (it selects the audio graph, controls an
   - ASSUMED: a single coil pickup (7 kohm, 2.5 H); the transistors (germanium: Is 1e-7, gains 80 and 120; silicon: Is 1e-14, gain 300); linear pots.
     Left out: their capacitances, the germanium's drift with temperature. The guitar's volume knob only lowers the level here: on the pedal it
     also adds resistance in front of the input, which cleans the sound more. Best as the first effect. No listening test, no comparison with a real pedal.
-  - Checked against ngspice: `tests/fixtures/round_fuzz/reference.py`, `test_stages`. Cost on the P4: ASSUMED 15% of a block, not measured.
+  - Checked against ngspice: `tests/fixtures/round_fuzz/reference.py`, `test_stages`. Cost on the P4: 11.7% of a block at rest,
+    up to 16.9% on loud noise.
 - Phaser 90 (`PhaserEffect`, `StageType::Phaser90`, key `phaser_90`, category Mod): after the one-knob JFET phasers. Four first-order allpasses
   swept together, mixed with the dry signal in equal parts: two notches 2.5 octaves apart. Speed (0.1 to 8 Hz) is the only control shown; Version
   in More settings: Script (no feedback, softer) or Block (default; feedback 0.35 around the four stages, solved without a delay in the loop,

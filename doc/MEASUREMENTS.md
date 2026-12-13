@@ -696,7 +696,11 @@ and -38.8 dB at fuzz 6, 0.05 V; -29.2 and -27.0 dB at fuzz 10, 0.3 V, where the 
 edges. The levels of three bands from 40 Hz to 10 kHz are within 0.25 dB. The junction capacitances given to ngspice (10 and 2 pF, it does
 not converge without) do not count: 50 times less gives the same. Newton steps per half sample: 1.3 to 1.8 on average. Gain of a soft
 220 Hz: 15 dB at fuzz 0, 41 to 43 dB at fuzz 10. Strongest alias of a 2.5 kHz tone at full fuzz: -31 to -38 dB. Default settings:
-the same level for a note at a peak of 0.25 of full scale, 13 dB louder at 0.05. Not measured on the P4, not listened to.
+the same level for a note at a peak of 0.25 of full scale, 13 dB louder at 0.05. Not listened to.
+
+Cost on the board (AC30, no guitar, no late block): 11.7% of a block at rest. It grows with the signal (more Newton steps on the edges), so it
+was also measured behind a Screamer with every knob at 10, noise reduction off and the trim at +12 dB, which turns the input's own noise into a loud one
+(60.5% without the Round Fuzz): germanium 13.3, 14.8 and 16.9% at fuzz 0, 5 and 10; silicon 11.9, 13.2 and 16.4%. Worst block 87.7%.
 
 ### Equalizer
 
@@ -721,6 +725,7 @@ its default settings, four 5 s status lines that agree within 0.1%. No late bloc
 | Screamer, Super Drive (first version) | 63.3% | 72.1% | 7.8% |
 | Screamer | 62.3% | 69.6% | 6.9% |
 | Big Fuzz | 72.9% | 82.9% | 17.5% |
+| Round Fuzz, at rest (up to 16.9% on loud noise) | 67.2% | 76.1% | 11.7% |
 
 ### Pitch: quality and latency
 

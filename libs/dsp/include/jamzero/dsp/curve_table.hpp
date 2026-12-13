@@ -1,13 +1,12 @@
 #pragma once
 
-#include <algorithm>
 #include <array>
 #include <cstddef>
 
 namespace jamzero::dsp {
 
-// A smooth curve over [-range, range] as a table of points and slopes read with cubic Hermite interpolation, continued by a straight line beyond.
-// Zero falls on a point: a curve that passes through zero gives exactly zero there
+// A smooth curve over [-range, range] as cubic pieces (Hermite, from points and slopes), continued by a straight line beyond. Zero falls between
+// two pieces: a curve that passes through zero gives exactly zero there
 template <size_t N>
 class CurveTable {
 public:
@@ -16,34 +15,43 @@ public:
         float y, slope;
     };
 
-    // `curve(x)` gives the value and the slope; not real-time safe in cost
+    // `curve(x)` gives the value and the slope; not for the audio thread
     template <typename Curve>
     void fill(float range, Curve curve) {
         perUnit_ = static_cast<float>(N / 2) / range;
-        for (size_t i = 0; i <= N; ++i) {
+        const auto point = [&](size_t i) {
             const Point p = curve((static_cast<float>(i) - static_cast<float>(N / 2)) / perUnit_);
-            points_[i] = {p.y, p.slope / perUnit_};
+            return Point{p.y, p.slope / perUnit_};
+        };
+        Point p = point(0);
+        for (size_t i = 0; i < N; ++i) {
+            const Point q = point(i + 1);
+            const float rise = q.y - p.y;
+            pieces_[i] = {p.y, p.slope, 3.0f * rise - 2.0f * p.slope - q.slope, p.slope + q.slope - 2.0f * rise};
+            p = q;
         }
+        end_ = p;
     }
 
     // Value and slope at x
     Point at(float x) const noexcept {
         const float place = x * perUnit_ + static_cast<float>(N / 2);
-        const float inside = std::clamp(place, 0.0f, static_cast<float>(N));
-        const int i = std::min(static_cast<int>(inside), static_cast<int>(N) - 1);
-        const Point *p = &points_[static_cast<size_t>(i)];
-        if (place != inside) {
-            const Point& end = place < 0.0f ? points_[0] : points_[N];
-            return {end.y + (place - inside) * end.slope, end.slope * perUnit_};
-        }
-        const float t = inside - static_cast<float>(i), rise = p[1].y - p[0].y;
-        const float c2 = 3.0f * rise - 2.0f * p[0].slope - p[1].slope, c3 = p[0].slope + p[1].slope - 2.0f * rise;
-        return {p[0].y + t * (p[0].slope + t * (c2 + t * c3)), (p[0].slope + t * (2.0f * c2 + t * 3.0f * c3)) * perUnit_};
+        if (place < 0.0f) return {pieces_[0].c0 + place * pieces_[0].c1, pieces_[0].c1 * perUnit_};
+        if (place >= static_cast<float>(N)) return {end_.y + (place - static_cast<float>(N)) * end_.slope, end_.slope * perUnit_};
+        const int i = static_cast<int>(place);
+        const float t = place - static_cast<float>(i);
+        const Piece& p = pieces_[static_cast<size_t>(i)];
+        const float bend = t * p.c3, half = p.c2 + bend;
+        return {p.c0 + t * (p.c1 + t * half), (p.c1 + t * (2.0f * half + bend)) * perUnit_};
     }
 
 private:
+    struct Piece {
+        float c0, c1, c2, c3;
+    };
     float perUnit_ = 1.0f;
-    std::array<Point, N + 1> points_{};
+    std::array<Piece, N> pieces_{};
+    Point end_{};
 };
 
 }  // namespace jamzero::dsp

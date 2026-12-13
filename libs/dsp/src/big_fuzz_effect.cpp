@@ -12,6 +12,7 @@ constexpr float kR1 = 39e3f, kR2 = 47e3f, kR3 = 100.0f, kFeedback = 470e3f, kCol
 constexpr float kR17 = 39e3f, kR18 = 22e3f, kR19 = 100e3f, kR20 = 430e3f, kR21 = 3300.0f, kR22 = 15e3f, kPot = 100e3f;
 constexpr float kC1 = 1e-6f, kFeedbackC = 470e-12f, kC3 = 1e-6f, kC4 = 100e-9f, kC6 = 1e-6f, kC7 = 100e-9f, kC10 = 10e-9f, kC11 = 4e-9f;
 constexpr float kC12 = 100e-9f, kC13 = 100e-9f;
+constexpr float kG1 = 1.0f / kR1, kG7 = 1.0f / kR7, kG17 = 1.0f / kR17, kGc = 1.0f / kCollector;
 constexpr float kEnd = 1.0f, kSupply = 9.0f;  // what is left of a pot at the end of its track (ohm); the battery (V)
 
 // High-gain silicon transistor and diode: the usual models, at 27 C
@@ -51,12 +52,12 @@ void BigFuzzEffect::prepare(uint32_t sampleRate, uint32_t) {
     const float four = 4.0f * sampleRate_, period = 0.5f / sampleRate_;  // 2/T and T at twice the node's rate
     capG_ = four * kFeedbackC;
     feedG_ = capG_ + 1.0f / kFeedback;
-    step1_ = period / kC1;
+    feedR_ = 1.0f / feedG_;
+    step1_ = period / (kC1 * kR1);
     step3_ = period / kC3;
     step4_ = period / kC4;
     step6_ = period / kC6;
-    step7_ = period / kC7;
-    step12_ = period / kC12;
+    step7_ = period / (kC7 * kR7);
     g10_ = four * kC10;
     g11_ = four * kC11;
 
@@ -103,6 +104,7 @@ void BigFuzzEffect::setSustain(float sustain) noexcept {
     potBack_ = wiper / (top * kR7);
     potShare_ = bottom / (top + bottom);
     potG_ = 1.0f / (kR7 + top * potShare_);
+    potStep_ = step4_ * potG_;
 }
 
 // The pot fades between the low-pass (R17, C10) and the high-pass (C11, R18); its wiper feeds C12 and the output stage's base
@@ -111,6 +113,8 @@ void BigFuzzEffect::setTone(float tone) noexcept {
     toLo_ = 1.0f / (kPot * tone + kEnd);
     toHi_ = 1.0f / (kPot * (1.0f - tone) + kEnd);
     sum_ = 1.0f / (toLo_ + toHi_ + next);
+    hold_ = next * sum_;
+    step12_ = next * 0.5f / (sampleRate_ * kC12);
     const float m11 = 1.0f / kR17 + g10_ + toLo_ * (1.0f - toLo_ * sum_), m22 = g11_ + 1.0f / kR18 + toHi_ * (1.0f - toHi_ * sum_);
     const float m12 = toLo_ * toHi_ * sum_, scale = 1.0f / (m11 * m22 - m12 * m12);
     a11_ = m22 * scale;
@@ -122,29 +126,27 @@ void BigFuzzEffect::setTone(float tone) noexcept {
     loadG_ = (1.0f - loadLo_) / kR17 + (1.0f - loadHi_) * g11_;
 }
 
-// The current that enters at both ends leaves by the emitter; what enters at the base and does not go into the transistor crosses the feedback
+// The current that enters at both ends leaves by the emitter; what enters at the base and does not go into the transistor crosses the feedback.
+// One Newton step from the last solution: at twice the rate more of them change nothing
 template <bool kDiodes>
 inline float BigFuzzEffect::solve(Stage& stage, float baseAmps, float baseG, float collectorAmps, float collectorG) noexcept {
     constexpr float kInto = 1.0f / (kBeta + 1.0f);
     const float spare = kReference - baseG - collectorG, shift = kDiodes ? stage.blocked : 0.0f;
-    const float crossing = baseAmps + stage.back - feedG_ * shift;
-    float u = stage.u, b = stage.b, through = 0.0f;
-    for (int k = 0; k < 2; ++k) {
-        const float sent = baseAmps + collectorAmps + collectorG * u + spare * b;
-        const Table::Point base = stage.base.at(sent);
-        const float follow = base.slope * collectorG / (1.0f - spare * base.slope);  // of b with u
-        // b is implicit in `sent`
-        b += (base.y - b) / (1.0f - spare * base.slope);
-        through = crossing - baseG * b - (sent - kReference * b) * kInto;
-        Table::Point across;
-        if constexpr (kDiodes) {
-            across = diodes_.at(through);
-        } else {
-            across = {through / feedG_, 1.0f / feedG_};
-            if (across.y > ceiling_) across = {ceiling_, 0.0f};
-        }
-        u -= (u - shift - across.y) / (1.0f + across.slope * (baseG * follow + (collectorG - kReference * follow) * kInto));
+    const float sent = baseAmps + collectorAmps + collectorG * stage.u + spare * stage.b;
+    const Table::Point base = stage.base.at(sent);
+    // b is in `sent` too: 1 / (1 - spare slope), to the second order
+    const float loop = spare * base.slope, lift = 1.0f + loop + loop * loop;
+    const float follow = base.slope * collectorG * lift;  // of b with u
+    const float b = stage.b + (base.y - stage.b) * lift;
+    const float through = baseAmps + stage.back - feedG_ * shift - baseG * b - (sent - kReference * b) * kInto;
+    Table::Point across;
+    if constexpr (kDiodes) {
+        across = diodes_.at(through);
+    } else {
+        across = {through * feedR_, feedR_};
+        if (across.y > ceiling_) across = {ceiling_, 0.0f};
     }
+    const float u = stage.u - (stage.u - shift - across.y) / (1.0f + across.slope * (baseG * follow + (collectorG - kReference * follow) * kInto));
     if constexpr (kDiodes) stage.blocked += step6_ * (through - feedG_ * (u - shift));
     stage.back = 2.0f * capG_ * u - stage.back;
     stage.u = u;
@@ -154,26 +156,27 @@ inline float BigFuzzEffect::solve(Stage& stage, float baseAmps, float baseG, flo
 
 inline float BigFuzzEffect::tick(float x) noexcept {
     // Each stage sees the next one's base where it was a half sample ago: it hardly moves
-    const float c1 = solve<false>(one_, (x - z1_) / kR1, 1.0f / kR1 + 1.0f / kR2, potIn_ * z3_ + potBack_ * (z4_ + two_.b), 1.0f / kCollector + potIn_);
-    z1_ += step1_ * (x - z1_ - one_.b) / kR1;
-    const float top = c1 - z3_;
-    z3_ += step3_ * (top * potIn_ - potBack_ * (z4_ + two_.b));
+    const float afterPot = potBack_ * (z4_ + two_.b);
+    const float c1 = solve<false>(one_, (x - z1_) * kG1, kG1 + 1.0f / kR2, potIn_ * z3_ + afterPot, kGc + potIn_);
+    z1_ += step1_ * (x - z1_ - one_.b);
+    const float top = c1 - z3_, wiper = top * potShare_;
+    z3_ += step3_ * (top * potIn_ - afterPot);
 
-    const float c2 = solve<true>(two_, (top * potShare_ - z4_) * potG_, potG_ + 1.0f / kR8, (z7_ + three_.b) / kR7, 1.0f / kCollector + 1.0f / kR7);
-    z4_ += step4_ * (top * potShare_ - z4_ - two_.b) * potG_;
+    const float c2 = solve<true>(two_, (wiper - z4_) * potG_, potG_ + 1.0f / kR8, (z7_ + three_.b) * kG7, kGc + kG7);
+    z4_ += potStep_ * (wiper - z4_ - two_.b);
 
-    const float hold = z12_ * (1.0f - sum_ * (toLo_ + toHi_));
+    const float hold = z12_ * hold_;
     const float intoLo = s10_ + hold * toLo_, intoHi = hold * toHi_ - s11_;
     const float lo0 = a11_ * intoLo + a12_ * intoHi, hi0 = a12_ * intoLo + a22_ * intoHi;
-    const float c3 = solve<true>(three_, (c2 - z7_) / kR7, 1.0f / kR7 + 1.0f / kR8, lo0 / kR17 + hi0 * g11_ + s11_, 1.0f / kCollector + loadG_);
-    z7_ += step7_ * (c2 - z7_ - three_.b) / kR7;
+    const float c3 = solve<true>(three_, (c2 - z7_) * kG7, kG7 + 1.0f / kR8, lo0 * kG17 + hi0 * g11_ + s11_, kGc + loadG_);
+    z7_ += step7_ * (c2 - z7_ - three_.b);
 
     const float lo = loadLo_ * c3 + lo0, hi = loadHi_ * c3 + hi0;
     s10_ = 2.0f * g10_ * lo - s10_;
     s11_ = 2.0f * g11_ * (c3 - hi) - s11_;
-    const float wiper = (lo * toLo_ + hi * toHi_) * sum_ + hold;
-    z12_ += step12_ * (wiper - z12_) * (1.0f / sum_ - toLo_ - toHi_);
-    return wiper - z12_;
+    const float toned = (lo * toLo_ + hi * toHi_) * sum_ + hold - z12_;
+    z12_ += step12_ * toned;
+    return toned;
 }
 
 void BigFuzzEffect::process(const ConstAudioBlock& input, AudioBlock& output, const StageParams& params) noexcept {
@@ -224,8 +227,8 @@ void BigFuzzEffect::process(const ConstAudioBlock& input, AudioBlock& output, co
 CostEstimate BigFuzzEffect::estimateCost() const {
     CostEstimate c;
     c.name = "big_fuzz";
-    c.macsPerSample = 2.0 * (3.0 * 45.0 + 35.0) + 12.0;  // three stages of two steps and the tone control twice, the half-bands
-    c.otherOpsPerSample = 260.0;                         // ASSUMED: the tables, divisions and states
+    c.macsPerSample = 2.0 * (3.0 * 30.0 + 35.0) + 12.0;  // three stages and the tone control twice, the half-bands
+    c.otherOpsPerSample = 160.0;                         // ASSUMED: the tables, divisions and states
     c.stateBytes = sizeof(*this);
     return c;
 }

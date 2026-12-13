@@ -747,18 +747,19 @@ One firmware; the mode is configuration (it selects the audio graph, controls an
   - ASSUMED: the drive pots (and the Screamer's level pot) turn as the square of the knob, the others are linear; the diodes are the 1N4148's
     usual model. Left out: the buffers (but for their high-passes), the op amp's speed, swing and noise. No listening test, no comparison
     with a real pedal.
-  - Checked against ngspice: `tests/fixtures/screamer/reference.py`, `test_stages`. Cost on the P4: 7.8% of a block each.
+  - Checked against ngspice: `tests/fixtures/screamer/reference.py`, `test_stages`. Cost on the P4: 6.9% of a block each
+    (measured on the Screamer). Its two Newton steps are needed: one gives 7 to 13 dB more aliasing.
 - Big Fuzz (`BigFuzzEffect`, `StageType::BigFuzz`, key `big_fuzz`, category Drive): Sustain, Tone, Volume (0..10), the sustaining four-transistor fuzz,
   after its published schematic (the values of the modern reissues). The whole circuit: booster, sustain pot, two transistor stages with a
   diode pair in their feedback, the tone control (a fade from a low-pass to a high-pass: the mids dip in the middle), the output stage.
   - Everything up to the tone control runs at twice the rate, around the quiescent point solved in `prepare` (so silence is exactly zero). Each of the
     three stages is one equation in one unknown (base less collector) from two tables (`dsp/curve_table.hpp`, shared with the Screamer: the
-    transistor with its emitter resistor, the diodes with the feedback) and two Newton steps (eight give the same output). A stage sees the next
+    transistor with its emitter resistor, the diodes with the feedback) and one Newton step from the half sample before (more give the same output and cost twice as much). A stage sees the next
     one's base half a sample late; the coupling capacitors are explicit (time constants of 1 ms or more).
   - ASSUMED: the transistors (Is 1e-14, gain 590) and diodes are the usual models, the pots are linear; the booster saturates 0.6 V from
     base to collector; the output stage is linear. Left out: the transistors' own capacitances and noise. No listening test, no comparison
     with a real pedal. It brings up whatever is quiet, noise included: keep the noise reduction on.
-  - Checked against ngspice: `tests/fixtures/big_fuzz/reference.py`, `test_stages`. Cost on the P4: ASSUMED 18% of a block, not measured.
+  - Checked against ngspice: `tests/fixtures/big_fuzz/reference.py`, `test_stages`. Cost on the P4: 17.5% of a block.
 - Phaser 90 (`PhaserEffect`, `StageType::Phaser90`, key `phaser_90`, category Mod): after the one-knob JFET phasers. Four first-order allpasses
   swept together, mixed with the dry signal in equal parts: two notches 2.5 octaves apart. Speed (0.1 to 8 Hz) is the only control shown; Version
   in More settings: Script (no feedback, softer) or Block (default; feedback 0.35 around the four stages, solved without a delay in the loop,

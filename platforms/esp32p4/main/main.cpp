@@ -1332,8 +1332,8 @@ float stageLoad(dsp::StageType type) {
         case dsp::StageType::Centaur: return 0.08f;
         case dsp::StageType::Equalizer: return 0.035f;
         case dsp::StageType::Screamer:
-        case dsp::StageType::SuperDrive: return 0.08f;
-        case dsp::StageType::BigFuzz: return 0.18f;  // ASSUMED, not measured on the board
+        case dsp::StageType::SuperDrive: return 0.07f;
+        case dsp::StageType::BigFuzz: return 0.18f;
         case dsp::StageType::FuzzMaker:  // not built here (95 to 114% of a block)
         case dsp::StageType::Count: break;
     }

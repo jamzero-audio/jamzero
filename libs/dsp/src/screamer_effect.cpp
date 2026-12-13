@@ -71,7 +71,7 @@ void ScreamerEffect::prepare(uint32_t sampleRate, uint32_t) {
         }
         const float v = amps == 0.0f ? 0.0f : 0.5f * (a + b);  // silence stays silence
         const float slope = kIs / kNVt * (std::exp(v / (ahead * kNVt)) / ahead + std::exp(-v / (behind * kNVt)) / behind), rise = 1.0f + rs * slope;
-        return CurveTable<1024>::Point{sign * (v + rs * pair(v)), rise / (g * rise + slope)};
+        return CurveTable<512>::Point{sign * (v + rs * pair(v)), rise / (g * rise + slope)};
     });
     reset();
 }

@@ -58,7 +58,7 @@ private:
     float s1_ = 0, s2_ = 0, z5_ = 0, s4_ = 0, s3_ = 0, z6_ = 0, s7_ = 0, volts_ = 0;
 
     HalfBand<5> up_{kHalfBandSteep}, down_{kHalfBandSteep}, clean_{kHalfBandSteep};
-    CurveTable<1024> feedback_;  // its voltage at drive 0 against the current sent into it
+    CurveTable<512> feedback_;  // its voltage at drive 0 against the current sent into it
 };
 
 }  // namespace jamzero::dsp

@@ -664,6 +664,12 @@ the same within half a cent at speed 10); on white noise at the default settings
 of the treble) and the sides' correlation is 0.72. Tremolo: the gain goes from 0.40 to 1.00 at depth 6 with both waves, and the
 square wave never steps by more than 0.006 a sample. Not listened to.
 
+### Equalizer
+
+Host, 48 kHz, synthetic tones (`test_stages`): each band within 0.03 dB of its gain where it stands, under 0.1 dB of it away from it,
+cuts at -3.0 dB on their frequency; with every knob jumping from one end to the other five times a second on a 196 Hz tone at -14 dBFS, what
+passes above 6 kHz stays under -65 dBFS (-41 dBFS before the coefficients moved at each sample). Not measured on the P4, not listened to.
+
 ### Phaser 90, Chorus, Tremolo and Centaur on the board
 
 Board without a card nor a room (live firmware, AC30 Top Boost, no guitar played, no screen plugged in), each alone before the amp with

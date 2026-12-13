@@ -748,7 +748,13 @@ One firmware; the mode is configuration (it selects the audio graph, controls an
 - Tremolo (`TremoloEffect`, `StageType::Tremolo`, key `tremolo`, category Mod): Speed (1 to 12 Hz) and Depth (10 = down to silence), Wave (sine or square,
   its edges rounded over 3 ms) in More settings. The loudest moment keeps the input's level, so the average goes down with Depth (no makeup).
   One channel. No tempo sync (the node has no clock). Cost on the P4: 0.8% of a block. `test_stages`. The constants of both are ASSUMED (no listening test).
-- Stereo chain: `StageEffect::stereoOutput` marks an effect whose first two output channels differ (the three reverbs and the chorus). `GuitarChain` runs the fixed stages
+- Equalizer (`EqualizerEffect`, `StageType::Equalizer`, key `equalizer`, category EQ): an EQ to place anywhere, before the amp or after it (the
+  chain's own EQ stays where it is, after the cabinet). Low, Mid, High (+-15 dB) and Volume; in More settings the middle's frequency (200 to
+  5000 Hz), a low cut and a high cut (12 dB per octave, off at 20 Hz and 20 kHz). Shelves at 150 Hz and 3 kHz, bell Q 0.8: ASSUMED (no listening
+  test). State variable filters whose knobs glide with a time constant of 8 ms; a flat band is not run, so a flat equalizer changes no sample.
+  It keeps the two sides of a stereo effect before it (`StageEffect::perChannel`) and runs one channel otherwise. Cost on the P4: ASSUMED
+  5% of a block at most, not measured. `test_stages`.
+- Stereo chain: `StageEffect::perChannel` marks an effect that treats each channel alone (the equalizer): it keeps the two sides it is given. `StageEffect::stereoOutput` marks an effect whose first two output channels differ (the three reverbs and the chorus). `GuitarChain` runs the fixed stages
   (trim, gate, amp, cab, EQ) on the first channel alone; the stages get two channels, and `StageSlot::setStereoInput` / `stereoOutput` tell whether they
   differ. A mono effect after a stereo one hears their mean (`StageSlot` writes it into the first channel and copies the effect's output to the others),
   and so does a fixed stage, so a delay after the reverb folds it back to mono (stereo delays are not built). The output gain runs on two channels while
@@ -762,9 +768,10 @@ One firmware; the mode is configuration (it selects the audio graph, controls an
   absent keys take the type's defaults. The older `whammy` and `processors.whammy` keys are gone.
 - Commands: `SetEffectType(row, type id)` puts a type on an empty slot, replaces the type of a used slot (defaults restored) or removes the stage (empty id);
   `MoveEffect(row, ±1)` moves a stage one place (`guitar::moveStage`: within its zone, across the amp at the edge when the other zone has room). The rows
-  then change; `EffectState::zone` / `position` let a surface follow a stage. Types belong to a category (`guitar::stageCategories`: Drive (Fuzz Maker, Treble Booster, Centaur), Delay, Pitch (Pitch and Sequencer), Reverb (Reverb, Ambience and Spring), Mod (Phaser 90, Chorus, Tremolo), Dynamics (Compressor);
+  then change; `EffectState::zone` / `position` let a surface follow a stage. Types belong to a category (`guitar::stageCategories`: Drive (Fuzz Maker, Treble Booster, Centaur), Delay, Pitch (Pitch and Sequencer), Reverb (Reverb, Ambience and Spring), Mod (Phaser 90, Chorus, Tremolo), Dynamics (Compressor; "Dyn" on the screen), EQ (Equalizer);
   `EffectTypeInfo::category`, `categoryName`, `model`) and the controller lists them grouped by category; `stageMainParams` gives the controls a page shows
-  first (a delay's own, the Fuzz Maker's five knobs, the Compressor's three, the Phaser 90's speed, the Chorus's and the Tremolo's speed and depth).
+  first (a delay's own, the Fuzz Maker's five knobs, the Compressor's three, the Phaser 90's speed, the Chorus's and the Tremolo's speed and depth, the
+  Equalizer's three bands and volume).
 - The Fuzz Maker is left out of the P4 firmware (`JAMZERO_FUZZ_MAKER` OFF in its CMake; `dsp::stageTypeBuilt`): it does
   not fit a core there, and preparing it needs about 20 KB of stack (`CircuitT::dc_point()`), which overflowed the control
   task. Without the option the type is in no list, `describe` or command, and a preset naming it is refused at load. Known,

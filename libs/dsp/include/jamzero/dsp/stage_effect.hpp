@@ -9,7 +9,7 @@
 namespace jamzero::dsp {
 
 // The effects a guitar chain stage can hold; None is an empty stage
-enum class StageType : uint8_t { None, Pitch, DelaySingle, DelayDual, DelayTwoTap, DelaySerial, DelayRhythm, FuzzMaker, PitchSequencer, Reverb, Ambience, Spring, Compressor, TrebleBooster, Phaser90, Chorus, Tremolo, Centaur, Count };
+enum class StageType : uint8_t { None, Pitch, DelaySingle, DelayDual, DelayTwoTap, DelaySerial, DelayRhythm, FuzzMaker, PitchSequencer, Reverb, Ambience, Spring, Compressor, TrebleBooster, Phaser90, Chorus, Tremolo, Centaur, Equalizer, Count };
 
 #ifndef JAMZERO_FUZZ_MAKER
 #define JAMZERO_FUZZ_MAKER 1
@@ -37,6 +37,8 @@ public:
     virtual void process(const ConstAudioBlock& input, AudioBlock& output, const StageParams& params) noexcept = 0;
     // True when the first two output channels differ (given two channels)
     virtual bool stereoOutput() const noexcept { return false; }
+    // True for an effect that treats each channel alone: given two different channels it keeps them apart, else it gets one
+    virtual bool perChannel() const noexcept { return false; }
     // Operation and memory estimate of this effect at its default size
     virtual CostEstimate estimateCost() const = 0;
 };

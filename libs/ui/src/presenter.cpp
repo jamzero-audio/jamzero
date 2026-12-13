@@ -170,6 +170,7 @@ BlockTone categoryTone(const std::string& category) {
     if (category == "reverb") return BlockTone::Reverb;
     if (category == "modulation") return BlockTone::Modulation;
     if (category == "dynamics") return BlockTone::Dynamics;
+    if (category == "eq") return BlockTone::Eq;
     return BlockTone::Other;
 }
 

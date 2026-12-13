@@ -10,6 +10,7 @@
 #include "jamzero/dsp/chorus_effect.hpp"
 #include "jamzero/dsp/compressor_effect.hpp"
 #include "jamzero/dsp/delay_effect.hpp"
+#include "jamzero/dsp/equalizer_effect.hpp"
 #include "jamzero/dsp/phaser_effect.hpp"
 #include "jamzero/dsp/pitch_effect.hpp"
 #include "jamzero/dsp/pitch_sequencer_effect.hpp"
@@ -2004,4 +2005,118 @@ TEST_CASE("the Centaur plays the same at any block size, glides its knobs, rests
     CHECK(allocations == 0);
     MESSAGE("largest step: " << steady << " steady, " << worst << " while the knobs jump");
     CHECK(worst < 1.5f * steady);
+}
+
+namespace {
+
+// low, mid, high, volume (dB), mid frequency, low cut, high cut (Hz)
+const dsp::StageParams kFlatEq = {0.0f, 0.0f, 0.0f, 0.0f, 800.0f, 20.0f, 20000.0f};
+
+// Gain of the equalizer on a steady tone
+double eqGainDb(double hz, const dsp::StageParams& params) {
+    dsp::EqualizerEffect fx;
+    const auto in = sine(hz, 1.0, 0.1);
+    const auto out = runStereo(fx, in, params).first;
+    return 20.0 * std::log10(rms(out, 0.5, 1.0) / rms(in, 0.5, 1.0));
+}
+
+}  // namespace
+
+TEST_CASE("the equalizer's bands reach their gain where they stand and leave the rest alone") {
+    dsp::StageParams low = kFlatEq, mid = kFlatEq, high = kFlatEq, cuts = kFlatEq;
+    low[dsp::EqualizerEffect::kLow] = 12.0f;
+    mid[dsp::EqualizerEffect::kMid] = -10.0f;
+    mid[dsp::EqualizerEffect::kMidFreq] = 1000.0f;
+    high[dsp::EqualizerEffect::kHigh] = 9.0f;
+    cuts[dsp::EqualizerEffect::kLowCut] = 200.0f;
+    cuts[dsp::EqualizerEffect::kHighCut] = 4000.0f;
+    CHECK(eqGainDb(30.0, low) == doctest::Approx(12.0).epsilon(0.03));
+    CHECK(eqGainDb(150.0, low) == doctest::Approx(6.0).epsilon(0.03));
+    CHECK(std::fabs(eqGainDb(2000.0, low)) < 0.1);
+    CHECK(eqGainDb(1000.0, mid) == doctest::Approx(-10.0).epsilon(0.01));
+    CHECK(std::fabs(eqGainDb(60.0, mid)) < 0.2);
+    CHECK(std::fabs(eqGainDb(12000.0, mid)) < 0.2);
+    CHECK(eqGainDb(15000.0, high) == doctest::Approx(9.0).epsilon(0.03));
+    CHECK(eqGainDb(3000.0, high) == doctest::Approx(4.5).epsilon(0.03));
+    CHECK(std::fabs(eqGainDb(200.0, high)) < 0.1);
+    CHECK(eqGainDb(200.0, cuts) == doctest::Approx(-3.0).epsilon(0.03));
+    CHECK(eqGainDb(4000.0, cuts) == doctest::Approx(-3.0).epsilon(0.03));
+    CHECK(eqGainDb(50.0, cuts) < -23.0);
+    CHECK(std::fabs(eqGainDb(900.0, cuts)) < 0.1);
+    dsp::StageParams loud = kFlatEq;
+    loud[dsp::EqualizerEffect::kVolume] = 6.0f;
+    CHECK(eqGainDb(440.0, loud) == doctest::Approx(6.0).epsilon(0.01));
+}
+
+TEST_CASE("a flat equalizer changes no sample, and it plays the same at any block size") {
+    const auto in = note(196.0, 1.0);
+    dsp::EqualizerEffect flat, a, b;
+    const auto out = runStereo(flat, in, kFlatEq);
+    const dsp::StageParams params = {6.0f, -8.0f, 5.0f, 3.0f, 700.0f, 80.0f, 6000.0f};
+    const auto x = runStereo(a, in, params), y = runStereo(b, in, params, 13);
+    for (size_t i = 0; i < in.size(); ++i) {
+        REQUIRE(out.first[i] == in[i]);
+        REQUIRE(out.second[i] == in[i]);
+        REQUIRE(x.first[i] == y.first[i]);
+    }
+}
+
+TEST_CASE("the equalizer takes knob changes without a click and does not allocate") {
+    dsp::EqualizerEffect fx;
+    fx.prepare(kRate, kBlock);
+    const auto tone = sine(196.0, 3.0, 0.2);
+    // A click is treble: what stays of the output above 6 kHz
+    dsp::BiquadState s1, s2;
+    const auto hp = dsp::designBiquad(dsp::FilterType::HighPass, kRate, 6000.0, 0.707, 0.0);
+    float worst = 0.0f;
+    const dsp::StageParams sets[] = {kFlatEq,
+                                     {15.0f, -15.0f, 15.0f, 6.0f, 200.0f, 500.0f, 1000.0f},
+                                     {-15.0f, 15.0f, -15.0f, 0.0f, 5000.0f, 20.0f, 20000.0f},
+                                     {0.0f, 15.0f, 0.0f, -12.0f, 200.0f, 300.0f, 20000.0f}};
+    testkit::AllocGuard guard;
+    for (size_t offset = 0; offset + kBlock <= tone.size(); offset += kBlock) {
+        float x[kBlock];
+        std::copy(tone.begin() + static_cast<long>(offset), tone.begin() + static_cast<long>(offset + kBlock), x);
+        float* chans[1] = {x};
+        AudioBlock block{chans, 1, kBlock, offset};
+        fx.process(block, block, sets[(offset / 9600) % 4]);
+        for (float y : x) {
+            const float h = dsp::processBiquad(hp, s2, dsp::processBiquad(hp, s1, y));
+            if (offset > 4800) worst = std::max(worst, std::fabs(h));
+        }
+    }
+    const size_t allocations = guard.allocations();
+    MESSAGE("loudest treble while the knobs jump: " << 20.0 * std::log10(worst) << " dBFS");
+    CHECK(allocations == 0);
+    CHECK(worst < 0.001f);
+}
+
+TEST_CASE("an equalizer after a stereo effect keeps its two sides, and continues when the sound goes from mono to stereo") {
+    dsp::StageSlot slot;
+    slot.prepare(kRate, kBlock);
+    auto fx = dsp::makeStageEffect(dsp::StageType::Equalizer);
+    fx->prepare(kRate, kBlock);
+    slot.install(std::move(fx));
+    slot.setParams(dsp::StageType::Equalizer, {12.0f, 0.0f, 0.0f, 0.0f, 800.0f, 20.0f, 20000.0f});
+    slot.setEnabled(true);
+    const auto left = sine(40.0, 1.0, 0.1), right = sine(5000.0, 1.0, 0.1);
+    std::vector<float> l(left.size()), r(left.size());
+    float worst = 0.0f;
+    for (size_t offset = 0; offset + kBlock <= left.size(); offset += kBlock) {
+        const bool stereo = offset >= left.size() / 2;
+        std::copy_n(left.begin() + static_cast<long>(offset), kBlock, l.begin() + static_cast<long>(offset));
+        std::copy_n((stereo ? right : left).begin() + static_cast<long>(offset), kBlock, r.begin() + static_cast<long>(offset));
+        float* chans[2] = {l.data() + offset, r.data() + offset};
+        AudioBlock block{chans, 2, kBlock, 0};
+        slot.setStereoInput(stereo);
+        slot.process(ConstAudioBlock(block), block);
+        CHECK(slot.stereoOutput() == stereo);
+        if (!stereo) {
+            for (size_t i = offset; i < offset + kBlock; ++i) REQUIRE(l[i] == r[i]);
+        }
+    }
+    for (size_t i = left.size() / 4; i + 100 < left.size(); ++i) worst = std::max(worst, std::fabs(l[i + 1] - l[i]));
+    CHECK(worst < 0.0025f);  // the left tone goes on: 0.1 at 40 Hz, 11.9 dB louder, steps by 0.0021
+    CHECK(rms(l, 0.7, 0.95) / rms(left, 0.7, 0.95) == doctest::Approx(3.9).epsilon(0.05));
+    CHECK(rms(r, 0.7, 0.95) / rms(right, 0.7, 0.95) == doctest::Approx(1.0).epsilon(0.02));
 }

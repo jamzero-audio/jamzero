@@ -97,7 +97,8 @@ void StageSlot::process(const ConstAudioBlock& input, AudioBlock& output) noexce
         innerActive_ = true;
     }
     readParams(active_->type(), cache_);  // keeps the last values while another type owns the slot's parameters
-    const bool effectStereo = channels >= 2 && active_->stereoOutput();
+    const bool effectStereo = channels >= 2 && (active_->stereoOutput() || (stereoIn && active_->perChannel()));
+    const uint32_t ran = active_->perChannel() && !effectStereo ? 1 : channels;  // channels the effect runs on
     const bool downmix = stereoIn && !effectStereo;  // a mono effect hears the mean of a stereo input
 
     if (!mix_.isSmoothing() && mix_.current() == 1.0f) {
@@ -106,7 +107,8 @@ void StageSlot::process(const ConstAudioBlock& input, AudioBlock& output) noexce
             for (uint32_t i = 0; i < frames; ++i) output.channels[0][i] = 0.5f * (input.channels[0][i] + input.channels[1][i]);
             active_->process(ConstAudioBlock(output), output, cache_);
         } else {
-            active_->process(input, output, cache_);
+            AudioBlock part{output.channels, ran, frames, input.samplePosition};
+            active_->process(ConstAudioBlock{input.channels, ran, frames, input.samplePosition}, part, cache_);
         }
         if (!effectStereo) copyFirst(output, channels, frames);
         return;
@@ -121,7 +123,7 @@ void StageSlot::process(const ConstAudioBlock& input, AudioBlock& output) noexce
     if (downmix) {
         for (uint32_t i = 0; i < frames; ++i) wetPtrs[0][i] = 0.5f * (wetPtrs[0][i] + wetPtrs[1][i]);
     }
-    AudioBlock wet{wetPtrs, channels, frames, input.samplePosition};
+    AudioBlock wet{wetPtrs, ran, frames, input.samplePosition};
     active_->process(ConstAudioBlock(wet), wet, cache_);
     if (!effectStereo) copyFirst(wet, channels, frames);
 

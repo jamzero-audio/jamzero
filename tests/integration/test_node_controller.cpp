@@ -1497,7 +1497,7 @@ TEST_CASE("A stage moves within its zone and across the amp, and the sound follo
     CHECK(s->effects[kEffectAddPre].position == 0);
     CHECK(s->effects[kEffectAddPre + 1].position == 1);
     CHECK(s->effectTypes.front().category == (dsp::stageTypeBuilt(dsp::StageType::FuzzMaker) ? "drive" : "delay"));  // grouped by category
-    CHECK(s->effectTypes.back().category == "dynamics");
+    CHECK(s->effectTypes.back().category == "eq");
 
     REQUIRE(rig.controller.submit(Command::moveEffect(kEffectAddPre, 1)) == CommandStatus::Ok);
     s = stateOf(rig);

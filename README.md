@@ -49,6 +49,7 @@ No subscription, no account: rooms run on your local network without any server,
 - Reverb: Reverb, Ambience and Spring (after J. Parker's efficient dispersion structures), all three in stereo.
 - Mod: Phaser 90 (a four-stage phaser with one Speed knob), a stereo Chorus and a Tremolo.
 - Dynamics: Compressor (Intensity, Attack, Volume).
+- EQ: an Equalizer to place before or after the amp (Low, Mid, High, Volume, a movable middle and two cuts).
 - Noise gate, three-band EQ, input trim and output level.
 
 **Playing and jamming**

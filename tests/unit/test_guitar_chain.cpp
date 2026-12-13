@@ -325,6 +325,8 @@ TEST_CASE("moveStage moves a stage within its zone and across the amp when the o
         CHECK(stageCategory(stageTypeFromId(id)).id == std::string("modulation"));
         CHECK(stageMainParams(stageTypeFromId(id)) == 2);
     }
+    CHECK(stageCategory(stageTypeFromId("equalizer")).id == std::string("eq"));
+    CHECK(stageMainParams(dsp::StageType::Equalizer) == 4);
     CHECK(stageTypeFromId("treble_booster") == dsp::StageType::TrebleBooster);
     CHECK(stageCategory(dsp::StageType::TrebleBooster).id == std::string("drive"));
 }

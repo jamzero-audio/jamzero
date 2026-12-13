@@ -6,6 +6,7 @@
 #include "jamzero/dsp/chorus_effect.hpp"
 #include "jamzero/dsp/compressor_effect.hpp"
 #include "jamzero/dsp/delay_effect.hpp"
+#include "jamzero/dsp/equalizer_effect.hpp"
 #if JAMZERO_FUZZ_MAKER
 #include "jamzero/dsp/fuzz_maker_effect.hpp"
 #endif
@@ -59,6 +60,7 @@ std::unique_ptr<StageEffect> makeStageEffect(StageType type) {
         case StageType::Chorus: return std::make_unique<ChorusEffect>();
         case StageType::Tremolo: return std::make_unique<TremoloEffect>();
         case StageType::Centaur: return std::make_unique<CentaurEffect>();
+        case StageType::Equalizer: return std::make_unique<EqualizerEffect>();
         default: return std::make_unique<NullEffect>();
     }
 }

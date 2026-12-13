@@ -733,21 +733,21 @@ One firmware; the mode is configuration (it selects the audio graph, controls an
   - Full scale is 1.414 V (the codec's 1 Vrms). Output 10 is the pedal's own maximum, about 18 dB above its input at gain 0: the default is 2.5.
   - ASSUMED: the diodes (Is 2.6 uA, N 1.6, 6.5 ohm: 0.25 V at 1 mA, as those picked for this circuit measure) and the op amps' swing (1.5 V short
     of the supplies). Not modelled: part tolerances, the op amps' speed and noise. No listening test, no comparison with a real pedal.
-  - Checked against ngspice: `tests/fixtures/centaur/reference.py` holds the netlist and writes the reference runs; `test_stages`. Cost on the P4
-    ASSUMED 12% of a block, not measured.
+  - Checked against ngspice: `tests/fixtures/centaur/reference.py` holds the netlist and writes the reference runs; `test_stages`. Cost on the P4:
+    7.4% of a block.
 - Phaser 90 (`PhaserEffect`, `StageType::Phaser90`, key `phaser_90`, category Mod): after the one-knob JFET phasers. Four first-order allpasses
   swept together, mixed with the dry signal in equal parts: two notches 2.5 octaves apart. Speed (0.1 to 8 Hz) is the only control shown; Version
   in More settings: Script (no feedback, softer) or Block (default; feedback 0.35 around the four stages, solved without a delay in the loop,
   2 dB louder at its peaks). The sweep is a triangle in octaves, its corner from 150 Hz to 1.6 kHz (notches 62-660 Hz and 0.36-3.8 kHz). The
   structure is the pedal's; the range, the speed law, the sweep's shape and the feedback are ASSUMED, not measured on one, and the JFETs' own
-  distortion is left out. One channel. `test_stages`.
+  distortion is left out. One channel. Cost on the P4: 2.2% of a block. `test_stages`.
 - Chorus (`ChorusEffect`, `StageType::Chorus`, key `chorus`, category Mod): Speed (0.1 to 8 Hz) and Depth, Mix in More settings (equal power; 50%
   = as much of each, 100% a vibrato). One delay line around 7 ms, a sine sway of at most 4 ms either way, shortened at fast speeds so the detune
   never passes Depth's (40 cents at 10), cubic interpolation, a 7 kHz first-order high cut on the copy. Stereo: the two sides sway in opposite
-  directions; folded to mono (a stage or the amp after it) it is a two-voice chorus. Latency: none on the dry signal. `test_stages`.
+  directions; folded to mono (a stage or the amp after it) it is a two-voice chorus. Latency: none on the dry signal. Cost on the P4: 3.0% of a block. `test_stages`.
 - Tremolo (`TremoloEffect`, `StageType::Tremolo`, key `tremolo`, category Mod): Speed (1 to 12 Hz) and Depth (10 = down to silence), Wave (sine or square,
   its edges rounded over 3 ms) in More settings. The loudest moment keeps the input's level, so the average goes down with Depth (no makeup).
-  One channel. No tempo sync (the node has no clock). `test_stages`. The constants of both are ASSUMED (no listening test).
+  One channel. No tempo sync (the node has no clock). Cost on the P4: 0.8% of a block. `test_stages`. The constants of both are ASSUMED (no listening test).
 - Stereo chain: `StageEffect::stereoOutput` marks an effect whose first two output channels differ (the three reverbs and the chorus). `GuitarChain` runs the fixed stages
   (trim, gate, amp, cab, EQ) on the first channel alone; the stages get two channels, and `StageSlot::setStereoInput` / `stereoOutput` tell whether they
   differ. A mono effect after a stereo one hears their mean (`StageSlot` writes it into the first channel and copies the effect's output to the others),

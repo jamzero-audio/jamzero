@@ -636,8 +636,8 @@ the Compressor after it. Worst block 72.5%, no late block.
 ### Phaser 90
 
 Host, 48 kHz, synthetic tones (`test_stages`), over a sweep at speed 4: a 500 Hz tone goes from 0.0 down to -40.5 dB in the Script
-version and from 2.1 down to -17.8 dB in the Block version, a 1 kHz tone from 0.0 to -48.2 and from 2.1 to -17.8 dB. Not measured on the P4,
-not compared with the pedal, not listened to.
+version and from 2.1 down to -17.8 dB in the Block version, a 1 kHz tone from 0.0 to -48.2 and from 2.1 to -17.8 dB. Not compared
+with the pedal, not listened to. Cost on the board: below (Phaser 90, Chorus, Tremolo and Centaur on the board).
 
 ### Centaur
 
@@ -654,15 +654,28 @@ delay of the half-bands (about 1.7 samples) is taken out, over the first 100 ms 
 On 14 longer notes (gain 0 to 10, 0.05 to 1 V) the energy from 60 Hz to 4 kHz is within 0.21 dB of ngspice's. Tried first without the path from the
 diodes through R15 and C11 to the gain pot: -2.0 to -2.8 dB between 1 and 4 kHz at gain 3 to 6, right at 0 and 10.
 Aliasing at gain 10, strongest folded partial against the tone: 1 kHz -75 dB at 0.05 of full scale and -50 dB at 0.3; 2.5 kHz -47 and -36 dB; 4 kHz
--43 and -35 dB. It comes from the op amp's hard limit; four times the rate was not tried (nearly twice the cost). Not measured on the P4, not
-listened to, not compared with a real pedal.
+-43 and -35 dB. It comes from the op amp's hard limit; four times the rate was not tried (nearly twice the cost). Not listened to, not
+compared with a real pedal.
 
 ### Chorus and tremolo
 
 Host, 48 kHz (`test_stages`). Chorus: the copy of a 1 kHz tone moves by -41.0 to +40.0 cents at depth 10 and -20.4 to +20.1 at 5 (speed 6;
 the same within half a cent at speed 10); on white noise at the default settings each side is 1.6 dB under the input (the copy's high cut takes part
 of the treble) and the sides' correlation is 0.72. Tremolo: the gain goes from 0.40 to 1.00 at depth 6 with both waves, and the
-square wave never steps by more than 0.006 a sample. Not measured on the P4, not listened to.
+square wave never steps by more than 0.006 a sample. Not listened to.
+
+### Phaser 90, Chorus, Tremolo and Centaur on the board
+
+Board without a card nor a room (live firmware, AC30 Top Boost, no guitar played, no screen plugged in), each alone before the amp with
+its default settings, four 5 s status lines that agree within 0.1%. No late block in any of them.
+
+| Stage | Audio core, mean | Worst block | Cost |
+|---|---|---|---|
+| none | 55.5% | 63.3% | |
+| Tremolo | 56.3% | 67.0% | 0.8% |
+| Phaser 90 | 57.7% | 67.0% | 2.2% |
+| Chorus | 58.5% | 68.3% | 3.0% |
+| Centaur | 62.9% | 71.4% | 7.4% |
 
 ### Pitch: quality and latency
 

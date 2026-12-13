@@ -718,7 +718,8 @@ One firmware; the mode is configuration (it selects the audio graph, controls an
   the one-transistor germanium pedals. Our own behavioural model, not a circuit: a first-order low cut (Tone 0..10: 150 Hz, nearly full range, to
   3 kHz), 0 to 30 dB of gain (Boost), a biased cubic soft clip (one side saturates first: even harmonics) at four times the rate (elliptic
   polyphase half-bands), a fixed 9 kHz first-order high cut and a DC block. At volume 0 dB the output stays around full scale, the most a
-  NAM model's input takes. All the constants are ASSUMED (no listening test). Before the amp it is meant to push it. No mix. `test_stages`.
+  NAM model's input takes. All the constants are ASSUMED (no listening test). Before the amp it is meant to push it. No mix. Cost on
+  the P4: 4.1% of a block. `test_stages`.
 - Stereo chain: `StageEffect::stereoOutput` marks an effect whose first two output channels differ (the three reverbs only). `GuitarChain` runs the fixed stages
   (trim, gate, amp, cab, EQ) on the first channel alone; the stages get two channels, and `StageSlot::setStereoInput` / `stereoOutput` tell whether they
   differ. A mono effect after a stereo one hears their mean (`StageSlot` writes it into the first channel and copies the effect's output to the others),

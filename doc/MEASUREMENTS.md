@@ -627,7 +627,11 @@ blocks: 0-1 per 5 s with and without.
 
 Host, 48 kHz, synthetic tones (`test_stages`): small-signal gain at boost 6 of -13.4 dB at 100 Hz and 13.6 dB at 4 kHz with Tone at
 10, 12.7 and 17.2 dB with Tone at 0; a 1 kHz tone at -10 dBFS, boost 7, tone 5: second harmonic -21.1 dB, third -11.4 dB; a 2618 Hz tone at full
-boost: -59.3 dB of aliasing. Not measured on the P4, not listened to.
+boost: -59.3 dB of aliasing. Not listened to yet.
+
+Board without a card nor a room (live firmware, AC30 Top Boost, no guitar played, the panel not answering at boot, so nothing
+drawn): audio core at 55.5% mean without it, 59.6% with it before the amp (the same at boost 6 and 10): 4.1% of a block; 61.8% with
+the Compressor after it. Worst block 72.5%, no late block.
 
 ### Pitch: quality and latency
 

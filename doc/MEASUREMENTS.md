@@ -709,7 +709,24 @@ error at 0, 0, 0.3; -50.8 at 3, 3, 0.05; -48.3 at 6, 5, 0.3; -41.0 at 10, 2, 0.3
 behind the filter cost 4 and 6% of the level (-27 and -24 dB of error). One Newton step instead of two, in the op amp or the diodes: the same within 0.1 dB.
 Gain of a soft tone at distortion 5, filter 0: 34.5 dB at 100 Hz, 50.6 at 1 kHz, 43.3 at 5 kHz (22.9 with the filter at 10); at distortion 10: 60.7 at
 1 kHz, 43.1 at 5 kHz, the op amp's limit. Strongest alias of a 2.5 kHz tone, filter open, full distortion: -40.6 dB at level 0.05, -35.5 dB at 0.3. Default
-settings: 0.1 dB louder for a note at a peak of 0.25 of full scale, 12.1 dB at 0.05. Not listened to, not measured on the P4.
+settings: 0.1 dB louder for a note at a peak of 0.25 of full scale, 12.1 dB at 0.05. Not listened to.
+Cost on the board: 9.5% of a block at distortion 10, 9.0% at 5 (next table).
+
+### Remy Drive and the delays with their tempo and width, on the board
+
+Board B (screen, shield and a live input connected, no room), AC30 preset with one stage at `pre.1`, mean of the last two 5 s windows. The
+difference with the preset alone (60.1%; 55.5% on board 1, where the earlier stages were measured, so compare the costs rather than the totals):
+
+| Stage | Mean | Cost |
+|---|---|---|
+| Screamer (measured again, 6.9% on board 1) | 66.9% | 6.8% |
+| Remy Drive, distortion 5 / 10 | 69.1 / 69.6% | 9.0 / 9.5% |
+| Single delay, width 0 / 100% | 66.9 / 69.5% | 6.8 / 9.4% |
+| Dual delay, width 0 / 100% | 69.1 / 70.4% | 9.0 / 10.3% |
+| Crystal delay | 74.4% | 14.3% |
+
+Late blocks in every run, 2 to 9 per 5 s with the AC30 preset alone, up to 29 with the Crystal; most of them while the screen was drawing (the live input keeps it
+moving). None on the Marshall 1959 Drive preset (a FIR amp, 52.8%) afterwards. TwoTap, Serial and Rhythm were not measured again.
 
 ### Equalizer
 
@@ -777,12 +794,11 @@ from 54 to 17 ms; `test_stages` checks every octave step of the pattern on a sus
 ### Delays
 
 With the tempo and the width (host, `test_stages`): the notes fall on their times (within 24 samples), up to 2 s; at width 100% nothing of an
-echo is on the other side; at width 0 both sides are the one-channel output sample for sample. The width's cost on the P4 is not measured: the figures
-below are from before.
+echo is on the other side; at width 0 both sides are the one-channel output sample for sample. On the P4: the next table; the other
+figures below are from before.
 
 Crystal (same test): a 400 Hz note at +12 st comes back at 800 Hz, 38 dB above what is left at 400; with 70% of feedback 1600 Hz is 4 dB under
-it and 3200 Hz 8 dB. Backwards: a note that dies away is at 0.48 before the loudest moment of its echo and under 0.001 after it. Not measured on the P4,
-not listened to.
+it and 3200 Hz 8 dB. Backwards: a note that dies away is at 0.48 before the loudest moment of its echo and under 0.001 after it. Not listened to.
 
 Measured (host, Apple silicon, 64-frame blocks): about 0.7-0.8 us mean per block plain and 1.0-1.3 us with modulation, flutter,
 grit, ducking and reverse on, p99 under 1.4 us per 1333 us block. On the board 5.4 to 7.8% of a block (see the table of stage

@@ -677,7 +677,7 @@ One firmware; the mode is configuration (it selects the audio graph, controls an
     and Pitch 2 (one per tap, -24..24 st, both +12 by default; +7 is the other usual choice), and `reverse` (100% by default) is its share against the
     plain echoes. Each tap reads slices under two complementary windows, the middle of a slice its time back, so a slice reaches twice the
     time: 1 s at most (a longer note is halved). Infinity and freeze hold the loop without the transposition. Linear reads: what passes
-    24 kHz once transposed folds back (the high cut, 7 kHz by default, holds it). No smear (a diffusion), no second crystal loop. Cost: ASSUMED 10%.
+    24 kHz once transposed folds back (the high cut, 7 kHz by default, holds it). No smear (a diffusion), no second crystal loop. Cost on the P4: 14.3% of a block.
 - Fuzz Maker (`FuzzMakerEffect`, `StageType::FuzzMaker`, key `fuzz_maker`): a transient circuit simulation of a fuzz pedal, vendored from the separate fuzz-maker project
   (`cpp/fuzzcore` at commit b8efb76, in `libs/dsp/src/fuzz_maker/`; the only local change is `EngineT::recover()`, so a diverged circuit restarts on the audio thread without allocating).
   3 transistors (2N3904 + two AC128 germanium), 17 nodes, port-reduced Newton solver in single precision at 2x oversampling, knob laws and parts fitted on the real pedal by that project.
@@ -798,7 +798,7 @@ One firmware; the mode is configuration (it selects the audio graph, controls an
     open, one Newton step for the others). The follower is its curve's first three terms.
   - ASSUMED: the op amp's figures and its swing (3.5 V each way), the pots (the square of the knob). Left out: noise, the output's load. No listening test, no
     comparison with a real pedal. The default volume gives a loud note back at its level.
-  - Checked against ngspice: `tests/fixtures/remy_drive/reference.py`, `test_stages`. Cost on the P4: ASSUMED 14% of a block, not measured.
+  - Checked against ngspice: `tests/fixtures/remy_drive/reference.py`, `test_stages`. Cost on the P4: 9.5% of a block.
 - Phaser 90 (`PhaserEffect`, `StageType::Phaser90`, key `phaser_90`, category Mod): after the one-knob JFET phasers. Four first-order allpasses
   swept together, mixed with the dry signal in equal parts: two notches 2.5 octaves apart. Speed (0.1 to 8 Hz) is the only control shown; Version
   in More settings: Script (no feedback, softer) or Block (default; feedback 0.35 around the four stages, solved without a delay in the loop,

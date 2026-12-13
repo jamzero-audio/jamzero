@@ -47,6 +47,7 @@ No subscription, no account: rooms run on your local network without any server,
 - Drive: Treble Booster, and Fuzz Maker, a transient circuit simulation (computer only: too heavy for the pedal).
 - Delay: Single, Dual, TwoTap, Serial TwoTap and Rhythm, sharing modulation, flutter, grit, ducking, swell, reverse, infinity and freeze.
 - Reverb: Reverb, Ambience and Spring (after J. Parker's efficient dispersion structures), all three in stereo.
+- Mod: Phaser 90, a four-stage phaser with one Speed knob.
 - Dynamics: Compressor (Intensity, Attack, Volume).
 - Noise gate, three-band EQ, input trim and output level.
 

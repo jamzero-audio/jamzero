@@ -11,6 +11,7 @@ namespace {
 
 const char* const kOffOn[] = {"Off", "On"};
 const char* const kMainsLabels[] = {"50 Hz", "60 Hz"};
+const char* const kPhaserLabels[] = {"Script", "Block"};  // the two versions of the pedal, by their logo
 
 const EffectInfo kCore[static_cast<int>(CoreEffect::Count)] = {
     {"trim", "Input trim", false, EffectNeeds::Nothing, 1, {{"Level", "dB", -24.0f, 24.0f, 1.0f, "level"}}},
@@ -200,6 +201,9 @@ const EffectInfo kStages[static_cast<int>(dsp::StageType::Count)] = {
      {{"Boost", "", 0.0f, 10.0f, 0.1f, "boost", 6.0f},
       {"Tone", "", 0.0f, 10.0f, 0.1f, "tone", 7.0f},
       {"Volume", "dB", -24.0f, 12.0f, 1.0f, "volume_db", 0.0f}}},
+    // Order of dsp::PhaserEffect::Param
+    {"phaser_90", "Phaser 90", true, EffectNeeds::Nothing, 2,
+     {{"Speed", "", 0.0f, 10.0f, 0.1f, "speed", 4.0f}, {"Version", "", 0.0f, 1.0f, 1.0f, "version", 1.0f, kPhaserLabels}}},
 };
 
 // The amp row with the knobs of the one kind of model that has some
@@ -444,7 +448,7 @@ namespace {
 
 constexpr int kDelayCommonParams = 11;  // the character block every delay kind ends with
 
-const std::vector<StageCategory> kCategories = {{"drive", "Drive"}, {"delay", "Delay"}, {"pitch", "Pitch"}, {"reverb", "Reverb"}, {"dynamics", "Dynamics"}};
+const std::vector<StageCategory> kCategories = {{"drive", "Drive"}, {"delay", "Delay"}, {"pitch", "Pitch"}, {"reverb", "Reverb"}, {"modulation", "Mod"}, {"dynamics", "Dynamics"}};
 
 // Row of the stage at `index` of a zone, in effectLayout()
 int rowOf(const GuitarPreset& p, EntryKind kind, int index) {
@@ -471,7 +475,8 @@ const StageCategory& stageCategory(dsp::StageType type) noexcept {
         case dsp::StageType::Reverb:
         case dsp::StageType::Ambience:
         case dsp::StageType::Spring: return kCategories[3];
-        case dsp::StageType::Compressor: return kCategories[4];
+        case dsp::StageType::Compressor: return kCategories[5];
+        case dsp::StageType::Phaser90: return kCategories[4];
         default: return kCategories[2];
     }
 }
@@ -491,6 +496,7 @@ const char* stageModelName(dsp::StageType type) noexcept {
         case dsp::StageType::Spring: return "Spring";
         case dsp::StageType::Compressor: return "Compressor";
         case dsp::StageType::TrebleBooster: return "Treble Booster";
+        case dsp::StageType::Phaser90: return "Phaser 90";
         default: return "";
     }
 }
@@ -507,6 +513,7 @@ int stageMainParams(dsp::StageType type) noexcept {
         case dsp::StageType::Ambience: return 4;     // mix, size, pre-delay, width; the cuts on request
         case dsp::StageType::Spring: return 5;       // mix, decay, dwell, size, dispersion; width and low cut on request
         case dsp::StageType::Compressor: return 3;   // intensity, attack, volume; the mix on request
+        case dsp::StageType::Phaser90: return 1;     // the speed, as on the pedal; the version on request
         default: return 0;
     }
 }

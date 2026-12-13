@@ -720,6 +720,12 @@ One firmware; the mode is configuration (it selects the audio graph, controls an
   polyphase half-bands), a fixed 9 kHz first-order high cut and a DC block. At volume 0 dB the output stays around full scale, the most a
   NAM model's input takes. All the constants are ASSUMED (no listening test). Before the amp it is meant to push it. No mix. Cost on
   the P4: 4.1% of a block. `test_stages`.
+- Phaser 90 (`PhaserEffect`, `StageType::Phaser90`, key `phaser_90`, category Mod): after the one-knob JFET phasers. Four first-order allpasses
+  swept together, mixed with the dry signal in equal parts: two notches 2.5 octaves apart. Speed (0.1 to 8 Hz) is the only control shown; Version
+  in More settings: Script (no feedback, softer) or Block (default; feedback 0.35 around the four stages, solved without a delay in the loop,
+  2 dB louder at its peaks). The sweep is a triangle in octaves, its corner from 150 Hz to 1.6 kHz (notches 62-660 Hz and 0.36-3.8 kHz). The
+  structure is the pedal's; the range, the speed law, the sweep's shape and the feedback are ASSUMED, not measured on one, and the JFETs' own
+  distortion is left out. One channel. `test_stages`.
 - Stereo chain: `StageEffect::stereoOutput` marks an effect whose first two output channels differ (the three reverbs only). `GuitarChain` runs the fixed stages
   (trim, gate, amp, cab, EQ) on the first channel alone; the stages get two channels, and `StageSlot::setStereoInput` / `stereoOutput` tell whether they
   differ. A mono effect after a stereo one hears their mean (`StageSlot` writes it into the first channel and copies the effect's output to the others),
@@ -734,9 +740,9 @@ One firmware; the mode is configuration (it selects the audio graph, controls an
   absent keys take the type's defaults. The older `whammy` and `processors.whammy` keys are gone.
 - Commands: `SetEffectType(row, type id)` puts a type on an empty slot, replaces the type of a used slot (defaults restored) or removes the stage (empty id);
   `MoveEffect(row, ±1)` moves a stage one place (`guitar::moveStage`: within its zone, across the amp at the edge when the other zone has room). The rows
-  then change; `EffectState::zone` / `position` let a surface follow a stage. Types belong to a category (`guitar::stageCategories`: Drive (Fuzz Maker, Treble Booster), Delay, Pitch (Pitch and Sequencer), Reverb (Reverb, Ambience and Spring), Dynamics (Compressor);
+  then change; `EffectState::zone` / `position` let a surface follow a stage. Types belong to a category (`guitar::stageCategories`: Drive (Fuzz Maker, Treble Booster), Delay, Pitch (Pitch and Sequencer), Reverb (Reverb, Ambience and Spring), Mod (Phaser 90), Dynamics (Compressor);
   `EffectTypeInfo::category`, `categoryName`, `model`) and the controller lists them grouped by category; `stageMainParams` gives the controls a page shows
-  first (a delay's own, the Fuzz Maker's five knobs, the Compressor's three).
+  first (a delay's own, the Fuzz Maker's five knobs, the Compressor's three, the Phaser 90's speed).
 - The Fuzz Maker is left out of the P4 firmware (`JAMZERO_FUZZ_MAKER` OFF in its CMake; `dsp::stageTypeBuilt`): it does
   not fit a core there, and preparing it needs about 20 KB of stack (`CircuitT::dc_point()`), which overflowed the control
   task. Without the option the type is in no list, `describe` or command, and a preset naming it is refused at load. Known,
@@ -751,7 +757,7 @@ One firmware; the mode is configuration (it selects the audio graph, controls an
   stages accepted in the last 2 s count until the smoothed load shows them. The P4 sets both (`stageLoad` in `main.cpp`: the
   stage cost table, rounded up); the desktop and the plugin leave the guard off. Not guarded: a preset whose stages do not fit
   (selected as saved), a model or cab change (`SetModel`, `SetCabinet`).
-- Not built: modulation, an expression pedal, other circuit simulations than the Fuzz Maker.
+- Not built: other modulations than the Phaser 90 (chorus, flanger, tremolo), an expression pedal, other circuit simulations than the Fuzz Maker.
 
 ## Editing and saving presets
 

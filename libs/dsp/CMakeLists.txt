@@ -18,6 +18,7 @@ add_library(jamzero_dsp STATIC
     src/spring_reverb_effect.cpp
     src/compressor_effect.cpp
     src/treble_booster_effect.cpp
+    src/phaser_effect.cpp
     src/stage_slot.cpp
     src/stage_registry.cpp
     src/rate_converter.cpp

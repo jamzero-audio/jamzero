@@ -7,6 +7,7 @@
 
 #include "jamzero/dsp/compressor_effect.hpp"
 #include "jamzero/dsp/delay_effect.hpp"
+#include "jamzero/dsp/phaser_effect.hpp"
 #include "jamzero/dsp/pitch_effect.hpp"
 #include "jamzero/dsp/pitch_sequencer_effect.hpp"
 #include "jamzero/dsp/biquad.hpp"
@@ -1689,4 +1690,87 @@ TEST_CASE("a treble booster changes its knobs without clicks, plays the same at 
     CHECK(guard.allocations() == 0);
     // At boost 5 the tone (0.28 at most) steps by about 0.007 a sample
     CHECK(worst < 0.012f);
+}
+
+namespace {
+
+// Runs a signal through a Phaser 90 in blocks of `blockSize`
+std::vector<float> phase90(const std::vector<float>& in, const dsp::StageParams& params, uint32_t blockSize = kBlock) {
+    dsp::PhaserEffect fx;
+    fx.prepare(kRate, blockSize);
+    std::vector<float> out = in;
+    for (size_t offset = 0; offset < out.size(); offset += blockSize) {
+        float* chans[1] = {out.data() + offset};
+        AudioBlock block{chans, 1, static_cast<uint32_t>(std::min<size_t>(blockSize, out.size() - offset)), offset};
+        fx.process(block, block, params);
+    }
+    return out;
+}
+
+// Lowest and highest level of a tone (dB, over windows of two periods) while the phaser sweeps
+std::pair<float, float> sweepRange(double hz, const dsp::StageParams& params) {
+    const auto out = phase90(sine(hz, 4.0, 1.0), params);
+    const size_t window = static_cast<size_t>(2.0 * kRate / hz);
+    float low = 1e9f, high = 0.0f;
+    for (size_t from = kRate / 2; from + window <= out.size(); from += window) {
+        float peak = 0.0f;
+        for (size_t i = from; i < from + window; ++i) peak = std::max(peak, std::fabs(out[i]));
+        low = std::min(low, peak);
+        high = std::max(high, peak);
+    }
+    return {20.0f * std::log10(low), 20.0f * std::log10(high)};
+}
+
+}  // namespace
+
+TEST_CASE("the Phaser 90 sweeps deep notches through the mids, and its block version stands out more") {
+    for (double hz : {500.0, 1000.0}) {
+        const auto script = sweepRange(hz, {4.0f, 0.0f}), block = sweepRange(hz, {4.0f, 1.0f});
+        MESSAGE(hz << " Hz: script " << script.first << " to " << script.second << " dB, block " << block.first << " to " << block.second << " dB");
+        CHECK(script.first < -18.0f);
+        CHECK(std::fabs(script.second) < 0.2f);
+        CHECK(block.second > 1.0f);
+        CHECK(block.second < 3.0f);
+    }
+}
+
+TEST_CASE("the Phaser 90 repeats its sweep at the rate of its Speed knob") {
+    CHECK(dsp::PhaserEffect::rateHz(0.0f) == doctest::Approx(0.1f));
+    CHECK(dsp::PhaserEffect::rateHz(10.0f) == doctest::Approx(8.0f));
+    // 8 Hz: one sweep is 6000 samples, 50 periods of a 400 Hz tone
+    const auto out = phase90(sine(400.0, 2.0, 0.5), {10.0f, 1.0f});
+    float same = 0.0f, half = 0.0f;
+    for (size_t i = kRate; i + 6000 < out.size(); ++i) {
+        same = std::max(same, std::fabs(out[i + 6000] - out[i]));
+        half = std::max(half, std::fabs(out[i + 2400] - out[i]));
+    }
+    CHECK(same < 0.01f);
+    CHECK(half > 0.2f);
+}
+
+TEST_CASE("the Phaser 90 plays the same at any block size, switches version without a click and does not allocate") {
+    const auto in = note(196.0, 1.0);
+    const auto out = phase90(in, {6.0f, 1.0f}), odd = phase90(in, {6.0f, 1.0f}, 13);
+    for (size_t i = 0; i < out.size(); ++i) REQUIRE(odd[i] == out[i]);
+
+    dsp::PhaserEffect fx;
+    fx.prepare(kRate, kBlock);
+    const auto tone = sine(196.0, 2.0, 0.5);
+    float last = 0.0f, worst = 0.0f;
+    testkit::AllocGuard guard;
+    for (size_t offset = 0; offset + kBlock <= tone.size(); offset += kBlock) {
+        float buffer[kBlock];
+        std::copy(tone.begin() + static_cast<long>(offset), tone.begin() + static_cast<long>(offset + kBlock), buffer);
+        float* chans[1] = {buffer};
+        AudioBlock block{chans, 1, kBlock, offset};
+        const bool one = (offset / 4800) % 2 == 0;
+        fx.process(block, block, {one ? 10.0f : 2.0f, one ? 1.0f : 0.0f});
+        for (float y : buffer) {
+            worst = std::max(worst, std::fabs(y - last));
+            last = y;
+        }
+    }
+    CHECK(guard.allocations() == 0);
+    // The tone itself steps by 0.013 a sample, 0.017 at the top of the block version
+    CHECK(worst < 0.022f);
 }

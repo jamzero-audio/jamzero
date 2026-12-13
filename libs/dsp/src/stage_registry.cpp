@@ -7,6 +7,7 @@
 #if JAMZERO_FUZZ_MAKER
 #include "jamzero/dsp/fuzz_maker_effect.hpp"
 #endif
+#include "jamzero/dsp/phaser_effect.hpp"
 #include "jamzero/dsp/pitch_effect.hpp"
 #include "jamzero/dsp/pitch_sequencer_effect.hpp"
 #include "jamzero/dsp/reverb_effect.hpp"
@@ -51,6 +52,7 @@ std::unique_ptr<StageEffect> makeStageEffect(StageType type) {
         case StageType::Spring: return std::make_unique<SpringReverbEffect>();
         case StageType::Compressor: return std::make_unique<CompressorEffect>();
         case StageType::TrebleBooster: return std::make_unique<TrebleBoosterEffect>();
+        case StageType::Phaser90: return std::make_unique<PhaserEffect>();
         default: return std::make_unique<NullEffect>();
     }
 }

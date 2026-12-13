@@ -633,6 +633,12 @@ Board without a card nor a room (live firmware, AC30 Top Boost, no guitar played
 drawn): audio core at 55.5% mean without it, 59.6% with it before the amp (the same at boost 6 and 10): 4.1% of a block; 61.8% with
 the Compressor after it. Worst block 72.5%, no late block.
 
+### Phaser 90
+
+Host, 48 kHz, synthetic tones (`test_stages`), over a sweep at speed 4: a 500 Hz tone goes from 0.0 down to -40.5 dB in the Script
+version and from 2.1 down to -17.8 dB in the Block version, a 1 kHz tone from 0.0 to -48.2 and from 2.1 to -17.8 dB. Not measured on the P4,
+not compared with the pedal, not listened to.
+
 ### Pitch: quality and latency
 
 Measured (host, 48 kHz, 64-frame blocks, `test_stages`): a pure tone lands within 0.017 cent with -67 to -120 dB elsewhere, also

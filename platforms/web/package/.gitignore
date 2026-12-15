@@ -1,0 +1,4 @@
+node_modules/
+dist/
+wasm/
+demo/package.jzpk

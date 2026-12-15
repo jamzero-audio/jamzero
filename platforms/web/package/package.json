@@ -1,0 +1,36 @@
+{
+  "name": "@jamzero/engine",
+  "version": "0.1.0",
+  "description": "The JamZero pedal in a web page or Node.js: the same guitar chain, presets and control protocol, in WebAssembly",
+  "license": "MIT",
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./jamzero.wasm": "./dist/jamzero.wasm",
+    "./jamzero-ui.wasm": "./dist/jamzero-ui.wasm",
+    "./worklet": "./dist/jamzero-worklet.js"
+  },
+  "bin": {
+    "jamzero-pack": "./bin/jamzero-pack.mjs"
+  },
+  "files": [
+    "dist",
+    "bin"
+  ],
+  "sideEffects": false,
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "test": "npm run build && node --test test/",
+    "typecheck": "tsc -p . --noEmit",
+    "test:browser": "node test/browser/run.mjs"
+  },
+  "devDependencies": {
+    "esbuild": "^0.25.0",
+    "typescript": "^5.6.0"
+  }
+}

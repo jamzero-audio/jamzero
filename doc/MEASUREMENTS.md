@@ -1333,6 +1333,21 @@ Komplete Audio 6 (44.1 kHz, one stream, 64 and 128 frames, a guitar, 8 to 22 s p
 microphone mode, kept per app, takes a guitar for noise: the same app received -18 dBFS down to digital silence with it, -3 to -14 dBFS
 started from a terminal (which has its own mode). Standard mode brings the guitar back.
 
+## Web
+
+### WebAssembly cost
+
+Measured 2026-12-15 in Node.js 26 (V8, the engine of Chrome) on an Apple-silicon MacBook, `jamzero.wasm` built with `-O3
+-msimd128`: 20 s of a 110 Hz tone rendered offline (`createOfflineEngine`), time over audio time. Deez D4 Lead (FIR amp):
+1.25%; with a Screamer before the amp, a single delay and a reverb after it: 2.08%; with a Pitch and a Big Fuzz too: 3.26%;
+with the Fuzz Maker too: 7.83%. Not measured in a browser's AudioWorklet, nor on a phone.
+
+### Checks in browsers
+
+Headless Chrome 159 and Firefox 159 on macOS (`test/browser` of the package): sound out of the AudioWorklet (RMS 0.22 of a
+0.2 tone through Mars 59 Crunch), a preset chosen and a stage added by the client, the export; the pedal's screens drawn in
+a canvas, a preset chosen by taps and the amp's gain moved from 4.6 to 8.9 by a tap, both followed by the node that plays.
+
 ## UI
 
 ### Screen held by the card's folders

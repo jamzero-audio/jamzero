@@ -1,0 +1,10 @@
+{
+  "schema_version": 1,
+  "id": "amp-v4-crunch",
+  "name": "Amp V4 Crunch",
+  "model": {
+    "path": "models/Amp/V4 Crunch.json"
+  },
+  "input_trim_db": -17,
+  "output_gain_db": 8.0
+}

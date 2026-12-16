@@ -991,8 +991,8 @@ One firmware; the mode is configuration (it selects the audio graph, controls an
 - Limits: a found preset's model and IR are not checked before it is chosen, and it is not counted in the memory estimate of the package; files
   are not watched (the screens poll); dropping files into the folders of the card while the P4 runs is not a use case (no screen button there).
 
-- Default amps of the pedal (`packages/pedal`): nine presets on FIR amp profiles, in folders named after no brand: Fan (Super Clean), Mars (M45 Clean,
-  M45 Crunch, Blues Crunch, 59 Crunch, 59 Drive), Voice (30 Crunch, 30 Drive), Deez (D4 Lead). Amps only: no artist or song presets. Input trim -17 dB, output
+- Default amps of the pedal (`packages/pedal`): 17 presets on FIR amp profiles: Fan (Super Clean, Crunch, Drive), Mars (M45 Clean,
+  Crunch, Treble, Blues Crunch, Drive, 59 Crunch, Drive), Voice (30 Crunch, Drive), Deez (D3 Drive, D4 Lead), Amp (V4 Crunch, Fuzz), Supo (Supro). Amps only: no artist or song presets. Input trim -17 dB, output
   gains set so that a recorded guitar comes out at the same level (Super Clean 3 dB lower, at the 12 dB limit). The profiles are converted from Kemper
   rigs made by others (toomi for most): not covered by the MIT license of the code.
 

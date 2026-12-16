@@ -86,7 +86,7 @@ make flash      # build the firmware and flash the board
 ```
 
 `make log` shows the board's log. With several boards, add `PORT=/dev/cu.xxx`; `PACKAGE=folder` puts your own presets in the firmware
-instead of the nine default amps of `packages/pedal` (write `PACKAGE = folder` in a `local.mk` file to keep it).
+instead of the 17 default amps of `packages/pedal` (write `PACKAGE = folder` in a `local.mk` file to keep it).
 
 To try the example presets in the app, start it from the terminal:
 `build/host/apps/desktop/JamZero.app/Contents/MacOS/JamZero --package tests/fixtures/packages/guitarist`.

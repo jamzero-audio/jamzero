@@ -1,0 +1,10 @@
+{
+  "schema_version": 1,
+  "id": "deez-d3-drive",
+  "name": "Deez D3 Drive",
+  "model": {
+    "path": "models/Deez/D3 Drive.json"
+  },
+  "input_trim_db": -17,
+  "output_gain_db": 6.0
+}

@@ -1,0 +1,10 @@
+{
+  "schema_version": 1,
+  "id": "supo-supro",
+  "name": "Supo Supro",
+  "model": {
+    "path": "models/Supo/Supro.json"
+  },
+  "input_trim_db": -17,
+  "output_gain_db": 9.5
+}

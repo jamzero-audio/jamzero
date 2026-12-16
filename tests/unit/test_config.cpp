@@ -810,7 +810,7 @@ TEST_CASE("the pedal's default package loads, every preset with its model") {
     LoadedPackage pkg;
     REQUIRE_MESSAGE(load(b, report, &pkg), report.message());
     CHECK(report.warnings.empty());
-    REQUIRE(pkg.config.presets.size() == 9);
+    REQUIRE(pkg.config.presets.size() == 17);
     for (size_t i = 0; i < pkg.config.presets.size(); ++i) {
         PreparedPreset prepared;
         std::string err;

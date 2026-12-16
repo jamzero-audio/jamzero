@@ -19,6 +19,14 @@
       "path": "presets/Fan/Super Clean.json"
     },
     {
+      "id": "fan-super-crunch",
+      "path": "presets/Fan/Super Crunch.json"
+    },
+    {
+      "id": "fan-super-drive",
+      "path": "presets/Fan/Super Drive.json"
+    },
+    {
       "id": "mars-m45-clean",
       "path": "presets/Mars/M45 Clean.json"
     },
@@ -39,6 +47,14 @@
       "path": "presets/Mars/59 Drive.json"
     },
     {
+      "id": "mars-blues-drive",
+      "path": "presets/Mars/Blues Drive.json"
+    },
+    {
+      "id": "mars-m45-treble",
+      "path": "presets/Mars/M45 Treble.json"
+    },
+    {
       "id": "voice-30-crunch",
       "path": "presets/Voice/30 Crunch.json"
     },
@@ -49,6 +65,22 @@
     {
       "id": "deez-d4-lead",
       "path": "presets/Deez/D4 Lead.json"
+    },
+    {
+      "id": "deez-d3-drive",
+      "path": "presets/Deez/D3 Drive.json"
+    },
+    {
+      "id": "amp-v4-crunch",
+      "path": "presets/Amp/V4 Crunch.json"
+    },
+    {
+      "id": "amp-v4-fuzz",
+      "path": "presets/Amp/V4 Fuzz.json"
+    },
+    {
+      "id": "supo-supro",
+      "path": "presets/Supo/Supro.json"
     }
   ],
   "monitor": {

@@ -1,0 +1,10 @@
+{
+  "schema_version": 1,
+  "id": "fan-super-drive",
+  "name": "Fan Super Drive",
+  "model": {
+    "path": "models/Fan/Super Drive.json"
+  },
+  "input_trim_db": -17,
+  "output_gain_db": 8.0
+}

@@ -1,0 +1,10 @@
+{
+  "schema_version": 1,
+  "id": "amp-v4-fuzz",
+  "name": "Amp V4 Fuzz",
+  "model": {
+    "path": "models/Amp/V4 Fuzz.json"
+  },
+  "input_trim_db": -17,
+  "output_gain_db": 7.0
+}

@@ -1,0 +1,10 @@
+{
+  "schema_version": 1,
+  "id": "mars-blues-drive",
+  "name": "Mars Blues Drive",
+  "model": {
+    "path": "models/Mars/Blues Drive.json"
+  },
+  "input_trim_db": -17,
+  "output_gain_db": 9.5
+}

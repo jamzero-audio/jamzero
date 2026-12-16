@@ -1,0 +1,10 @@
+{
+  "schema_version": 1,
+  "id": "fan-super-crunch",
+  "name": "Fan Super Crunch",
+  "model": {
+    "path": "models/Fan/Super Crunch.json"
+  },
+  "input_trim_db": -17,
+  "output_gain_db": 8.5
+}

@@ -27,6 +27,7 @@
 #include "nvs_flash.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/event_groups.h"
+#include "freertos/semphr.h"
 
 // ESP32-P4 cache arbiter livelock (all revisions, confirmed by Espressif in esp-idf#19369, no fix in IDF 6.1): with the L1
 // D-cache preload in "arbitrary" mode, one core spinning on a cached address while the other misses can livelock, which surfaces
@@ -598,9 +599,37 @@ void setSdCardPower(bool on) {
     gpio_set_level(kSdPowerPin, on ? 0 : 1);
 }
 
-}  // namespace
+// Runs a card mount or unmount on a task of its own and waits for it. ESP-IDF 6.1 deletes the SDMMC controller's mutex while it
+// still holds it (sd_host_del_sdmmc_controller: every failed mount and every unmount). FreeRTOS then counts
+// one mutex held by the calling task for good, and a task that holds one never gives an inherited priority back: the control task
+// stayed at the network task's priority or above, and each status line cut the room's audio. Here the count dies with the task
+bool runCardTask(const std::function<bool()>& work) {
+    struct Job {
+        const std::function<bool()>* work;
+        SemaphoreHandle_t done;
+        bool ok;
+    };
+    StaticSemaphore_t storage;
+    Job job{&work, xSemaphoreCreateBinaryStatic(&storage), false};
+    const auto body = [](void* arg) {
+        auto* j = static_cast<Job*>(arg);
+        j->ok = (*j->work)();
+        xSemaphoreGive(j->done);
+        vTaskDelete(nullptr);
+    };
+    if (xTaskCreatePinnedToCore(body, "sd-mount", 8192, &job, uxTaskPriorityGet(nullptr), nullptr, xPortGetCoreID()) != pdPASS) {
+        std::printf("  microSD: no memory for the mount task, mounting on the calling one\n");
+        job.ok = work();
+    } else {
+        xSemaphoreTake(job.done, portMAX_DELAY);
+    }
+    vSemaphoreDelete(job.done);
+    return job.ok;
+}
 
-bool remountSdCard(SdCardInfo& info, std::string* error) {
+bool mountCardHere(const char* mountPoint, SdCardInfo& info, std::string* error);
+
+bool remountCardHere(SdCardInfo& info, std::string* error) {
     if (!gSdCard) {
         if (error) *error = "no card mounted";
         return false;
@@ -622,10 +651,10 @@ bool remountSdCard(SdCardInfo& info, std::string* error) {
     for (const gpio_num_t pin : kSdLines) gpio_reset_pin(pin);
     vTaskDelay(pdMS_TO_TICKS(50));
     const std::string mountPoint = gSdMountPoint;
-    return mountSdCard(mountPoint.c_str(), info, error);
+    return mountCardHere(mountPoint.c_str(), info, error);
 }
 
-bool mountSdCard(const char* mountPoint, SdCardInfo& info, std::string* error) {
+bool mountCardHere(const char* mountPoint, SdCardInfo& info, std::string* error) {
     const auto fail = [&](const char* what, esp_err_t err) {
         if (error) *error = std::string(what) + ": " + esp_err_to_name(err);
         return false;
@@ -673,6 +702,16 @@ bool mountSdCard(const char* mountPoint, SdCardInfo& info, std::string* error) {
     info.clockKhz = card->real_freq_khz;
     info.busWidth = card->log_bus_width == 2 ? 4 : (card->log_bus_width == 3 ? 8 : 1);
     return true;
+}
+
+}  // namespace
+
+bool mountSdCard(const char* mountPoint, SdCardInfo& info, std::string* error) {
+    return runCardTask([&] { return mountCardHere(mountPoint, info, error); });
+}
+
+bool remountSdCard(SdCardInfo& info, std::string* error) {
+    return runCardTask([&] { return remountCardHere(info, error); });
 }
 
 bool ethernetLinkUp() {

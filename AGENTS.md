@@ -1196,7 +1196,10 @@ cd platforms/esp32p4 && ./run_emu.sh   # builds, runs in the emulator, prints JA
   Waveshare schematic (`board` repository, `datasheets/ESP32-P4-ETH-schematic.pdf`): the card's supply is ESP_3V3
   through a P-MOSFET whose gate is GPIO45 (10 kohm pull-down: on unless driven high), CMD and D0-D3 have 51 kohm
   pull-ups to the P4's LDO channel 4, which also powers that IO bank (the P4's internal pull-ups are on as well);
-  never formats. `CONFIG_JAMZERO_SD_TEST` mounts it, lists `/JamZero`, measures read and write, writes then renames a file
+  never formats. Mounts and remounts run on a task of their own (`runCardTask`): ESP-IDF 6.1 deletes the SDMMC controller's
+  mutex while holding it (every failed mount: seen with a card without a FAT file system; by the code, a missing card too), and the calling task then never gives an
+  inherited priority back: the control task stayed above the network task and cut the room's audio at each status line (live
+  log: `priorities:`, 0 mutexes and none inherited expected). `CONFIG_JAMZERO_SD_TEST` mounts it, lists `/JamZero`, measures read and write, writes then renames a file
   (how a preset save replaces one), imports the package in `/sdcard/JamZero` instead of the flash one and measures every
   preset, found ones included. Live mode imports the flash package with the card's `/JamZero` over it
   (`config::OverlayFileSource`): a file is read from the card when it is there, else from the flash, a folder lists both,

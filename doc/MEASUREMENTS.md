@@ -86,6 +86,16 @@ a build folder made before keeps its own value): 6-8 overruns, 6-10 underruns. A
 done: the desktop node still polls; the received block could be made later and mixed after the chain (less age, a lost block if
 late).
 
+### Crackles in a room after a failed card mount
+
+Board 1 (a microSD card that answers but has no FAT file system FatFs knows: error 13), encrypted room of two on a local network. The control task held one mutex for good since
+the failed card mount (ESP-IDF 6.1, `sd_host_del_sdmmc_controller`). About 90-110 s after boot it inherited the network task's
+priority (10, its own is 5) and kept it: longest network pause 1.1 -> 3-6 ms at every status line (5 s), 2 jitter buffer
+underruns in 3-4 min. After 19 min of uptime: 48-49 ms at every status line, the receive ring full (about 10 datagrams lost each
+time), 261 underruns, 158 overruns, the fill at 10-19 ms for a depth of 5 (the priority was not logged in that run: above 10 is
+ASSUMED). With the mount on a task of its own, 7 min: 0 mutexes held, none inherited, pauses 0.9-1.4 ms after the start, 0
+underruns, 0 overruns, ring never full. Not measured: longer than 7 min, a listening test.
+
 ### Core 0 in a room
 
 Core 0 in a room (P4, FreeRTOS run-time statistics, throw-away build): the network task pumped AoO after every datagram, about

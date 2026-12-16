@@ -1343,6 +1343,25 @@ float stageLoad(dsp::StageType type) {
     return 1.0f;
 }
 
+// Tasks above their own priority, and the mutexes this task holds (none expected): a mutex counted as held for good keeps a task at
+// an inherited priority, above the network task (StaticTask_t mirrors the kernel's TCB: base priority, mutexes held)
+[[maybe_unused]] void printInheritedPriorities() {
+    static constexpr const char* kNames[] = {"net", "ui", "touch", "control", "ctl-serial", "ctl-tcp", "player", "recorder", "room-sec", "room-srv"};
+    const auto* self = reinterpret_cast<const StaticTask_t*>(xTaskGetCurrentTaskHandle());
+    std::printf("  priorities: control holds %u mutexes; inherited:", static_cast<unsigned>(self->uxDummy12[1]));
+    bool any = false;
+    for (const char* name : kNames) {
+        TaskHandle_t h = xTaskGetHandle(name);
+        if (!h) continue;
+        const unsigned now = static_cast<unsigned>(uxTaskPriorityGet(h));
+        const unsigned base = static_cast<unsigned>(reinterpret_cast<const StaticTask_t*>(h)->uxDummy12[0]);
+        if (now == base) continue;
+        std::printf(" %s %u (its own %u)", name, now, base);
+        any = true;
+    }
+    std::printf("%s\n", any ? "" : " none");
+}
+
 void controlTaskMain(void*) {
     App& a = *app;
     bool pass = true;
@@ -1599,6 +1618,7 @@ void controlTaskMain(void*) {
     for (;;) {
         esp::serviceCommands(pdMS_TO_TICKS(5000));
         a.host.collectRetired();  // the instance a mode or preset change left behind, once the audio task moved on
+        printInheritedPriorities();
         const auto in = a.inputMeter->takeWindow();
         const auto dbfs = [](float v) { return 20.0 * std::log10(std::fmax(v, 1e-9f)); };
         const uint32_t maxCycles = a.liveMaxCycles.exchange(0), over = a.liveOver.exchange(0), blocks = a.liveBlocks.exchange(0);

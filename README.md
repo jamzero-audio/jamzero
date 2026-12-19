@@ -71,6 +71,7 @@ No subscription, no account: rooms run on your local network without any server,
 ## Getting started
 
 Prefer a ready-made build? Download the app and the plugins for macOS from the [Releases](../../releases) page.
+The builds are not notarized by Apple yet, so macOS blocks them the first time: `INSTALL.txt` in the zip has the command that allows them.
 
 To build it yourself, `make` lists every command.
 

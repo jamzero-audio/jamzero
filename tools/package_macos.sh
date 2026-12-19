@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Packages a Release build into dist/JamZero-<version>-macos-<arch>.zip: JamZero.app and the CLAP, VST3 and AU plugins.
 # Usage: tools/package_macos.sh [build-dir]   (default build/release, the universal preset; build/host works too)
-# Signing and notarization run only when these are set (otherwise the bundles stay unsigned):
+# Signing and notarization run only when these are set (otherwise the bundles get a local, ad hoc signature):
 #   MACOS_SIGN_IDENTITY   "Developer ID Application: ..." of a certificate in the keychain
 #   NOTARY_APPLE_ID, NOTARY_TEAM_ID, NOTARY_PASSWORD   (app-specific password) for xcrun notarytool
 set -euo pipefail
@@ -30,8 +30,11 @@ if [ -n "${MACOS_SIGN_IDENTITY:-}" ]; then
     sign() { codesign --force --timestamp --options runtime --sign "$MACOS_SIGN_IDENTITY" "$@"; }
     sign --entitlements "$root/apps/desktop/macos/JamZero.entitlements" "$stage/JamZero.app"
     for p in "$stage"/Plugins/*; do sign "$p"; done
-    for b in "$stage/JamZero.app" "$stage"/Plugins/*; do codesign --verify --strict "$b"; done
+else
+    # No certificate: an ad hoc signature seals each bundle, macOS still blocks a downloaded one until its quarantine is removed
+    for b in "$stage/JamZero.app" "$stage"/Plugins/*; do codesign --force --sign - "$b"; done
 fi
+for b in "$stage/JamZero.app" "$stage"/Plugins/*; do codesign --verify --strict "$b"; done
 
 if [ -n "${MACOS_SIGN_IDENTITY:-}" ] && [ -n "${NOTARY_APPLE_ID:-}" ]; then
     echo "notarizing"
@@ -58,8 +61,11 @@ EOF
 if [ "$signed" = "no" ]; then
     cat >> "$stage/INSTALL.txt" <<'EOF'
 
-This build is not signed by Apple: macOS blocks it the first time. After copying, run in Terminal:
-  xattr -dr com.apple.quarantine /Applications/JamZero.app ~/Library/Audio/Plug-Ins/*/JamZero.*
+This build is not notarized by Apple: macOS blocks it the first time. After copying, run in Terminal the lines for what you installed:
+  xattr -dr com.apple.quarantine /Applications/JamZero.app
+  xattr -dr com.apple.quarantine ~/Library/Audio/Plug-Ins/CLAP/JamZero.clap
+  xattr -dr com.apple.quarantine ~/Library/Audio/Plug-Ins/VST3/JamZero.vst3
+  xattr -dr com.apple.quarantine ~/Library/Audio/Plug-Ins/Components/JamZero.component
 EOF
 fi
 

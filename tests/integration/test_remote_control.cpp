@@ -129,7 +129,7 @@ TEST_CASE("the server bounds its clients and their lines") {
     const auto extra = rawConnect(server.port());
     CHECK(closedByPeer(extra));  // the fifth is turned away
     CHECK(server.refused() == 1);
-    close(extra);
+    network::closeSocket(extra);
 
     const std::string huge(70000, 'x');  // a line over 64 KiB
     network::sendBytes(fds[0], huge.data(), huge.size());

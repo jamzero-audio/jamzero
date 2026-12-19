@@ -90,7 +90,7 @@ jobs:
         shell: bash
         run: |
           # One annotation with the distinct errors: short to read, and the whole log stays above
-          grep -aE '(error|Error)( [A-Z]+[0-9]+)?:|ld-link: error|LNK[0-9]+|ERROR: |\*\*\*(Failed|Exception)|SEGFAULT|CMake Error' windows.log \
+          grep -aE ': (fatal )?error( [A-Z]+[0-9]+)?:|LNK[0-9]+|ERROR: |\*\*\*(Failed|Exception)|SEGFAULT|CMake Error' windows.log \
             | sed 's/\r$//' | sort -u | cut -c1-300 | head -80 > errors.txt
           [ -s errors.txt ] || tail -40 windows.log > errors.txt
           echo "::error title=Windows errors::$(sed 's/%/%25/g' errors.txt | awk '{printf "%s%%0A", $0}')"

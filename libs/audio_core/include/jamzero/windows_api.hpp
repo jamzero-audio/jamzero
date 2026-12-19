@@ -12,9 +12,5 @@
 #include <winsock2.h>  // before windows.h, which would bring the old winsock.h
 #include <ws2tcpip.h>
 #include <windows.h>
-#undef DeviceCapabilities
-#undef near
-#undef far
-#undef small
-#undef interface
+#undef DeviceCapabilities  // near and far stay: the other headers of the SDK need them
 #endif

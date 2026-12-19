@@ -29,6 +29,17 @@ Same engine, same screens, same preset files everywhere: build a sound on one an
 No subscription, no account: rooms run on your local network without any server, and across the Internet through a small room server
 (NAT traversal only: the audio goes straight from player to player).
 
+### Why JamZero
+
+- 🤖 **Ask an AI for the sound you want.** *"Hey Claude, tune JamZero so I can play I Want to Break Free by Queen."* Presets are plain text
+  files and the code is open, so an AI assistant on your computer can write the preset for you, and even build an effect that is missing.
+  That is how we recreated sounds as advanced as the synth-like, sequenced guitar of *Map of the Problematique* by Muse.
+- 👂 **No need to be a sound engineer.** Start from a ready-made amp, or describe what you want to hear, then adjust a few knobs.
+- 💸 **A great sound for everybody.** The pedal is designed to cost less than 100 USD, and needs neither a computer nor an audio interface.
+- 🔌 **Plug and play.** The pedal is ready to play 5 seconds after you plug it in. A kit at under 100 USD is on its way: nothing to
+  solder. *(Coming soon.)*
+- 🌍 **Play with your friends, wherever they are.** Make a room, share its code and jam, next door or across the Internet.
+
 ### Where each one stands
 
 | Product | What it is | Status |

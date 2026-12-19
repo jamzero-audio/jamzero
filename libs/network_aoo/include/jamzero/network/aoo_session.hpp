@@ -39,6 +39,11 @@ struct AooSessionConfig {
     uint32_t txRingBlocks = 16;         // audio thread -> AoO source queue depth
     uint32_t rxRingBlocks = 16;         // AoO sink -> audio thread queue depth
     uint32_t rxPrefillBlocks = 1;       // blocks of silence queued at start; adds this much latency
+    // For a sound card that asks for several blocks in a row (WASAPI's 10 ms packets, any device buffer above a block): the
+    // receive queue then keeps the usual packet and a block, made one by one at the pace of the sound, so the jitter buffer
+    // does not see the packets, and the blocks to send leave one by one, so the other nodes' do not either. Nothing changes
+    // for a device that asks block by block. Needs the session's clock.
+    bool devicePackets = false;
     // Measured jitter buffer (latency_policy.hpp): sinkLatencySeconds is the start value and the ceiling; each new source is
     // pinged for probeSeconds, then the depth drops to what the link needs; an underrun raises it again, and each
     // latencyQuietSeconds without one lowers it a step back towards the measured depth. With the recentering on, a depth

@@ -54,6 +54,8 @@ struct ControllerSettings {
     // The jitter buffer's depth measured on the link (AooSessionConfig::adaptiveLatency). AoO stamps its pings with the
     // computer's clock, not the simulated one: the simulator turns it off so a run gives the same output every time
     bool adaptiveLatency = true;
+    // The audio device may ask for several blocks in a row (a computer's sound card; AooSessionConfig::devicePackets)
+    bool devicePackets = false;
     // The sequence file of the preset is read again every second, so an edit is heard while the song plays (a computer; a device
     // reads it again when the song starts). onSequence tells each change: its error, or empty when it was taken
     bool watchSequence = false;

@@ -296,6 +296,7 @@ std::shared_ptr<NodeInstance> NodeController::build(config::LoadedPackage& packa
     options.deviceSecret = deviceSecret_;
     options.securityThread = settings_.securityThread;
     options.adaptiveLatency = settings_.adaptiveLatency;
+    options.devicePackets = settings_.devicePackets;
     ModePlan plan;
     if (!buildModePlan(package, options, plan, error)) return nullptr;
     if (presetIndex >= 0) plan.config.presetIndex = presetIndex;

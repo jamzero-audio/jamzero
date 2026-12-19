@@ -109,6 +109,7 @@ bool DesktopNode::start(std::string* error) {
     if (config_.network) settings.roomPort = socket_.port();
     if (config_.network) settings.roomServer = config_.roomServer;
     settings.securityThread = true;  // room handshakes (X25519, ML-KEM) off the network thread
+    settings.devicePackets = true;    // a sound card may ask for several blocks in a row
     settings.watchSequence = true;
     settings.onSequence = [](const std::string& path, const std::string& error) {
         std::fprintf(stderr, "%s\n", error.empty() ? (path + ": read again").c_str() : error.c_str());

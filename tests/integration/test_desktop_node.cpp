@@ -63,22 +63,26 @@ fs::path makePackage(const fs::path& root, const char* fixture, const char* peer
     return dst;
 }
 
-// Plays the part of the device thread: one callback every block period on the wall clock, a sine as the capture
+// Plays the part of the device thread: one callback every block period on the wall clock, a sine as the capture. With
+// packetSeconds the callbacks of a packet come in a row, as RtAudio makes them from WASAPI's 10 ms
 struct FakeDevice {
     DesktopNode& node;
     double amplitude;
+    double packetSeconds;
     std::atomic<bool> stop{false};
     std::thread thread;
     std::vector<float> out = std::vector<float>(128);
 
-    FakeDevice(DesktopNode& n, double a) : node(n), amplitude(a) {
+    FakeDevice(DesktopNode& n, double a, double packet = 0.0) : node(n), amplitude(a), packetSeconds(packet) {
         thread = std::thread([this] {
             std::vector<float> in(64);
             uint64_t frame = 0;
             const auto start = Clock::now();
             const double period = 64.0 / node.sampleRate();
             for (uint64_t block = 0; !stop.load(); ++block) {
-                const auto due = start + std::chrono::duration_cast<Clock::duration>(std::chrono::duration<double>(static_cast<double>(block) * period));
+                double at = static_cast<double>(block) * period;
+                if (packetSeconds > 0.0) at = std::ceil(at / packetSeconds) * packetSeconds;
+                const auto due = start + std::chrono::duration_cast<Clock::duration>(std::chrono::duration<double>(at));
                 std::this_thread::sleep_until(due - std::chrono::microseconds(300));
                 while (Clock::now() < due) {
                 }
@@ -156,4 +160,40 @@ TEST_CASE("two desktop nodes hear each other over real UDP sockets and a real cl
     std::ifstream settings(root / "guitar.settings");
     const std::string text((std::istreambuf_iterator<char>(settings)), std::istreambuf_iterator<char>());
     CHECK(text.find("crunch") != std::string::npos);
+}
+
+TEST_CASE("a device that works in packets of 10 ms hears the room without holes, and is heard without holes") {
+    const fs::path root = fs::temp_directory_path() / ("jamzero-packets-test-" + std::to_string(Clock::now().time_since_epoch().count()));
+    fs::remove_all(root);
+    DesktopNodeConfig guitarConfig;
+    guitarConfig.packageDir = makePackage(root, "guitarist", "bass", kBassPort).string();
+    guitarConfig.port = kGuitarPort;
+    guitarConfig.nodeId = 1;
+    DesktopNodeConfig bassConfig;
+    bassConfig.packageDir = makePackage(root, "bassist", "guitar", kGuitarPort).string();
+    bassConfig.port = kBassPort;
+    bassConfig.nodeId = 2;
+    {
+        DesktopNode guitar(guitarConfig);
+        DesktopNode bass(bassConfig);
+        std::string error;
+        REQUIRE_MESSAGE(guitar.start(&error), error);
+        REQUIRE_MESSAGE(bass.start(&error), error);
+        FakeDevice guitarDevice(guitar, 0.3);
+        FakeDevice bassDevice(bass, 0.3, 0.010);
+        std::this_thread::sleep_for(std::chrono::milliseconds(4000));
+        const network::NetworkStats b0 = bass.host().current()->node->session().stats();
+        const network::NetworkStats g0 = guitar.host().current()->node->session().stats();
+        std::this_thread::sleep_for(std::chrono::milliseconds(8000));
+        const network::NetworkStats b1 = bass.host().current()->node->session().stats();
+        const network::NetworkStats g1 = guitar.host().current()->node->session().stats();
+        MESSAGE("packets side, 8 s: blocks not ready " << b1.rxQueueUnderruns - b0.rxQueueUnderruns << ", trimmed " << b1.rxQueueTrimmed - b0.rxQueueTrimmed
+                << ", AoO underruns " << b1.bufferUnderruns - b0.bufferUnderruns << ", depth " << b1.sinkLatencySeconds * 1e3 << " ms, fill " << b1.jitterBufferFillSeconds * 1e3 << " min " << b1.jitterBufferFillMinSeconds * 1e3 << ", silent " << b1.sinkSilentBlocks - b0.sinkSilentBlocks);
+        MESSAGE("steady side, 8 s: blocks not ready " << g1.rxQueueUnderruns - g0.rxQueueUnderruns << ", trimmed " << g1.rxQueueTrimmed - g0.rxQueueTrimmed
+                << ", AoO underruns " << g1.bufferUnderruns - g0.bufferUnderruns << ", depth " << g1.sinkLatencySeconds * 1e3 << " ms, fill " << g1.jitterBufferFillSeconds * 1e3 << " min " << g1.jitterBufferFillMinSeconds * 1e3 << ", silent " << g1.sinkSilentBlocks - g0.sinkSilentBlocks);
+        // 84% were missing with one block ahead; a loaded machine may still miss some (test_aoo_session checks the exact count)
+        CHECK(b1.rxQueueUnderruns - b0.rxQueueUnderruns < 600);
+    }
+    std::error_code ignored;
+    fs::remove_all(root, ignored);
 }

@@ -3,6 +3,7 @@
 #include <cmath>
 #include <vector>
 
+#include "jamzero/clock.hpp"
 #include "jamzero/sim/sim_network.hpp"
 #include "jamzero/sim/virtual_scheduler.hpp"
 #include "jamzero/network/aoo_runtime.hpp"
@@ -216,6 +217,79 @@ TEST_CASE("a block that was not ready in time leaves no latency behind") {
     CHECK(rx.rxQueueDepth == cfg.rxPrefillBlocks);
     CHECK(rx.rxQueueUnderruns == 1);
     CHECK(rx.rxQueueTrimmed == 1);
+}
+
+TEST_CASE("a device that asks for its blocks in packets of 10 ms misses none, and the node that hears it neither") {
+    struct StepClock final : IClock {
+        uint64_t ns = 1;
+        uint64_t nowNs() const noexcept override { return ns; }
+        uint64_t cycles() const noexcept override { return ns; }
+    } clock;
+    initAooRuntime(4u << 20);
+    for (const bool follow : {false, true}) {
+        CAPTURE(follow);
+        sim::VirtualScheduler sched;
+        sim::SimNetwork net(sched, 1);
+        net.setDefaultLink(idealLink());
+        AooSessionConfig cfg;
+        cfg.sampleRate = kRate;
+        cfg.blockFrames = kBlock;
+        cfg.sinkLatencySeconds = 0.005;
+        cfg.rxRingBlocks = cfg.txRingBlocks = 48;
+        cfg.devicePackets = follow;
+        const Endpoint ends[2] = {Endpoint::make(10, 0, 0, 1, 9000), Endpoint::make(10, 0, 0, 2, 9000)};
+        struct Node {
+            std::unique_ptr<AooSession> session;
+            uint64_t blocks = 0, missed = 0;
+        } nodes[2];  // the first asks block by block, the second in packets
+        for (int i = 0; i < 2; ++i) {
+            nodes[i].session = std::make_unique<AooSession>(cfg, net.transport(ends[i]), nullptr, &clock);
+            AooSession* session = nodes[i].session.get();
+            net.attach(ends[i], [session](const uint8_t* d, uint32_t n, const Endpoint& from) { session->onPacket(d, n, from); });
+            REQUIRE(session->addSendStream(1, 1));
+            REQUIRE(session->addDestination(1, ends[1 - i], 1));
+            REQUIRE(session->addReceiveStream(1, 1));
+            REQUIRE(session->start());
+        }
+        testing::Buf tx(1, kBlock), rx(1, kBlock);
+        std::fill(tx.ch(0).begin(), tx.ch(0).end(), 0.25f);
+        const uint64_t blockNs = static_cast<uint64_t>(kBlock * 1e9 / kRate);
+        constexpr uint64_t kPacketNs = 10000000, kStepNs = 250000;
+        for (uint64_t t = 0; t < 8000000000ull; t += kStepNs) {
+            sched.runUntil(t);
+            clock.ns = t + 1;
+            for (int i = 0; i < 2; ++i) {
+                Node& node = nodes[i];
+                for (;;) {
+                    uint64_t due = node.blocks * blockNs;
+                    if (i == 1) due = (due + kPacketNs - 1) / kPacketNs * kPacketNs;
+                    if (due > t) break;
+                    ++node.blocks;
+                    AudioBlock out = rx.block();
+                    bool valid = false;
+                    const bool made = node.session->popReceiveBlock(1, out, valid);
+                    if (t > 1000000000ull && !(made && valid)) ++node.missed;
+                    node.session->pushSendBlock(1, tx.cblock());
+                }
+            }
+            for (Node& node : nodes) {
+                node.session->pump(AooSession::ntpFromSeconds(1000.0 + static_cast<double>(t) * 1e-9));
+                node.session->sendPending();
+            }
+        }
+        const NetworkStats steady = nodes[0].session->stats(), packets = nodes[1].session->stats();
+        MESSAGE("following " << follow << ": missed " << nodes[0].missed << " steady, " << nodes[1].missed << " in packets; lowest fill "
+                             << steady.jitterBufferFillMinSeconds * 1e3 << " and " << packets.jitterBufferFillMinSeconds * 1e3 << " ms");
+        CHECK(steady.rxQueueDepth <= cfg.rxPrefillBlocks);  // the steady device keeps its single block
+        if (follow) {
+            CHECK(nodes[0].missed == 0);
+            CHECK(nodes[1].missed == 0);
+            CHECK(steady.bufferUnderruns + packets.bufferUnderruns == 0);
+            CHECK(packets.txQueueOverruns == 0);
+        } else {
+            CHECK(nodes[1].missed > 1000);  // what was heard as broken sound on Windows
+        }
+    }
 }
 
 TEST_CASE("resend requests recover packets lost on the network") {

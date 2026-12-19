@@ -94,6 +94,8 @@ bool buildModePlan(const config::LoadedPackage& package, const ModeOptions& opti
     nc.aoo.resendBufferSeconds = 0.1;
     // ... and lower still when the measured link allows it (5 ms is the start value and the ceiling)
     nc.aoo.adaptiveLatency = options.adaptiveLatency;
+    nc.aoo.devicePackets = options.devicePackets;
+    if (options.devicePackets) nc.aoo.rxRingBlocks = nc.aoo.txRingBlocks = 48;  // room for packets of 20 ms and more
 
     // Local input
     const bool hasLocal = mode != domain::DeviceMode::Monitor;

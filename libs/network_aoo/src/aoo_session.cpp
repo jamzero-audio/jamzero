@@ -6,6 +6,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <functional>
 #include <atomic>
 #include <chrono>
 #include <map>
@@ -77,6 +78,45 @@ struct HandoffMeter {
 
 constexpr size_t kStampSlots = 64;  // more than any ring holds
 
+// What the audio thread asks for or queues in a row, from the times it did (AooSessionConfig::devicePackets; network thread)
+struct DevicePackets {
+    static constexpr uint32_t kRecent = 16;
+    uint64_t seen = 0;        // blocks looked at so far
+    uint64_t lastNs = 0;      // time of the last one
+    uint64_t base = 0;        // blocks before the current packet
+    uint64_t startNs = 0;     // time of the current packet's first block
+    uint32_t recent[kRecent] = {};
+    uint32_t count = 0;
+
+    // Takes the stamps of the blocks up to `total`
+    template <class Stamps>
+    void follow(const Stamps& stamps, uint64_t total, uint64_t blockNs) noexcept {
+        if (total - seen > stamps.size() / 2) {  // the network thread stood still: the older stamps are gone
+            *this = DevicePackets{};
+            seen = base = total - 1;
+        }
+        while (seen < total) add(stamps[seen % stamps.size()].load(std::memory_order_relaxed), blockNs);
+    }
+    void add(uint64_t ns, uint64_t blockNs) noexcept {
+        // Closer to the last one than the sound's pace: the same packet (0.6 as in desktop::DriftRing, ASSUMED)
+        if (startNs == 0 || static_cast<double>(ns - lastNs) >= 0.6 * static_cast<double>(blockNs)) {
+            if (startNs != 0) recent[count++ % kRecent] = static_cast<uint32_t>(seen - base);
+            base = seen;
+            startNs = ns;
+        }
+        lastNs = ns;
+        ++seen;
+    }
+    // The fourth largest recent packet: a thread that caught up now and then does not count
+    uint32_t usual() const noexcept {
+        if (count < 4) return 1;
+        std::array<uint32_t, kRecent> sorted{};
+        std::copy(std::begin(recent), std::end(recent), sorted.begin());
+        std::sort(sorted.begin(), sorted.end(), std::greater<>());
+        return std::max(sorted[3], uint32_t{1});
+    }
+};
+
 struct SendStream {
     uint32_t id = 0;
     uint32_t channels = 0;
@@ -88,6 +128,7 @@ struct SendStream {
     std::array<std::atomic<uint64_t>, kStampSlots> pushedNs{};  // when each queued block was pushed
     uint64_t written = 0;  // audio thread
     uint64_t taken = 0;    // network thread
+    DevicePackets packets;
     std::atomic<double> driftPpmOut{0.0};  // AoO's estimate of this source's clock, published for stats()
 };
 
@@ -108,6 +149,16 @@ struct ReceiveStream {
     std::array<std::atomic<uint64_t>, kStampSlots> producedNs{};  // when each queued block was made (0: prefill)
     std::array<std::atomic<uint64_t>, kStampSlots> askedNs{};     // when the audio thread asked for each block (0: no clock)
     uint64_t popped = 0;  // audio thread
+
+    // Blocks kept ahead of the audio thread: the prefill, more for a device that asks in packets (devicePackets)
+    uint32_t depth = 1;                 // network thread: what the pump makes ahead
+    std::atomic<uint32_t> keep{1};      // audio thread: it drops the oldest blocks beyond this
+    std::atomic<uint32_t> missed{0};    // blocks not ready while a source sends here
+    DevicePackets packets;
+    uint32_t spare = 1;                 // blocks on top of a packet; one more after a miss
+    uint32_t missedSeen = 0;
+    double depthAt = -1e9;              // last change of the depth (seconds, session clock)
+    double neededAt = -1e9;             // last time the whole depth was needed
 
     // Measured jitter buffer (network side; latency is also read by stats())
     std::atomic<double> latency{0.0};
@@ -196,6 +247,8 @@ struct AooSession::Impl {
         return p;
     }
     void recenter(ReceiveStream& r, uint64_t blocks);
+    void followPackets(ReceiveStream& r, uint64_t consumed);
+    uint64_t blockNs() const noexcept { return static_cast<uint64_t>(config.blockFrames * 1e9 / config.sampleRate); }
     // The recentering steers the fill to the depth without a gap; without it only AoO's reset to a new latency moves it
     bool steersFill() const noexcept { return config.recenter && config.dynamicResampling; }
     void setLatency(ReceiveStream& r, double seconds) {
@@ -467,6 +520,8 @@ bool AooSession::addReceiveStream(uint32_t sinkId, uint32_t channels, std::strin
 
     if (cfg.rxRingBlocks > kStampSlots) return fail("rxRingBlocks above the stamp slots");
     r->ring.configure(cfg.rxRingBlocks, channels, cfg.blockFrames);
+    r->depth = cfg.rxPrefillBlocks;
+    r->keep.store(cfg.rxPrefillBlocks, std::memory_order_relaxed);
     r->scratch.assign(static_cast<size_t>(channels) * cfg.blockFrames, 0.0f);
     for (uint32_t c = 0; c < channels; ++c) r->ptrs[c] = r->scratch.data() + static_cast<size_t>(c) * cfg.blockFrames;
     impl_->receives.push_back(std::move(r));
@@ -533,8 +588,8 @@ bool AooSession::popReceiveBlock(uint32_t sinkId, AudioBlock& out, bool& valid) 
     // its audio before Ethernet), has nothing to lose (it counted about 8000 at each boot of a board)
     const bool heard = r->heard.load(std::memory_order_relaxed);
     // The pump makes up for a block that was not ready by queueing one more, which would stay for good: one block of latency
-    // per underrun. Before this pop is counted the queue holds at most the prefill, unless such blocks wait: the oldest go.
-    while (r->ring.size() > impl_->config.rxPrefillBlocks) {
+    // per underrun. Before this pop is counted the queue holds at most its depth, unless such blocks wait: the oldest go.
+    while (r->ring.size() > r->keep.load(std::memory_order_acquire)) {
         bool skippedValid = false;
         if (!r->ring.tryRead(out, skippedValid)) break;
         ++r->popped;
@@ -546,6 +601,7 @@ bool AooSession::popReceiveBlock(uint32_t sinkId, AudioBlock& out, bool& valid) 
     if (!r->ring.tryRead(out, valid)) {
         if (heard) {
             impl_->rxUnderruns.add();
+            r->missed.fetch_add(1, std::memory_order_relaxed);
             impl_->record(EventType::AUDIO_UNDERRUN, static_cast<uint32_t>(n), sinkId, 0);
         }
         valid = false;
@@ -600,14 +656,25 @@ void AooSession::pump(uint64_t ntpNow) {
     // Receive direction first: the audio thread needs these by its next block, a block sent a little later only waits longer.
     // Produce exactly as many blocks as the audio thread consumed
     for (auto& r : impl_->receives) {
-        const uint64_t target = r->consumed.load(std::memory_order_acquire) + impl_->config.rxPrefillBlocks;
-        const uint64_t missing = target > r->produced ? target - r->produced : 0;
+        const uint64_t consumed = r->consumed.load(std::memory_order_acquire);
+        if (impl_->config.devicePackets && impl_->clock) impl_->followPackets(*r, consumed);
         const uint64_t now = impl_->nowNs();
+        uint64_t target = consumed + r->depth;
+        // A device that asks in packets: what it took is made again one block at a time until its next packet
+        const bool paced = r->depth > impl_->config.rxPrefillBlocks;
+        const uint64_t paceFrom = r->packets.base + r->depth;
+        if (paced) {
+            const uint64_t since = now > r->packets.startNs ? now - r->packets.startNs : 0;
+            target = std::min(target, paceFrom + since / impl_->blockNs());
+        }
+        const uint64_t missing = target > r->produced ? target - r->produced : 0;
         for (uint64_t k = 0; k < missing; ++k) {
             // AoO sees the time the audio thread asked for the block this one replaces in the queue
-            const uint64_t asked = r->produced >= impl_->config.rxPrefillBlocks
+            uint64_t asked = r->produced >= impl_->config.rxPrefillBlocks
                                        ? r->askedNs[(r->produced - impl_->config.rxPrefillBlocks) % kStampSlots].load(std::memory_order_relaxed)
                                        : 0;
+            // (in packets: the time this block was due)
+            if (paced) asked = r->packets.startNs + (r->produced + 1 > paceFrom ? r->produced + 1 - paceFrom : 0) * impl_->blockNs();
             uint64_t t = Impl::stampTime(ntpNow, now, asked, ntpNow - (missing - 1 - k) * impl_->ntpBlockDelta);
             // The recentering's rate, on this sink's clock only (its sources and the other sinks keep the node's)
             r->warpTicks += r->warpPpm * 1e-6 * static_cast<double>(impl_->ntpBlockDelta);
@@ -639,12 +706,26 @@ void AooSession::pump(uint64_t ntpNow) {
 
     // Send direction: queued audio blocks enter the AoO sources
     for (auto& s : impl_->sends) {
-        const uint32_t queued = s->ring.size();
+        uint32_t queued = s->ring.size();
+        bool paced = false;
+        if (impl_->config.devicePackets && impl_->clock) {
+            s->packets.follow(s->pushedNs, s->taken + queued, impl_->blockNs());
+            paced = s->packets.usual() > 1;
+            if (paced && queued > 0) {
+                // The blocks of a packet leave at the pace of the sound, those of the packets before it at once
+                const uint64_t at = impl_->nowNs();
+                const uint64_t since = at > s->packets.startNs ? at - s->packets.startNs : 0;
+                const uint64_t due = s->packets.base + 1 + since / impl_->blockNs();
+                queued = due > s->taken ? static_cast<uint32_t>(std::min<uint64_t>(queued, due - s->taken)) : 0;
+            }
+        }
         for (uint32_t k = 0; k < queued; ++k) {
             AudioBlock block{s->ptrs.data(), s->channels, frames, 0};
             bool valid = false;
             if (!s->ring.tryRead(block, valid)) break;
-            const uint64_t pushed = s->pushedNs[s->taken++ % kStampSlots].load(std::memory_order_relaxed);
+            uint64_t pushed = s->pushedNs[s->taken % kStampSlots].load(std::memory_order_relaxed);
+            if (paced && s->taken >= s->packets.base) pushed = s->packets.startNs + (s->taken - s->packets.base) * impl_->blockNs();
+            ++s->taken;
             const uint64_t now = impl_->nowNs();
             if (pushed != 0) impl_->txHandoff.add(now, now > pushed ? now - pushed : 0);
             // AoO sees the time the audio thread queued the block, not the time this thread runs
@@ -670,6 +751,40 @@ void AooSession::pump(uint64_t ntpNow) {
     }
     impl_->prof(AooSessionProfile::PumpEvents, eventsStart);
     impl_->prof(AooSessionProfile::PumpTotal, pumpStart);
+}
+
+// Network thread: measures how many blocks the audio thread asks for in a row and sets the queue's depth from it
+void AooSession::Impl::followPackets(ReceiveStream& r, uint64_t consumed) {
+    constexpr uint32_t kMostSpare = 5;          // blocks (ASSUMED)
+    constexpr double kLowerAfterSeconds = 5.0;  // a device with smaller packets was chosen (ASSUMED)
+    r.packets.follow(r.askedNs, consumed, blockNs());
+    const uint32_t usual = r.packets.usual();
+    const uint32_t missed = r.missed.load(std::memory_order_relaxed);
+    const bool paced = r.depth > config.rxPrefillBlocks;
+    // Still blocks missing well after the depth was set: the device's thread is less regular than one block
+    if (paced && missed != r.missedSeen && nowSeconds - r.depthAt > 0.25 && r.spare < kMostSpare) ++r.spare;
+    if (!paced) r.spare = 1;
+    if (nowSeconds - r.depthAt > 0.25) r.missedSeen = missed;
+    const uint32_t wanted = usual < 2 ? config.rxPrefillBlocks : std::min(usual + r.spare, r.ring.slots() - 2);
+
+    if (wanted >= r.depth) r.neededAt = nowSeconds;
+    if (wanted > r.depth) {
+        // The blocks added are silence: taken from the jitter buffer at once, they would empty it
+        const uint32_t added = wanted - r.depth;
+        r.keep.store(wanted, std::memory_order_release);
+        for (uint32_t i = 0; i < added; ++i) {
+            r.producedNs[r.produced % kStampSlots].store(0, std::memory_order_relaxed);
+            if (!r.ring.tryWriteSilence(config.blockFrames, false)) break;
+            ++r.produced;
+        }
+        r.depth = wanted;
+        r.depthAt = nowSeconds;
+        r.missedSeen = r.missed.load(std::memory_order_relaxed);
+    } else if (wanted < r.depth && nowSeconds - r.neededAt > kLowerAfterSeconds) {
+        r.depth = wanted;  // the queue empties down to it, then the audio thread keeps no more than that
+        r.depthAt = r.neededAt = nowSeconds;
+    }
+    if (r.keep.load(std::memory_order_relaxed) > r.depth && r.produced <= consumed + r.depth) r.keep.store(r.depth, std::memory_order_release);
 }
 
 // Network thread, after the sink made `blocks` blocks: averages its fill and (when enabled) sets the rate that brings it

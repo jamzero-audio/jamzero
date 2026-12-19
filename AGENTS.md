@@ -255,6 +255,13 @@ settings); the figures behind it, and what was tried and dropped, are in [doc/ME
   mailbox, no second copy, no wake datagram. Room of two, two boards: core 0 without the screen 76 -> 49% (A), 62 -> 48%
   (B); a send 60 -> 32 us; idle 1.4 -> 30% (A). Live log: `sends:` (`raw input`, `ring full`). Other sockets (control
   TCP, the room server's TCP) are unchanged.
+- Sound cards that work in packets (`AooSessionConfig::devicePackets`, on in `DesktopNode`, off on the P4): WASAPI's 10 ms, or any
+  device buffer above a block, asks for 7 or 8 blocks in a row, and with one block ahead most of the room was silence on a Windows
+  computer. The network thread measures the packets from the times of the audio thread's requests; the receive queue then keeps
+  the usual packet and a block (one more after a miss, at most 5), made one by one at the pace of the sound, and the blocks to send
+  leave at that pace too, so neither jitter buffer sees the packets. It adds about a packet to what is heard of the room
+  and up to one to what is sent; the local monitoring does not change. A device that asks block by block keeps its single block. Its
+  constants are ASSUMED. `test_aoo_session` (virtual clock), `test_desktop_node`.
 - Bursts after a pause of the network task: AoO's jitter buffer room is the configured latency plus
   `AooSessionConfig::sinkBurstSeconds` (30 ms, adds no latency; AoO's fill ratio is of that room, so the live log's fill
   reads lower) and lwIP keeps 32 datagrams per UDP socket (`sdkconfig.defaults`; a build folder made before keeps its own

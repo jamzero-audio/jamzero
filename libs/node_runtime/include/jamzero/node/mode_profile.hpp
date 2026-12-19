@@ -48,6 +48,7 @@ struct ModeOptions {
     std::array<uint8_t, 32> deviceSecret{};  // see DiscoveryConfig
     bool securityThread = false;
     bool adaptiveLatency = true;     // see ControllerSettings::adaptiveLatency
+    bool devicePackets = false;       // see ControllerSettings::devicePackets
 };
 
 // Audio graph of one operating mode derived from validated configuration

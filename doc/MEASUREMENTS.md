@@ -987,6 +987,12 @@ Windows (WASAPI shared, one computer, by ear): sound broken up all the time with
 side. Simulated packets of 128 to 1056 frames cut into callbacks of 64 (`test_drift_ring`, host): 1,800 to 17,000 gaps in 40 s with that ring,
 none with the one that follows the packets, for a reserve of about 20 ms with 10 ms packets. Not measured: that ring on Windows.
 
+A room between a Windows computer (0.3.1) and a board, same network: broken sound on the computer, by ear; the board lost no packet but its
+jitter buffer swung between 0.2 and about 9 ms around 4.6 ms, and its underruns went from 3 to 7 in a few minutes. Reproduced on the
+Mac with two nodes over loopback, one asked for its blocks in packets of 10 ms: 6,287 of 7,500 received blocks not ready in 10 s; 0 in 30 s once the
+receive queue follows the packets (`AooSessionConfig::devicePackets`). Virtual clock (`test_aoo_session`, 7 s): 4,543 blocks missed, then 0.
+Not measured: the correction on Windows.
+
 Komplete Audio 6 (44.1 kHz, one stream, 64 and 128 frames, a guitar, 8 to 22 s per run): no late block, no gap. macOS's Voice Isolation
 microphone mode, kept per app, takes a guitar for noise: the same app received -18 dBFS down to digital silence with it, -3 to -14 dBFS
 started from a terminal (which has its own mode). Standard mode brings the guitar back.

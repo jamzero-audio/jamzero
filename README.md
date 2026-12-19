@@ -48,6 +48,21 @@ No subscription, no account: rooms run on your local network without any server,
 | **Plugin** | CLAP, VST3 and Audio Unit for your DAW, with the same touch UI as its editor. | Validated with `auval` and the VST3 validator on macOS; Windows not verified. |
 | **Standalone app** | The node and its UI on your computer's audio interface, with real UDP networking. | macOS; Windows not started. |
 
+## Claim your free pedal
+
+We are giving some pedals away. You qualify if:
+
+- 🎸 **You are Matthew Bellamy, The Edge or Brian May.** No proof needed, a short solo will do. (Matt: we had a go at *Map of the Problematique*,
+  please be kind. Brian: same with *I Want to Break Free*. The Edge: we have delays. Many delays.)
+- 🛠️ **You worked on a project JamZero is built on or plays with**: AoO, Neural Amp Modeler, TONE3000, LVGL, and everyone in the
+  [acknowledgements](#acknowledgements). You did the hard part; the least we can do is send you the box it ended up in.
+- 📹 **You have a YouTube channel and want to show it off**: a remote jam, a review, an AI-made preset gone wonderfully wrong. Say what you
+  really think of it, even if the drummer is late. (It is not the network. It is the drummer.)
+
+**How to claim:** [open an issue](../../issues/new?title=Claim%20my%20free%20pedal) or write to
+[baptiste@jamzero.audio](mailto:baptiste@jamzero.audio?subject=Claim%20my%20free%20pedal), telling us which one you are. Issues are public, so
+keep your postal address for the email. While stocks last, rock stars first.
+
 ## Features
 
 **Amps and cabinets**

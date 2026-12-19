@@ -26,6 +26,20 @@ bool ampReducesNoise(const GuitarPreset& p) noexcept {
 
 GuitarChain::GuitarChain(const dsp::ConvolverConfig& convolver) : cab_(convolver) {}
 
+GuitarChain::~GuitarChain() { delete song_; }
+
+const dsp::SongCue* GuitarChain::songCue() noexcept {
+    if (dsp::SongMap* next = songs_.takeNewest()) {
+        songs_.retire(song_);
+        song_ = next;
+    }
+    double frame = 0.0;
+    if (!song_ || song_->anchors.empty() || !playhead_ || !songPlaying_.load(std::memory_order_relaxed) || !playhead_->playhead(frame)) return nullptr;
+    cue_.song = song_;
+    cue_.step = song_->stepAt(frame, cue_.stepsPerFrame);
+    return &cue_;
+}
+
 void GuitarChain::prepare(uint32_t sampleRate, uint32_t maxBlockSize) {
     trim_.prepare(sampleRate, maxBlockSize);
     reducerBypass_.prepare(sampleRate, maxBlockSize);
@@ -78,7 +92,9 @@ void GuitarChain::process(const ConstAudioBlock& input, AudioBlock& output) noex
         toMono();
         p.process(ConstAudioBlock(mono), mono);
     };
+    const dsp::SongCue* const cue = songCue();
     auto stage = [&](dsp::StageSlot& slot) noexcept {
+        slot.setSongCue(cue);
         if (!stereo && pair.channelCount > 1) std::memcpy(ch[1], ch[0], frames * sizeof(float));
         slot.setStereoInput(stereo);
         slot.process(ConstAudioBlock(pair), pair);

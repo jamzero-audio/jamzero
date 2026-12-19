@@ -28,18 +28,22 @@ public:
     bool isOpen() const { return open_; }
     const StreamInfo& info() const override { return info_; }
 
-    // Jumps to a position in samples per channel at the file sample rate (Xing table when present, else proportional to the bytes,
-    // so accurate to a few frames for VBR files without a table); the next decode() continues from there
+    // Jumps to a position in samples per channel at the file sample rate; the next decode() continues from there. Exact for a
+    // constant bitrate; else from the Xing table or in proportion to the bytes, accurate to a few frames (exact() tells)
     bool seek(uint64_t sampleFrame) override;
+    bool exact() const override { return exact_; }
     // Decodes the next frame into interleaved int16 (room for kMp3MaxFrameSamples * 2); returns samples per channel, 0 at the end
     uint32_t decode(int16_t* pcm) override;
 
 private:
     struct Impl;
+    // Jumps in a file of constant bitrate by the size of its frames; false when its frames are not where they should be
+    bool seekConstant(uint64_t sampleFrame);
 
     std::unique_ptr<Impl> impl_;
     Mp3Info info_;
     bool open_ = false;
+    bool exact_ = true;
 };
 
 }  // namespace jamzero::player

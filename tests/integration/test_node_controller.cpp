@@ -1827,3 +1827,94 @@ TEST_CASE("a preset found in the folder has the knobs of its amp after a boot an
     REQUIRE(rig.controller.submit(Command::changeMode(DeviceMode::Guitar)) == CommandStatus::Ok);
     CHECK(stateOf(rig)->effects[kEffectAmp].params.size() == 20);
 }
+
+TEST_CASE("Choosing a preset plays its song, which its sequencers follow, and leaving it stops the song") {
+    PackageBuilder b = packageWithTracks();
+    const std::string clean = text(b, "presets/clean.json");
+    const auto withSequence = [&](const std::string& id, const std::string& file) {
+        const std::string named = replaceOnce(clean, "\"id\": \"clean\"", "\"id\": \"" + id + "\"");
+        b.add("sequences/" + id + ".seq", "file tracks/" + file + "\nbar 1 at 0\nplay up*64\n");
+        b.add("presets/song/" + id + ".json",
+              replaceOnce(named, "\"schema_version\": 1,",
+                          "\"schema_version\": 1, \"sequence\": {\"path\": \"sequences/" + id +
+                              ".seq\"}, \"stages\": {\"pre\": [{\"type\": \"pitch_sequencer\", \"params\": {\"mix\": 100, \"steps\": 1, \"step_1\": 0}}]},"));
+    };
+    withSequence("with", "stereo_44k.mp3");
+    withSequence("gone", "none.mp3");
+    node::ControllerSettings settings;
+    settings.watchSequence = true;
+    std::vector<std::string> reports;
+    settings.onSequence = [&](const std::string&, const std::string& error) { reports.push_back(error); };
+    Rig rig(b, settings);
+    REQUIRE_MESSAGE(rig.import(), rig.error);
+    const auto row = [&](const std::string& id) {
+        const auto state = stateOf(rig);
+        for (size_t i = 0; i < state->presets.size(); ++i) {
+            if (state->presets[i].id == id) return static_cast<int32_t>(i);
+        }
+        return -1;
+    };
+    REQUIRE(row("with") >= 0);
+    rig.run(50);
+    CHECK(playerState(rig)->player.state == domain::PlaybackState::Stopped);  // nothing starts by itself at boot
+    CHECK(rig.controller.submit(Command::setStreamMute(node::kTrackInputId, true)) == CommandStatus::Ok);
+
+    REQUIRE_MESSAGE(rig.controller.submit(Command::selectPreset(row("with"))) == CommandStatus::Ok, rig.controller.lastError());
+    CHECK(playerState(rig)->player.state == domain::PlaybackState::Playing);
+    CHECK(playerState(rig)->player.trackIndex == 1);
+    // The 220 Hz guitar comes out an octave up while the song plays, and as it is once the song stopped (the effect's own step)
+    const auto octave = [&] {
+        rig.run(150);
+        const size_t end = rig.output.frames();
+        const std::vector<float> x(rig.output.channel(0).begin() + static_cast<std::ptrdiff_t>(end - 4800), rig.output.channel(0).begin() + static_cast<std::ptrdiff_t>(end));
+        const auto level = [&](double hz) {
+            double re = 0, im = 0;
+            for (size_t i = 0; i < x.size(); ++i) {
+                re += x[i] * std::cos(2 * 3.14159265358979 * hz * static_cast<double>(i) / kRate);
+                im += x[i] * std::sin(2 * 3.14159265358979 * hz * static_cast<double>(i) / kRate);
+            }
+            return std::hypot(re, im);
+        };
+        return level(440.0) / (level(220.0) + 1e-9);
+    };
+    const double during = octave();
+    REQUIRE(rig.controller.submit(Command::stopTrack()) == CommandStatus::Ok);
+    const double after = octave();
+    CHECK(during > 10.0 * after);
+
+    // Its file edited while it plays: a broken one is reported once and changes nothing, a good one is heard
+    REQUIRE(rig.controller.submit(Command::selectPreset(row("with"))) == CommandStatus::Ok);
+    const auto edit = [&](const std::string& t) {
+        REQUIRE(rig.source->write("sequences/with.seq", std::vector<uint8_t>(t.begin(), t.end()), nullptr));
+        rig.clock.now += 2'000'000'000ull;
+        rig.run(2);
+        rig.clock.now += 2'000'000'000ull;
+    };
+    edit("file tracks/stereo_44k.mp3\nbar 1 at 0\nplay sideways\n");
+    CHECK(octave() > 10.0 * after);
+    REQUIRE(reports.size() == 1);
+    CHECK(reports[0].find("line 3") != std::string::npos);
+    REQUIRE(rig.controller.submit(Command::selectPreset(0)) == CommandStatus::Ok);
+    edit("file tracks/stereo_44k.mp3\nbar 1 at 0\nplay up*64\n");
+    REQUIRE(rig.controller.submit(Command::selectPreset(row("with"))) == CommandStatus::Ok);
+    rig.run(20);
+    edit("file tracks/stereo_44k.mp3\nbar 1 at 0\nplay dry*64\n");
+    CHECK(reports.size() == 2);
+    CHECK(reports.back().empty());
+    CHECK(during > 10.0 * octave());
+    edit("file tracks/stereo_44k.mp3\nbar 1 at 0\nplay up*64\n");
+
+    // Chosen again it starts from its beginning; another file leaves the sequencers alone; a preset without a song stops it
+    REQUIRE(rig.controller.submit(Command::selectPreset(row("with"))) == CommandStatus::Ok);
+    rig.run(20);
+    CHECK(playerState(rig)->player.state == domain::PlaybackState::Playing);
+    REQUIRE(rig.controller.submit(Command::playTrack(0)) == CommandStatus::Ok);
+    CHECK(during > 10.0 * octave());
+    REQUIRE(rig.controller.submit(Command::selectPreset(row("with"))) == CommandStatus::Ok);
+    REQUIRE(rig.controller.submit(Command::selectPreset(0)) == CommandStatus::Ok);
+    CHECK(playerState(rig)->player.state == domain::PlaybackState::Stopped);
+
+    // A missing file: the preset is there, the player says why it is silent
+    REQUIRE(rig.controller.submit(Command::selectPreset(row("gone"))) == CommandStatus::Ok);
+    CHECK_FALSE(playerState(rig)->player.error.empty());
+}

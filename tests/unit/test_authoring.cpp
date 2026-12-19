@@ -3,6 +3,7 @@
 #include <string>
 
 #include "jamzero/config/authoring.hpp"
+#include "jamzero/config/sequence.hpp"
 #include "jamzero/config/package.hpp"
 #include "jamzero/config/paths.hpp"
 #include "jamzero/domain/preset_name.hpp"
@@ -337,4 +338,59 @@ TEST_CASE("a read-only source refuses every save") {
     CHECK(error.find("read-only") != std::string::npos);
     CHECK_FALSE(savePresetAsNew(readOnly, pkg, pkg.presets[0], "New", index, &error));
     CHECK(pkg.presets.size() == 2);
+}
+
+TEST_CASE("a preset keeps the sequence it names") {
+    PresetDoc doc, back;
+    std::string error;
+    REQUIRE_MESSAGE(parsePreset(R"({"schema_version": 1, "id": "song", "sequence": {"path": "sequences/a b.seq", "autoplay": false}})", PackageLimits{}, doc, &error), error);
+    REQUIRE_MESSAGE(parsePreset(serializePreset(doc), PackageLimits{}, back, &error), error);
+    CHECK(back.sequencePath == "sequences/a b.seq");
+    CHECK_FALSE(back.sequenceAutoplay);
+    CHECK_FALSE(parsePreset(R"({"schema_version": 1, "id": "song", "sequence": {"path": "../a.seq"}})", PackageLimits{}, doc, &error));
+    CHECK_FALSE(parsePreset(R"({"schema_version": 1, "id": "song", "sequence": {"path": "sequences/a.txt"}})", PackageLimits{}, doc, &error));
+}
+
+TEST_CASE("a sequence file: patterns, groups, repeats and times") {
+    const std::string text =
+        "# comment\r\nfile tracks/a song.mp3\ntempo 125.02\nbar 1 at 1.25\nbar 3 at 5.5\noffset -12.5\nlevel -6\nsteps 4\n\n"
+        "cell = down dry up*2   # words\nB = (cell -12)*2 7 -\nplay cell*2 (B cell)*2\nplay -*4";
+    Sequence q;
+    std::string error;
+    REQUIRE_MESSAGE(parseSequence(text, q, &error), error);
+    CHECK(q.file == "tracks/a song.mp3");
+    CHECK(q.tempo == doctest::Approx(125.02));
+    CHECK(q.offsetMs == -12.5);
+    CHECK(q.levelDb == -6.0);
+    CHECK(q.stepsPerBar == 4);
+    REQUIRE(q.times.size() == 2);
+    CHECK(q.times[1].bar == 3);
+    CHECK(q.times[1].atS == 5.5);
+    constexpr float own = jamzero::dsp::SongMap::kOwnStep;
+    const std::vector<float> cell = {-12, 0, 12, 12}, b = {-12, 0, 12, 12, -12, -12, 0, 12, 12, -12, 7, own};
+    std::vector<float> expected;
+    for (const auto* part : {&cell, &cell, &b, &cell, &b, &cell}) expected.insert(expected.end(), part->begin(), part->end());
+    expected.insert(expected.end(), 4, own);
+    CHECK(q.steps == expected);
+    const auto map = makeSongMap(q, 48000);
+    CHECK(map->highest == 12.0f);
+    double speed = 0.0;
+    CHECK(map->stepAt((5.5 - 0.0125) * 48000, speed) == doctest::Approx(8.0));
+
+    const std::string head = "file a.mp3\nbar 1 at 0\n";
+    const std::pair<const char*, const char*> broken[] = {
+        {"", "no 'play'"}, {"play D", "line 3: no pattern 'D'"}, {"play (up", "line 3: a ( is not"}, {"play up)", "line 3: a )"}, {"play 25", "line 3: step"},
+        {"play up*0", "repeat"}, {"play up*1.5", "whole"}, {"play up*", "repeat"}, {"play nan", "no pattern"}, {"play 0x1", "number"}, {"A =", "nothing"},
+        {"up = 1", "is a step"}, {"1A = 1", "name"}, {"tempo 1", "tempo"}, {"tempo 120 5", "unexpected"}, {"level 20", "level"}, {"bar 1 at 3", "increase"}, {"bar 2 3", "expected: bar"},
+        {"file ../x.mp3", "file"}, {"file x.txt", "file"}, {"hello", "unknown word"}, {"play ((((((((((up))))))))))", "too many ("},
+        {"A = up*16384\nB = (A*16384)*16384", "more than"}, {"play up*16000\nplay up*16000", "more than"}};
+    for (const auto& bad : broken) {
+        const std::string line = bad.first;
+        CAPTURE(line);
+        CHECK_FALSE(parseSequence(head + line, q, &error));
+        CHECK_MESSAGE(error.find(bad.second) != std::string::npos, error);
+    }
+    CHECK_FALSE(parseSequence("bar 1 at 0\nplay up", q, &error));
+    CHECK_FALSE(parseSequence("file a.mp3\nplay up", q, &error));
+    CHECK_FALSE(parseSequence(std::string(kMaxSequenceBytes + 1, ' '), q, &error));
 }

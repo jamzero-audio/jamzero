@@ -23,6 +23,7 @@
 #include "jamzero/dsp/screamer_effect.hpp"
 #include "jamzero/dsp/stage_registry.hpp"
 #include "jamzero/dsp/stage_slot.hpp"
+#include "jamzero/dsp/synth_sequencer_effect.hpp"
 #include "jamzero/dsp/treble_booster_effect.hpp"
 #include "jamzero/dsp/tremolo_effect.hpp"
 #include "jamzero/testkit/alloc_guard.hpp"
@@ -1157,6 +1158,162 @@ TEST_CASE("every octave-up step of the pattern is an octave up, also right after
     }
     REQUIRE(octaveSteps > 20);
     CHECK(shifted == octaveSteps);
+}
+
+namespace {
+
+// Parameters of a synth sequencer at 125 BPM in sixteenths (120 ms a step)
+dsp::StageParams synthSequencer(std::vector<float> pattern, float synth, float snap = 6.0f, float resonance = 4.0f, float cutoff = 2000.0f, float decayMs = 80.0f) {
+    dsp::StageParams p{125.0f, 3.0f, static_cast<float>(pattern.size()), synth, snap, resonance, cutoff, decayMs};
+    for (size_t i = 0; i < pattern.size(); ++i) p[dsp::SynthSequencerEffect::kFirstStep + i] = pattern[i];
+    return p;
+}
+
+const std::vector<float> kMotpPattern = {-12, 0, 12, 0, 12, 0, -12, 0, 12, 0, 12, 0, -12, 0, 12, 0};
+
+// A held note with harmonics falling as 1/n
+std::vector<float> richNote(double hz, double seconds, double amplitude) {
+    std::vector<float> x(static_cast<size_t>(seconds * kRate));
+    for (size_t i = 0; i < x.size(); ++i) {
+        for (int h = 1; h * hz < 9000.0; ++h) x[i] += static_cast<float>(amplitude / h * std::sin(2 * kPi * hz * h * static_cast<double>(i) / kRate));
+    }
+    return x;
+}
+
+}  // namespace
+
+TEST_CASE("the synth sequencer plays the right octave at each step, plain or through its voices") {
+    for (const float synth : {0.0f, 100.0f}) {
+        dsp::SynthSequencerEffect fx;
+        fx.prepare(kRate, kBlock);
+        const auto out = run(fx, synthSequencer(kMotpPattern, synth, 0.0f, 0.0f, 3000.0f), sine(261.63, 4.0, 0.2));
+        for (int k = 4; k < 32; ++k) {
+            const auto part = window(out, k * 0.12 + 0.03, (k + 1) * 0.12);
+            const double low = toneLevel(part, 0, 130.81), same = toneLevel(part, 0, 261.63), high = toneLevel(part, 0, 523.25);
+            CAPTURE(synth);
+            CAPTURE(k);
+            const float st = kMotpPattern[static_cast<size_t>(k % 16)];
+            if (st > 0.0f) CHECK(high > 4.0 * same);
+            if (st == 0.0f) CHECK(same > 4.0 * std::max(low, high));
+            if (st < 0.0f) CHECK(low > 4.0 * high);
+            if (st < 0.0f && synth > 0.0f) CHECK(same > low);  // the low voice adds to the direct one
+        }
+    }
+}
+
+TEST_CASE("the snap of the synth sequencer puts treble at the start of a step") {
+    const auto in = richNote(261.63, 3.0, 0.15);
+    // Energy above about 2 kHz (second difference) 2 to 12 ms after a step against the middle of the step, in dB
+    const auto accent = [&](float snap) {
+        dsp::SynthSequencerEffect fx;
+        fx.prepare(kRate, kBlock);
+        const auto out = run(fx, synthSequencer({0.0f, 0.0f}, 100.0f, snap), in);
+        double start = 0.0, middle = 0.0;
+        for (int k = 4; k < 24; ++k) {
+            const auto power = [&](double from, double to) {
+                const auto x = window(out, k * 0.12 + from, k * 0.12 + to);
+                double sum = 0.0;
+                for (size_t i = 2; i < x.size(); ++i) sum += std::pow(x[i] - 2 * x[i - 1] + x[i - 2], 2);
+                return sum / static_cast<double>(x.size());
+            };
+            start += power(0.002, 0.012);
+            middle += power(0.05, 0.10);
+        }
+        return 10 * std::log10(start / middle);
+    };
+    const double without = accent(0.0f), with = accent(8.0f);
+    MESSAGE("treble at a step against its middle: " << without << " dB without snap, " << with << " dB at 8");
+    CHECK(with > without + 4.0);
+}
+
+TEST_CASE("fat keeps the lows under a high step of the synth sequencer, punch opens a gap before each step and an attack after it") {
+    const auto in = richNote(130.81, 4.0, 0.15);
+    const auto play = [&](std::vector<float> pattern, float fat, float punch) {
+        dsp::SynthSequencerEffect fx;
+        fx.prepare(kRate, kBlock);
+        auto p = synthSequencer(std::move(pattern), 100.0f, 0.0f, 2.0f, 4000.0f, 500.0f);
+        p[dsp::SynthSequencerEffect::kFat] = fat;
+        p[dsp::SynthSequencerEffect::kPunch] = punch;
+        return run(fx, p, in);
+    };
+    // The guitar's own note under a pattern that is always an octave up
+    CHECK(toneLevel(play({12.0f, 12.0f}, 8.0f, 0.0f), kRate, 130.81) > 4.0 * toneLevel(play({12.0f, 12.0f}, 0.0f, 0.0f), kRate, 130.81));
+    const auto level = [&](const std::vector<float>& x, double from, double to) {
+        double sum = 0.0;
+        for (int k = 8; k < 30; ++k) {
+            for (float y : window(x, k * 0.12 + from, k * 0.12 + to)) sum += y * y;
+        }
+        return 10 * std::log10(sum / (to - from));
+    };
+    const auto flat = play({0.0f, 0.0f}, 0.0f, 0.0f), punchy = play({0.0f, 0.0f}, 0.0f, 10.0f);
+    CHECK(level(punchy, 0.114, 0.12) < level(flat, 0.114, 0.12) - 12.0);
+    CHECK(level(punchy, 0.002, 0.01) > level(flat, 0.002, 0.01) + 1.0);
+    CHECK(std::fabs(level(punchy, 0.05, 0.10) - level(flat, 0.05, 0.10)) < 0.5);  // the middle of the step does not move
+}
+
+TEST_CASE("octaves moves the shifted voices of the synth sequencer and leaves the direct one") {
+    const auto play = [&](float st, float db) {
+        dsp::SynthSequencerEffect fx;
+        fx.prepare(kRate, kBlock);
+        auto p = synthSequencer({st, st}, 100.0f, 0.0f, 0.0f, 6000.0f, 500.0f);
+        p[dsp::SynthSequencerEffect::kOctaves] = db;
+        return run(fx, p, sine(261.63, 3.0, 0.2));
+    };
+    CHECK(toneLevel(play(12.0f, 6.0f), kRate, 523.25) / toneLevel(play(12.0f, 0.0f), kRate, 523.25) == doctest::Approx(1.995).epsilon(0.02));
+    CHECK(toneLevel(play(-12.0f, 6.0f), kRate, 130.81) / toneLevel(play(-12.0f, 0.0f), kRate, 130.81) == doctest::Approx(1.995).epsilon(0.02));
+    CHECK(toneLevel(play(0.0f, 6.0f), kRate, 261.63) == doctest::Approx(toneLevel(play(0.0f, 0.0f), kRate, 261.63)));
+}
+
+TEST_CASE("the synth sequencer starts its pattern over with the first note after a silence") {
+    // Seven steps and a half, 0.9 s of silence, then a note: it must open step 1 (an octave down), not the step the clock is at
+    std::vector<float> in = sine(261.63, 0.9, 0.2);
+    in.resize(in.size() + static_cast<size_t>(0.95 * kRate), 0.0f);
+    const size_t at = in.size() / kBlock * kBlock;
+    in.resize(at);
+    const auto note = sine(261.63, 1.0, 0.2);
+    in.insert(in.end(), note.begin(), note.end());
+    dsp::SynthSequencerEffect fx;
+    fx.prepare(kRate, kBlock);
+    const auto out = run(fx, synthSequencer({-12.0f, 12.0f, 12.0f, 12.0f, 12.0f}, 0.0f), in);
+    const double t = static_cast<double>(at) / kRate;
+    const auto first = window(out, t + 0.03, t + 0.12), second = window(out, t + 0.15, t + 0.24);
+    CHECK(toneLevel(first, 0, 130.81) > 3.0 * toneLevel(first, 0, 523.25));
+    CHECK(toneLevel(second, 0, 523.25) > 3.0 * toneLevel(second, 0, 130.81));
+}
+
+TEST_CASE("the synth sequencer stays bounded at its extremes, silent on silence, the same at any block size, and does not allocate") {
+    const auto in = richNote(130.81, 3.0, 0.4);
+    for (const float resonance : {0.0f, 10.0f}) {
+        for (const float cutoff : {100.0f, 12000.0f}) {
+            dsp::SynthSequencerEffect fx;
+            fx.prepare(kRate, kBlock);
+            auto params = synthSequencer(kMotpPattern, 100.0f, 10.0f, resonance, cutoff, 5.0f);
+            params[dsp::SynthSequencerEffect::kFat] = params[dsp::SynthSequencerEffect::kPunch] = resonance;
+            for (float y : run(fx, params, in)) REQUIRE(std::fabs(y) < 8.0f);
+        }
+    }
+    dsp::SynthSequencerEffect quiet;
+    quiet.prepare(kRate, kBlock);
+    for (float y : run(quiet, synthSequencer(kMotpPattern, 60.0f), std::vector<float>(kRate, 0.0f))) REQUIRE(y == 0.0f);
+
+    const auto params = synthSequencer({0.0f, 0.0f, 0.0f}, 100.0f);  // the shifter itself works by block
+    const auto blocks = [&](uint32_t size) {
+        dsp::SynthSequencerEffect fx;
+        fx.prepare(kRate, size);
+        std::vector<float> out = in;
+        testkit::AllocGuard guard;
+        for (size_t offset = 0; offset + size <= out.size(); offset += size) {
+            float* chans[1] = {out.data() + offset};
+            AudioBlock block{chans, 1, size, offset};
+            fx.process(block, block, params);
+        }
+        CHECK(guard.allocations() == 0);
+        return out;
+    };
+    const auto a = blocks(64), b = blocks(32);
+    float diff = 0.0f;
+    for (size_t i = 0; i + 64 < a.size(); ++i) diff = std::max(diff, std::fabs(a[i] - b[i]));
+    CHECK(diff < 1e-4f);
 }
 
 namespace {
@@ -2699,4 +2856,81 @@ TEST_CASE("the Remy Drive plays the same at any block size, glides its knobs, re
     for (float distortion : {0.0f, 3.0f, 10.0f}) {
         for (float y : remyDrive(harsh, {distortion, 0.0f, 10.0f})) REQUIRE(std::fabs(y) < 1.5f);
     }
+}
+
+TEST_CASE("a sequencer follows the place in the song: its bars, its tempo, its jumps") {
+    // Two bars of four steps at 10 steps a second: bar 1 starts at 0.5 s; the effect's own steps, at 0, come after
+    dsp::SongMap song;
+    song.stepsPerFrame = 10.0 / kRate;
+    song.anchors = {{0.5 * kRate, 0.0}};
+    song.steps = {-12, 0, 12, 0, 12, 12, 0, -12, dsp::SongMap::kOwnStep, dsp::SongMap::kOwnStep};
+    song.highest = 12.0f;
+    const float expected[12] = {-12, 0, 12, 0, 12, 12, 0, -12, 0, 0, 0, 0};
+
+    const auto play = [&](dsp::StageEffect& fx, const dsp::StageParams& p, double firstFrame, double seconds) {
+        const auto x = sine(261.63, seconds, 0.2);
+        std::vector<float> out(x.size());
+        for (size_t i = 0; i + kBlock <= x.size(); i += kBlock) {
+            dsp::SongCue cue;
+            cue.song = &song;
+            cue.step = song.stepAt(firstFrame + static_cast<double>(i), cue.stepsPerFrame);
+            fx.setSongCue(&cue);
+            const float* in[1] = {x.data() + i};
+            float* o[1] = {out.data() + i};
+            AudioBlock block{o, 1, kBlock, i};
+            fx.process(ConstAudioBlock{in, 1, kBlock, i}, block, p);
+        }
+        return out;
+    };
+    const auto check = [&](const std::vector<float>& out, double firstFrame) {
+        int seen = 0;
+        for (int k = 0; k < 12; ++k) {
+            const double start = 0.5 + 0.1 * k - firstFrame / kRate;
+            if (start < 0.05 || (start + 0.1) * kRate > static_cast<double>(out.size())) continue;
+            std::vector<float> part(out.begin() + static_cast<std::ptrdiff_t>((start + 0.04) * kRate), out.begin() + static_cast<std::ptrdiff_t>((start + 0.1) * kRate));
+            const auto level = [&](double hz) {
+                double re = 0, im = 0;
+                for (size_t i = 0; i < part.size(); ++i) {
+                    re += part[i] * std::cos(2 * kPi * hz * static_cast<double>(i) / kRate);
+                    im += part[i] * std::sin(2 * kPi * hz * static_cast<double>(i) / kRate);
+                }
+                return std::hypot(re, im);
+            };
+            const double low = level(130.81), same = level(261.63), high = level(523.25);
+            CAPTURE(k);
+            if (expected[k] > 0.0f) CHECK(high > 2.0 * std::max(low, same));
+            if (expected[k] == 0.0f) CHECK(same > 2.0 * std::max(low, high));
+            if (expected[k] < 0.0f) CHECK(low > 2.0 * std::max(same, high));
+            ++seen;
+        }
+        return seen;
+    };
+    for (const double from : {0.0, 0.83 * kRate}) {  // from the start, then as after a jump
+        CAPTURE(from);
+        dsp::SynthSequencerEffect synth;
+        synth.prepare(kRate, kBlock);
+        CHECK(check(play(synth, synthSequencer(std::vector<float>(16, 0.0f), 0.0f), from, 1.75), from) >= 8);
+        dsp::PitchSequencerEffect pitch;
+        pitch.prepare(kRate, kBlock);
+        dsp::StageParams p{};
+        p[dsp::PitchSequencerEffect::kTempo] = 90.0f;
+        p[dsp::PitchSequencerEffect::kSteps] = 16.0f;
+        p[dsp::PitchSequencerEffect::kGlide] = 1.0f;
+        p[dsp::PitchSequencerEffect::kMix] = 100.0f;
+        CHECK(check(play(pitch, p, from, 1.75), from) >= 8);
+    }
+}
+
+TEST_CASE("a song map follows the times of its bars, and its tempo outside them") {
+    dsp::SongMap song;
+    song.stepsPerFrame = 0.001;
+    song.anchors = {{1000.0, 0.0}, {3000.0, 16.0}, {4000.0, 32.0}};
+    double speed = 0.0;
+    CHECK(song.stepAt(0.0, speed) == doctest::Approx(-1.0));
+    CHECK(speed == doctest::Approx(0.001));
+    CHECK(song.stepAt(2000.0, speed) == doctest::Approx(8.0));
+    CHECK(speed == doctest::Approx(0.008));
+    CHECK(song.stepAt(3500.0, speed) == doctest::Approx(24.0));
+    CHECK(song.stepAt(5000.0, speed) == doctest::Approx(33.0));
+    CHECK(speed == doctest::Approx(0.001));
 }

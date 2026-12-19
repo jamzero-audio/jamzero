@@ -14,6 +14,14 @@ bool fail(std::string* error, const std::string& msg) {
 
 }  // namespace
 
+bool loadSequence(IFileSource& source, const PackageLimits& limits, const std::string& path, Sequence& out, std::string& text, std::string* error) {
+    std::vector<uint8_t> bytes;
+    std::string why;
+    if (!readPackageFile(source, limits, path, kMaxSequenceBytes, bytes, error)) return false;
+    text.assign(bytes.begin(), bytes.end());
+    return parseSequence(text, out, &why) || fail(error, path + ": " + why);
+}
+
 bool preparePreset(IFileSource& source, const LoadedPackage& package, size_t index, PreparedPreset& out, std::string* error,
                    guitar::ModelLoad load) {
     if (index >= package.presets.size()) return fail(error, "preset index out of range");
@@ -63,6 +71,7 @@ bool preparePresetDoc(IFileSource& source, const LoadedPackage& package, const P
         p.hasImpulse = true;
         p.impulseNormalize = doc.impulseNormalize;
     }
+    if (!doc.sequencePath.empty() && !loadSequence(source, package.limits, doc.sequencePath, p.sequence, p.sequenceText, &err)) return fail(error, err);
     out = std::move(p);
     return true;
 }
@@ -87,6 +96,7 @@ bool installPreset(guitar::GuitarChain& chain, PreparedPreset&& preset, uint32_t
                                       &err, preset.impulseNormalize)) {
         return fail(error, "impulse response: " + err);
     }
+    chain.installSong(preset.sequence.steps.empty() ? nullptr : makeSongMap(preset.sequence, sampleRate));
     chain.applyPreset(preset.settings);
     chain.reclaim();
     return true;

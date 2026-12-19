@@ -286,6 +286,35 @@ const EffectInfo kStages[static_cast<int>(dsp::StageType::Count)] = {
     // Order of dsp::RemyDriveEffect::Param
     {"remy_drive", "Remy drive", true, EffectNeeds::Nothing, 3,
      {{"Distortion", "", 0.0f, 10.0f, 0.1f, "distortion", 5.0f}, {"Filter", "", 0.0f, 10.0f, 0.1f, "filter", 3.0f}, {"Volume", "", 0.0f, 10.0f, 0.1f, "volume", 4.5f}}},
+    // Order of dsp::SynthSequencerEffect::Param; the same default pattern as the pitch sequencer
+    {"synth_sequencer", "Synth sequencer", true, EffectNeeds::Nothing, 27,
+     {{"Tempo", "BPM", 40.0f, 300.0f, 1.0f, "tempo", 125.0f},
+      {"Division", "", 0.0f, 5.0f, 1.0f, "division", 3.0f, kDivisionLabels},
+      {"Steps", "", 1.0f, 16.0f, 1.0f, "steps", 16.0f},
+      {"Synth", "%", 0.0f, 100.0f, 5.0f, "synth", 100.0f},
+      {"Snap", "", 0.0f, 10.0f, 0.5f, "snap", 2.2f},
+      {"Resonance", "", 0.0f, 10.0f, 0.5f, "resonance", 4.0f},
+      {"Cutoff", "Hz", 100.0f, 12000.0f, 50.0f, "cutoff", 8350.0f},
+      {"Decay", "ms", 5.0f, 2000.0f, 5.0f, "decay_ms", 80.0f},
+      {"Fat", "", 0.0f, 10.0f, 0.5f, "fat", 0.0f},
+      {"Punch", "", 0.0f, 10.0f, 0.5f, "punch", 0.0f},
+      {"Octaves", "dB", -12.0f, 12.0f, 0.5f, "octaves_db", 6.0f},
+      {"Step 1", "st", -24.0f, 24.0f, 1.0f, "step_1", -12.0f},
+      {"Step 2", "st", -24.0f, 24.0f, 1.0f, "step_2", 0.0f},
+      {"Step 3", "st", -24.0f, 24.0f, 1.0f, "step_3", 12.0f},
+      {"Step 4", "st", -24.0f, 24.0f, 1.0f, "step_4", 0.0f},
+      {"Step 5", "st", -24.0f, 24.0f, 1.0f, "step_5", 12.0f},
+      {"Step 6", "st", -24.0f, 24.0f, 1.0f, "step_6", 0.0f},
+      {"Step 7", "st", -24.0f, 24.0f, 1.0f, "step_7", -12.0f},
+      {"Step 8", "st", -24.0f, 24.0f, 1.0f, "step_8", 0.0f},
+      {"Step 9", "st", -24.0f, 24.0f, 1.0f, "step_9", 12.0f},
+      {"Step 10", "st", -24.0f, 24.0f, 1.0f, "step_10", 0.0f},
+      {"Step 11", "st", -24.0f, 24.0f, 1.0f, "step_11", 12.0f},
+      {"Step 12", "st", -24.0f, 24.0f, 1.0f, "step_12", 0.0f},
+      {"Step 13", "st", -24.0f, 24.0f, 1.0f, "step_13", -12.0f},
+      {"Step 14", "st", -24.0f, 24.0f, 1.0f, "step_14", 0.0f},
+      {"Step 15", "st", -24.0f, 24.0f, 1.0f, "step_15", 12.0f},
+      {"Step 16", "st", -24.0f, 24.0f, 1.0f, "step_16", 0.0f}}},
 };
 
 // The amp row with the knobs of the one kind of model that has some
@@ -599,6 +628,7 @@ const char* stageModelName(dsp::StageType type) noexcept {
         case dsp::StageType::BigFuzz: return "Big Fuzz";
         case dsp::StageType::RoundFuzz: return "Round Fuzz";
         case dsp::StageType::RemyDrive: return "Remy Drive";
+        case dsp::StageType::SynthSequencer: return "Synth Sequencer";
         default: return "";
     }
 }
@@ -626,9 +656,9 @@ int stageMainParams(dsp::StageType type) noexcept {
 }
 
 bool stageSteps(dsp::StageType type, int& countParam, int& firstStep) noexcept {
-    if (type != dsp::StageType::PitchSequencer) return false;
-    countParam = 2;  // PitchSequencerEffect::kSteps
-    firstStep = 5;   // PitchSequencerEffect::kFirstStep
+    if (type != dsp::StageType::PitchSequencer && type != dsp::StageType::SynthSequencer) return false;
+    countParam = 2;                                             // kSteps of both sequencers
+    firstStep = type == dsp::StageType::PitchSequencer ? 5 : 11;  // their kFirstStep
     return true;
 }
 

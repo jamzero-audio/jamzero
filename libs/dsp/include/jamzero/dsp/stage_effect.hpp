@@ -5,11 +5,12 @@
 
 #include "jamzero/audio_block.hpp"
 #include "jamzero/cost_model.hpp"
+#include "jamzero/dsp/song_map.hpp"
 
 namespace jamzero::dsp {
 
 // The effects a guitar chain stage can hold; None is an empty stage
-enum class StageType : uint8_t { None, Pitch, DelaySingle, DelayDual, DelayTwoTap, DelaySerial, DelayRhythm, FuzzMaker, PitchSequencer, Reverb, Ambience, Spring, Compressor, TrebleBooster, Phaser90, Chorus, Tremolo, Centaur, Equalizer, Screamer, SuperDrive, BigFuzz, RoundFuzz, DelayCrystal, RemyDrive, Count };
+enum class StageType : uint8_t { None, Pitch, DelaySingle, DelayDual, DelayTwoTap, DelaySerial, DelayRhythm, FuzzMaker, PitchSequencer, Reverb, Ambience, Spring, Compressor, TrebleBooster, Phaser90, Chorus, Tremolo, Centaur, Equalizer, Screamer, SuperDrive, BigFuzz, RoundFuzz, DelayCrystal, RemyDrive, SynthSequencer, Count };
 
 #ifndef JAMZERO_FUZZ_MAKER
 #define JAMZERO_FUZZ_MAKER 1
@@ -17,7 +18,7 @@ enum class StageType : uint8_t { None, Pitch, DelaySingle, DelayDual, DelayTwoTa
 // Whether this build has the type (the ESP32-P4 leaves the Fuzz Maker out: it does not fit its CPU)
 constexpr bool stageTypeBuilt(StageType type) noexcept { return type != StageType::FuzzMaker || JAMZERO_FUZZ_MAKER; }
 
-constexpr int kMaxStageParams = 24;
+constexpr int kMaxStageParams = 27;
 
 // Parameter values of a stage in the units of its table entry (see guitar/effect_table.hpp)
 using StageParams = std::array<float, kMaxStageParams>;
@@ -35,6 +36,8 @@ public:
     // Processes one block in place or not. A mono effect processes the first channel and copies it to the others;
     // a stereo effect (stereoOutput) reads the mean of the first two channels and writes two different ones
     virtual void process(const ConstAudioBlock& input, AudioBlock& output, const StageParams& params) noexcept = 0;
+    // Audio thread, before process(): the song the block belongs to, nullptr while none plays (only the sequencers follow it)
+    virtual void setSongCue(const SongCue* cue) noexcept { (void)cue; }
     // True when the first two output channels differ (given two channels)
     virtual bool stereoOutput() const noexcept { return false; }
     // True for an effect that treats each channel alone: given two different channels it keeps them apart, else it gets one

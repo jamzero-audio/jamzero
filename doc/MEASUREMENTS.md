@@ -622,6 +622,42 @@ was 102-105%. `estimateCost` (ASSUMED) still says 32%: below what the board meas
   blocks over per 5 s, 0 tx underruns. Noise block off: 67% mean, 50-56 over: the reduction costs about 2% there, the blocks
   over come from the model and the cabinet.
 
+### Synth sequencer
+
+Host, simulated: a guitar recorded dry (power chords at 125 BPM, two takes) through the whole chain against the chords of a live
+recording of the Map of the Problematique intro. Cost = sqrt(0.25 x the note's + 0.75 x the chords' mean squared difference in dB, 24 bands x 12 moments
+of a step x 3 kinds of step) + 0.5 x the difference of how far the partials stand out + 0.15 and 0.35 x the error of the snap. On the second take:
+7.56 for the settings found by ear (Big Fuzz, the stage at synth 100%, cutoff 8350 Hz, D4 Lead at gain 3.6), 7.16 for a fit started from them (on the
+first take), 8.06 with Fat at 3 (the lows of the high steps go from -3.8 to -0.7 dB), 8.17 for a fit before a D3 Drive. Punch at 6: the 8 ms before
+a step go from -0.5 to -1.5 dB under its middle after the amp. A first series of fits is void: the render tool applied the preset before the amp model
+was installed, so the model ran with its own knobs. One guitar, one recording.
+
+Board B without a card nor a room (live firmware, preset MOTP Synth: V4 Crunch FIR amp, EQ, reverb; guitar played, three 5 s status lines
+each): audio core at 82.4% mean with everything, 66-68% without the stage, 69.5% without the reverb, 54% without either: about 16% for the stage and
+13% for the reverb. 8-15 blocks over per 5 s with everything (23-31 in an earlier run with the guitar nearly silent, with 0 tx underruns), 1-6 without
+one of the two. The pitch sequencer in a preset of the same shape (V4 Fuzz): 78% mean, 0-19 over.
+
+The stage with Fat, Punch and Octaves (same board, Fat and Punch at 0, guitar played, four 5 s status lines each): synth sequencer, D4 Lead
+FIR amp, EQ and reverb, 84-87% mean, worst block 139% once settled (165% right after the preset change), 21-57 blocks over per 5 s, one tx underrun in
+the window of each preset change and none after. Not measured with a Big Fuzz before it (its 17.5% would not fit). The cost of the stage alone was not
+measured again.
+
+### Songs and sequence files
+
+On the host, the whole node offline with a 264 s MP3 (160 kbit/s constant, 44.1 kHz) and its sequence of 2144 steps, a
+held C2 in, a Big Fuzz-less high-gain FIR amp after the synth sequencer:
+
+- Player: the place reported equals the frames heard over the whole file and after a jump to 100 s; 0 underruns.
+- Steps read back from the output: 2105 of 2144 as written, 486 of 498 after the jump. Those listed were all steps at -12, where the
+  direct voice covers the low one for this reading.
+- Where the steps fall, by the change of spectrum around the grid (20 ms windows, bars 23 to 84): ours +3.8 ms, the guitar of the
+  recording +4.6 ms, the backing track without the guitar +3.4 ms: within 1 ms of each other. With 30 ms windows: +3.5, +3.8, -0.3 ms.
+- `song_sync.py` on that file: 125.022 BPM, the grid held within 5 ms over the file. The attacks alone put it 9 ms late, against the
+  steps of the guitar: that constant is removed, and is ASSUMED for other songs.
+- MP3 jumps: sample for sample the straight decode in three fixtures of constant bitrate (15 jumps).
+
+Not measured: the cost of the MP3 decoder and of the card beside this chain on the P4, the timing on the board.
+
 ### Compressor
 
 Host, 48 kHz, 64-frame blocks, synthetic tones (`test_stages`): two steady notes 24 dB apart come out 13.6 dB apart at

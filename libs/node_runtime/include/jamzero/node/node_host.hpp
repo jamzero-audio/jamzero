@@ -5,6 +5,7 @@
 #include <mutex>
 #include <vector>
 
+#include "jamzero/config/sequence.hpp"
 #include "jamzero/guitar/guitar_chain.hpp"
 #include "jamzero/node/audio_node.hpp"
 #include "jamzero/node/fading_output.hpp"
@@ -19,6 +20,9 @@ struct NodeInstance {
     std::unique_ptr<AudioNode> node;
     domain::DeviceMode mode = domain::DeviceMode::Audio;
     std::string room;
+    // The sequence the chain follows and its text as read last (control side, under the controller's lock)
+    config::Sequence sequence;
+    std::string sequenceText;
     uint64_t seq = 0;  // assigned on activation
 };
 

@@ -13,6 +13,7 @@ add_library(jamzero_dsp STATIC
     src/pitch_shifter.cpp
     src/pitch_effect.cpp
     src/pitch_sequencer_effect.cpp
+    src/synth_sequencer_effect.cpp
     src/delay_effect.cpp
     src/reverb_effect.cpp
     src/spring_reverb_effect.cpp
@@ -27,6 +28,7 @@ add_library(jamzero_dsp STATIC
     src/big_fuzz_effect.cpp
     src/remy_drive_effect.cpp
     src/round_fuzz_effect.cpp
+    src/song_map.cpp
     src/stage_slot.cpp
     src/stage_registry.cpp
     src/rate_converter.cpp

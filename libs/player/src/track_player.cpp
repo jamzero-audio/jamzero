@@ -1,6 +1,7 @@
 #include "jamzero/player/track_player.hpp"
 
 #include <algorithm>
+#include <cmath>
 
 #include "jamzero/player/mp3_stream.hpp"
 
@@ -99,6 +100,9 @@ void TrackPlayer::startNextLocked() {
         baseFrames_ = durationFrames_ > 0 ? std::min(seekFrames_, durationFrames_) : seekFrames_;
         cur_->seek(baseFrames_ * info.sampleRate / cfg_.sampleRate);
     }
+    startFrame_.store(baseFrames_, std::memory_order_relaxed);
+    startExact_.store(!pendingSeek_ || cur_->exact(), std::memory_order_relaxed);
+    loopHead_.store(0, std::memory_order_relaxed);
     pendingSeek_ = false;
     reuse_ = false;
     durationExact_ = info.totalExact;
@@ -127,7 +131,10 @@ bool TrackPlayer::pumpOneFrameLocked() {
     if (samples == 0 && loop_ && cur_->seek(0)) {
         // The resampler keeps its history: the start follows the end without a seam
         samples = cur_->decode(pcm_.data());
-        if (samples > 0) ++loops_;
+        if (samples > 0) {
+            ++loops_;
+            loopHead_.store(head_.load(std::memory_order_relaxed), std::memory_order_relaxed);  // seen with the frames pushed next
+        }
     }
     if (samples == 0) {
         const size_t tail = resampler_.flush(out_.data());
@@ -192,6 +199,7 @@ TrackStatus TrackPlayer::status() const {
 }
 
 void TrackPlayer::read(AudioBlock& out) noexcept {
+    blockPlayed_ = false;
     const uint32_t ctrl = ctrl_.load(std::memory_order_acquire);
     const uint32_t epoch = ctrl >> 1;
     const bool want = (ctrl & 1u) != 0;
@@ -202,6 +210,8 @@ void TrackPlayer::read(AudioBlock& out) noexcept {
         played_.store(0, std::memory_order_relaxed);
         gain_ = 0.0f;
         primed_ = false;
+        origin_ = static_cast<int64_t>(tail_.load(std::memory_order_relaxed)) - static_cast<int64_t>(startFrame_.load(std::memory_order_relaxed));
+        placeKnown_ = startExact_.load(std::memory_order_relaxed);
         ack_.store(epoch, std::memory_order_release);
     }
     const uint32_t frames = out.frames;
@@ -211,6 +221,7 @@ void TrackPlayer::read(AudioBlock& out) noexcept {
         for (uint32_t c = 0; c < out.channelCount; ++c) std::fill_n(out.channels[c], frames, 0.0f);
     };
     if (!want && gain_ <= 0.0f) {
+        levelNow_ = level_.load(std::memory_order_relaxed);  // unheard: the next track starts at its level
         silence();
         silent_.store(true, std::memory_order_release);
         return;
@@ -225,23 +236,39 @@ void TrackPlayer::read(AudioBlock& out) noexcept {
     // A block is consumed whole, except the last one of a track
     const uint32_t n = primed_ && (avail >= frames || (eof && avail > 0)) ? static_cast<uint32_t>(std::min<uint64_t>(avail, frames)) : 0;
 
+    const uint64_t loopHead = loopHead_.load(std::memory_order_relaxed);
+    if (loopHead != 0 && tail >= loopHead) {
+        origin_ = static_cast<int64_t>(loopHead);
+        placeKnown_ = true;
+    }
+    blockPlace_ = static_cast<int64_t>(tail) - origin_;
+    blockPlayed_ = n > 0;
+
     const float step = 1.0f / static_cast<float>(cfg_.fadeFrames);
     constexpr float kScale = 1.0f / 32768.0f;
     float g = gain_;
+    // A change of level glides over about 20 ms
+    const float level = level_.load(std::memory_order_relaxed);
+    const float glide = std::min(1.0f, static_cast<float>(frames) / (0.02f * static_cast<float>(cfg_.sampleRate)));
+    const float levelEnd = std::fabs(level - levelNow_) < 1e-4f ? level : levelNow_ + glide * (level - levelNow_);
+    const float levelStep = (levelEnd - levelNow_) / static_cast<float>(frames);
+    float v = levelNow_;
     for (uint32_t i = 0; i < frames; ++i) {
         g = want ? std::min(1.0f, g + step) : std::max(0.0f, g - step);
         float l = 0.0f;
         float r = 0.0f;
         if (i < n) {
             const size_t slot = static_cast<size_t>((tail + i) & mask_) * 2;
-            l = ring_[slot] * kScale * g;
-            r = ring_[slot + 1] * kScale * g;
+            l = ring_[slot] * kScale * g * v;
+            r = ring_[slot + 1] * kScale * g * v;
         }
+        v += levelStep;
         if (left) left[i] = l;
         if (right) right[i] = r;
     }
     for (uint32_t c = 2; c < out.channelCount; ++c) std::fill_n(out.channels[c], frames, 0.0f);
     gain_ = g;
+    levelNow_ = levelEnd;
 
     tail += n;
     tail_.store(tail, std::memory_order_release);
@@ -253,6 +280,11 @@ void TrackPlayer::read(AudioBlock& out) noexcept {
             underruns_.fetch_add(1, std::memory_order_relaxed);
         }
     }
+}
+
+bool TrackPlayer::playhead(double& frame) const noexcept {
+    frame = static_cast<double>(blockPlace_);
+    return blockPlayed_ && placeKnown_;
 }
 
 }  // namespace jamzero::player

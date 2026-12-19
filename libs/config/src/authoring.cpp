@@ -46,6 +46,7 @@ std::string serializePreset(const PresetDoc& doc) {
         j["cabinet"]["path"] = doc.impulsePath;
         j["cabinet"]["normalize"] = doc.impulseNormalize;
     }
+    if (!doc.sequencePath.empty()) j["sequence"] = {{"path", doc.sequencePath}, {"autoplay", doc.sequenceAutoplay}};
     j["input_trim_db"] = shortNumber(s.inputTrimDb);
     j["output_gain_db"] = shortNumber(s.outputGainDb);
     j["noise"] = {{"reduction", shortNumber(s.noise.reduction)}, {"mains_hz", shortNumber(s.noise.mainsHz)}};

@@ -96,6 +96,7 @@ void StageSlot::process(const ConstAudioBlock& input, AudioBlock& output) noexce
         active_->reset();
         innerActive_ = true;
     }
+    active_->setSongCue(cue_);
     readParams(active_->type(), cache_);  // keeps the last values while another type owns the slot's parameters
     const bool effectStereo = channels >= 2 && (active_->stereoOutput() || (stereoIn && active_->perChannel()));
     const uint32_t ran = active_->perChannel() && !effectStereo ? 1 : channels;  // channels the effect runs on

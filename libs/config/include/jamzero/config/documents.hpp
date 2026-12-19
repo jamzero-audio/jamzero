@@ -111,6 +111,8 @@ struct PresetDoc {
     std::string modelPath;  // empty = no amplifier model
     std::string impulsePath;  // empty = no cabinet
     bool impulseNormalize = false;
+    std::string sequencePath;  // song the sequencers follow (see sequence.hpp); empty = none
+    bool sequenceAutoplay = true;  // its audio file plays when the preset is chosen
     guitar::GuitarPreset settings;  // trim, gate, enabled processors, EQ, output gain
 };
 

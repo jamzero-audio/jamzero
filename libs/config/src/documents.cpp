@@ -430,7 +430,7 @@ void parseStages(const Node& parent, const char* key, guitar::StageList& out) {
 bool parsePreset(std::string_view text, const PackageLimits& limits, PresetDoc& out, std::string* error) {
     return parseDocument(text, limits, error, [&](const Node& root) {
         root.expectObject({"schema_version", "id", "name", "model", "input_trim_db", "output_gain_db", "noise", "gate", "cabinet",
-                           "processors", "eq", "stages"});
+                           "processors", "eq", "stages", "sequence"});
         checkSchemaVersion(root);
         PresetDoc p;
         p.schemaVersion = kSchemaVersion;
@@ -464,6 +464,13 @@ bool parsePreset(std::string_view text, const PackageLimits& limits, PresetDoc& 
             cab.expectObject({"path", "normalize"});
             p.impulsePath = checkedPath(cab, "path", limits, ".wav");
             p.impulseNormalize = cab.boolean("normalize", false);
+        }
+
+        if (root.has("sequence")) {
+            const Node sequence = root.child("sequence");
+            sequence.expectObject({"path", "autoplay"});
+            p.sequencePath = checkedPath(sequence, "path", limits, ".seq");
+            p.sequenceAutoplay = sequence.boolean("autoplay", true);
         }
 
         guitar::GuitarPreset& s = p.settings;

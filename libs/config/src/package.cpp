@@ -26,8 +26,8 @@ bool readPackageFile(IFileSource& source, const PackageLimits& limits, const std
     };
     std::string why;
     if (!validatePackagePath(path, limits.maxPathLength, &why)) return fail(why);
-    if (!hasExtension(path, ".json") && !hasExtension(path, ".wav") && !hasExtension(path, ".nam")) {
-        return fail("only .json, .nam and .wav files are allowed in a package");
+    if (!hasExtension(path, ".json") && !hasExtension(path, ".wav") && !hasExtension(path, ".nam") && !hasExtension(path, ".seq")) {
+        return fail("only .json, .nam, .seq and .wav files are allowed in a package");
     }
     std::string err;
     if (!source.read(path, maxBytes, out, &err)) return fail(err.empty() ? "cannot read file" : err);

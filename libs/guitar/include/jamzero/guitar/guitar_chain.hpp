@@ -16,6 +16,8 @@
 #include "jamzero/dsp/stage_effect.hpp"
 #include "jamzero/dsp/stage_slot.hpp"
 #include "jamzero/guitar/neural_amp.hpp"
+#include "jamzero/handoff.hpp"
+#include "jamzero/playhead.hpp"
 
 namespace jamzero::guitar {
 
@@ -72,6 +74,7 @@ public:
     }
 
     explicit GuitarChain(const dsp::ConvolverConfig& convolver = defaultCabinetConfig());
+    ~GuitarChain() override;
 
     // Allocates every stage (not real-time safe)
     void prepare(uint32_t sampleRate, uint32_t maxBlockSize) override;
@@ -93,8 +96,16 @@ public:
         return cab_.setImpulseResponse(ir, length, irSampleRate, error, normalize);
     }
 
-    // Frees replaced models, impulse responses and effects
+    // The player whose place the sequencers follow; set before audio starts, outlives the chain
+    void setPlayhead(const IPlayhead* playhead) noexcept { playhead_ = playhead; }
+    // The song the sequencers follow while its file plays (nullptr: none)
+    bool installSong(std::unique_ptr<dsp::SongMap> song) { return songs_.publish(song ? std::move(song) : std::make_unique<dsp::SongMap>()); }
+    // Whether the file the player has is that song's
+    void setSongPlaying(bool playing) noexcept { songPlaying_.store(playing, std::memory_order_relaxed); }
+
+    // Frees replaced models, impulse responses, effects and songs
     void reclaim() {
+        songs_.reclaim();
         amp_.reclaim();
         cab_.reclaim();
         for (auto& slot : slots_) slot.reclaim();
@@ -125,9 +136,17 @@ private:
     std::array<dsp::StageSlot, 2 * kMaxStagesPerZone> slots_;  // pre stages first, then post stages
     dsp::Gain outputGain_{0.0f};
 
+    // Audio thread: the cue of this block, nullptr when no song plays
+    const dsp::SongCue* songCue() noexcept;
     void applyStages(const StageList& list, size_t firstSlot);
     // Audio thread: updates the following gain from the power of a block before the stages and after the amp
     void measureFollowingGain(const float* x, float before, uint32_t frames) noexcept;
+
+    Handoff<dsp::SongMap> songs_;
+    dsp::SongMap* song_ = nullptr;  // audio thread only; owned
+    dsp::SongCue cue_;                    // audio thread only
+    const IPlayhead* playhead_ = nullptr;
+    std::atomic<bool> songPlaying_{false};
 
     uint32_t sampleRate_ = 48000;
     uint32_t maxBlock_ = 64;

@@ -25,6 +25,8 @@ public:
 
     // Audio thread: whether the first two channels of the next block differ (a mono effect then gets their mean)
     void setStereoInput(bool stereo) noexcept { stereoIn_ = stereo; }
+    // Audio thread: the song the next block belongs to (nullptr: none); valid until that block is processed
+    void setSongCue(const SongCue* cue) noexcept { cue_ = cue; }
     // Audio thread: whether the first two channels of the last processed block differ
     bool stereoOutput() const noexcept { return stereoOut_; }
 
@@ -50,6 +52,7 @@ private:
     bool innerActive_ = false;
     bool stereoIn_ = false, stereoOut_ = false;  // audio thread only
     StageParams cache_{};
+    const SongCue* cue_ = nullptr;  // audio thread only
 
     std::atomic<bool> enabled_{false};
     std::atomic<uint8_t> paramsType_{static_cast<uint8_t>(StageType::None)};

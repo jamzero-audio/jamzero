@@ -8,6 +8,7 @@
 
 #include "jamzero/config/file_source.hpp"
 #include "jamzero/config/package.hpp"
+#include "jamzero/config/prepared_preset.hpp"
 #include "jamzero/dsp/stage_effect.hpp"
 #include "jamzero/node/mode_profile.hpp"
 #include "jamzero/node/node_host.hpp"
@@ -53,6 +54,10 @@ struct ControllerSettings {
     // The jitter buffer's depth measured on the link (AooSessionConfig::adaptiveLatency). AoO stamps its pings with the
     // computer's clock, not the simulated one: the simulator turns it off so a run gives the same output every time
     bool adaptiveLatency = true;
+    // The sequence file of the preset is read again every second, so an edit is heard while the song plays (a computer; a device
+    // reads it again when the song starts). onSequence tells each change: its error, or empty when it was taken
+    bool watchSequence = false;
+    std::function<void(const std::string& path, const std::string& error)> onSequence;
     // Random numbers for new room codes; empty: the platform's cryptographic random source
     std::function<uint32_t()> random;
     // Whether the network link is up (any thread; called from the network thread): down, a node in a room reports NoLink
@@ -152,6 +157,15 @@ private:
     domain::CommandStatus savePreset(const domain::Command& command, const std::shared_ptr<NodeInstance>& current);
     // Starts or stops the backing track
     domain::CommandStatus playTrack(const domain::Command& command);
+    // Keeps the sequence of a preset just installed
+    void takeSequence(NodeInstance& instance, config::PreparedPreset& prepared);
+    // Reads the sequence file again and hands it to the chain when its text changed; a broken one leaves the old one playing
+    void reloadSequence(NodeInstance& instance);
+    // The sequencers of the chain follow the player only while it has the audio file of the sequence,
+    // which then plays at the level the sequence gives
+    void followSong(NodeInstance& instance);
+    // After a preset was chosen: starts its song, or stops the one of the preset before
+    void startSong(const std::shared_ptr<NodeInstance>& current, const std::string& previousFile);
     domain::CommandStatus stopTrack();
     // Jumps inside the running track
     domain::CommandStatus seekTrack(const domain::Command& command);
@@ -213,6 +227,7 @@ private:
     config::PackageReport report_;
     std::string lastError_;
     float guardPending_ = 0.0f;  // what the stages accepted in the last 2 s add, which the smoothed load may not show yet
+    uint64_t sequenceReadAt_ = 0;  // clock time the watched sequence was last looked at (under mutex_)
     uint64_t guardAt_ = 0;       // clock time of the last stage accepted
     ControllerStats stats_;
 };

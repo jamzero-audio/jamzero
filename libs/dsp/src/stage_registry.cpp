@@ -19,6 +19,7 @@
 #include "jamzero/dsp/round_fuzz_effect.hpp"
 #include "jamzero/dsp/screamer_effect.hpp"
 #include "jamzero/dsp/spring_reverb_effect.hpp"
+#include "jamzero/dsp/synth_sequencer_effect.hpp"
 #include "jamzero/dsp/treble_booster_effect.hpp"
 #include "jamzero/dsp/tremolo_effect.hpp"
 
@@ -70,6 +71,7 @@ std::unique_ptr<StageEffect> makeStageEffect(StageType type) {
         case StageType::SuperDrive: return std::make_unique<ScreamerEffect>(ScreamerEffect::Kind::SuperDrive);
         case StageType::BigFuzz: return std::make_unique<BigFuzzEffect>();
         case StageType::RemyDrive: return std::make_unique<RemyDriveEffect>();
+        case StageType::SynthSequencer: return std::make_unique<SynthSequencerEffect>();
         case StageType::RoundFuzz: return std::make_unique<RoundFuzzEffect>();
         default: return std::make_unique<NullEffect>();
     }

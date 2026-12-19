@@ -10,7 +10,7 @@ namespace jamzero::dsp {
 
 // Pitch sequencer (ported from the motp project): one shifted voice whose interval steps through a pattern of up to 16 steps at a
 // tempo, gliding from one to the next, mixed with the dry signal. The node has no host clock, so the tempo is a parameter and the
-// pattern runs free from the moment the stage starts.
+// pattern runs free from the moment the stage starts; while a song plays its steps and their timing are the song's.
 class PitchSequencerEffect final : public StageEffect {
 public:
     // Parameter indexes: tempo (BPM), division (index of kDivisions), number of steps, glide (ms), mix (%), then the steps (semitones)
@@ -24,6 +24,7 @@ public:
     void prepare(uint32_t sampleRate, uint32_t maxBlockSize) override;
     void reset() noexcept override;
     void process(const ConstAudioBlock& input, AudioBlock& output, const StageParams& params) noexcept override;
+    void setSongCue(const SongCue* cue) noexcept override { cue_ = cue; }
     CostEstimate estimateCost() const override;
 
     // Step playing now (0-based)
@@ -44,6 +45,8 @@ private:
     float slope_ = 0.0f;        // semitones per sample of the glide towards it
     int step_ = 0;
     bool first_ = true;
+    const SongCue* cue_ = nullptr;  // of the next block
+    bool following_ = false;        // the last block followed a song
 };
 
 }  // namespace jamzero::dsp

@@ -18,6 +18,8 @@ constexpr size_t kReadBytes = 8 * 1024;
 constexpr uint32_t kMaxFrameBytes = 1441;
 // Frames decoded and dropped after a jump (bit reservoir and overlap warm-up)
 constexpr uint32_t kSeekWarmFrames = 2;
+// The same before an exact jump: the bit reservoir (511 bytes at most) and the overlap are then whole at the frame wanted
+constexpr uint32_t kExactWarmFrames = 4;
 
 uint32_t beU32(const uint8_t* p) { return (uint32_t{p[0]} << 24) | (uint32_t{p[1]} << 16) | (uint32_t{p[2]} << 8) | p[3]; }
 
@@ -39,6 +41,12 @@ struct Mp3Stream::Impl {
     uint8_t toc[100] = {};    // position in 1/256 of the stream for each percent of the duration
     uint64_t tocBytes = 0;    // stream size the table is relative to
     uint32_t spf = 1152;
+    uint32_t hz = 0;
+    uint32_t constantKbps = 0;  // bitrate of a file of constant bitrate, 0 = variable
+    uint32_t skip = 0;          // samples to drop from the next frame (an exact jump lands inside it)
+
+    // Where the nth audio frame starts in a file of constant bitrate (its padding keeps it within a byte)
+    uint64_t frameOffset(uint64_t n) const { return firstFrame + n * spf * 125 * constantKbps / hz; }
 
     // Moves the unread bytes to the front and tops the buffer up from the file
     void refill() {
@@ -74,6 +82,8 @@ bool Mp3Stream::open(config::IFileSource& source, const std::string& path, std::
     s.pos = s.have = 0;
     s.fileOffset = 0;
     s.eof = false;
+    s.skip = 0;
+    exact_ = true;
     s.refill();
     auto fail = [&](const char* why) {
         if (error) *error = path + ": " + why;
@@ -113,6 +123,7 @@ bool Mp3Stream::open(config::IFileSource& source, const std::string& path, std::
     const size_t sideInfo = mpeg1 ? (mono ? 17 : 32) : (mono ? 9 : 17);
     const size_t tag = fi.frame_offset + 4 + ((frame[1] & 1) ? 0 : 2) + sideInfo;
     bool skipFirst = false;
+    bool variable = false;
     if (tag + 12 <= s.have && (std::memcmp(frame + (tag - fi.frame_offset), "Xing", 4) == 0 || std::memcmp(frame + (tag - fi.frame_offset), "Info", 4) == 0)) {
         const uint8_t* x = s.buf.data() + tag;
         const uint32_t flags = beU32(x + 4);
@@ -131,6 +142,7 @@ bool Mp3Stream::open(config::IFileSource& source, const std::string& path, std::
             s.hasToc = s.tocBytes > 0;
         }
         skipFirst = true;
+        variable = x[0] == 'X';  // "Info" marks a constant bitrate
     }
     uint64_t fileSize = 0;
     if (!source.fileSize(path, fileSize)) fileSize = audioStart + s.have;
@@ -140,12 +152,14 @@ bool Mp3Stream::open(config::IFileSource& source, const std::string& path, std::
         if (fi.bitrate_kbps > 0) info_.totalSamples = audioBytes * 8 * fi.hz / (uint64_t{static_cast<uint32_t>(fi.bitrate_kbps)} * 1000);
     }
     s.spf = spf;
+    s.hz = info_.sampleRate;
+    s.constantKbps = variable || fi.bitrate_kbps <= 0 ? 0 : static_cast<uint32_t>(fi.bitrate_kbps);
     s.streamStart = audioStart + fi.frame_offset;
-    s.firstFrame = audioStart + fi.frame_offset + (skipFirst ? static_cast<uint64_t>(fi.frame_bytes) : 0);
+    s.firstFrame = audioStart + fi.frame_offset + (skipFirst ? static_cast<uint64_t>(fi.frame_bytes - fi.frame_offset) : 0);  // frame_bytes counts the offset
     s.audioBytes = fileSize > s.firstFrame ? fileSize - s.firstFrame : 0;
 
     mp3dec_init(&s.dec);
-    s.pos = fi.frame_offset + (skipFirst ? fi.frame_bytes : 0);
+    s.pos = skipFirst ? fi.frame_bytes : fi.frame_offset;
     open_ = true;
     return true;
 }
@@ -155,6 +169,12 @@ bool Mp3Stream::seek(uint64_t sampleFrame) {
     Impl& s = *impl_;
     const uint64_t total = info_.totalSamples;
     if (total > 0 && sampleFrame > total) sampleFrame = total;
+    s.skip = 0;
+    if (sampleFrame > 0 && s.constantKbps > 0 && seekConstant(sampleFrame)) {
+        exact_ = true;
+        return true;
+    }
+    exact_ = sampleFrame == 0;
     uint64_t offset = s.firstFrame;
     if (sampleFrame > 0 && total > 0) {
         if (s.hasToc) {
@@ -186,6 +206,32 @@ bool Mp3Stream::seek(uint64_t sampleFrame) {
     return true;
 }
 
+bool Mp3Stream::seekConstant(uint64_t sampleFrame) {
+    Impl& s = *impl_;
+    const uint64_t frame = sampleFrame / s.spf;
+    const uint64_t first = frame > kExactWarmFrames ? frame - kExactWarmFrames : 0;
+    const uint64_t from = first > 0 ? s.frameOffset(first) - 1 : s.firstFrame;
+    s.pos = s.have = 0;
+    s.fileOffset = from;
+    s.eof = false;
+    mp3dec_init(&s.dec);
+    std::vector<int16_t> scratch(kMp3MaxFrameSamples * 2);
+    for (uint64_t n = first; n < frame; ++n) {
+        if (s.have - s.pos < kMaxFrameBytes * 4 && !s.eof) s.refill();
+        mp3dec_frame_info_t fi;
+        mp3dec_decode_frame(&s.dec, s.buf.data() + s.pos, static_cast<int>(s.have - s.pos), scratch.data(), &fi);
+        if (fi.frame_bytes == 0) return true;  // the end of the file
+        if (n == first) {
+            const uint64_t found = from + s.pos + static_cast<uint64_t>(fi.frame_offset);
+            const uint64_t expected = s.frameOffset(first);
+            if (found + 2 < expected || found > expected + 2) return false;  // the bitrate is not constant after all
+        }
+        s.pos += static_cast<size_t>(fi.frame_bytes);
+    }
+    s.skip = static_cast<uint32_t>(sampleFrame - frame * s.spf);
+    return true;
+}
+
 uint32_t Mp3Stream::decode(int16_t* pcm) {
     if (!open_) return 0;
     Impl& s = *impl_;
@@ -203,7 +249,16 @@ uint32_t Mp3Stream::decode(int16_t* pcm) {
             s.pos = s.have;  // no frame in a full buffer: skip it all
             continue;
         }
-        if (samples > 0 && static_cast<uint32_t>(fi.channels) == info_.channels) return static_cast<uint32_t>(samples);
+        if (samples > 0 && static_cast<uint32_t>(fi.channels) == info_.channels) {
+            uint32_t count = static_cast<uint32_t>(samples);
+            const uint32_t drop = std::min(s.skip, count - 1);
+            s.skip = 0;
+            if (drop > 0) {
+                count -= drop;
+                std::memmove(pcm, pcm + static_cast<size_t>(drop) * info_.channels, static_cast<size_t>(count) * info_.channels * sizeof(int16_t));
+            }
+            return count;
+        }
     }
 }
 

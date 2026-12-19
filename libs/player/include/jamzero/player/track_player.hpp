@@ -11,6 +11,7 @@
 #include "jamzero/config/file_source.hpp"
 #include "jamzero/player/decoder.hpp"
 #include "jamzero/player/resampler.hpp"
+#include "jamzero/playhead.hpp"
 
 namespace jamzero::player {
 
@@ -37,7 +38,7 @@ struct TrackStatus {
 };
 
 // Plays one MP3 or WAV track at a time on demand: control thread decodes into a ring, the audio thread only reads it
-class TrackPlayer final : public IAudioInput {
+class TrackPlayer final : public IAudioInput, public IPlayhead {
 public:
     // Allocates the ring; call before audio starts
     bool configure(const TrackPlayerConfig& config);
@@ -51,6 +52,8 @@ public:
     // Jumps to a position (output frames, clamped to the duration) in the running or starting track; the audio fades out and
     // back in. False when no track is playing
     bool seek(uint64_t positionFrames);
+    // Level of what plays (linear), glided; any thread
+    void setLevel(float level) noexcept { level_.store(level, std::memory_order_relaxed); }
     // Decodes and resamples ahead of the audio thread; call every few milliseconds, cheap when the ring is full
     void service();
     TrackStatus status() const;
@@ -59,6 +62,8 @@ public:
     // Audio side: stereo float output, lock-free
     uint32_t channelCount() const noexcept override { return 2; }
     void read(AudioBlock& out) noexcept override;
+    // Place in the file of the block read last, counted on the samples played (jumps, loops and underruns included)
+    bool playhead(double& frame) const noexcept override;
 
 private:
     // Makes the staged track current and tells the audio thread to drop what is left in the ring
@@ -81,11 +86,20 @@ private:
     std::atomic<bool> finished_{false};
     std::atomic<uint64_t> played_{0};
     std::atomic<uint64_t> underruns_{0};
+    std::atomic<uint64_t> startFrame_{0};  // place in the file the epoch starts at
+    std::atomic<bool> startExact_{true};
+    std::atomic<float> level_{1.0f};
+    std::atomic<uint64_t> loopHead_{0};    // head where the file last started over, 0 = not yet
 
     // Audio thread only
     uint32_t seen_ = 0;
     float gain_ = 0.0f;
+    float levelNow_ = 1.0f;
     bool primed_ = false;
+    int64_t origin_ = 0;       // ring frame where the file starts
+    int64_t blockPlace_ = 0;   // place in the file of the last block
+    bool placeKnown_ = false;  // the place of the epoch is exact
+    bool blockPlayed_ = false;
 
     // Control side, under mutex_
     mutable std::mutex mutex_;

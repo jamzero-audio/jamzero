@@ -5,6 +5,7 @@
 #include <vector>
 
 #include "jamzero/config/package.hpp"
+#include "jamzero/config/sequence.hpp"
 #include "jamzero/config/wav_ir.hpp"
 #include "jamzero/guitar/guitar_chain.hpp"
 #include "jamzero/guitar/neural_model.hpp"
@@ -20,7 +21,12 @@ struct PreparedPreset {
     bool hasImpulse = false;
     ImpulseResponse impulse;
     bool impulseNormalize = false;
+    Sequence sequence;         // no steps when the preset has none
+    std::string sequenceText;  // as read
 };
+
+// Reads and parses a sequence file; `text` gets what was read
+bool loadSequence(IFileSource& source, const PackageLimits& limits, const std::string& path, Sequence& out, std::string& text, std::string* error);
 
 // Loads the model and impulse response of preset `index` (hashes are checked again); control thread only. `load` Check
 // validates and costs the model without making it playable (the package check: no calibration, no filter design)
@@ -31,7 +37,7 @@ bool preparePresetDoc(IFileSource& source, const LoadedPackage& package, const P
                       guitar::ModelLoad load = guitar::ModelLoad::Run);
 
 // Installs a prepared preset into a running chain. Everything is checked before the chain is touched, so a
-// failure leaves the previous sound unchanged. The chain must have been prepared at `sampleRate`.
+// failure leaves the previous sound unchanged; the sequence stays in `preset` for the caller. The chain must have been prepared at `sampleRate`.
 bool installPreset(guitar::GuitarChain& chain, PreparedPreset&& preset, uint32_t sampleRate, std::string* error);
 
 }  // namespace jamzero::config

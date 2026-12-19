@@ -28,6 +28,8 @@ public:
     virtual const StreamInfo& info() const = 0;
     // Jumps to a frame at the file rate; the next decode() continues from there
     virtual bool seek(uint64_t sampleFrame) = 0;
+    // Whether the last jump landed on the very sample asked for (an MP3 of variable bitrate: only near it)
+    virtual bool exact() const { return true; }
     // Decodes the next frames into interleaved int16 (room for kMaxDecodeFrames * 2); returns frames, 0 at the end
     virtual uint32_t decode(int16_t* pcm) = 0;
 };

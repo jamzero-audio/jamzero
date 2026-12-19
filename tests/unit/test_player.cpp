@@ -624,3 +624,96 @@ TEST_CASE("TrackPlayer seek is smooth on music and a new track cancels a pending
     CHECK(rig.player.status().path == "tracks/mono_48k.mp3");
     CHECK(rig.player.status().positionFrames < 4000);
 }
+
+TEST_CASE("Mp3Stream lands on the very sample in a file of constant bitrate and says when it cannot") {
+    config::MemoryFileSource src = makeSource();
+    int exact = 0;
+    for (const char* file : {"tracks/sweep_cbr.mp3", "tracks/mono_48k.mp3", "tracks/stereo_44k.mp3", "tracks/sweep_vbr.mp3"}) {
+        CAPTURE(file);
+        Mp3Stream stream;
+        REQUIRE(stream.open(src, file, nullptr));
+        const uint32_t channels = stream.info().channels;
+        const std::vector<int16_t> whole = decodeAll(stream);
+        for (const uint64_t at : {uint64_t{1}, uint64_t{1151}, uint64_t{9000}, uint64_t{20001}, stream.info().totalSamples * 3 / 4}) {
+            CAPTURE(at);
+            REQUIRE(stream.seek(at));
+            if (!stream.exact()) continue;
+            ++exact;
+            const std::vector<int16_t> rest = decodeAll(stream);
+            REQUIRE(rest.size() == whole.size() - at * channels);
+            CHECK(std::equal(rest.begin(), rest.end(), whole.begin() + static_cast<std::ptrdiff_t>(at * channels)));
+        }
+        if (std::string(file).find("vbr") != std::string::npos) CHECK_FALSE(stream.exact());
+        REQUIRE(stream.seek(0));
+        CHECK(stream.exact());
+    }
+    CHECK(exact == 15);
+}
+
+namespace {
+
+// A 48 kHz mono 16-bit WAV whose sample i is i % 30000: what is heard tells the place in the file
+std::vector<uint8_t> countingWav(uint32_t frames) {
+    std::vector<uint8_t> w;
+    auto u32 = [&](uint32_t v) { for (int i = 0; i < 4; ++i) w.push_back(static_cast<uint8_t>(v >> (8 * i))); };
+    auto u16 = [&](uint32_t v) { for (int i = 0; i < 2; ++i) w.push_back(static_cast<uint8_t>(v >> (8 * i))); };
+    auto tag = [&](const char* t) { w.insert(w.end(), t, t + 4); };
+    tag("RIFF"); u32(36 + frames * 2); tag("WAVE"); tag("fmt "); u32(16); u16(1); u16(1); u32(48000); u32(96000); u16(2); u16(16); tag("data"); u32(frames * 2);
+    for (uint32_t i = 0; i < frames; ++i) u16(i % 30000);
+    return w;
+}
+
+}  // namespace
+
+TEST_CASE("TrackPlayer's playhead is the place of the block heard, across jumps and loops") {
+    config::MemoryFileSource src;
+    constexpr uint32_t kFrames = 60000;
+    src.add("tracks/count.wav", countingWav(kFrames));
+    Rig rig;
+    double frame = 0.0;
+    int checked = 0;
+    auto follow = [&](int blocks) {
+        for (int b = 0; b < blocks; ++b) {
+            rig.block();
+            if (!rig.player.playhead(frame)) continue;
+            const size_t last = rig.heard.size() - 2;  // last frame of the block
+            if (static_cast<uint32_t>(frame) + kBlock > kFrames) continue;  // the block where the file starts over
+            const double value = std::round(static_cast<double>(rig.heard[last]) * 32768.0);
+            const double expected = static_cast<double>((static_cast<uint32_t>(frame) + kBlock - 1) % 30000);
+            if (rig.heard[last] == 0.0f || std::fabs(value - expected) > 0.5) continue;  // counted below
+            ++checked;
+        }
+    };
+    rig.block();
+    CHECK_FALSE(rig.player.playhead(frame));  // nothing plays
+    REQUIRE(rig.player.play(src, "tracks/count.wav", nullptr));
+    follow(400);
+    CHECK(checked > 350);
+    checked = 0;
+    rig.player.setLoop(true);
+    REQUIRE(rig.player.seek(12345));
+    follow(400);
+    CHECK(checked > 350);
+    checked = 0;
+    follow(4000);  // more than four times the file
+    CHECK(checked > 3990 - 8);
+    CHECK(rig.player.status().loops >= 3);
+    rig.player.stop();
+    rig.blocks(20);
+    CHECK_FALSE(rig.player.playhead(frame));
+}
+
+TEST_CASE("TrackPlayer glides to the level it is given") {
+    config::MemoryFileSource src = makeSource();
+    Rig full, half;
+    for (Rig* rig : {&full, &half}) {
+        REQUIRE(rig->player.play(src, "tracks/long.mp3", nullptr));
+        rig->blocks(100);
+    }
+    half.player.setLevel(0.5f);
+    for (Rig* rig : {&full, &half}) rig->blocks(400);
+    CHECK(maxStep(half.heard, 0) <= maxStep(full.heard, 0) * 1.01f);  // no click
+    for (size_t i = full.heard.size() - 2000; i < full.heard.size(); ++i) {
+        if (std::fabs(half.heard[i] - 0.5f * full.heard[i]) > 1e-5f) FAIL("sample " << i);
+    }
+}

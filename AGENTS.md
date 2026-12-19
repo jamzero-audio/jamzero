@@ -568,8 +568,8 @@ One firmware; the mode is configuration (it selects the audio graph, controls an
 - The decoder runs on a control/service thread: the owner must call `NodeController::service()` (player and tuner; `servicePlayer()` alone still works) every few ms (the simulator does it per block; on the P4 it is
  `playerTaskMain` in `main.cpp`: its own task on core 0, priority 8, 5 ms period, 24 KiB stack, 17.5 KiB measured). If it is late the player counts an underrun and outputs silence.
  A read error mid-track ends the track.
-- Seek: `Mp3Stream::seek` uses the Xing table, else bytes proportional to time (accurate to a few frames, worse for VBR without a table), restarts 2 frames earlier and drops them
- (bit reservoir). `TrackPlayer::seek` fades out, moves the same stream when the audio thread is silent, and fades in; the UI bar is a slider that sends the jump on release.
+- Seek: `Mp3Stream::seek` lands on the sample asked for in a file of constant bitrate (from the size of its frames, restarting 4 frames earlier for the bit
+ reservoir); with a variable one it uses the Xing table, else bytes proportional to time (accurate to a few frames), restarting 2 frames earlier. `TrackPlayer::seek` fades out, moves the same stream when the audio thread is silent, and fades in; the UI bar is a slider that sends the jump on release.
 - The resampling filter bank is designed in float (the P4 has no double FPU): starting a 44.1 kHz track costs about 3M cycles (7 ms) instead of over a second in double.
 - The track is a stereo local input (`domain::kTrackStreamId` = 50); the track level is its stream gain.
 - `ui-sim --tap nav_player --tap track_row_0 --tap track_row_1 --wait 2000 --screenshot out.png` opens the `tracks` folder and plays its file headless.
@@ -613,7 +613,7 @@ One firmware; the mode is configuration (it selects the audio graph, controls an
   mains period later (the hum canceller), as in the FIR profiles; the cost on the P4 is ASSUMED (about 25 operations per
   sample, a logarithm per block), not measured. Tests: `test_dsp` (`NoiseReducer`), `test_guitar_chain`.
 - Chain order: trim, noise block (reduction, then hard gate), 4 free stages (before the amp), amp, cab, EQ, 4 free stages (after the amp), output gain. A free stage is a type (`dsp::StageType`)
-  with up to 24 parameters (`dsp::kMaxStageParams`), or an empty slot; the effects list shows the used slots plus an "Add effect" row per zone while the zone has room.
+  with up to 27 parameters (`dsp::kMaxStageParams`), or an empty slot; the effects list shows the used slots plus an "Add effect" row per zone while the zone has room.
 - `libs/dsp`: `StageEffect` (interface), `PitchEffect`, `DelayEffect` (kinds Single, Dual, TwoTap, Serial, Rhythm), `StageSlot` (the audio-thread owner of one slot: the control thread
   builds a new effect and hands it over through `Handoff`, the audio thread cross-fades old to new in 10 ms, parameters travel in atomics tagged with the type) and
   `stage_registry` (`makeStageEffect`, `estimateStageCost`). Adding a type = a `StageType` value, an effect class, a registry case and a row in the table below.
@@ -654,6 +654,32 @@ One firmware; the mode is configuration (it selects the audio graph, controls an
   unison steps, and each step restarts the head next to the write head with the shortest fade (`PitchShifter::restart`; a fade
   sized for the step before let the head run into the write head and play the note unshifted). `test_stages` checks the
   tempo at any block size, transparency, clicks and every octave step of the pattern on a sustained note.
+- Synth sequencer (`SynthSequencerEffect`, `StageType::SynthSequencer`, key `synth_sequencer`, category Pitch, model "Synth Sequencer"): the pitch
+  sequencer's steps played through synth voices, after the intro of Map of the Problematique. A step at 0 opens the direct voice, a step below 0 adds
+  the shifted voice under it, a step above 0 plays the shifted voice alone, held. Each voice has a resonant low-pass (Resonance 0..10: Q 0.7 to 11; Cutoff)
+  and an envelope (Decay) that start again at every step; Snap adds level and a filter sweep in the first 12 ms. `Synth` (%) mixes the voices with
+  the plain sequenced sound. One `PitchShifter`: only one shifted voice is open at a time. The pattern starts over with the first note after half a second of silence.
+  - Fat (0..10) saturates the voices, relative to the level played, and keeps the guitar's lows (under 380 Hz) below them, most under a high step.
+    Punch (0..10) closes the sound over the last 12 ms of a step and opens it again with an accent; an amp after the stage flattens most of it.
+  - The defaults are the settings chosen by ear with a guitar before a high-gain FIR amp (D4 Lead), on the P4 without a fuzz: 125 BPM, Snap 2.2,
+    Resonance 4, Cutoff 8350 Hz, Decay 80 ms, Octaves +6 dB; Fat and Punch at 0. Such an amp flattens Octaves: its Direct mix (1) makes the synth stand out. The
+    voices' fixed figures (attack, release, sweep, sustain, levels, gap, body) are ASSUMED. Octaves (-12..12 dB) moves the level of the shifted voices against the direct one. 27 parameters, the most a stage can have.
+  - Cost on the P4: about 16% of a block with a guitar played, before Fat and Punch were added (not measured with them). `test_stages`; figures in `doc/MEASUREMENTS.md`.
+- Songs (`config/sequence.hpp`, `dsp/song_map.hpp`): a preset may name a sequence file (`"sequence": {"path": "sequences/x.seq", "autoplay": true}`),
+  which names an audio file of the media folders. Choosing the preset plays it (not at boot; a preset without it stops it), and while that file plays,
+  whoever started it, both sequencers take their steps and timing from the sequence; otherwise they run their own pattern.
+  - The place comes from the player at every block (`IPlayhead`: frames played since the start of the file, read on the audio thread before the
+    guitar is processed), so there is no second clock: no drift, and jumps, loops and underruns are followed. A jump in an MP3 of variable
+    bitrate is not exact (`IDecoder::exact`): the sequencers then run free until the file starts over. Constant bitrate and WAV are exact.
+  - The file is plain text, one statement per line, `#` for comments: `file tracks/song.mp3`, `tempo 125.02`, `bar 1 at 1.1386` (seconds; several
+    lines for a tempo that moves), `offset 0` (ms, positive = later), `level -6`
+    (dB, the audio file, on top of the track's fader), `steps 16`, `A = down dry up*2 -5 -` (a step: semitones, down, dry, up, or
+    `-` for the effect's own), `play A*4 (A B)*8`. At most 64 KB and 16384 steps. A broken file fails the preset with its line number.
+  - It is read again when the song starts and, on a computer, every second while the node runs (`ControllerSettings::watchSequence`): an edit
+    is heard at once, a broken one is reported (stderr) and the old one keeps playing. No editor on the screen.
+  - `tools/song_sync.py` measures the tempo and the first bar of an audio file and writes them; `tools/pitch_patterns.py` reads the patterns of a
+    recording. Times are those of our player, which keeps the silence an MP3 encoder adds at the start.
+  - The steps follow the file at the output; the guitar comes the round trip later (a few ms), as any live playing. Not measured on the P4.
 - Delays (`DelayEffect`, six kinds, one shared character block): Single (one tap), Dual (two lines with cross feedback and a balance), TwoTap (two taps of one line),
   Serial TwoTap (two taps, then a second line fed by the first tap) and Rhythm (four taps with their own ratios and volumes). Parameter names and grouping follow common multi-effect practice; the sound is our own model.
   Every kind ends with the same 11 parameters: low cut, high cut (Hz, on everything written to a line, so the first echo is shaped like the repeats), modulation (slow wobble, up to 3 ms),
@@ -832,7 +858,7 @@ One firmware; the mode is configuration (it selects the audio graph, controls an
   absent keys take the type's defaults. The older `whammy` and `processors.whammy` keys are gone.
 - Commands: `SetEffectType(row, type id)` puts a type on an empty slot, replaces the type of a used slot (defaults restored) or removes the stage (empty id);
   `MoveEffect(row, ±1)` moves a stage one place (`guitar::moveStage`: within its zone, across the amp at the edge when the other zone has room). The rows
-  then change; `EffectState::zone` / `position` let a surface follow a stage. Types belong to a category (`guitar::stageCategories`: Drive (Fuzz Maker, Treble Booster, Centaur, Screamer, Super Drive, Big Fuzz, Round Fuzz, Remy Drive), Delay, Pitch (Pitch and Sequencer), Reverb (Reverb, Ambience and Spring), Mod (Phaser 90, Chorus, Tremolo), Dynamics (Compressor; "Dyn" on the screen), EQ (Equalizer);
+  then change; `EffectState::zone` / `position` let a surface follow a stage. Types belong to a category (`guitar::stageCategories`: Drive (Fuzz Maker, Treble Booster, Centaur, Screamer, Super Drive, Big Fuzz, Round Fuzz, Remy Drive), Delay, Pitch (Pitch, Sequencer and Synth Sequencer), Reverb (Reverb, Ambience and Spring), Mod (Phaser 90, Chorus, Tremolo), Dynamics (Compressor; "Dyn" on the screen), EQ (Equalizer);
   `EffectTypeInfo::category`, `categoryName`, `model`) and the controller lists them grouped by category; `stageMainParams` gives the controls a page shows
   first (a delay's own, the Fuzz Maker's five knobs, the Round Fuzz's fuzz and volume, the Compressor's three, the Phaser 90's speed, the Chorus's and the Tremolo's speed and depth, the
   Equalizer's three bands and volume).
@@ -971,6 +997,7 @@ One firmware; the mode is configuration (it selects the audio graph, controls an
 
 ## Library and preset folders
 
+- `sequences/` (`.seq`) is not listed: a preset names its file.
 - The package folders `models/` (`.nam`, `.json`), `impulses/` (`.wav`) and `presets/` (`.json`) are listed with their subfolders (up to 4 levels,
   `config/library.hpp`, `IFileSource::listFolders`; hidden files are left out). `LoadedPackage::models` / `cabinets` and `DeviceState::models` /
   `cabinets` hold them (at most `limits.maxLibraryFiles` = 256 each); `DeviceState::modelPath` / `cabinetPath` are the files of the edited preset.
@@ -1210,7 +1237,7 @@ cd platforms/esp32p4 && ./run_emu.sh   # builds, runs in the emulator, prints JA
   Checked on a board: two presets of `presets/Kemper` listed and one played (`test_config` covers the rules). Live mode
   also takes its audio files and recordings from `/JamZero` (`PosixFileSource(root, writable)`: writes go through a temp file and fsync, folders are
   created, a file being streamed is closed before it is renamed or deleted); without a card there is no file and no
-  recording. At boot it creates `JamZero/` and its `tracks/`, `recordings/`, `presets/`, `models/` and `impulses/` on the card (the desktop package gets
+  recording. At boot it creates `JamZero/` and its `tracks/`, `recordings/`, `presets/`, `models/`, `impulses/` and `sequences/` on the card (the desktop package gets
   `recordings/` too), and an empty Player screen says where files go.
   Recording to the card: the bus runs at 5 MHz. Recordings are written by their own task (`recorderTaskMain`, core 0,
   priority 6, every 20 ms; `ControllerSettings::recorderThread`), one 512-byte sector at a time (single-block writes, no stop

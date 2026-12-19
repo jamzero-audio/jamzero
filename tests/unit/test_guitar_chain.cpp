@@ -327,6 +327,15 @@ TEST_CASE("moveStage moves a stage within its zone and across the amp when the o
     CHECK(stageCategory(stageTypeFromId("big_fuzz")).id == std::string("drive"));
     CHECK(stageCategory(stageTypeFromId("round_fuzz")).id == std::string("drive"));
     CHECK(stageCategory(stageTypeFromId("remy_drive")).id == std::string("drive"));
+    CHECK(stageCategory(stageTypeFromId("synth_sequencer")).id == std::string("pitch"));
+    for (const char* id : {"pitch_sequencer", "synth_sequencer"}) {
+        int count = 0, first = 0;
+        REQUIRE(stageSteps(stageTypeFromId(id), count, first));
+        const EffectInfo& info = stageTypeInfo(stageTypeFromId(id));
+        CHECK(info.params[count].key == std::string("steps"));
+        CHECK(info.params[first].key == std::string("step_1"));
+        CHECK(info.paramCount == first + 16);
+    }
     CHECK(stageCategory(stageTypeFromId("delay_crystal")).id == std::string("delay"));
     for (const char* id : {"chorus", "tremolo"}) {
         CHECK(stageCategory(stageTypeFromId(id)).id == std::string("modulation"));

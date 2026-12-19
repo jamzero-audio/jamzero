@@ -238,6 +238,7 @@ bool NodeController::restoreEditedPreset(const config::PresetDoc& doc, std::stri
     restored.settings.amp = prepared.settings.amp;
     if (!config::installPreset(*current->chain, std::move(prepared), package_->config.audio.sampleRate, &err)) return fail(err);
     working_ = restored;
+    takeSequence(*current, prepared);
     device.setChainFiles(restored.modelPath, restored.impulsePath, makeEffectStates(restored), true);
     return true;
 }
@@ -331,7 +332,9 @@ std::shared_ptr<NodeInstance> NodeController::build(config::LoadedPackage& packa
         package.presets[static_cast<size_t>(plan.config.presetIndex)].settings.amp = prepared.settings.amp;
         instance->chain = std::make_unique<guitar::GuitarChain>();
         instance->chain->prepare(rate, package.config.audio.blockFrames);
+        instance->chain->setPlayhead(instance->track.get());
         if (!config::installPreset(*instance->chain, std::move(prepared), rate, &err)) return fail("preset: " + err);
+        takeSequence(*instance, prepared);
         instance->node->device().setEffectTypes(makeEffectTypes());
         instance->node->device().setEffects(makeEffectStates(package.presets[static_cast<size_t>(plan.config.presetIndex)]));
         instance->node->device().setPresetsWritable(source_->writable());
@@ -558,6 +561,7 @@ CommandStatus NodeController::selectPreset(const Command& command) {
     if (!current || !package_) return CommandStatus::Unsupported;
     if (command.index < 0 || static_cast<size_t>(command.index) >= package_->presets.size()) return CommandStatus::InvalidArgument;
 
+    const std::string previousFile = current->sequence.file;
     if (current->chain) {
         std::string err;
         config::PreparedPreset prepared;
@@ -569,10 +573,14 @@ CommandStatus NodeController::selectPreset(const Command& command) {
             ++stats_.failedCommands;
             return CommandStatus::Failed;
         }
+        takeSequence(*current, prepared);
     }
     ++stats_.presetChanges;
     const CommandStatus status = current->node->device().apply(command);
-    if (current->chain && domain::isAccepted(status)) resetWorking(current->node->device());
+    if (current->chain && domain::isAccepted(status)) {
+        resetWorking(current->node->device());
+        startSong(current, previousFile);
+    }
     return status;
 }
 
@@ -726,6 +734,7 @@ CommandStatus NodeController::setChainFile(const Command& command, const std::sh
         ++stats_.failedCommands;
         return CommandStatus::Failed;
     }
+    takeSequence(*current, prepared);
     working_ = doc;
     lastError_.clear();
     device.setChainFiles(doc.modelPath, doc.impulsePath, makeEffectStates(doc), true);
@@ -899,6 +908,14 @@ void NodeController::serviceTuner() {
 void NodeController::service() {
     servicePlayer();
     serviceTuner();
+    if (!settings_.watchSequence) return;
+    // A command being run is not waited for: the next pass looks again
+    std::unique_lock<std::mutex> lock(mutex_, std::try_to_lock);
+    const uint64_t now = clock_.nowNs();
+    if (!lock.owns_lock() || now - sequenceReadAt_ < 1'000'000'000ull) return;
+    sequenceReadAt_ = now;
+    const auto current = host_.current();
+    if (current && current->chain && package_) reloadSequence(*current);
 }
 
 CommandStatus NodeController::playTrack(const Command& command) {
@@ -923,8 +940,61 @@ CommandStatus NodeController::playTrack(const Command& command) {
         trackPath_ = package_->tracks[static_cast<size_t>(command.index)].path;
     }
     lastError_.clear();
+    if (current->chain) {
+        reloadSequence(*current);
+        followSong(*current);
+    }
     publishPlayer(current->node->device(), track);
     return CommandStatus::Ok;
+}
+
+void NodeController::takeSequence(NodeInstance& instance, config::PreparedPreset& prepared) {
+    instance.sequence = std::move(prepared.sequence);
+    instance.sequenceText = std::move(prepared.sequenceText);
+    followSong(instance);
+}
+
+void NodeController::followSong(NodeInstance& instance) {
+    std::lock_guard<std::mutex> lock(playerMutex_);
+    const std::string& file = instance.sequence.file;
+    const bool playing = !file.empty() && instance.track && instance.track == player_ && trackPath_ == file;
+    instance.chain->setSongPlaying(playing);
+    if (instance.track) instance.track->setLevel(playing ? std::pow(10.0f, 0.05f * static_cast<float>(instance.sequence.levelDb)) : 1.0f);
+}
+
+void NodeController::reloadSequence(NodeInstance& instance) {
+    if (working_.sequencePath.empty() || !source_) return;
+    config::Sequence sequence;
+    std::string text, err;
+    const bool ok = config::loadSequence(*source_, package_->limits, working_.sequencePath, sequence, text, &err);
+    if (text == instance.sequenceText) return;
+    instance.sequenceText = std::move(text);  // a broken text is reported once
+    if (ok && instance.chain->installSong(config::makeSongMap(sequence, package_->config.audio.sampleRate))) {
+        instance.sequence = std::move(sequence);
+        followSong(instance);
+    } else if (!ok) {
+        lastError_ = err;
+    }
+    if (settings_.onSequence) settings_.onSequence(working_.sequencePath, err);
+}
+
+void NodeController::startSong(const std::shared_ptr<NodeInstance>& current, const std::string& previousFile) {
+    const std::shared_ptr<player::TrackPlayer> track = current->track;
+    if (!track) return;
+    const std::string& file = current->sequence.file;
+    // The preset is there even when its song cannot play: the player says why
+    if (!file.empty() && working_.sequenceAutoplay && track->play(media(), file, nullptr)) {
+        std::lock_guard<std::mutex> lock(playerMutex_);
+        trackPath_ = file;
+        trackIndex_ = -1;
+        for (size_t i = 0; i < package_->tracks.size(); ++i) {
+            if (package_->tracks[i].path == trackPath_) trackIndex_ = static_cast<int32_t>(i);
+        }
+    } else if (!previousFile.empty() && file != previousFile && track->status().path == previousFile) {
+        track->stop();
+    }
+    followSong(*current);
+    publishPlayer(current->node->device(), track);
 }
 
 CommandStatus NodeController::seekTrack(const Command& command) {

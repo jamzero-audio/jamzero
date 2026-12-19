@@ -10,6 +10,10 @@
   Pedal · Plugin · App &nbsp;—&nbsp; open source, MIT
 </p>
 
+<p align="center">
+  <img src="assets/jamzero-pedal.jpg" alt="The JamZero pedal: a speckled white case with a touchscreen showing the effects chain (3D render)" width="800">
+</p>
+
 ---
 
 JamZero is a complete guitar rig: neural amp captures, cabinets, drives, pitch effects, delays, stereo reverbs, a tuner, a backing-track
@@ -38,12 +42,11 @@ No subscription, no account: rooms run on your local network without any server,
 **Amps and cabinets**
 - [Neural Amp Modeler](https://github.com/sdatkinson/neural-amp-modeler) A2 captures (`.nam`), running right on the ESP32-P4 pedal, not just
   on your computer.
-- FIR amp profiles, similar to Kemper profiles (our own format, not Kemper files), with 20 live knobs: gain, EQ, presence, volume, sag,
-  pick, cabinet shifts and more.
+- FIR amp profiles (our own format), with 20 live knobs: gain, EQ, presence, volume, sag, pick, cabinet shifts and more.
 - Cabinet impulse responses with partitioned FFT convolution.
 
 **Effects** (up to four before and four after the amp, reorderable)
-- Pitch: a two-voice whammy and harmonizer, and a step pitch sequencer.
+- Pitch: a two-voice whammy and harmonizer, a step pitch sequencer and a synth sequencer.
 - Drive: Centaur, Screamer, Super Drive (overdrives), Remy Drive (distortion), Big Fuzz and Round Fuzz, modelled on the circuits of well-known pedals; Treble Booster; Fuzz Maker, a transient circuit simulation (computer only: too heavy for the pedal).
 - Delay: Single, Dual, TwoTap, Serial TwoTap, Rhythm and Crystal (reversed and transposed at each repeat), in ms or as a note at a tapped tempo, with a stereo width, sharing modulation, flutter, grit, ducking, swell, reverse, infinity and freeze.
 - Reverb: Reverb, Ambience and Spring (after J. Parker's efficient dispersion structures), all three in stereo.

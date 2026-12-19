@@ -1,4 +1,6 @@
-# Publishes a GitHub release when a version tag (v0.1.0) is pushed: the macOS app and plugins, universal, as one zip.
+# Publishes a GitHub release when a version tag (v0.1.0) is pushed: the macOS app and plugins, universal, as one zip, and the
+# pedal's firmware. The pedals ask GitHub for the latest release and check its files with the SHA-256 GitHub gives for each:
+# keep the names jamzero-pedal-firmware.bin and jamzero-pedal-package.bin.
 # The tag must match the version in CMakeLists.txt. Signing and notarization run when these repository secrets exist:
 #   MACOS_CERTIFICATE_P12 (base64 of a Developer ID Application .p12), MACOS_CERTIFICATE_PASSWORD, MACOS_SIGN_IDENTITY,
 #   NOTARY_APPLE_ID, NOTARY_TEAM_ID, NOTARY_PASSWORD (app-specific password)
@@ -56,7 +58,46 @@ jobs:
           NOTARY_PASSWORD: ${{ secrets.NOTARY_PASSWORD }}
         run: tools/package_macos.sh build/release
 
-      - name: Publish the release
+      - uses: actions/upload-artifact@v4
+        with:
+          name: macos
+          path: dist/*.zip
+          if-no-files-found: error
+
+  firmware:
+    name: Pedal firmware
+    runs-on: ubuntu-latest
+    container: espressif/idf:v6.1
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build
+        shell: bash
+        working-directory: platforms/esp32p4
+        run: |
+          . "$IDF_PATH/export.sh"
+          idf.py -D SDKCONFIG_DEFAULTS="sdkconfig.defaults;sdkconfig.pedal" -D JAMZERO_P4_PACKAGE="$PWD/../../packages/pedal" build
+          idf.py merge-bin
+          mkdir -p ../../dist
+          cp build/jamzero_p4.bin ../../dist/jamzero-pedal-firmware.bin
+          cp build/package.bin ../../dist/jamzero-pedal-package.bin
+          cp build/merged-binary.bin ../../dist/jamzero-pedal-usb.bin
+      - uses: actions/upload-artifact@v4
+        with:
+          name: firmware
+          path: dist/jamzero-pedal*
+          if-no-files-found: error
+
+  publish:
+    name: Publish the release
+    needs: [macos, firmware]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Publish
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "$GITHUB_REF_NAME" dist/*.zip --title "JamZero ${GITHUB_REF_NAME#v}" --generate-notes
+          GH_REPO: ${{ github.repository }}
+        run: gh release create "$GITHUB_REF_NAME" dist/* --title "JamZero ${GITHUB_REF_NAME#v}" --generate-notes

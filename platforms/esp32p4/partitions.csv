@@ -1,4 +1,9 @@
 # Name,    Type, SubType, Offset,   Size
+# Two firmware slots, each with its package (presets and amps): an update is written to the slot that does not run. All of it
+# stays in the first 16 MB (3-byte flash addresses). This table cannot be changed by an update, only over USB.
 nvs,       data, nvs,     0x9000,   0x6000
-factory,   app,  factory, 0x10000,  0x7F0000
-package,   data, fat,     0x800000, 0x100000
+otadata,   data, ota,     0x10000,  0x2000
+ota_0,     app,  ota_0,   0x20000,  0x6E0000
+package,   data, fat,     0x700000, 0x100000
+ota_1,     app,  ota_1,   0x800000, 0x700000
+package_1, data, fat,     0xF00000, 0x100000

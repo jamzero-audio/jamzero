@@ -418,7 +418,7 @@ One firmware; the mode is configuration (it selects the audio graph, controls an
 ## Layout
 
 - `libs/`: portable libraries (no platform includes). `audio_core` (audio interfaces), `audio_device` (ES8388 driver, shield, I2S adapter),
-  `audiobus`, `dsp`, `guitar`, `player` (MP3 and WAV playback, recording), `tuner` (pitch detector and note logic), `domain`, `config`, `metrics`, `crypto` (the room encryption's primitives), `network_aoo`, `node_runtime`,
+  `audiobus`, `dsp`, `guitar`, `player` (MP3 and WAV playback, recording), `update` (the pedal's firmware updates), `tuner` (pitch detector and note logic), `domain`, `config`, `metrics`, `crypto` (the room encryption's primitives), `network_aoo`, `node_runtime`,
   `control` (the control model every controller drives a node through: stable identifiers, describe; see Control protocol), `testkit`,
   `ui` (`ui_core`: presenter and view model without LVGL; `ui`: LVGL 9 screens rendered into a framebuffer), `notices`
   (the third-party licenses of the build, generated; see UI).
@@ -1262,6 +1262,25 @@ cd platforms/esp32p4 && ./run_emu.sh   # builds, runs in the emulator, prints JA
   One build folder per role: `idf.py -B build-pair-a -D SDKCONFIG=build-pair-a/sdkconfig -D "SDKCONFIG_DEFAULTS=sdkconfig.defaults;<file with CONFIG_JAMZERO_PAIR_ROLE=1>" build`.
   The same build measures the latency between the two boards (a click every 200 ms of each clock, the clocks related by
   NTP-style pings, onsets timed on the receiver's output).
+
+## Firmware updates (pedal)
+
+- From the Settings screen, only when asked: a touch looks for an update, a second one asks, then installs it, a third restarts
+  (`IUiBackend::updateInfo`, `checkForUpdate`, `installUpdate`, `restart`; `UiPresenter::touchUpdate`). Refused while recording. The
+  row shows only on a pedal. No command of the control protocol yet.
+- `libs/update`, portable: `readRelease` (GitHub's own description of the latest release: the version from the tag, and the address,
+  size and SHA-256 it gives for each file; the pedal's two files are known by their names, `kFirmwareName`, `kPackageName`) and
+  `Updater` (check, install, progress; `ISource` and `ITarget` are the platform's). Only a later version is offered, and the
+  new slot is made the one that starts only once both files are written and match. `test_update`.
+- Nothing is signed (the owner's choice): the pedals trust what is published in the repository, over HTTPS, and the hashes
+  catch a damaged download. Whoever controls the GitHub repository could publish a firmware to the pedals that ask for one.
+- P4 (`esp_update.cpp`): HTTPS to GitHub's API (`CONFIG_JAMZERO_UPDATE_URL`; a public repository, 60 requests an hour per address), a task of its
+  own (`update`, core 0, priority 2, 16 KB stack in PSRAM); every flash access runs on the control task (`runOnCommandTask`).
+- Partitions (`partitions.csv`): two firmware slots, each with its package (presets and amps), in the first 16 MB. The table and
+  the bootloader cannot be changed by an update. `CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE`: an updated firmware that resets before
+  two live status periods with audio gives way to the previous one (`confirmFirmware`).
+- A release: raise `project(jamzero VERSION ...)` and push the tag `v<version>`: GitHub builds the firmware and
+  publishes it; `jamzero-pedal-usb.bin` is the whole flash for a first installation.
 
 ## Git
 

@@ -9,9 +9,10 @@ namespace jamzero::esp {
 
 namespace {
 
-// A command handed over, on the caller's stack: the control task fills the status and gives the semaphore
+// A command or other work handed over, on the caller's stack: the control task does it and gives the semaphore
 struct Job {
     const domain::Command* command = nullptr;
+    const std::function<void()>* work = nullptr;
     domain::CommandStatus status = domain::CommandStatus::Failed;
     SemaphoreHandle_t done = nullptr;
 };
@@ -19,6 +20,21 @@ struct Job {
 node::NodeController* controller = nullptr;
 TaskHandle_t runner = nullptr;
 QueueHandle_t queue = nullptr;
+
+void run(Job& job) {
+    if (job.work) (*job.work)();
+    else job.status = controller->submit(*job.command);
+}
+
+// Hands a job to the control task and waits for it
+void runThere(Job& job) {
+    StaticSemaphore_t storage;
+    job.done = xSemaphoreCreateBinaryStatic(&storage);
+    Job* p = &job;
+    xQueueSend(queue, &p, portMAX_DELAY);
+    xSemaphoreTake(job.done, portMAX_DELAY);
+    vSemaphoreDelete(job.done);
+}
 
 }  // namespace
 
@@ -35,7 +51,7 @@ void serviceCommands(TickType_t wait) {
         if (spent >= wait) return;
         Job* job = nullptr;
         if (xQueueReceive(queue, &job, wait - spent) != pdTRUE) return;
-        job->status = controller->submit(*job->command);
+        run(*job);
         xSemaphoreGive(job->done);
     }
 }
@@ -43,15 +59,22 @@ void serviceCommands(TickType_t wait) {
 domain::CommandStatus runCommand(const domain::Command& command) {
     if (!controller) return domain::CommandStatus::Unsupported;
     if (xTaskGetCurrentTaskHandle() == runner) return controller->submit(command);
-    StaticSemaphore_t storage;
     Job job;
     job.command = &command;
-    job.done = xSemaphoreCreateBinaryStatic(&storage);
-    Job* p = &job;
-    xQueueSend(queue, &p, portMAX_DELAY);
-    xSemaphoreTake(job.done, portMAX_DELAY);
-    vSemaphoreDelete(job.done);
+    runThere(job);
     return job.status;
+}
+
+bool runOnCommandTask(const std::function<void()>& work) {
+    if (!controller) return false;
+    if (xTaskGetCurrentTaskHandle() == runner) {
+        work();
+        return true;
+    }
+    Job job;
+    job.work = &work;
+    runThere(job);
+    return true;
 }
 
 }  // namespace jamzero::esp

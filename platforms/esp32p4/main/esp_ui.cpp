@@ -6,6 +6,7 @@
 #include <cstdio>
 #include <memory>
 
+#include "esp_app_desc.h"
 #include "esp_attr.h"
 #include "esp_commands.hpp"
 #include "esp_platform.hpp"
@@ -14,6 +15,7 @@
 #include "esp_heap_caps.h"
 #include "esp_shield.hpp"
 #include "esp_timer.h"
+#include "esp_update.hpp"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "freertos/semphr.h"
@@ -63,7 +65,7 @@ public:
     }
     ui::DeviceInfo info() override {
         ui::DeviceInfo i;
-        i.firmwareVersion = "0.1.0 (ESP32-P4)";
+        i.firmwareVersion = std::string(esp_app_get_description()->version) + " (ESP32-P4)";
         i.hardware = "Waveshare ESP32-P4-ETH + ES8388 shield";
         i.sampleRate = 48000;
         i.blockFrames = 64;
@@ -81,6 +83,10 @@ public:
     // Commands run on the control task (internal stack: preparing a preset reads flash, which switches the cache off, and this
     // task's stack is in PSRAM); the UI task waits for the result, as it would for a direct call
     domain::CommandStatus submit(const domain::Command& command) override { return runCommand(command); }
+    ui::UpdateInfo updateInfo() override { return esp::updateInfo(); }
+    bool checkForUpdate() override { return esp::checkForUpdate(); }
+    bool installUpdate() override { return esp::installUpdate(); }
+    void restart() override { restartBoard(); }
 
 private:
     node::NodeHost& host_;

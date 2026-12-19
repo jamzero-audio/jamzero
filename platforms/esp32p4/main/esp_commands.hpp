@@ -1,5 +1,6 @@
 #pragma once
 
+#include <functional>
 #include <memory>
 
 #include "freertos/FreeRTOS.h"
@@ -22,6 +23,10 @@ void startCommandTask(node::NodeController& controller);
 void serviceCommands(TickType_t wait);
 // Runs a command on the control task and waits for its status (directly when called from it)
 domain::CommandStatus runCommand(const domain::Command& command);
+
+// Runs `work` on the control task and waits for it (directly when called from it): what writes the flash for a task whose stack
+// is in PSRAM. False when the live node does not run
+bool runOnCommandTask(const std::function<void()>& work);
 
 // A control target whose commands go through runCommand; everything else reads the node directly
 class QueuedTarget final : public control::Target {

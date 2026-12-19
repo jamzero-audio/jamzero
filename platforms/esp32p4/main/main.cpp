@@ -38,6 +38,9 @@
 #include "resample_pie.hpp"
 #include "jamzero/control/json.hpp"
 #include "wavenet_int16_pie.hpp"
+#include "esp_app_desc.h"
+#include "esp_ota_ops.h"
+#include "esp_update.hpp"
 #include "esp_vfs_fat.h"
 #include <dirent.h>
 #include <sys/stat.h>
@@ -1276,6 +1279,19 @@ struct LiveNetwork {
 };
 
 // Brings Ethernet up behind the audio (up to 60 s), then opens the room's socket and the TCP control
+// Control task, at each live status: a firmware just updated is kept once it played for two status periods; a reset before that
+// makes the bootloader go back to the slot that ran before
+void confirmFirmware(uint32_t blocks) {
+    static uint32_t playing = 0;
+    static bool done = false;
+    if (done || blocks == 0 || ++playing < 2) return;
+    done = true;
+    esp_ota_img_states_t state = ESP_OTA_IMG_UNDEFINED;
+    if (esp_ota_get_state_partition(esp_ota_get_running_partition(), &state) != ESP_OK || state != ESP_OTA_IMG_PENDING_VERIFY) return;
+    const esp_err_t err = esp_ota_mark_app_valid_cancel_rollback();
+    std::printf("  firmware: the update plays, kept (%s)\n", esp_err_to_name(err));
+}
+
 void liveNetworkTaskMain(void* arg) {
     std::unique_ptr<LiveNetwork> n(static_cast<LiveNetwork*>(arg));
     App& a = *app;
@@ -1396,7 +1412,10 @@ void controlTaskMain(void*) {
 #endif
     esp_vfs_fat_mount_config_t mount{};
     mount.max_files = 4;
-    const esp_err_t err = esp_vfs_fat_spiflash_mount_ro("/package", "package", &mount);
+    // Each firmware slot has its own package: the one written with the firmware that runs
+    const esp_partition_t* slot = esp_ota_get_running_partition();
+    const bool secondSlot = slot && slot->subtype == ESP_PARTITION_SUBTYPE_APP_OTA_1;
+    const esp_err_t err = esp_vfs_fat_spiflash_mount_ro("/package", secondSlot ? "package_1" : "package", &mount);
     if (err != ESP_OK) {
         std::printf("package mount failed: %d\n", static_cast<int>(err));
         std::printf("JAMZERO_P4_RESULT FAIL\n");
@@ -1563,6 +1582,7 @@ void controlTaskMain(void*) {
     // Remote control: on the USB cable from now on, and on TCP once the network is up
     // Every command from now on (screen, cable, TCP) runs on this task, between its status lines
     esp::startCommandTask(*a.controller);
+    std::printf("  firmware %s, update from the screen: %s\n", esp_app_get_description()->version, esp::startUpdater() ? "on" : "off");
     auto* controlTarget = new esp::QueuedTarget(*new control::NodeTarget(a.host, *a.controller));
     auto* controlApi = new control::Api(*controlTarget);
     control::SessionConfig controlConfig;
@@ -1619,6 +1639,7 @@ void controlTaskMain(void*) {
     for (;;) {
         esp::serviceCommands(pdMS_TO_TICKS(5000));
         a.host.collectRetired();  // the instance a mode or preset change left behind, once the audio task moved on
+        confirmFirmware(a.liveBlocks.load());
         printInheritedPriorities();
         const auto in = a.inputMeter->takeWindow();
         const auto dbfs = [](float v) { return 20.0 * std::log10(std::fmax(v, 1e-9f)); };
@@ -1658,7 +1679,7 @@ void controlTaskMain(void*) {
             // also runs every command, so no node (and none of its threads) is torn down meanwhile.
             static constexpr const char* kTaskNames[] = {"IDLE0", "IDLE1", "audio", "net", "net-wake", "ui", "touch", "control",
                                                          "ctl-serial", "ctl-tcp", "player", "recorder", "room-sec", "room-srv",
-                                                         "emac_rx", "tiT", "sys_evt", "esp_timer", "Tmr Svc", "ipc0", "ipc1", "main"};
+                                                         "update", "emac_rx", "tiT", "sys_evt", "esp_timer", "Tmr Svc", "ipc0", "ipc1", "main"};
             static constexpr size_t kTaskCount = sizeof(kTaskNames) / sizeof(kTaskNames[0]);
             static uint32_t lastRun[kTaskCount] = {};
             static uint32_t lastTotal = 0;

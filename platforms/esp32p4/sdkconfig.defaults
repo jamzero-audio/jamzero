@@ -57,3 +57,10 @@ CONFIG_LWIP_TCPIP_CORE_LOCKING_INPUT=y
 # The LP SRAM (0x50108000) is not part of the heap: PIE vector loads fault there (a NAM buffer landed in it once internal RAM
 # was short, and the board panicked in the WaveNet kernel on a preset change), and it is slower than the L2 memory
 CONFIG_ESP_SYSTEM_ALLOW_RTC_FAST_MEM_AS_HEAP=n
+
+# A firmware that was just updated and resets before it has played (confirmFirmware in main.cpp) gives way to the previous one.
+# This is the bootloader's work, and an update never replaces the bootloader: it has to be there from the first USB flash
+CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE=y
+
+# TLS (the firmware's updates) keeps its buffers, about 40 KB, in PSRAM: internal RAM is for the audio and the drivers
+CONFIG_MBEDTLS_EXTERNAL_MEM_ALLOC=y

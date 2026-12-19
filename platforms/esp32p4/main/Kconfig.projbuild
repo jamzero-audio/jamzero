@@ -54,6 +54,10 @@ menu "JamZero"
             Where the rooms made or joined on the board also meet across networks (jamzero-relay: rooms and hole
             punching, never the audio). A package's aoo.server wins; empty: local network only.
 
+    config JAMZERO_UPDATE_URL
+        string "Where the latest release is described (GitHub's API)"
+        default "https://api.github.com/repos/jamzero-audio/jamzero/releases/latest"
+
     config JAMZERO_SERVER_TEST
         bool "Join a room on an AoO server (Internet rooms test)"
         default n

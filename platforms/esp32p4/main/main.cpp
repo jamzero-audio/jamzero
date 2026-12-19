@@ -1337,6 +1337,7 @@ float stageLoad(dsp::StageType type) {
         case dsp::StageType::BigFuzz: return 0.18f;
         case dsp::StageType::RoundFuzz: return 0.17f;  // at worst: it takes more steps on a loud signal
         case dsp::StageType::RemyDrive: return 0.10f;
+        case dsp::StageType::SynthSequencer: return 0.17f;  // measured with a guitar played
         case dsp::StageType::FuzzMaker:  // not built here (95 to 114% of a block)
         case dsp::StageType::Count: break;
     }
@@ -1479,7 +1480,7 @@ void controlTaskMain(void*) {
             // The folders a user fills from a computer, ready on a new card: audio files go in tracks (or any folder), recordings
             // come here, presets, models and impulse responses join the firmware's
             for (const char* dir : {"/sdcard/JamZero", "/sdcard/JamZero/tracks", "/sdcard/JamZero/recordings", "/sdcard/JamZero/presets",
-                                    "/sdcard/JamZero/models", "/sdcard/JamZero/impulses"}) {
+                                    "/sdcard/JamZero/models", "/sdcard/JamZero/impulses", "/sdcard/JamZero/sequences"}) {
                 ::mkdir(dir, 0775);
             }
             a.media = std::make_shared<esp::PosixFileSource>("/sdcard/JamZero", true);

@@ -25,7 +25,7 @@ ui::HealthInfo SimBackend::health() {
 ui::DeviceInfo SimBackend::info() {
     const node::NodeConfig& config = sim_.node(node_).config();
     ui::DeviceInfo i;
-    i.firmwareVersion = "0.1.0 (simulator)";
+    i.firmwareVersion = JAMZERO_VERSION " (simulator)";
     i.hardware = "Native simulator";
     i.sampleRate = config.sampleRate;
     i.blockFrames = config.blockFrames;

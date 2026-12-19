@@ -23,7 +23,7 @@ ui::HealthInfo DesktopBackend::health() {
 
 ui::DeviceInfo DesktopBackend::info() {
     ui::DeviceInfo i;
-    i.firmwareVersion = "0.1.0 (desktop)";
+    i.firmwareVersion = JAMZERO_VERSION " (desktop)";
     i.hardware = hardware_;
     i.address = address_;
     i.sampleRate = node_.sampleRate();

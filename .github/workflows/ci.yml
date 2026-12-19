@@ -17,7 +17,7 @@ env:
 
 jobs:
   test:
-    name: Tests (macOS)
+    name: macOS build
     runs-on: macos-15
     steps:
       - uses: actions/checkout@v4
@@ -70,7 +70,7 @@ jobs:
         run: ctest --preset asan
 
   windows:
-    name: Windows plugin (VST3, CLAP)
+    name: Windows build
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4

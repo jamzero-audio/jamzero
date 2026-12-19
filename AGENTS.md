@@ -1033,7 +1033,7 @@ generated sdkconfig is named after a checksum of its sources, so a changed defau
 in menuconfig. `PACKAGE=` is the package baked into the flash (default: `packages/pedal`, below; a plain `idf.py build` bakes `p4bench`); `local.mk` (git-ignored) keeps personal values.
 Flashing leaves the saved settings (`nvs`) alone. Below is what these commands call.
 
-Every native build lives under `build/<preset>` (git-ignored), configured by `CMakePresets.json`; the presets are `host` (Release), `asan` (Debug, sanitizers, warnings as errors)
+Every native build lives under `build/<preset>` (git-ignored), configured by `CMakePresets.json`; the presets are `host` (Release), `asan` (Debug at `-O1`, sanitizers in our code and AoO, warnings as errors; its tests run 3 at a time, 600 s each at most)
 and `release` (universal macOS binaries, no tests):
 
 ```sh

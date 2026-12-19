@@ -69,6 +69,15 @@ endif()
 # The folder AoO is built from (the patched copy, or JAMZERO_AOO_DIR)
 set(JAMZERO_AOO_SOURCE_DIR ${_aoo_source})
 add_subdirectory(${_aoo_source} ${CMAKE_BINARY_DIR}/third_party/aoo EXCLUDE_FROM_ALL)
+# Under AddressSanitizer AoO's C++ is built with it too: the linker may keep its copy of a std::vector function for our code, and a
+# copy that does not keep ASan's container marks makes it report overflows that are not there
+if(JAMZERO_SANITIZE AND CMAKE_CXX_COMPILER_ID MATCHES "Clang|GNU")
+    foreach(_t aoo aoo_oscpack)
+        if(TARGET ${_t})
+            target_compile_options(${_t} PRIVATE -fsanitize=address -fno-omit-frame-pointer)
+        endif()
+    endforeach()
+endif()
 
 # Header-only third-party libraries
 add_library(jamzero_doctest INTERFACE)

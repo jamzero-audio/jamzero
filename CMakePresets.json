@@ -31,6 +31,8 @@
       "binaryDir": "${sourceDir}/build/${presetName}",
       "cacheVariables": {
         "CMAKE_BUILD_TYPE": "Debug",
+        "CMAKE_C_FLAGS_DEBUG": "-O1 -g",
+        "CMAKE_CXX_FLAGS_DEBUG": "-O1 -g",
         "JAMZERO_SANITIZE": "ON",
         "JAMZERO_WERROR": "ON"
       }
@@ -66,6 +68,10 @@
       "configurePreset": "asan",
       "output": {
         "outputOnFailure": true
+      },
+      "execution": {
+        "jobs": 3,
+        "timeout": 600
       }
     }
   ]

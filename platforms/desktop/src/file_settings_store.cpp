@@ -1,6 +1,6 @@
 #include "jamzero/desktop/file_settings_store.hpp"
 
-#include <cstdio>
+#include <filesystem>
 #include <fstream>
 #include <sstream>
 
@@ -22,7 +22,9 @@ bool FileSettingsStore::save(const node::SavedSettings& settings) {
         out << node::encodeSettings(settings);
         if (!out) return false;
     }
-    return std::rename(temp.c_str(), path_.c_str()) == 0;
+    std::error_code ec;
+    std::filesystem::rename(temp, path_, ec);  // std::rename does not replace a file on Windows
+    return !ec;
 }
 
 }  // namespace jamzero::desktop

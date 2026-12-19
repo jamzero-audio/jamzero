@@ -1071,8 +1071,8 @@ Real audio in `ui-sim` (window mode only, RtAudio duplex device like `jamzero`):
 CI and releases: `.github/workflows/ci.yml` (macOS host and asan suites, the Windows plugin and its tests, ESP32-P4 firmware build in `espressif/idf:v6.1`) on every push to
 `main` and pull request; `.github/workflows/release.yml` on a `v*` tag that must equal `project(jamzero VERSION ...)`: tests, the
 `release` preset (universal arm64 + x86_64, macOS 12+, no tests), `tools/package_macos.sh` (app, CLAP, VST3, AU and INSTALL.txt in one zip;
-signed and notarized only when the repository secrets exist), then a GitHub release. The app's icons (`JamZero.icns`, `JamZero.ico`) are drawn from the logo by `tools/make_icons.sh`: run it again when the logo
-changes. On macOS the standalone is `JamZero.app` (Info.plist
+signed and notarized only when the repository secrets exist), then a GitHub release. The app's icons are `apps/desktop/macos/JamZero.icns` and `apps/desktop/windows/JamZero.ico`: the logo on a red rounded square, its three
+bars alone at 16 and 32 pixels. On macOS the standalone is `JamZero.app` (Info.plist
 with the microphone text in `apps/desktop/macos/`, audio-input entitlement for the hardened runtime); the plugin's version comes from
 `PROJECT_VERSION`. Not verified: a run on GitHub (the repository has no remote yet), signing (no certificate), the Intel slice (built,
 not run: no Rosetta on the development Mac).

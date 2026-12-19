@@ -20,7 +20,6 @@ endif()
 # On macOS the app is a JamZero.app bundle (its Info.plist asks for the microphone); the command line options still work on
 # JamZero.app/Contents/MacOS/JamZero
 if(APPLE)
-    # The icons are drawn by tools/make_icons.sh
     target_sources(jamzero PRIVATE macos/JamZero.icns)
     set_source_files_properties(macos/JamZero.icns PROPERTIES MACOSX_PACKAGE_LOCATION Resources)
     set_target_properties(jamzero PROPERTIES

@@ -2,7 +2,12 @@
 
 # Applies warning/sanitizer options to a project target
 function(jamzero_target_defaults target)
-    if(CMAKE_CXX_COMPILER_ID MATCHES "Clang|GNU")
+    if(WIN32)
+        target_compile_definitions(${target} PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX _USE_MATH_DEFINES _CRT_SECURE_NO_WARNINGS _WIN32_WINNT=0x0A00)
+    endif()
+    if(CMAKE_CXX_COMPILER_FRONTEND_VARIANT STREQUAL "MSVC")
+        target_compile_options(${target} PRIVATE /W4)  # clang-cl: the same as -Wall -Wextra (its -Wall means -Weverything)
+    elseif(CMAKE_CXX_COMPILER_ID MATCHES "Clang|GNU")
         target_compile_options(${target} PRIVATE -Wall -Wextra -Wpedantic -Wshadow)
         if(JAMZERO_WERROR)
             target_compile_options(${target} PRIVATE -Werror)
@@ -20,7 +25,10 @@ option(JAMZERO_FAST_MATH "Compile DSP-heavy targets with reassociation and FMA c
 # Lets the compiler vectorize reductions and fuse multiply-adds; NaN/Inf handling stays intact on purpose
 function(jamzero_enable_fast_math target)
     if(JAMZERO_FAST_MATH AND CMAKE_CXX_COMPILER_ID MATCHES "Clang|GNU")
-        target_compile_options(${target} PRIVATE
-            -fno-math-errno -fno-trapping-math -fno-signed-zeros -fassociative-math -freciprocal-math -ffp-contract=fast)
+        set(flags -fno-math-errno -fno-trapping-math -fno-signed-zeros -fassociative-math -freciprocal-math -ffp-contract=fast)
+        if(CMAKE_CXX_COMPILER_FRONTEND_VARIANT STREQUAL "MSVC")
+            list(TRANSFORM flags PREPEND "/clang:")  # clang-cl ignores the plain spelling
+        endif()
+        target_compile_options(${target} PRIVATE ${flags})
     endif()
 endfunction()

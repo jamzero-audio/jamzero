@@ -1,12 +1,13 @@
 #include "jamzero/desktop/window.hpp"
 
+#include "jamzero/windows_api.hpp"  // before Pugl, which includes windows.h
+
 #include <pugl/gl.h>
 #include <pugl/pugl.h>
 
 #if defined(__APPLE__)
 #include <OpenGL/gl.h>
 #elif defined(_WIN32)
-#include <windows.h>
 #include <GL/gl.h>
 #else
 #include <GL/gl.h>

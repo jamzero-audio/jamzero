@@ -4,6 +4,8 @@
 #include <cctype>
 #include <cstdio>
 
+#include "jamzero/windows_api.hpp"  // before miniaudio, which includes windows.h
+
 // Only what a duplex device needs; the file formats, the engine and the node graph stay out of the binary
 #define MA_NO_DECODING
 #define MA_NO_ENCODING

@@ -1,13 +1,9 @@
 #include "jamzero/desktop/desktop_node.hpp"
 
-#include <cstdio>
-#include <fcntl.h>
-#include <poll.h>
-#include <unistd.h>
-
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <cstdio>
 
 #include "jamzero/clock.hpp"
 #include "jamzero/config/documents.hpp"
@@ -15,6 +11,10 @@
 #include "jamzero/desktop/directory_file_source.hpp"
 #include "jamzero/desktop/file_settings_store.hpp"
 #include "jamzero/network/aoo_runtime.hpp"
+
+#if defined(_WIN32)
+#include <timeapi.h>
+#endif
 
 namespace jamzero::desktop {
 
@@ -86,19 +86,12 @@ bool DesktopNode::start(std::string* error) {
         // The audio thread wakes the network thread once it took its received blocks and queued the ones to send (as the P4's task
         // notification): without it the network thread made the next received block only when a datagram came or its wait ended,
         // which a socket timeout rounds up to the kernel's tick (4 ms on a Linux server), and blocks were late (heard as clicks)
-        if (::pipe(wakePipe_) != 0) {
+        if (!wake_.open()) {
             socket_.close();
-            return fail("pipe() failed");
+            return fail("cannot make the network thread's wake signal");
         }
-        for (int fd : wakePipe_) ::fcntl(fd, F_SETFL, ::fcntl(fd, F_GETFL) | O_NONBLOCK);
         socket_.setWake(
-            [](void* context) {
-                auto* self = static_cast<DesktopNode*>(context);
-                if (self->wakePending_.exchange(true, std::memory_order_acq_rel)) return;
-                const uint8_t byte = 1;
-                [[maybe_unused]] const auto n = ::write(self->wakePipe_[1], &byte, 1);  // non-blocking: never waits
-            },
-            this);
+            [](void* context) { static_cast<WakeSignal*>(context)->signal(); }, &wake_);
     }
     if (!config_.network) offline_ = std::make_unique<DropTransport>();
 
@@ -144,10 +137,7 @@ void DesktopNode::stop() {
     if (config_.network) {
         socket_.setWake(nullptr, nullptr);
         socket_.close();
-        for (int& fd : wakePipe_) {
-            if (fd >= 0) ::close(fd);
-            fd = -1;
-        }
+        wake_.close();
     }
 }
 
@@ -210,15 +200,13 @@ DesktopAudioStats DesktopNode::audioStats() const {
 // datagrams, then pumps and sends the AoO session (as on the ESP32-P4)
 void DesktopNode::networkMain() {
     uint8_t packet[1536];
+#if defined(_WIN32)
+    ::timeBeginPeriod(1);  // the 1 ms wait below would else last a system timer tick (up to 15.6 ms)
+#endif
     while (running_.load(std::memory_order_relaxed)) {
-        pollfd fds[3] = {{socket_.fd(), POLLIN, 0}, {wakePipe_[0], POLLIN, 0}, {socket_.fd6(), POLLIN, 0}};
-        ::poll(fds, socket_.hasIpv6() ? 3 : 2, 1);
-        if (fds[1].revents & POLLIN) {
-            uint8_t drain[16];
-            wakePending_.store(false, std::memory_order_release);  // before the read: a wake after it writes again
-            while (::read(wakePipe_[0], drain, sizeof(drain)) > 0) {
-            }
-        }
+        pollfd fds[3] = {{socket_.fd(), POLLIN, 0}, {wake_.handle(), POLLIN, 0}, {socket_.fd6(), POLLIN, 0}};
+        network::pollSockets(fds, socket_.hasIpv6() ? 3 : 2, 1);
+        if (fds[1].revents & POLLIN) wake_.drain();
         network::Endpoint from;
         uint32_t n = socket_.receive(packet, sizeof(packet), from, 0);
         for (int drained = 0; n > 0 && drained < 16; ++drained) {
@@ -228,6 +216,9 @@ void DesktopNode::networkMain() {
         host_->networkPump(network::AooSession::ntpFromSeconds(3.9e9 + steadySeconds()));
         host_->networkSend();
     }
+#if defined(_WIN32)
+    ::timeEndPeriod(1);
+#endif
 }
 
 // Decodes ahead for the card player, analyses the tuner and releases graphs the audio thread has left

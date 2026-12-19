@@ -7,10 +7,11 @@
 #include <thread>
 
 #include "jamzero/control/session.hpp"
+#include "jamzero/network/sockets.hpp"
 
 namespace jamzero::control {
 
-// The control protocol over TCP, on BSD sockets (POSIX on a computer, lwIP on the ESP32-P4; not Windows): one thread polls the listening socket and at most 4 clients,
+// The control protocol over TCP, on sockets (POSIX or Winsock on a computer, lwIP on the ESP32-P4): one thread polls the listening socket and at most 4 clients,
 // hands their lines to a control::Session each and writes back the replies and notifications
 class ControlServer {
 public:
@@ -42,7 +43,7 @@ private:
     Api& api_;
     SessionConfig config_;
     AuthGuard guard_;
-    int listen_ = -1;
+    network::SocketHandle listen_ = network::kNoSocket;
     uint16_t port_ = 0;
     std::atomic<bool> running_{false};
     std::atomic<size_t> clients_{0};

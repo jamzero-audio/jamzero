@@ -8,6 +8,7 @@
 
 #include "jamzero/desktop/duplex_bridge.hpp"
 #include "jamzero/desktop/rate_adapter.hpp"
+#include "jamzero/desktop/wake_signal.hpp"
 #include "jamzero/network/udp_socket.hpp"
 #include "jamzero/node/node_controller.hpp"
 #include "jamzero/node/node_host.hpp"
@@ -107,8 +108,7 @@ private:
     std::unique_ptr<node::NodeController> controller_;
 
     std::atomic<bool> running_{false};
-    int wakePipe_[2] = {-1, -1};          // the audio thread's wake: one byte into the pipe the network thread polls with the socket
-    std::atomic<bool> wakePending_{false};  // at most one byte waits in the pipe
+    WakeSignal wake_;  // the audio thread's wake, which the network thread polls with the socket
     std::thread network_;
     std::thread service_;
 

@@ -17,6 +17,15 @@ namespace fs = std::filesystem;
 
 namespace {
 
+// Sets the plugin's package folder, or unsets it (nullptr)
+void setPackageEnv(const char* dir) {
+#if defined(_WIN32)
+    _putenv_s(kPluginPackageEnv, dir ? dir : "");
+#else
+    dir ? setenv(kPluginPackageEnv, dir, 1) : unsetenv(kPluginPackageEnv);
+#endif
+}
+
 // The plugin's package for these tests: the user package the plugin creates, plus a model and a preset that uses it
 struct TestPackage {
     fs::path dir;
@@ -34,10 +43,10 @@ struct TestPackage {
           "audio": {"sample_rate": 48000, "bit_depth": 24, "block_frames": 64, "output_gain_db": 0},
           "preset": {"id": "clean", "path": "presets/clean.json"}, "presets": [{"id": "clean", "path": "presets/clean.json"}],
           "aoo": {"room": "", "auto_join": false}, "rooms": []})";
-        setenv(kPluginPackageEnv, dir.string().c_str(), 1);
+        setPackageEnv(dir.string().c_str());
     }
     ~TestPackage() {
-        unsetenv(kPluginPackageEnv);
+        setPackageEnv(nullptr);
         std::error_code ec;
         fs::remove_all(dir, ec);
     }

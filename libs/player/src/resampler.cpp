@@ -30,7 +30,7 @@ float besselI0(float x) {
 
 float sinc(float x) {
     if (std::fabs(x) < 1e-9f) return 1.0f;
-    const float a = static_cast<float>(M_PI) * x;
+    const float a = 3.14159265358979323846f * x;
     return std::sin(a) / a;
 }
 

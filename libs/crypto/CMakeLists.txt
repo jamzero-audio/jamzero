@@ -34,4 +34,7 @@ add_library(jamzero_crypto STATIC src/common.cpp src/chacha_poly.cpp ${JAMZERO_C
 add_library(jamzero::crypto ALIAS jamzero_crypto)
 target_include_directories(jamzero_crypto PUBLIC include)
 target_link_libraries(jamzero_crypto PRIVATE jamzero_crypto_vendor)
+if(WIN32)
+    target_link_libraries(jamzero_crypto PRIVATE bcrypt)
+endif()
 jamzero_target_defaults(jamzero_crypto)

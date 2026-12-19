@@ -10,16 +10,31 @@ concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
 
+# The compilers' results are kept between runs (ccache), one cache per job; releases are always built from nothing
+env:
+  CCACHE_MAXSIZE: 500M
+
 jobs:
   test:
     name: Tests (macOS)
     runs-on: macos-15
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/cache@v4
+        with:
+          path: .ccache
+          key: ccache-host-${{ github.sha }}
+          restore-keys: ccache-host-
+      - name: Compiler cache
+        run: |
+          command -v ccache || brew install ccache
+          echo "CCACHE_DIR=$GITHUB_WORKSPACE/.ccache" >> "$GITHUB_ENV"
+          echo "CMAKE_C_COMPILER_LAUNCHER=ccache" >> "$GITHUB_ENV"
+          echo "CMAKE_CXX_COMPILER_LAUNCHER=ccache" >> "$GITHUB_ENV"
       - name: Configure
         run: cmake --preset host
       - name: Build
-        run: cmake --build --preset host
+        run: cmake --build --preset host && ccache --show-stats
       - name: Test
         run: ctest --preset host
       - name: Keep the UI screenshots when a test fails
@@ -35,10 +50,21 @@ jobs:
     runs-on: macos-15
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/cache@v4
+        with:
+          path: .ccache
+          key: ccache-asan-${{ github.sha }}
+          restore-keys: ccache-asan-
+      - name: Compiler cache
+        run: |
+          command -v ccache || brew install ccache
+          echo "CCACHE_DIR=$GITHUB_WORKSPACE/.ccache" >> "$GITHUB_ENV"
+          echo "CMAKE_C_COMPILER_LAUNCHER=ccache" >> "$GITHUB_ENV"
+          echo "CMAKE_CXX_COMPILER_LAUNCHER=ccache" >> "$GITHUB_ENV"
       - name: Configure
         run: cmake --preset asan
       - name: Build
-        run: cmake --build --preset asan
+        run: cmake --build --preset asan && ccache --show-stats
       - name: Test
         run: ctest --preset asan
 
@@ -48,9 +74,16 @@ jobs:
     container: espressif/idf:v6.1
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/cache@v4
+        with:
+          path: .ccache
+          key: ccache-esp32p4-${{ github.sha }}
+          restore-keys: ccache-esp32p4-
       - name: Build
         shell: bash
         working-directory: platforms/esp32p4
         run: |
+          export CCACHE_DIR="$GITHUB_WORKSPACE/.ccache"  # the image builds through ccache already
           . "$IDF_PATH/export.sh"
           idf.py build
+          ccache --show-stats

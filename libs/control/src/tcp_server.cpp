@@ -106,8 +106,8 @@ void ControlServer::run() {
             if (fd != kNoSocket) {
                 auto session = std::make_unique<Session>(api_, config_, guard_, ntohl(peer.sin_addr.s_addr));
                 if (clients.size() >= kMaxClients || !session->admitted(now)) {
-                    closeSocket(fd);
                     refused_.fetch_add(1);
+                    closeSocket(fd);
                 } else {
                     configureClient(fd);
                     Client c;

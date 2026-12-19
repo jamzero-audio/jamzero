@@ -1,11 +1,5 @@
 #include <doctest.h>
 
-#include <arpa/inet.h>
-#include <netinet/in.h>
-#include <sys/socket.h>
-#include <unistd.h>
-
-#include <cerrno>
 #include <chrono>
 #include <functional>
 #include <string>
@@ -14,6 +8,7 @@
 #include "control_fixtures.hpp"
 #include "jamzero/control/tcp_server.hpp"
 #include "jamzero/desktop/remote_backend.hpp"
+#include "jamzero/network/sockets.hpp"
 
 using namespace jamzero;
 using jamzero::testing::ControlRig;
@@ -43,8 +38,9 @@ desktop::RemoteConfig remoteTo(const control::ControlServer& server, std::string
 }
 
 // A raw TCP client on the loopback (what a misbehaving peer would do)
-int rawConnect(uint16_t port) {
-    const int fd = socket(AF_INET, SOCK_STREAM, 0);
+network::SocketHandle rawConnect(uint16_t port) {
+    REQUIRE(network::startSockets());
+    const network::SocketHandle fd = socket(AF_INET, SOCK_STREAM, 0);
     sockaddr_in addr{};
     addr.sin_family = AF_INET;
     addr.sin_port = htons(port);
@@ -54,14 +50,12 @@ int rawConnect(uint16_t port) {
 }
 
 // True when the server closed the connection (reads end of stream within the time)
-bool closedByPeer(int fd, double seconds = 3.0) {
-    timeval tv{static_cast<int>(seconds), 0};
-    setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
+bool closedByPeer(network::SocketHandle fd, double seconds = 3.0) {
     char buf[4096];
     for (;;) {
-        const ssize_t n = recv(fd, buf, sizeof(buf), 0);
-        if (n == 0) return true;
-        if (n < 0) return errno != EAGAIN && errno != EWOULDBLOCK;  // a reset (it closed with our bytes unread) or a timeout
+        pollfd p{fd, POLLIN, 0};
+        if (network::pollSockets(&p, 1, static_cast<int>(seconds * 1000)) <= 0) return false;
+        if (network::receiveBytes(fd, buf, sizeof(buf)) <= 0) return true;  // the end, or a reset (it closed with our bytes unread)
     }
 }
 
@@ -129,24 +123,24 @@ TEST_CASE("the server bounds its clients and their lines") {
     control::ControlServer server(rig.api, rig.config);
     std::string error;
     REQUIRE_MESSAGE(server.start(0, &error, true), error);
-    int fds[control::ControlServer::kMaxClients];
-    for (int& fd : fds) fd = rawConnect(server.port());
+    network::SocketHandle fds[control::ControlServer::kMaxClients];
+    for (auto& fd : fds) fd = rawConnect(server.port());
     CHECK(eventually([&] { return server.clients() == control::ControlServer::kMaxClients; }));
-    const int extra = rawConnect(server.port());
+    const auto extra = rawConnect(server.port());
     CHECK(closedByPeer(extra));  // the fifth is turned away
     CHECK(server.refused() == 1);
-    close(extra);
+    network::closeSocket(extra);
 
     const std::string huge(70000, 'x');  // a line over 64 KiB
-    send(fds[0], huge.data(), huge.size(), 0);
+    network::sendBytes(fds[0], huge.data(), huge.size());
     CHECK(closedByPeer(fds[0]));
     const std::string bye = "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"auth\",\"params\":{}}\n";
-    send(fds[1], bye.data(), bye.size(), 0);  // invalid params: answered, the connection stays
+    network::sendBytes(fds[1], bye.data(), bye.size());  // invalid params: answered, the connection stays
     char buf[512];
     CHECK(recv(fds[1], buf, sizeof(buf), 0) > 0);
-    for (int i = 1; i < 4; ++i) close(fds[i]);
+    for (int i = 1; i < 4; ++i) network::closeSocket(fds[i]);
     CHECK(eventually([&] { return server.clients() == 0; }));
-    close(fds[0]);
+    network::closeSocket(fds[0]);
 }
 
 TEST_CASE("a remote UI survives the node going away and comes back with it") {

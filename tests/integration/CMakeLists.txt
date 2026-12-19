@@ -12,7 +12,7 @@ if(TARGET jamzero::desktop)
         WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
     # Real-time threads: a loaded machine (parallel sanitizer tests) starves the fake device
     set_tests_properties(test_desktop_node PROPERTIES RUN_SERIAL TRUE)
-    if(JAMZERO_AOO_NET)
+    if(JAMZERO_AOO_NET AND NOT WIN32)  # it freezes a server in a child process (fork, SIGSTOP)
         # Rooms across networks: AoO's server in process, two nodes on loopback sockets
         jamzero_add_test(test_room_server SOURCES test_room_server.cpp
             LIBS jamzero::desktop jamzero_json aoo

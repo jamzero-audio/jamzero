@@ -12,6 +12,7 @@
 #include <thread>
 
 #include "jamzero/control/control.hpp"
+#include "jamzero/network/sockets.hpp"
 #include "jamzero/ui/backend.hpp"
 
 namespace jamzero::desktop {
@@ -55,8 +56,8 @@ private:
 
     bool connectOnce(std::string* error);
     bool serial() const { return config_.host.rfind("/dev/", 0) == 0; }
-    // Opens the serial device or the TCP connection; -1 with a reason
-    int openLink(std::string* error);
+    // Opens the serial device or the TCP connection; kNoSocket with a reason
+    network::SocketHandle openLink(std::string* error);
     bool writeAll(const std::string& text);
     void readerMain();
     void handleLine(const std::string& line);
@@ -68,7 +69,7 @@ private:
     void disconnect();
 
     RemoteConfig config_;
-    std::atomic<int> fd_{-1};
+    std::atomic<network::SocketHandle> fd_{network::kNoSocket};
     std::atomic<bool> running_{false};
     std::atomic<bool> connected_{false};
     std::atomic<uint64_t> reconnects_{0};

@@ -2,7 +2,12 @@
 # The portable libraries do not know about it; the window helper (Pugl + OpenGL, vendored) is built with the UI.
 
 # Files on disk, the settings file, PNG files and the live audio rings (no audio device, no window)
-find_package(ZLIB REQUIRED)
+# zlib: PNG screenshots; Windows does not come with it and builds without them
+if(WIN32)
+    find_package(ZLIB)
+else()
+    find_package(ZLIB REQUIRED)
+endif()
 add_library(jamzero_desktop_io STATIC
     src/directory_file_source.cpp
     src/file_browser.cpp
@@ -13,11 +18,15 @@ add_library(jamzero_desktop_io STATIC
 )
 add_library(jamzero::desktop_io ALIAS jamzero_desktop_io)
 target_include_directories(jamzero_desktop_io PUBLIC include)
-target_link_libraries(jamzero_desktop_io PUBLIC jamzero::audio_core jamzero::config jamzero::node_runtime ZLIB::ZLIB)
+target_link_libraries(jamzero_desktop_io PUBLIC jamzero::audio_core jamzero::config jamzero::node_runtime)
+if(ZLIB_FOUND)
+    target_link_libraries(jamzero_desktop_io PRIVATE ZLIB::ZLIB)
+    target_compile_definitions(jamzero_desktop_io PRIVATE JAMZERO_HAVE_ZLIB)
+endif()
 jamzero_target_defaults(jamzero_desktop_io)
 
-# The UI backend of a node elsewhere, over the control protocol (POSIX sockets)
-if(NOT WIN32 AND TARGET jamzero_ui_core)
+# The UI backend of a node elsewhere, over the control protocol (a socket, or a serial port except on Windows)
+if(TARGET jamzero_ui_core)
     add_library(jamzero_desktop_control STATIC src/remote_backend.cpp)
     add_library(jamzero::desktop_control ALIAS jamzero_desktop_control)
     target_include_directories(jamzero_desktop_control PUBLIC include)
@@ -29,13 +38,16 @@ if(JAMZERO_BUILD_DESKTOP)
     # The standalone node: duplex audio device, real UDP and clock, node runtime
     add_library(jamzero_desktop STATIC
         src/desktop_node.cpp
+        src/drift_ring.cpp
         src/duplex_audio.cpp
         src/audio_session.cpp
     )
     add_library(jamzero::desktop ALIAS jamzero_desktop)
     target_include_directories(jamzero_desktop PUBLIC include)
-    target_link_libraries(jamzero_desktop PUBLIC jamzero::node_runtime jamzero::desktop_io PRIVATE jamzero_miniaudio)
-    if(APPLE)
+    target_link_libraries(jamzero_desktop PUBLIC jamzero::node_runtime jamzero::desktop_io jamzero::dsp PRIVATE jamzero_rtaudio)
+    if(WIN32)
+        target_link_libraries(jamzero_desktop PRIVATE winmm)  # timeBeginPeriod
+    elseif(APPLE)
         target_link_libraries(jamzero_desktop PUBLIC "-framework CoreFoundation" "-framework CoreAudio" "-framework AudioToolbox")
     elseif(UNIX)
         find_package(Threads REQUIRED)

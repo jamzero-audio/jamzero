@@ -50,6 +50,7 @@ public:
     uint32_t inputChannelCount() const;  // channels of the open capture device (0 without capture)
     uint32_t sampleRate() const;
     uint32_t periodFrames() const;
+    uint64_t inputGaps() const;  // DuplexAudio::inputGaps of the open device
     std::string describe() const;
 
 private:

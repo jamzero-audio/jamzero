@@ -1,13 +1,23 @@
 #include "jamzero/desktop/png_io.hpp"
 
-#include <zlib.h>
-
 #include <cstdlib>
 #include <cstring>
 #include <fstream>
 #include <iterator>
 
+#if defined(JAMZERO_HAVE_ZLIB)
+#include <zlib.h>
+#endif
+
 namespace jamzero::desktop {
+
+#if !defined(JAMZERO_HAVE_ZLIB)
+
+// A build without zlib (Windows, unless it is found) has no screenshots
+bool writePng(const std::string&, const uint32_t*, uint32_t, uint32_t) { return false; }
+bool readPng(const std::string&, std::vector<uint32_t>&, uint32_t&, uint32_t&) { return false; }
+
+#else
 
 namespace {
 
@@ -134,5 +144,7 @@ bool readPng(const std::string& path, std::vector<uint32_t>& pixels, uint32_t& w
     }
     return true;
 }
+
+#endif
 
 }  // namespace jamzero::desktop

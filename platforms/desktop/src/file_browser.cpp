@@ -5,7 +5,8 @@
 #include "jamzero/config/paths.hpp"
 
 #if defined(_WIN32)
-#include <windows.h>
+#include "jamzero/windows_api.hpp"
+
 #include <shellapi.h>
 #else
 #include <spawn.h>

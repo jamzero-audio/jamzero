@@ -50,7 +50,7 @@ settings); the figures behind it, and what was tried and dropped, are in [doc/ME
    |
  Local audio (I2S / device callback / host)   Network (AoO over UDP, bounded queues)
         \___________ platform adapter ___________/
-         ESP-IDF | desktop (miniaudio, sockets) | plugin host | simulator
+         ESP-IDF | desktop (RtAudio, sockets) | plugin host | simulator
 ```
 
 - Dependencies point one way: platforms depend on libs, libs never depend on platforms; no circular library dependencies; one CMake target per
@@ -424,7 +424,7 @@ One firmware; the mode is configuration (it selects the audio graph, controls an
   (the third-party licenses of the build, generated; see UI).
 - `platforms/sim/`: simulation only, no real I/O (virtual audio devices, virtual time, simulated network, ES8388 + analog board model in `board/`); namespace `jamzero::sim`, target `jamzero::sim_platform`.
 - `platforms/desktop/`: a real computer. `jamzero::desktop_io` = files, settings file, PNG and live audio rings (shared by the simulators and the node);
-  `jamzero::desktop` = the standalone node (miniaudio duplex device, UDP network thread, service thread); `desktop_window` = the window loop (Pugl + OpenGL, vendored in `third_party/pugl`, no system dependency).
+  `jamzero::desktop` = the standalone node (RtAudio duplex device, UDP network thread, service thread); `desktop_window` = the window loop (Pugl + OpenGL, vendored in `third_party/pugl`, no system dependency).
 - `platforms/esp32p4/`: ESP-IDF project (platform layer only; the portable libs are pulled in by its CMake).
 - `platforms/plugin/`: the CLAP / VST3 / AU plugin (see Plugin).
 - `apps/`: `node_sim` (scenario simulator), `ui_sim` (touchscreen UI controlling a simulated node), `desktop` (`jamzero`: the standalone node), `udp_peer` (remote node process, the room peers of `run_emu.sh`).
@@ -964,7 +964,7 @@ One firmware; the mode is configuration (it selects the audio graph, controls an
   `decodeState` (applies whichever parts a message holds), `decodeDescription`, `effectTypes` (a client lists them only
   while the state has effects, as a node does), `encodeCommand` (a UI command by row and index becomes a request by
   identifier; an index that names nothing is not sent) and `decodeStatus`; decoders never throw. `config.json` takes
-  `"control": {"port", "password"}` (port 0 = no server). `platforms/desktop` (`jamzero::desktop_control`, POSIX only):
+  `"control": {"port", "password"}` (port 0 = no server). `platforms/desktop` (`jamzero::desktop_control`):
   `ControlServer` (one thread, `poll` every 20 ms, 4 clients, a fifth or a refused address is closed at once, a client
   more than 4 MiB behind or past its 64 KiB line is dropped, a closing one gets 2 s to flush) and `RemoteBackend`, a
   `ui::IUiBackend` over TCP: handshake (hello, auth, describe, state.get, subscribe), state from the notifications, a
@@ -974,8 +974,8 @@ One firmware; the mode is configuration (it selects the audio graph, controls an
   `jamzero --remote host[:port] [--password p]` is the window alone driving that node. `test_remote_control` (loopback):
   the remote state equals the node's field by field, commands both ways, password, client and line limits, the node
   going away and coming back. Checked by hand: a headless `jamzero` queried from a Python client, and the remote window
-  on it. Not built: Windows sockets.
-- Built (step 4): the server is `control/tcp_server.hpp` (BSD sockets: POSIX or lwIP; the desktop and the P4 build the same
+  on it.
+- Built (step 4): the server is `control/tcp_server.hpp` (`network/sockets.hpp`: POSIX, Winsock or lwIP; the desktop and the P4 build the same
   file). The P4 (`esp_control.cpp`, live mode only) serves the protocol on the console UART, i.e. the board's USB cable
   (a WCH CH343 bridge on UART0; the console runs at 921600 baud from `sdkconfig.defaults`, the ROM's own lines stay at
   115200), as a local client, with its log lines in between (a client keeps the lines starting with `{` and shows the
@@ -1054,36 +1054,45 @@ build/host/apps/ui_sim/ui-sim --tap nav_presets --tap preset_row_1 --screenshot 
 `ui-sim` drives a packaged node through the real `NodeController`, so effects, Save and Clone work. It edits a temporary copy of the package
 folders (`--edit-in-place` writes the fixtures).
 
-Real audio in `ui-sim` (window mode only, miniaudio duplex device like `jamzero`): `--audio` plays the node on the speakers (input = the scenario capture, or `--input-wav f.wav`),
+Real audio in `ui-sim` (window mode only, RtAudio duplex device like `jamzero`): `--audio` plays the node on the speakers (input = the scenario capture, or `--input-wav f.wav`),
 `--audio-in` also takes a live capture device (device names match by substring); `--audio-list`, `--audio-out-device`, `--audio-in-device`, `--audio-in-channel`, `--audio-buffer`,
 `--audio-margin` tune it. The other simulated nodes are silent unless `--audio-peers` (otherwise the bass peer's 110 Hz sine is heard through AoO).
 - `sim::LivePump` (`apps/node_sim`) runs one node from the device output callback: it advances the simulation by exactly the blocks the callback
   needs, so the node adds about one block (1.33 ms); `desktop::LiveInput` (device thread -> audio thread ring, silence while priming or starved, oldest
   frames dropped when the device runs ahead) and `desktop::LiveOutput` are window-free and unit-tested. The card player is serviced by its own thread.
 - The scheduler and `SimNetwork` are mutex-protected so the UI thread can submit commands while the audio callback runs the simulation.
-- One duplex callback pushes the capture and renders the output (`apps/ui_sim/src/sim_audio.cpp`), so there is a single clock; miniaudio asks CoreAudio for the
+- One duplex callback pushes the capture and renders the output (`apps/ui_sim/src/sim_audio.cpp`), on the output's clock; RtAudio asks CoreAudio for the
   64-frame buffer itself (an earlier SDL2 audio path left macOS at 512 frames).
 - The startup text and the end summary report buffers, callback time, underruns and drops; a `levels:` line every 2 s shows input and output peaks.
   Round-trip numbers there are computed from buffer sizes (ASSUMED); converter and driver latency are not measured. Virtual drivers such as BlackHole
   have unrealistic capture timing and say nothing about hardware.
 
 
-CI and releases: `.github/workflows/ci.yml` (macOS host and asan suites, ESP32-P4 firmware build in `espressif/idf:v6.1`) on every push to
+CI and releases: `.github/workflows/ci.yml` (macOS host and asan suites, the Windows plugin and its tests, ESP32-P4 firmware build in `espressif/idf:v6.1`) on every push to
 `main` and pull request; `.github/workflows/release.yml` on a `v*` tag that must equal `project(jamzero VERSION ...)`: tests, the
 `release` preset (universal arm64 + x86_64, macOS 12+, no tests), `tools/package_macos.sh` (app, CLAP, VST3, AU and INSTALL.txt in one zip;
-signed and notarized only when the repository secrets exist), then a GitHub release. On macOS the standalone is `JamZero.app` (Info.plist
+signed and notarized only when the repository secrets exist), then a GitHub release. The app's icons are `apps/desktop/macos/JamZero.icns` and `apps/desktop/windows/JamZero.ico`: the logo on a red rounded square, its three
+bars alone at 16 and 32 pixels. On macOS the standalone is `JamZero.app` (Info.plist
 with the microphone text in `apps/desktop/macos/`, audio-input entitlement for the hardened runtime); the plugin's version comes from
 `PROJECT_VERSION`. Not verified: a run on GitHub (the repository has no remote yet), signing (no certificate), the Intel slice (built,
 not run: no Rosetta on the development Mac).
 ## Desktop standalone node (macOS first)
 
-- `build/host/apps/desktop/JamZero.app/Contents/MacOS/JamZero --package tests/fixtures/packages/guitarist` (or without `--package`: the user package, see Plugin) runs a real node: miniaudio duplex device (callback = audio thread), a
+- `build/host/apps/desktop/JamZero.app/Contents/MacOS/JamZero --package tests/fixtures/packages/guitarist` (or without `--package`: the user package, see Plugin) runs a real node: RtAudio duplex device (callback = audio thread), a
   `network::UdpSocket` thread with a real monotonic clock, a service thread (player decoder, retired objects) and the LVGL window (or `--headless`).
   Options: `--control-port`, `--remote host[:port]` and `--password` (see Control protocol), `--list-devices`, `--input-device`, `--output-device` (substring), `--input-channel`, `--input-channels`, `--no-input`, `--no-audio`, `--buffer`,
   `--device-rate` (default: the device's own rate), `--margin`, `--port`, `--settings`, `--portrait`, `--light`, `--scale`, `--exit-after-ms`. Settings default to `~/.config/jamzero/<package>.settings`.
-- `platforms/desktop`: `DuplexAudio` (miniaudio, vendored in `third_party/miniaudio`), `DuplexBridge` (device callback of any size -> node blocks, unit-tested),
+- `platforms/desktop`: `DuplexAudio` (RtAudio, vendored in `third_party/rtaudio`; the only class that knows it), `DriftRing`, `DuplexBridge` (device callback of any size -> node blocks, unit-tested),
   `DesktopNode` (threads and wiring), `RateAdapter` (device rate <-> node rate, below), `runWindow` (window loop shared with `ui-sim`). `apps/desktop/desktop_backend` is its `ui::IUiBackend`.
-- Tests: `test_duplex_bridge`, `test_desktop_node` (two nodes over loopback UDP with a fake device thread; guitar -> bass audio, 0 starved frames).
+- One device for input and output is one RtAudio stream. Two devices (a Mac's microphone and speakers; always with WASAPI, whose
+  inputs and outputs are separate) are two streams on two clocks, the capture at its own rate: `DriftRing` joins them, its reader moving at most
+  0.2% faster or slower, so the drift makes no click; it costs 2.4 ms more at 64 frames. RtAudio alone has nothing between two devices.
+  The ring's margin (48 frames) and time constants are ASSUMED. `jamzero` prints the gaps (capture too late) at the end.
+- RtAudio replaced miniaudio: half the round trip on a Mac with one device (`doc/MEASUREMENTS.md`, Audio library), and it can do ASIO.
+  It opens WASAPI in shared mode only (miniaudio also had the exclusive one, never used here). Never pass `RTAUDIO_MINIMIZE_LATENCY` (it takes the
+  driver's smallest buffer, 15 frames on a Mac). On Linux it needs the ALSA headers at build time; without them there is no audio device.
+  Its repository's ASIO files are Steinberg's: not vendored until their license is checked.
+- Tests: `test_duplex_bridge`, `test_drift_ring`, `test_desktop_node` (two nodes over loopback UDP with a fake device thread; guitar -> bass audio, 0 starved frames).
 - Audio devices: Settings has an "Audio devices" button (`IUiBackend::canSelectAudioDevices`, only `DesktopBackend` with a device) that opens
   `Screen::Audio` (no tab): Output and Input lists (System default, each device; No input), the input channel (- / +) of a multichannel input.
   A choice applies at once through `desktop::AudioSession::select` (old device stopped and closed, new one opened at its own rate, rings reset;
@@ -1091,13 +1100,23 @@ not run: no Rosetta on the development Mac).
   the next launch opens it, the device options of the command line win over it, and a saved device that is gone falls back to the system defaults.
   Devices are listed when the screen opens (reopen it after plugging a card in). Checked on a MacBook: speakers -> BlackHole -> speakers and a
   missing device, 0 frames starved. Not wired in `ui-sim` (its `--audio-*` options stay).
-- The Windows port is not started (Winsock in `udp_socket.hpp`, MSVC, WASAPI, CI) and nothing Windows is verified.
+- Windows (the plugin builds and its 16 tests pass in the CI job `windows`, Visual Studio 2026; never opened in a DAW): the `windows` preset
+  builds the plugin (VST3, CLAP) and the tests that matter there with clang-cl, the static runtime and Ninja, from a Visual Studio
+  command prompt: `cmake --preset windows && cmake --build --preset windows && ctest --preset windows`. Visual Studio's own clang-cl
+  (`VC\Tools\Llvm\x64\bin`) must come first in PATH: its standard library refuses an older LLVM. The job keeps the plugins as an artifact.
+  - Sockets go through `network/sockets.hpp` (`SocketHandle`, `pollSockets`, errors, options): POSIX, lwIP or Winsock. Include
+    `jamzero/windows_api.hpp`, never `windows.h`: its macros rename our types (`DeviceCapabilities`).
+  - The network thread is woken by `desktop::WakeSignal`: a pipe, or on Windows a loopback UDP socket connected to itself (WSAPoll takes
+    sockets only). The thread asks for a 1 ms system timer while it runs.
+  - Without zlib (Windows, unless CMake finds it) there are no PNG screenshots. Serial ports (`--remote` on a board's cable) are not built there.
+  - `JamZero.exe` is built there too, with its icon, never run. Not done: the standalone app on Windows (settings path, package, installer; WASAPI latency unknown, no ASIO), an
+    installer, code signing, a user folder whose name the system code page cannot write, a real DAW session.
 - The latency printed at startup is computed from buffer sizes (ASSUMED).
 - Sample rate: the node always runs at the package rate (48 kHz: the rate the models, IRs and measurements use). The device opens at its own rate
   and `RateAdapter` converts both directions with `dsp::RateConverter` (exact rational polyphase, Kaiser-windowed sinc, float, linear phase; any pair of
   8-384 kHz rates whose reduced ratio has at most 1024 phases), about 0.5 ms per direction. The adapter adds a 4-frame FIFO
   (rounding of the two converters); `jamzero` prints the computed round trip.
-  `ui-sim --audio` still asks miniaudio for 48 kHz (its resampler converts if the device differs).
+  `ui-sim --audio` still opens the device at 48 kHz: on a Mac this changes the rate of the device itself.
 
 ## Plugin (CLAP, VST3, AU)
 
@@ -1122,8 +1141,8 @@ not run: no Rosetta on the development Mac).
   `UiConfig::realTimeClock` for the editors; the LVGL pool is 4 MiB when the plugin is built). Pugl's Objective-C classes carry a JamZero prefix.
 - Tests: `test_plugin` drives the CLAP in-process (latency at three rates and odd buffer sizes, state round trip, several instances and editors,
   unsupported rate). Checked on macOS: `auval -v aufx JzGt JmZr` succeeds; Steinberg's VST3 validator (built from the SDK's hosting examples)
-  passes 47/47; the editor shows and resizes inside a throw-away Cocoa CLAP host. Not checked: clap-validator, a real DAW session, Windows (the
-  Win32 code paths compile nowhere yet), code signing and notarization.
+  passes 47/47; the editor shows and resizes inside a throw-away Cocoa CLAP host. Not checked: clap-validator, a real DAW session, Windows (see
+  Desktop standalone node), code signing and notarization.
 
 ## UI
 
@@ -1167,7 +1186,7 @@ not run: no Rosetta on the development Mac).
   between two markers): every product (AoO, oscpack, MD5, LVGL with its TLSF allocator and printf, the Montserrat and Font
   Awesome fonts, PFFFT, nlohmann JSON, minimp3, Monocypher, mlkem-native), then the firmware's ESP-IDF, FreeRTOS, lwIP,
   Mbed TLS, its C library (Picolibc or Newlib, from sdkconfig), FatFs and ESP-IDF's TLSF, or a computer's BearSSL,
-  miniaudio and Pugl, and the plugin's CLAP, clap-wrapper, VST 3 SDK and Audio Unit SDK. The fonts' license texts are in
+  RtAudio and Pugl, and the plugin's CLAP, clap-wrapper, VST 3 SDK and Audio Unit SDK. The fonts' license texts are in
   `third_party/notices` (downloaded from their projects; LVGL ships the fonts without them). A dependency added to a
   product needs its line in the manifest. Not listed: the compilers' runtime libraries (libgcc, libstdc++, libc++: runtime
   exceptions, no notice required), the Fuzz Maker (our own project), test-only code (doctest). The macOS zip carries no

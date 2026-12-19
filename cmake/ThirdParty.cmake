@@ -87,9 +87,34 @@ target_include_directories(jamzero_doctest SYSTEM INTERFACE ${JAMZERO_ROOT}/thir
 add_library(jamzero_minimp3 INTERFACE)
 target_include_directories(jamzero_minimp3 SYSTEM INTERFACE ${JAMZERO_ROOT}/third_party/minimp3)
 
-# miniaudio (public domain / MIT-0, single header; the implementation is compiled once in platforms/desktop)
-add_library(jamzero_miniaudio INTERFACE)
-target_include_directories(jamzero_miniaudio SYSTEM INTERFACE ${JAMZERO_ROOT}/third_party/miniaudio)
+# RtAudio (MIT-like): one audio system per platform. The ASIO files of its repository are Steinberg's and are not vendored.
+if(JAMZERO_BUILD_DESKTOP)
+    add_library(jamzero_rtaudio STATIC ${JAMZERO_ROOT}/third_party/rtaudio/RtAudio.cpp)
+    target_include_directories(jamzero_rtaudio SYSTEM PUBLIC ${JAMZERO_ROOT}/third_party/rtaudio)
+    target_compile_features(jamzero_rtaudio PUBLIC cxx_std_17)
+    if(WIN32)
+        target_compile_definitions(jamzero_rtaudio PRIVATE __WINDOWS_WASAPI__ NOMINMAX _USE_MATH_DEFINES)
+        target_compile_options(jamzero_rtaudio PRIVATE /EHsc /w)
+        target_link_libraries(jamzero_rtaudio PRIVATE ksuser mfplat mfuuid wmcodecdspuuid winmm ole32)
+    else()
+        target_compile_options(jamzero_rtaudio PRIVATE -w)
+        find_package(Threads REQUIRED)
+        target_link_libraries(jamzero_rtaudio PUBLIC Threads::Threads)
+        if(APPLE)
+            target_compile_definitions(jamzero_rtaudio PRIVATE __MACOSX_CORE__ UNICODE)  # UNICODE: device names in UTF-8
+            target_link_libraries(jamzero_rtaudio PUBLIC "-framework CoreAudio" "-framework CoreFoundation")
+        else()
+            # Without the ALSA headers the node builds, with no audio device (--no-audio)
+            find_package(ALSA)
+            if(ALSA_FOUND)
+                target_compile_definitions(jamzero_rtaudio PRIVATE __LINUX_ALSA__)
+                target_link_libraries(jamzero_rtaudio PRIVATE ALSA::ALSA)
+            else()
+                target_compile_definitions(jamzero_rtaudio PRIVATE __RTAUDIO_DUMMY__)
+            endif()
+        endif()
+    endif()
+endif()
 
 add_library(jamzero_json INTERFACE)
 target_include_directories(jamzero_json SYSTEM INTERFACE ${JAMZERO_ROOT}/third_party)
@@ -103,6 +128,7 @@ target_include_directories(jamzero_pffft
     SYSTEM PUBLIC ${JAMZERO_ROOT}/third_party/pffft/include
     PRIVATE ${JAMZERO_ROOT}/third_party/pffft/src ${JAMZERO_ROOT}/third_party/pffft/include/pffft)
 target_compile_definitions(jamzero_pffft PRIVATE _USE_MATH_DEFINES PFFFT_SCALVEC_ENABLED=1)
+target_compile_definitions(jamzero_pffft PUBLIC PFFFT_STATIC_DEFINE)  # else its header says dllimport on Windows
 set_target_properties(jamzero_pffft PROPERTIES POSITION_INDEPENDENT_CODE ON)
 
 # LVGL 9 (touchscreen UI): every source file of the vendored copy, configured by libs/ui/lvgl_conf/lv_conf.h

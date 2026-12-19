@@ -17,6 +17,27 @@ using namespace jamzero::desktop;
 namespace fs = std::filesystem;
 using Clock = std::chrono::steady_clock;
 
+TEST_CASE("a wake signal is seen by poll, once for any number of signals, and again after it was drained") {
+    WakeSignal wake;
+    REQUIRE(wake.open());
+    const auto waiting = [&] {
+        pollfd p{wake.handle(), POLLIN, 0};
+        return network::pollSockets(&p, 1, 200) == 1 && (p.revents & POLLIN) != 0;
+    };
+    const auto quiet = [&] {
+        pollfd p{wake.handle(), POLLIN, 0};
+        return network::pollSockets(&p, 1, 20) == 0;
+    };
+    CHECK(quiet());
+    for (int i = 0; i < 3; ++i) {
+        wake.signal();
+        wake.signal();
+        CHECK(waiting());
+        wake.drain();
+        CHECK(quiet());
+    }
+}
+
 namespace {
 
 constexpr uint16_t kGuitarPort = 19411;
@@ -76,7 +97,7 @@ struct FakeDevice {
 }  // namespace
 
 TEST_CASE("two desktop nodes hear each other over real UDP sockets and a real clock") {
-    const fs::path root = fs::temp_directory_path() / ("jamzero-desktop-test-" + std::to_string(::getpid()));
+    const fs::path root = fs::temp_directory_path() / ("jamzero-desktop-test-" + std::to_string(Clock::now().time_since_epoch().count()));
     fs::remove_all(root);
     struct Cleanup {
         fs::path path;

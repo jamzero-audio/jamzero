@@ -11,9 +11,7 @@
 #include <thread>
 
 #if JAMZERO_ROOM_SERVER
-#include <arpa/inet.h>
-#include <netinet/in.h>
-#include <sys/socket.h>
+#include "jamzero/network/sockets.hpp"
 
 #include "aoo.h"
 #include "aoo_client.hpp"

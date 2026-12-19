@@ -1,12 +1,13 @@
 #include "jamzero/desktop/window.hpp"
 
+#include "jamzero/windows_api.hpp"  // before Pugl, which includes windows.h
+
 #include <pugl/gl.h>
 #include <pugl/pugl.h>
 
 #if defined(__APPLE__)
 #include <OpenGL/gl.h>
 #elif defined(_WIN32)
-#include <windows.h>
 #include <GL/gl.h>
 #else
 #include <GL/gl.h>
@@ -226,6 +227,16 @@ int runWindow(ui::UiView& view, const WindowOptions& options, const std::functio
         puglFreeWorld(s.world);
         return 1;
     }
+#if defined(_WIN32)
+    // Pugl gives its windows the system's icon: take the program's own (resource 1), when it has one
+    const HWND window = reinterpret_cast<HWND>(puglGetNativeView(pv));
+    const auto setIcon = [&](WPARAM kind, int width, int height) {
+        const HANDLE icon = LoadImageW(GetModuleHandleW(nullptr), MAKEINTRESOURCEW(1), IMAGE_ICON, GetSystemMetrics(width), GetSystemMetrics(height), LR_SHARED);
+        if (icon) SendMessageW(window, WM_SETICON, kind, reinterpret_cast<LPARAM>(icon));
+    };
+    setIcon(ICON_BIG, SM_CXICON, SM_CYICON);
+    setIcon(ICON_SMALL, SM_CXSMICON, SM_CYSMICON);
+#endif
     puglShow(pv, PUGL_SHOW_RAISE);
 
     s.started = s.last = puglGetTime(s.world);

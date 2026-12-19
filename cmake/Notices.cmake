@@ -160,8 +160,7 @@ else()
     # A computer
     jamzero_notice(NAME "BearSSL" LICENSE "MIT" FILE ${TP}/bearssl/LICENSE.txt)
     if(JAMZERO_BUILD_DESKTOP)
-        jamzero_notice(NAME "miniaudio" LICENSE "Unlicense OR MIT-0"
-            FILE ${TP}/miniaudio/miniaudio.h FROM "This software is available as a choice" TO "OTHER DEALINGS IN THE\nSOFTWARE.")
+        jamzero_notice(NAME "RtAudio" LICENSE "MIT (RtAudio)" FILE ${TP}/rtaudio/LICENSE)
         jamzero_notice(NAME "Pugl" LICENSE "ISC" FILE ${TP}/pugl/COPYING)
     endif()
     if(JAMZERO_BUILD_PLUGIN)

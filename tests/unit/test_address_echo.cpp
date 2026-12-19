@@ -1,13 +1,11 @@
 #include <doctest.h>
 
-#include <netinet/in.h>
-#include <sys/socket.h>
-#include <unistd.h>
-
+#include <chrono>
 #include <string>
 #include <thread>
 
 #include "jamzero/network/address_echo.hpp"
+#include "jamzero/network/sockets.hpp"
 
 using namespace jamzero;
 using network::Endpoint;
@@ -28,14 +26,15 @@ TEST_CASE("Address echo replies are read strictly") {
 }
 
 TEST_CASE("queryPublicIpv6 asks an echo over IPv6 and gives up on a silent or missing one") {
-    const int fd = ::socket(AF_INET6, SOCK_STREAM, 0);
-    REQUIRE(fd >= 0);
+    REQUIRE(network::startSockets());
+    const network::SocketHandle fd = ::socket(AF_INET6, SOCK_STREAM, 0);
+    REQUIRE(fd != network::kNoSocket);
     sockaddr_in6 a{};
     a.sin6_family = AF_INET6;
     a.sin6_addr = in6addr_loopback;
     if (::bind(fd, reinterpret_cast<sockaddr*>(&a), sizeof(a)) != 0) {
         MESSAGE("no IPv6 loopback: skipped");
-        ::close(fd);
+        network::closeSocket(fd);
         return;
     }
     REQUIRE(::listen(fd, 4) == 0);
@@ -44,15 +43,15 @@ TEST_CASE("queryPublicIpv6 asks an echo over IPv6 and gives up on a silent or mi
     const uint16_t port = ntohs(a.sin6_port);
     std::thread server([fd] {
         for (int i = 0; i < 2; ++i) {
-            const int c = ::accept(fd, nullptr, nullptr);
-            if (c < 0) return;
+            const network::SocketHandle c = ::accept(fd, nullptr, nullptr);
+            if (c == network::kNoSocket) return;
             if (i == 0) {
                 const std::string r = "JZADDR 1 2001:db8::77\n";
-                (void)::send(c, r.data(), r.size(), 0);
+                (void)network::sendBytes(c, r.data(), r.size());
             } else {
                 std::this_thread::sleep_for(std::chrono::milliseconds(600));  // says nothing
             }
-            ::close(c);
+            network::closeSocket(c);
         }
     });
     Endpoint e;
@@ -61,7 +60,7 @@ TEST_CASE("queryPublicIpv6 asks an echo over IPv6 and gives up on a silent or mi
     CHECK(e.addressString() == "2001:db8::77");
     CHECK_FALSE(network::queryPublicIpv6("::1", port, 300, e, &why));
     server.join();
-    ::close(fd);
+    network::closeSocket(fd);
     CHECK_FALSE(network::queryPublicIpv6("::1", port, 300, e, &why));  // nobody listens any more
     CHECK_FALSE(network::queryPublicIpv6("127.0.0.1", port, 300, e, &why));  // an IPv4 host has no IPv6 address
 }

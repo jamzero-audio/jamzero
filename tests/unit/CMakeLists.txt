@@ -24,6 +24,7 @@ jamzero_add_test(test_room_security SOURCES test_room_security.cpp LIBS jamzero:
 jamzero_add_test(test_live_audio SOURCES test_live_audio.cpp LIBS jamzero::desktop_io)
 if(TARGET jamzero::desktop)
     jamzero_add_test(test_duplex_bridge SOURCES test_duplex_bridge.cpp LIBS jamzero::desktop)
+    jamzero_add_test(test_drift_ring SOURCES test_drift_ring.cpp LIBS jamzero::desktop)
 endif()
 jamzero_add_test(test_scenario SOURCES test_scenario.cpp LIBS jamzero::sim)
 jamzero_add_test(test_realtime_alloc SOURCES test_realtime_alloc.cpp

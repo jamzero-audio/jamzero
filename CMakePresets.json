@@ -36,6 +36,23 @@
         "JAMZERO_SANITIZE": "ON",
         "JAMZERO_WERROR": "ON"
       }
+    },
+    {
+      "name": "windows",
+      "displayName": "Windows x64: the plugin (VST3, CLAP) and its tests, with clang-cl",
+      "generator": "Ninja",
+      "binaryDir": "${sourceDir}/build/${presetName}",
+      "condition": {
+        "type": "equals",
+        "lhs": "${hostSystemName}",
+        "rhs": "Windows"
+      },
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Release",
+        "CMAKE_C_COMPILER": "clang-cl",
+        "CMAKE_CXX_COMPILER": "clang-cl",
+        "CMAKE_MSVC_RUNTIME_LIBRARY": "MultiThreaded"
+      }
     }
   ],
   "buildPresets": [
@@ -53,6 +70,30 @@
       "name": "asan",
       "configurePreset": "asan",
       "jobs": 8
+    },
+    {
+      "name": "windows",
+      "configurePreset": "windows",
+      "targets": [
+        "jamzero_plugin_all",
+        "jamzero",
+        "test_plugin",
+        "test_udp_socket",
+        "test_address_echo",
+        "test_desktop_node",
+        "test_drift_ring",
+        "test_remote_control",
+        "test_crypto",
+        "test_room_security",
+        "test_dsp",
+        "test_stages",
+        "test_nam",
+        "test_fir_amp",
+        "test_guitar_chain",
+        "test_config",
+        "test_authoring",
+        "test_player"
+      ]
     }
   ],
   "testPresets": [
@@ -72,6 +113,18 @@
       "execution": {
         "jobs": 3,
         "timeout": 600
+      }
+    },
+    {
+      "name": "windows",
+      "configurePreset": "windows",
+      "output": {
+        "outputOnFailure": true
+      },
+      "filter": {
+        "include": {
+          "name": "^(test_plugin|test_udp_socket|test_address_echo|test_desktop_node|test_drift_ring|test_remote_control|test_crypto|test_room_security|test_dsp|test_stages|test_nam|test_fir_amp|test_guitar_chain|test_config|test_authoring|test_player)$"
+        }
       }
     }
   ]

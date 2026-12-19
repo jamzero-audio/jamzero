@@ -1,8 +1,12 @@
 #include "jamzero/testkit/alloc_guard.hpp"
 
 #include <atomic>
+#include <cstddef>
 #include <cstdlib>
 #include <new>
+#if defined(_WIN32)
+#include <malloc.h>
+#endif
 
 namespace {
 
@@ -15,11 +19,23 @@ void* countedAlloc(std::size_t size, std::size_t alignment) {
     void* p = nullptr;
     if (alignment <= alignof(std::max_align_t)) {
         p = std::malloc(size);
-    } else if (posix_memalign(&p, alignment, size) != 0) {
-        p = nullptr;
+    } else {
+#if defined(_WIN32)
+        p = _aligned_malloc(size, alignment);
+#else
+        if (posix_memalign(&p, alignment, size) != 0) p = nullptr;
+#endif
     }
     if (!p) throw std::bad_alloc();
     return p;
+}
+
+// Windows frees an aligned block with its own call; new only makes one above the default alignment
+void freeAligned(void* p, [[maybe_unused]] std::size_t alignment) {
+#if defined(_WIN32)
+    if (alignment > alignof(std::max_align_t)) return _aligned_free(p);
+#endif
+    std::free(p);
 }
 
 }  // namespace
@@ -45,7 +61,7 @@ void operator delete(void* p) noexcept { std::free(p); }
 void operator delete[](void* p) noexcept { std::free(p); }
 void operator delete(void* p, std::size_t) noexcept { std::free(p); }
 void operator delete[](void* p, std::size_t) noexcept { std::free(p); }
-void operator delete(void* p, std::align_val_t) noexcept { std::free(p); }
-void operator delete[](void* p, std::align_val_t) noexcept { std::free(p); }
-void operator delete(void* p, std::size_t, std::align_val_t) noexcept { std::free(p); }
-void operator delete[](void* p, std::size_t, std::align_val_t) noexcept { std::free(p); }
+void operator delete(void* p, std::align_val_t al) noexcept { freeAligned(p, static_cast<std::size_t>(al)); }
+void operator delete[](void* p, std::align_val_t al) noexcept { freeAligned(p, static_cast<std::size_t>(al)); }
+void operator delete(void* p, std::size_t, std::align_val_t al) noexcept { freeAligned(p, static_cast<std::size_t>(al)); }
+void operator delete[](void* p, std::size_t, std::align_val_t al) noexcept { freeAligned(p, static_cast<std::size_t>(al)); }

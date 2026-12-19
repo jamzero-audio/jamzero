@@ -134,6 +134,11 @@ uint32_t AudioSession::periodFrames() const {
     return device_ ? device_->periodFrames() : 0;
 }
 
+uint64_t AudioSession::inputGaps() const {
+    std::lock_guard<std::mutex> lock(mutex_);
+    return device_ ? device_->inputGaps() : 0;
+}
+
 std::string AudioSession::describe() const {
     std::lock_guard<std::mutex> lock(mutex_);
     return device_ ? device_->describe() : std::string("audio device closed\n");

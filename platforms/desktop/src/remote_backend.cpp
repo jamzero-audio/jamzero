@@ -1,15 +1,11 @@
 #include "jamzero/desktop/remote_backend.hpp"
 
-#include <arpa/inet.h>
+#if !defined(_WIN32)
 #include <netdb.h>
-#include <netinet/in.h>
 #include <netinet/tcp.h>
-#include <sys/poll.h>
-#include <sys/socket.h>
-#include <fcntl.h>
 #include <termios.h>
-#include <unistd.h>
 #include <sys/ioctl.h>
+#endif
 #if defined(__APPLE__)
 #include <IOKit/serial/ioss.h>
 #endif
@@ -25,19 +21,30 @@ using json = jamzero::control::Json;
 
 namespace {
 
-#ifdef MSG_NOSIGNAL
-constexpr int kSendFlags = MSG_NOSIGNAL;
-#else
-constexpr int kSendFlags = 0;
-#endif
+using network::kNoSocket;
+using network::SocketHandle;
 
-bool sendAll(int fd, const std::string& text, bool serial) {
+// The link is a socket, or a serial port (not on Windows, whose ports are not files)
+std::ptrdiff_t writeLink(SocketHandle fd, const char* data, size_t size, [[maybe_unused]] bool serial) {
+#if !defined(_WIN32)
+    if (serial) return ::write(fd, data, size);
+#endif
+    return network::sendBytes(fd, data, size);
+}
+
+std::ptrdiff_t readLink(SocketHandle fd, char* data, size_t size, [[maybe_unused]] bool serial) {
+#if !defined(_WIN32)
+    if (serial) return ::read(fd, data, size);
+#endif
+    return network::receiveBytes(fd, data, size);
+}
+
+bool sendAll(SocketHandle fd, const std::string& text, bool serial) {
     size_t sent = 0;
     while (sent < text.size()) {
-        const ssize_t n = serial ? write(fd, text.data() + sent, text.size() - sent)
-                                 : send(fd, text.data() + sent, text.size() - sent, kSendFlags);
+        const auto n = writeLink(fd, text.data() + sent, text.size() - sent, serial);
         if (n <= 0) {
-            if (n < 0 && (errno == EINTR || errno == EAGAIN)) continue;
+            if (n < 0 && network::errorIsRetry(network::lastSocketError())) continue;
             return false;
         }
         sent += static_cast<size_t>(n);
@@ -78,10 +85,14 @@ void RemoteBackend::stop() {
 }
 
 void RemoteBackend::disconnect() {
-    const int fd = fd_.exchange(-1);
-    if (fd >= 0) {
-        shutdown(fd, SHUT_RDWR);
-        close(fd);
+    const SocketHandle fd = fd_.exchange(kNoSocket);
+    if (fd != kNoSocket) {
+#if defined(_WIN32)
+        ::shutdown(fd, SD_BOTH);
+#else
+        ::shutdown(fd, SHUT_RDWR);
+#endif
+        network::closeSocket(fd);
     }
     connected_ = false;
     std::lock_guard<std::mutex> lock(mutex_);
@@ -91,7 +102,7 @@ void RemoteBackend::disconnect() {
 }
 
 json RemoteBackend::callDirect(const std::string& method, const json& params, std::string& buffer, std::string* error) {
-    const int fd = fd_.load();
+    const SocketHandle fd = fd_.load();
     int64_t id;
     {
         std::lock_guard<std::mutex> lock(mutex_);
@@ -119,9 +130,9 @@ json RemoteBackend::callDirect(const std::string& method, const json& params, st
             }
         }
         pollfd p{fd, POLLIN, 0};
-        if (poll(&p, 1, 100) <= 0) continue;
-        const ssize_t n = read(fd, buf, sizeof(buf));
-        if (n < 0 && (errno == EAGAIN || errno == EINTR)) continue;
+        if (network::pollSockets(&p, 1, 100) <= 0) continue;
+        const auto n = readLink(fd, buf, sizeof(buf), serial());
+        if (n < 0 && network::errorIsRetry(network::lastSocketError())) continue;
         if (n <= 0) break;
         buffer.append(buf, static_cast<size_t>(n));
         if (buffer.size() > (8u << 20)) break;
@@ -132,8 +143,12 @@ json RemoteBackend::callDirect(const std::string& method, const json& params, st
 
 bool RemoteBackend::writeAll(const std::string& text) { return sendAll(fd_.load(), text, serial()); }
 
-int RemoteBackend::openLink(std::string* error) {
+SocketHandle RemoteBackend::openLink(std::string* error) {
     if (serial()) {
+#if defined(_WIN32)
+        if (error) *error = "serial ports are not supported on Windows yet";
+        return kNoSocket;
+#else
         const int fd = open(config_.host.c_str(), O_RDWR | O_NOCTTY | O_NONBLOCK);
         if (fd < 0) {
             if (error) {
@@ -170,6 +185,11 @@ int RemoteBackend::openLink(std::string* error) {
 #endif
         tcflush(fd, TCIOFLUSH);
         return fd;
+#endif
+    }
+    if (!network::startSockets()) {
+        if (error) *error = "no sockets on this system";
+        return kNoSocket;
     }
     addrinfo hints{};
     hints.ai_family = AF_INET;
@@ -177,20 +197,20 @@ int RemoteBackend::openLink(std::string* error) {
     addrinfo* found = nullptr;
     if (getaddrinfo(config_.host.c_str(), std::to_string(config_.port).c_str(), &hints, &found) != 0 || !found) {
         if (error) *error = "cannot resolve " + config_.host;
-        return -1;
+        return kNoSocket;
     }
-    const int fd = socket(AF_INET, SOCK_STREAM, 0);
-    const bool connectedNow = fd >= 0 && ::connect(fd, found->ai_addr, found->ai_addrlen) == 0;
+    const SocketHandle fd = socket(AF_INET, SOCK_STREAM, 0);
+    const bool connectedNow = fd != kNoSocket && ::connect(fd, found->ai_addr, static_cast<socklen_t>(found->ai_addrlen)) == 0;
+    const int why = network::lastSocketError();  // before the calls below change it
     freeaddrinfo(found);
     if (!connectedNow) {
-        if (fd >= 0) close(fd);
-        if (error) *error = "cannot connect to " + config_.host + ":" + std::to_string(config_.port) + ": " + std::strerror(errno);
-        return -1;
+        if (fd != kNoSocket) network::closeSocket(fd);
+        if (error) *error = "cannot connect to " + config_.host + ":" + std::to_string(config_.port) + ": " + network::socketErrorText(why);
+        return kNoSocket;
     }
-    int one = 1;
-    setsockopt(fd, IPPROTO_TCP, TCP_NODELAY, &one, sizeof(one));
+    network::setSocketOption(fd, IPPROTO_TCP, TCP_NODELAY, 1);
 #ifdef SO_NOSIGPIPE
-    setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &one, sizeof(one));
+    network::setSocketOption(fd, SOL_SOCKET, SO_NOSIGPIPE, 1);
 #endif
     return fd;
 }
@@ -202,8 +222,8 @@ bool RemoteBackend::connectOnce(std::string* error) {
         disconnect();
         return false;
     };
-    const int fd = openLink(&err);
-    if (fd < 0) return fail(err);
+    const SocketHandle fd = openLink(&err);
+    if (fd == kNoSocket) return fail(err);
     fd_ = fd;
 
     std::string buffer;
@@ -310,11 +330,11 @@ void RemoteBackend::readerMain() {
             handleLine(buffer.substr(0, eol));
             buffer.erase(0, eol + 1);
         }
-        const int fd = fd_.load();
+        const SocketHandle fd = fd_.load();
         pollfd p{fd, POLLIN, 0};
-        if (fd < 0 || poll(&p, 1, 100) <= 0) continue;
-        const ssize_t n = read(fd, buf, sizeof(buf));
-        if (n < 0 && (errno == EAGAIN || errno == EINTR)) continue;
+        if (fd == kNoSocket || network::pollSockets(&p, 1, 100) <= 0) continue;
+        const auto n = readLink(fd, buf, sizeof(buf), serial());
+        if (n < 0 && network::errorIsRetry(network::lastSocketError())) continue;
         if (n <= 0 || buffer.size() > (8u << 20)) {
             disconnect();
             buffer.clear();

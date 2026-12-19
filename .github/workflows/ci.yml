@@ -17,7 +17,7 @@ env:
 
 jobs:
   test:
-    name: Tests (macOS)
+    name: macOS build
     runs-on: macos-15
     steps:
       - uses: actions/checkout@v4
@@ -68,6 +68,37 @@ jobs:
         run: cmake --build --preset asan && ccache --show-stats
       - name: Test
         run: ctest --preset asan
+
+  windows:
+    name: Windows build
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Configure, build and test
+        shell: cmd
+        run: |
+          for /f "usebackq delims=" %%i in (`"%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -property installationPath`) do call "%%i\VC\Auxiliary\Build\vcvars64.bat" || exit /b 1
+          rem Visual Studio's own clang-cl: its standard library refuses the older LLVM of the image
+          set "PATH=%VCINSTALLDIR%Tools\Llvm\x64\bin;%PATH%"
+          clang-cl --version
+          cmake --preset windows > windows.log 2>&1 || (type windows.log & exit /b 1)
+          cmake --build --preset windows -- -k 0 >> windows.log 2>&1 || (type windows.log & exit /b 1)
+          ctest --preset windows >> windows.log 2>&1 || (type windows.log & exit /b 1)
+          type windows.log
+      - name: Sum up the errors
+        if: failure()
+        shell: bash
+        run: |
+          # One annotation with the distinct errors: short to read, and the whole log stays above
+          grep -aE ': (fatal )?error( [A-Z]+[0-9]+)?:|LNK[0-9]+|ERROR: |\*\*\*(Failed|Exception)|SEGFAULT|CMake Error' windows.log \
+            | sed 's/\r$//' | sort -u | cut -c1-300 | head -80 > errors.txt
+          [ -s errors.txt ] || tail -40 windows.log > errors.txt
+          echo "::error title=Windows errors::$(sed 's/%/%25/g' errors.txt | awk '{printf "%s%%0A", $0}')"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: JamZero-windows-x64
+          path: build/windows/plugins/
+          if-no-files-found: error
 
   firmware:
     name: ESP32-P4 firmware build

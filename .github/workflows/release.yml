@@ -80,21 +80,7 @@ jobs:
           ctest --preset windows || exit /b 1
       - name: Package
         shell: pwsh
-        run: |
-          $ErrorActionPreference = "Stop"
-          $name = "JamZero-$($env:GITHUB_REF_NAME.TrimStart('v'))-windows-x64"
-          New-Item -ItemType Directory -Force "dist/$name" | Out-Null
-          foreach ($plugin in "JamZero.vst3", "JamZero.clap") { Copy-Item -Recurse "build/windows/plugins/$plugin" "dist/$name/" }
-          @"
-          JamZero plugins for Windows 10 or newer (64 bits). Not signed: Windows may warn about them.
-
-          Copy them into your plugin folders, then restart your DAW:
-            JamZero.vst3  ->  C:\Program Files\Common Files\VST3\
-            JamZero.clap  ->  C:\Program Files\Common Files\CLAP\
-
-          Presets, models, impulses and tracks live in %APPDATA%\JamZero (created on first use).
-          "@ | Set-Content "dist/$name/INSTALL.txt"
-          Compress-Archive "dist/$name" "dist/$name.zip"
+        run: tools/package_windows.ps1
       - uses: actions/upload-artifact@v4
         with:
           name: windows

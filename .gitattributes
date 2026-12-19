@@ -1,0 +1,2 @@
+# No line ending conversion: the patches of AoO and the test fixtures must be the same bytes on Windows
+* -text

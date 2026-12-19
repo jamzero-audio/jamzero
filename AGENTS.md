@@ -964,7 +964,7 @@ One firmware; the mode is configuration (it selects the audio graph, controls an
   `decodeState` (applies whichever parts a message holds), `decodeDescription`, `effectTypes` (a client lists them only
   while the state has effects, as a node does), `encodeCommand` (a UI command by row and index becomes a request by
   identifier; an index that names nothing is not sent) and `decodeStatus`; decoders never throw. `config.json` takes
-  `"control": {"port", "password"}` (port 0 = no server). `platforms/desktop` (`jamzero::desktop_control`, POSIX only):
+  `"control": {"port", "password"}` (port 0 = no server). `platforms/desktop` (`jamzero::desktop_control`):
   `ControlServer` (one thread, `poll` every 20 ms, 4 clients, a fifth or a refused address is closed at once, a client
   more than 4 MiB behind or past its 64 KiB line is dropped, a closing one gets 2 s to flush) and `RemoteBackend`, a
   `ui::IUiBackend` over TCP: handshake (hello, auth, describe, state.get, subscribe), state from the notifications, a
@@ -974,8 +974,8 @@ One firmware; the mode is configuration (it selects the audio graph, controls an
   `jamzero --remote host[:port] [--password p]` is the window alone driving that node. `test_remote_control` (loopback):
   the remote state equals the node's field by field, commands both ways, password, client and line limits, the node
   going away and coming back. Checked by hand: a headless `jamzero` queried from a Python client, and the remote window
-  on it. Not built: Windows sockets.
-- Built (step 4): the server is `control/tcp_server.hpp` (BSD sockets: POSIX or lwIP; the desktop and the P4 build the same
+  on it.
+- Built (step 4): the server is `control/tcp_server.hpp` (`network/sockets.hpp`: POSIX, Winsock or lwIP; the desktop and the P4 build the same
   file). The P4 (`esp_control.cpp`, live mode only) serves the protocol on the console UART, i.e. the board's USB cable
   (a WCH CH343 bridge on UART0; the console runs at 921600 baud from `sdkconfig.defaults`, the ROM's own lines stay at
   115200), as a local client, with its log lines in between (a client keeps the lines starting with `{` and shows the
@@ -1068,7 +1068,7 @@ Real audio in `ui-sim` (window mode only, miniaudio duplex device like `jamzero`
   have unrealistic capture timing and say nothing about hardware.
 
 
-CI and releases: `.github/workflows/ci.yml` (macOS host and asan suites, ESP32-P4 firmware build in `espressif/idf:v6.1`) on every push to
+CI and releases: `.github/workflows/ci.yml` (macOS host and asan suites, the Windows plugin and its tests, ESP32-P4 firmware build in `espressif/idf:v6.1`) on every push to
 `main` and pull request; `.github/workflows/release.yml` on a `v*` tag that must equal `project(jamzero VERSION ...)`: tests, the
 `release` preset (universal arm64 + x86_64, macOS 12+, no tests), `tools/package_macos.sh` (app, CLAP, VST3, AU and INSTALL.txt in one zip;
 signed and notarized only when the repository secrets exist), then a GitHub release. On macOS the standalone is `JamZero.app` (Info.plist
@@ -1091,7 +1091,16 @@ not run: no Rosetta on the development Mac).
   the next launch opens it, the device options of the command line win over it, and a saved device that is gone falls back to the system defaults.
   Devices are listed when the screen opens (reopen it after plugging a card in). Checked on a MacBook: speakers -> BlackHole -> speakers and a
   missing device, 0 frames starved. Not wired in `ui-sim` (its `--audio-*` options stay).
-- The Windows port is not started (Winsock in `udp_socket.hpp`, MSVC, WASAPI, CI) and nothing Windows is verified.
+- Windows (in progress: written on a Mac, NOT compiled on Windows yet; the CI job `windows` is the first check): the `windows` preset
+  builds the plugin (VST3, CLAP) and the tests that matter there with clang-cl, the static runtime and Ninja, from a Visual Studio
+  command prompt: `cmake --preset windows && cmake --build --preset windows && ctest --preset windows`.
+  - Sockets go through `network/sockets.hpp` (`SocketHandle`, `pollSockets`, errors, options): POSIX, lwIP or Winsock. Include
+    `jamzero/windows_api.hpp`, never `windows.h`: its macros rename our types (`DeviceCapabilities`).
+  - The network thread is woken by `desktop::WakeSignal`: a pipe, or on Windows a loopback UDP socket connected to itself (WSAPoll takes
+    sockets only). The thread asks for a 1 ms system timer while it runs.
+  - Without zlib (Windows, unless CMake finds it) there are no PNG screenshots. Serial ports (`--remote` on a board's cable) are not built there.
+  - Not done: the standalone app on Windows (`apps/desktop`: settings path, package, installer; WASAPI latency unknown, no ASIO), an
+    installer, code signing, a user folder whose name the system code page cannot write, a real DAW session.
 - The latency printed at startup is computed from buffer sizes (ASSUMED).
 - Sample rate: the node always runs at the package rate (48 kHz: the rate the models, IRs and measurements use). The device opens at its own rate
   and `RateAdapter` converts both directions with `dsp::RateConverter` (exact rational polyphase, Kaiser-windowed sinc, float, linear phase; any pair of
@@ -1122,8 +1131,8 @@ not run: no Rosetta on the development Mac).
   `UiConfig::realTimeClock` for the editors; the LVGL pool is 4 MiB when the plugin is built). Pugl's Objective-C classes carry a JamZero prefix.
 - Tests: `test_plugin` drives the CLAP in-process (latency at three rates and odd buffer sizes, state round trip, several instances and editors,
   unsupported rate). Checked on macOS: `auval -v aufx JzGt JmZr` succeeds; Steinberg's VST3 validator (built from the SDK's hosting examples)
-  passes 47/47; the editor shows and resizes inside a throw-away Cocoa CLAP host. Not checked: clap-validator, a real DAW session, Windows (the
-  Win32 code paths compile nowhere yet), code signing and notarization.
+  passes 47/47; the editor shows and resizes inside a throw-away Cocoa CLAP host. Not checked: clap-validator, a real DAW session, Windows (see
+  Desktop standalone node), code signing and notarization.
 
 ## UI
 

@@ -69,6 +69,24 @@ jobs:
       - name: Test
         run: ctest --preset asan
 
+  windows:
+    name: Windows plugin (VST3, CLAP)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Configure, build and test
+        shell: cmd
+        run: |
+          for /f "usebackq delims=" %%i in (`"%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -property installationPath`) do call "%%i\VC\Auxiliary\Build\vcvars64.bat" || exit /b 1
+          cmake --preset windows || exit /b 1
+          cmake --build --preset windows || exit /b 1
+          ctest --preset windows || exit /b 1
+      - uses: actions/upload-artifact@v4
+        with:
+          name: JamZero-windows-x64
+          path: build/windows/plugins/
+          if-no-files-found: error
+
   firmware:
     name: ESP32-P4 firmware build
     runs-on: ubuntu-latest

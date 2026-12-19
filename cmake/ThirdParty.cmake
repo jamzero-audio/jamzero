@@ -103,6 +103,7 @@ target_include_directories(jamzero_pffft
     SYSTEM PUBLIC ${JAMZERO_ROOT}/third_party/pffft/include
     PRIVATE ${JAMZERO_ROOT}/third_party/pffft/src ${JAMZERO_ROOT}/third_party/pffft/include/pffft)
 target_compile_definitions(jamzero_pffft PRIVATE _USE_MATH_DEFINES PFFFT_SCALVEC_ENABLED=1)
+target_compile_definitions(jamzero_pffft PUBLIC PFFFT_STATIC_DEFINE)  # else its header says dllimport on Windows
 set_target_properties(jamzero_pffft PROPERTIES POSITION_INDEPENDENT_CODE ON)
 
 # LVGL 9 (touchscreen UI): every source file of the vendored copy, configured by libs/ui/lvgl_conf/lv_conf.h

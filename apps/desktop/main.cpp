@@ -345,12 +345,13 @@ int main(int argc, char** argv) {
 #ifdef JAMZERO_DESKTOP_CONTROL
     controlServer.reset();
 #endif
+    const uint64_t inputGaps = session.inputGaps();
     session.stop();
     node.stop();
     const desktop::DesktopAudioStats stats = node.audioStats();
-    std::printf("audio: %llu callbacks, %llu late (mean %.0f us, worst %.0f us), %llu frames starved, input: %llu underruns, %llu frames dropped\n",
+    std::printf("audio: %llu callbacks, %llu late (mean %.0f us, worst %.0f us), %llu frames starved, input: %llu underruns, %llu frames dropped, %llu gaps\n",
                 static_cast<unsigned long long>(stats.callbacks), static_cast<unsigned long long>(stats.lateCallbacks), stats.meanMicros,
                 stats.worstMicros, static_cast<unsigned long long>(stats.starvedFrames), static_cast<unsigned long long>(stats.input.underruns),
-                static_cast<unsigned long long>(stats.input.droppedFrames));
+                static_cast<unsigned long long>(stats.input.droppedFrames), static_cast<unsigned long long>(inputGaps));
     return rc;
 }

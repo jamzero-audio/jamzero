@@ -80,6 +80,7 @@
         "test_udp_socket",
         "test_address_echo",
         "test_desktop_node",
+        "test_drift_ring",
         "test_remote_control",
         "test_crypto",
         "test_room_security",
@@ -121,7 +122,7 @@
       },
       "filter": {
         "include": {
-          "name": "^(test_plugin|test_udp_socket|test_address_echo|test_desktop_node|test_remote_control|test_crypto|test_room_security|test_dsp|test_stages|test_nam|test_fir_amp|test_guitar_chain|test_config|test_authoring|test_player)$"
+          "name": "^(test_plugin|test_udp_socket|test_address_echo|test_desktop_node|test_drift_ring|test_remote_control|test_crypto|test_room_security|test_dsp|test_stages|test_nam|test_fir_amp|test_guitar_chain|test_config|test_authoring|test_player)$"
         }
       }
     }

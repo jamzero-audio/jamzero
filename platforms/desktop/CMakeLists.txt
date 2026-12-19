@@ -38,12 +38,13 @@ if(JAMZERO_BUILD_DESKTOP)
     # The standalone node: duplex audio device, real UDP and clock, node runtime
     add_library(jamzero_desktop STATIC
         src/desktop_node.cpp
+        src/drift_ring.cpp
         src/duplex_audio.cpp
         src/audio_session.cpp
     )
     add_library(jamzero::desktop ALIAS jamzero_desktop)
     target_include_directories(jamzero_desktop PUBLIC include)
-    target_link_libraries(jamzero_desktop PUBLIC jamzero::node_runtime jamzero::desktop_io PRIVATE jamzero_miniaudio)
+    target_link_libraries(jamzero_desktop PUBLIC jamzero::node_runtime jamzero::desktop_io jamzero::dsp PRIVATE jamzero_rtaudio)
     if(WIN32)
         target_link_libraries(jamzero_desktop PRIVATE winmm)  # timeBeginPeriod
     elseif(APPLE)

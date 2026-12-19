@@ -969,6 +969,20 @@ of one Apple-silicon core per direction. The adapter adds a 4-frame FIFO (roundi
 computed round trip (1.19 ms at 44.1 kHz). Measured on the MacBook Pro speakers (44.1 kHz): 0 frames starved, callback mean 18-26
 us.
 
+### Audio library
+
+MacBook Pro, macOS, 48 kHz, December 2026. Round trip of clicks through BlackHole (a virtual device: it compares the software, it says
+nothing about a converter), the same in every run:
+
+| Buffer | miniaudio 0.11.26 | RtAudio 6.0.1, one stream | Two streams and `DriftRing` |
+| --- | --- | --- | --- |
+| 64 frames | 384 frames, 8.0 ms | 192 frames, 4.0 ms | 307 frames, 6.4 ms |
+| 128 frames | 640 frames, 13.3 ms | 384 frames, 8.0 ms | 563 frames, 11.7 ms |
+
+Two devices (a sine read from BlackHole, a silent output on the speakers, 64 frames): no break in 5 minutes with either library alone, nor
+in 30 s with the ring, the input at 48 or 44.1 kHz. These two clocks are close: the drift itself is covered by `test_drift_ring` only
+(simulated, up to 300 ppm). Not measured: a real interface, Windows.
+
 ## UI
 
 ### Late-block indicator and redraws

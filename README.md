@@ -128,7 +128,7 @@ Want to add an effect or fix something? See [CONTRIBUTING.md](CONTRIBUTING.md).
 ## Acknowledgements
 
 Built on [AoO](https://aoo.iem.sh/), [LVGL](https://lvgl.io/),
-[miniaudio](https://miniaud.io/), [Pugl](https://github.com/lv2/pugl), [CLAP](https://github.com/free-audio/clap) and
+[RtAudio](https://github.com/thestk/rtaudio), [Pugl](https://github.com/lv2/pugl), [CLAP](https://github.com/free-audio/clap) and
 [clap-wrapper](https://github.com/free-audio/clap-wrapper), [minimp3](https://github.com/lieff/minimp3) and
 [pffft](https://github.com/marton78/pffft). The NAM engine is checked against
 [NeuralAmpModelerCore](https://github.com/sdatkinson/NeuralAmpModelerCore). The spring reverb follows J. Parker, *Efficient Dispersion

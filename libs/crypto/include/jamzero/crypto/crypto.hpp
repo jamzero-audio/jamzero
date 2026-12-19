@@ -22,6 +22,21 @@ const char* backendName() noexcept;
 bool randomBytes(uint8_t* out, size_t size) noexcept;
 
 void sha256(const uint8_t* data, size_t size, uint8_t out[kHashBytes]) noexcept;
+// SHA-256 of data that comes in parts (the files of a firmware update)
+class Sha256 {
+public:
+    Sha256() noexcept;
+    ~Sha256();
+    Sha256(const Sha256&) = delete;
+    Sha256& operator=(const Sha256&) = delete;
+    void update(const uint8_t* data, size_t size) noexcept;
+    // Once, at the end; all zeros when the platform's engine failed
+    void finish(uint8_t out[kHashBytes]) noexcept;
+
+private:
+    alignas(8) unsigned char state_[512];  // the backend's own
+    [[maybe_unused]] bool ok_ = true;      // PSA can fail, BearSSL cannot
+};
 // HMAC-SHA256 of the concatenation of up to 4 parts (null parts are skipped)
 struct Bytes {
     const uint8_t* data = nullptr;

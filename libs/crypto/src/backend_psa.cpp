@@ -1,5 +1,6 @@
 // ESP-IDF backend: PSA Crypto (TF-PSA-Crypto 1.1 in ESP-IDF 6.1), whose drivers use the ESP32-P4's SHA engine and TRNG
 #include <cstring>
+#include <new>
 
 #include "jamzero/crypto/crypto.hpp"
 #include "psa/crypto.h"
@@ -33,6 +34,25 @@ bool randomBytes(uint8_t* out, size_t size) noexcept { return initPsa() && psa_g
 void sha256(const uint8_t* data, size_t size, uint8_t out[kHashBytes]) noexcept {
     size_t n = 0;
     if (!initPsa() || psa_hash_compute(PSA_ALG_SHA_256, data, size, out, kHashBytes, &n) != PSA_SUCCESS) std::memset(out, 0, kHashBytes);
+}
+
+namespace {
+psa_hash_operation_t* operation(unsigned char* state) { return std::launder(reinterpret_cast<psa_hash_operation_t*>(state)); }
+}  // namespace
+
+Sha256::Sha256() noexcept {
+    static_assert(sizeof(psa_hash_operation_t) <= sizeof(state_) && alignof(psa_hash_operation_t) <= 8, "Sha256::state_ is too small");
+    auto* const op = new (state_) psa_hash_operation_t(PSA_HASH_OPERATION_INIT);
+    ok_ = initPsa() && psa_hash_setup(op, PSA_ALG_SHA_256) == PSA_SUCCESS;
+}
+
+Sha256::~Sha256() { psa_hash_abort(operation(state_)); }
+
+void Sha256::update(const uint8_t* data, size_t size) noexcept { ok_ = ok_ && psa_hash_update(operation(state_), data, size) == PSA_SUCCESS; }
+
+void Sha256::finish(uint8_t out[kHashBytes]) noexcept {
+    size_t n = 0;
+    if (!ok_ || psa_hash_finish(operation(state_), out, kHashBytes, &n) != PSA_SUCCESS) std::memset(out, 0, kHashBytes);
 }
 
 void hmacSha256(const uint8_t* key, size_t keySize, const Bytes* parts, size_t partCount, uint8_t out[kHashBytes]) noexcept {

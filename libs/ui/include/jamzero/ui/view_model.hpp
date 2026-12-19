@@ -100,7 +100,7 @@ struct ChainBlock {
 
 // The dialogs over a screen: overwrite a preset, name a copy, rename or delete a recording; the player name; the code of a room
 // to join, the local name of a room, forgetting a room
-enum class SaveDialog : uint8_t { None, ConfirmOverwrite, CloneName, RenameTrack, ConfirmDelete, PlayerName, RoomCode, RoomName, ConfirmForget };
+enum class SaveDialog : uint8_t { None, ConfirmOverwrite, CloneName, RenameTrack, ConfirmDelete, PlayerName, RoomCode, RoomName, ConfirmForget, ConfirmUpdate };
 
 // A dialog with a text field and the keyboard (the others ask a question)
 inline bool textDialog(SaveDialog d) {
@@ -213,6 +213,9 @@ struct ViewModel {
     std::string playerName;      // Settings
     bool screenTurnable = false; // Settings: the device's screen can be turned by 180 degrees
     bool screenTurned = false;
+    bool updateVisible = false;  // Settings: the device can update its firmware
+    std::string updateText;      // "Check for updates", "Install version 0.2.0", "Installing 45%"
+    Severity updateSeverity = Severity::Neutral;
 
     // Volume screen: input gain and output volume
     float inputGainDb = 0.0f;

@@ -23,6 +23,12 @@ TEST_CASE("crypto: SHA-256 and HMAC-SHA256 known answers") {
     crypto::sha256(reinterpret_cast<const uint8_t*>("abc"), 3, out);
     CHECK(std::vector<uint8_t>(out, out + 32) == hex("ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"));
 
+    crypto::Sha256 parted;
+    parted.update(reinterpret_cast<const uint8_t*>("a"), 1);
+    parted.update(reinterpret_cast<const uint8_t*>("bc"), 2);
+    parted.finish(out);
+    CHECK(std::vector<uint8_t>(out, out + 32) == hex("ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"));
+
     // RFC 4231 test case 2, the message given in two parts
     const char* data = "what do ya want for nothing?";
     const crypto::Bytes parts[] = {{reinterpret_cast<const uint8_t*>(data), 10}, {reinterpret_cast<const uint8_t*>(data) + 10, 18}};

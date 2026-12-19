@@ -1165,3 +1165,19 @@ TEST_CASE("a health counter that changes redraws its label, not the screen") {
         CHECK(pixels <= (std::string(nav) == "nav_home" ? 640 * 16 : 0));
     }
 }
+
+TEST_CASE("a pedal shows its firmware update in settings and asks before installing it") {
+    Harness h;
+    h.tap("nav_settings");
+    CHECK_FALSE(h.view.widgetShown("update"));
+    h.backend.update.supported = true;
+    h.backend.update.state = UpdateInfo::State::Available;
+    h.backend.update.version = "0.2.0";
+    h.step(600);
+    REQUIRE(h.view.widgetShown("update"));
+    checkScreenshot(h.view, "settings_update");
+    h.tap("update");
+    CHECK(h.presenter.view().saveDialog == SaveDialog::ConfirmUpdate);
+    CHECK(h.backend.updateInstalls == 0);
+    checkScreenshot(h.view, "settings_update_confirm");
+}

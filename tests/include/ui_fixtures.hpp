@@ -176,6 +176,13 @@ public:
     domain::DeviceCapabilities capabilities() override { return device_.capabilities(); }
     ui::HealthInfo health() override { return health_; }
     ui::DeviceInfo info() override { return info_; }
+    // The firmware update as a pedal's updater reports it; the calls are counted
+    ui::UpdateInfo updateInfo() override { return update; }
+    bool checkForUpdate() override { return ++updateChecks > 0; }
+    bool installUpdate() override { return ++updateInstalls > 0; }
+    void restart() override { ++restarts; }
+    ui::UpdateInfo update;
+    int updateChecks = 0, updateInstalls = 0, restarts = 0;
     domain::CommandStatus submit(const domain::Command& command) override {
         // The screens that list files ask for a fresh list now and then; counted apart so the tests see the user's commands
         if (command.type == domain::CommandType::RescanLibrary) {

@@ -308,7 +308,10 @@ void UiPresenter::rebuild() {
     // A save dialog belongs to the preset it was opened for and to edits that still exist; a file dialog to a file that still exists
     const bool fileDialog = saveDialog_ == SaveDialog::RenameTrack || saveDialog_ == SaveDialog::ConfirmDelete;
     const bool roomDialog = saveDialog_ == SaveDialog::RoomCode || saveDialog_ == SaveDialog::RoomName || saveDialog_ == SaveDialog::ConfirmForget;
-    if (saveDialog_ == SaveDialog::PlayerName) {
+    const UpdateInfo update = backend_.updateInfo();
+    if (saveDialog_ == SaveDialog::ConfirmUpdate) {
+        if (screen_ != Screen::Settings || update.state != UpdateInfo::State::Available) saveDialog_ = SaveDialog::None;
+    } else if (saveDialog_ == SaveDialog::PlayerName) {
         if (screen_ != Screen::Settings || !state->roomsEditable) saveDialog_ = SaveDialog::None;
     } else if (roomDialog) {
         // A dialog about a room lives while that room is still the active one (joining asks for no room)
@@ -690,6 +693,10 @@ void UiPresenter::rebuild() {
         v.saveDialogText = "Forget " + name + "?";
         v.saveDialogDetail = "This device leaves the room and removes it from its list. Its code still works for the others.";
         v.saveDialogButton = "Forget";
+    } else if (saveDialog_ == SaveDialog::ConfirmUpdate) {
+        v.saveDialogText = "Install version " + update.version + "?";
+        v.saveDialogDetail = "The sound may cut out. Do not unplug the pedal.";
+        v.saveDialogButton = "Install";
     }
 
     {
@@ -804,6 +811,27 @@ void UiPresenter::rebuild() {
     v.playerName = state->playerName;
     v.screenTurnable = state->screenTurnable;
     v.screenTurned = state->screenTurned;
+    v.updateVisible = update.supported;
+    if (update.supported) {
+        switch (update.state) {
+            case UpdateInfo::State::Idle: v.updateText = "Check for updates"; break;
+            case UpdateInfo::State::Checking: v.updateText = "Looking for an update..."; break;
+            case UpdateInfo::State::UpToDate:
+                v.updateText = "Up to date";
+                v.updateSeverity = Severity::Ok;
+                break;
+            case UpdateInfo::State::Available: v.updateText = "Install version " + update.version; break;
+            case UpdateInfo::State::Installing: v.updateText = format("Installing %d%%, do not unplug", update.percent); break;
+            case UpdateInfo::State::Installed:
+                v.updateText = "Version " + update.version + " is ready: touch to restart";
+                v.updateSeverity = Severity::Ok;
+                break;
+            case UpdateInfo::State::Failed:
+                v.updateText = "Not updated: " + update.error;
+                v.updateSeverity = Severity::Error;
+                break;
+        }
+    }
     if (hasRoom) {
         const domain::RoomInfo& room = state->rooms[static_cast<size_t>(state->roomIndex)];
         v.roomCode = room.code.empty() ? std::string() : domain::formatRoomCode(room.code);
@@ -1232,6 +1260,29 @@ void UiPresenter::toggleScreenTurned() {
     if (!state->screenTurnable) return;
     const bool turned = !state->screenTurned;
     send(domain::Command::setScreenTurned(turned), [&] { return std::string(turned ? "Screen turned upside down" : "Screen the normal way up"); });
+}
+
+void UiPresenter::touchUpdate() {
+    const UpdateInfo update = backend_.updateInfo();
+    if (!update.supported) return;
+    switch (update.state) {
+        case UpdateInfo::State::Idle:
+        case UpdateInfo::State::UpToDate:
+        case UpdateInfo::State::Failed:
+            if (!backend_.checkForUpdate()) notify("Cannot look for an update now", Severity::Error);
+            break;
+        case UpdateInfo::State::Available:
+            if (backend_.state()->recorder.recording) notify("Stop the recording first", Severity::Error);
+            else saveDialog_ = SaveDialog::ConfirmUpdate;
+            break;
+        case UpdateInfo::State::Installed:
+            if (backend_.state()->recorder.recording) notify("Stop the recording first", Severity::Error);
+            else backend_.restart();
+            break;
+        case UpdateInfo::State::Checking:
+        case UpdateInfo::State::Installing: return;
+    }
+    rebuild();
 }
 
 void UiPresenter::setVolumeDb(float db) {
@@ -1842,6 +1893,12 @@ void UiPresenter::setCloneName(const std::string& text) {
 void UiPresenter::confirmSave() {
     const SaveDialog dialog = saveDialog_;
     if (dialog == SaveDialog::None) return;
+    if (dialog == SaveDialog::ConfirmUpdate) {
+        saveDialog_ = SaveDialog::None;
+        if (!backend_.installUpdate()) notify("Cannot install the update now", Severity::Error);
+        rebuild();
+        return;
+    }
     std::string name;
     if (dialog == SaveDialog::CloneName && !domain::normalizePresetName(cloneName_, name)) return;  // the button is disabled too
     if (dialog == SaveDialog::RenameTrack && !validTrackName(cloneName_)) return;

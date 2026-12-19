@@ -29,7 +29,7 @@ enum class IntentType : uint8_t {
     TrackRow, TrackToggle, TrackGain, TrackSeek, TrackLoop, TrackRecord, TrackRename, TrackDelete, PresetFolderOpen, LibraryOpen, LibraryRow, LibraryClose, LibraryFolderOpen,
     AudioOpen, AudioTab, AudioRow, AudioChannel, AudioClose,
     BlockOpen, BlockHold, MoveStep, MoveDone, PageBack, PageType, PageRemove, PickerCategory, PickerModel, PickerBack, StepAdd, StepRemove, TempoTap,
-    RoomCreate, RoomJoinAsk, RoomLeave, RoomRenameAsk, RoomForgetAsk, PlayerNameAsk, ScreenTurn,
+    RoomCreate, RoomJoinAsk, RoomLeave, RoomRenameAsk, RoomForgetAsk, PlayerNameAsk, ScreenTurn, UpdateTouch,
     LicensesOpen, LicenseRow, LicensePage, LicensesBack
 };
 
@@ -134,6 +134,8 @@ struct UiView::Impl {
     lv_obj_t* playerNameLabel = nullptr;
     lv_obj_t* screenSection = nullptr;
     lv_obj_t* screenTurnLabel = nullptr;
+    lv_obj_t* updateSection = nullptr;
+    lv_obj_t* updateLabel = nullptr;
     // Volume
     lv_obj_t* gainValueLabel = nullptr;
     lv_obj_t* gainSlider = nullptr;
@@ -1263,6 +1265,22 @@ struct UiView::Impl {
         lv_obj_add_event_cb(screenCard, clickCallback, LV_EVENT_CLICKED, makeStaticHook(IntentType::ScreenTurn, 0));
         name("screen_turn", screenCard);
 
+        // A pedal updates its own firmware, when asked
+        updateSection = box(s, LV_FLEX_FLOW_COLUMN, 12);
+        lv_obj_set_size(updateSection, lv_pct(100), LV_SIZE_CONTENT);
+        label(updateSection, &lv_font_montserrat_12, colors.textDim, "UPDATE");
+        lv_obj_t* updateCard = card(updateSection);
+        lv_obj_set_width(updateCard, lv_pct(100));
+        setStyle(LV_STYLE_BG_COLOR, updateCard, color(colors.surfaceRaised), 0);
+        setStyle(LV_STYLE_BG_OPA, updateCard, LV_OPA_70, LV_STATE_PRESSED);
+        lv_obj_set_clickable(updateCard, true);
+        updateLabel = label(updateCard, &lv_font_montserrat_16, colors.text);
+        lv_obj_set_flex_grow(updateLabel, 1);
+        lv_label_set_long_mode(updateLabel, LV_LABEL_LONG_MODE_WRAP);
+        label(updateCard, &lv_font_montserrat_16, colors.textDim, LV_SYMBOL_DOWNLOAD);
+        lv_obj_add_event_cb(updateCard, clickCallback, LV_EVENT_CLICKED, makeStaticHook(IntentType::UpdateTouch, 0));
+        name("update", updateCard);
+
         // The third-party software of this build and its licenses
         label(s, &lv_font_montserrat_12, colors.textDim, "ABOUT");
         lv_obj_t* licensesCard = card(s);
@@ -1701,13 +1719,13 @@ struct UiView::Impl {
 
     void applyDialogs(const ViewModel& v) {
         const bool asking = v.saveDialog == SaveDialog::ConfirmOverwrite || v.saveDialog == SaveDialog::ConfirmDelete ||
-                            v.saveDialog == SaveDialog::ConfirmForget;
+                            v.saveDialog == SaveDialog::ConfirmForget || v.saveDialog == SaveDialog::ConfirmUpdate;
         lv_obj_set_hidden(overwriteDialog, !asking);
         setText(overwriteLabel, v.saveDialogText);
         if (asking) {
             setText(overwriteDetailLabel, v.saveDialogDetail);
             setText(overwriteConfirmLabel, v.saveDialogButton);
-            setStyle(LV_STYLE_BG_COLOR, lv_obj_get_parent(overwriteConfirmLabel), color(v.saveDialog == SaveDialog::ConfirmOverwrite ? colors.accent : colors.error), 0);
+            setStyle(LV_STYLE_BG_COLOR, lv_obj_get_parent(overwriteConfirmLabel), color(v.saveDialog == SaveDialog::ConfirmOverwrite || v.saveDialog == SaveDialog::ConfirmUpdate ? colors.accent : colors.error), 0);
         }
         const bool cloning = textDialog(v.saveDialog);
         lv_obj_set_hidden(cloneDialog, !cloning);
@@ -1834,6 +1852,9 @@ struct UiView::Impl {
         setText(playerNameLabel, v.playerName);
         lv_obj_set_hidden(screenSection, !v.screenTurnable);
         setText(screenTurnLabel, v.screenTurned ? "Turned upside down" : "Normal way up");
+        lv_obj_set_hidden(updateSection, !v.updateVisible);
+        setText(updateLabel, v.updateText);
+        setStyle(LV_STYLE_TEXT_COLOR, updateLabel, color(v.updateSeverity == Severity::Neutral ? colors.text : severityColor(v.updateSeverity)), 0);
 
         setText(gainValueLabel, v.inputGainText);
         lv_slider_set_range(gainSlider, static_cast<int32_t>(v.minGainDb), static_cast<int32_t>(v.maxGainDb));
@@ -1907,6 +1928,7 @@ struct UiView::Impl {
             case IntentType::RoomForgetAsk: presenter.requestRoomForget(); break;
             case IntentType::PlayerNameAsk: presenter.requestPlayerName(); break;
             case IntentType::ScreenTurn: presenter.toggleScreenTurned(); break;
+            case IntentType::UpdateTouch: presenter.touchUpdate(); break;
             case IntentType::Volume: presenter.setVolumeDb(static_cast<float>(i.value)); break;
             case IntentType::Gain: presenter.setInputGainDb(static_cast<float>(i.value)); break;
             case IntentType::Mute: presenter.setMuted(i.value != 0); break;

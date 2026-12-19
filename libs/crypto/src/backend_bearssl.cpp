@@ -1,6 +1,7 @@
 // Computer backend: BearSSL's SHA-256, HMAC and HKDF, and the system's random source
 #include <cerrno>
 #include <cstring>
+#include <new>
 
 #include "jamzero/crypto/crypto.hpp"
 
@@ -44,6 +45,21 @@ void sha256(const uint8_t* data, size_t size, uint8_t out[kHashBytes]) noexcept 
     br_sha256_update(&ctx, data, size);
     br_sha256_out(&ctx, out);
 }
+
+namespace {
+br_sha256_context* context(unsigned char* state) { return std::launder(reinterpret_cast<br_sha256_context*>(state)); }
+}  // namespace
+
+Sha256::Sha256() noexcept {
+    static_assert(sizeof(br_sha256_context) <= sizeof(state_) && alignof(br_sha256_context) <= 8, "Sha256::state_ is too small");
+    br_sha256_init(new (state_) br_sha256_context);
+}
+
+Sha256::~Sha256() = default;
+
+void Sha256::update(const uint8_t* data, size_t size) noexcept { br_sha256_update(context(state_), data, size); }
+
+void Sha256::finish(uint8_t out[kHashBytes]) noexcept { br_sha256_out(context(state_), out); }
 
 void hmacSha256(const uint8_t* key, size_t keySize, const Bytes* parts, size_t partCount, uint8_t out[kHashBytes]) noexcept {
     br_hmac_key_context kc;

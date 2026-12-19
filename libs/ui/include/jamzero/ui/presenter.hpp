@@ -52,6 +52,8 @@ public:
     void requestPlayerName();
     // Settings: shows the device's screen the other way up, or back
     void toggleScreenTurned();
+    // Settings: looks for a firmware update, asks before installing the one found, or restarts on the one installed
+    void touchUpdate();
     // Whole dB steps; the same value as the device already has sends nothing
     void setVolumeDb(float db);
     void setInputGainDb(float db);

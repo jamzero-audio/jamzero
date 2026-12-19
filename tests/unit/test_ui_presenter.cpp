@@ -1876,3 +1876,83 @@ TEST_CASE("a delay's tempo is tapped, its note takes the place of the time, and 
     p.tapTempo(-1);
     p.tapTempo(99);
 }
+
+TEST_CASE("settings looks for a firmware update, asks before installing it and restarts on it") {
+    using State = UpdateInfo::State;
+    DeviceBackend backend;
+    UiPresenter p(backend);
+    uint64_t now = 0;
+    const auto show = [&](State state) {
+        backend.update.state = state;
+        p.refresh(now += 1000);
+    };
+    p.showScreen(Screen::Settings);
+    show(State::Idle);
+    CHECK_FALSE(p.view().updateVisible);  // not a pedal
+    p.touchUpdate();
+    CHECK(backend.updateChecks == 0);
+
+    backend.update.supported = true;
+    show(State::Idle);
+    CHECK(p.view().updateVisible);
+    CHECK(p.view().updateText == "Check for updates");
+    p.touchUpdate();
+    CHECK(backend.updateChecks == 1);
+    show(State::Checking);
+    p.touchUpdate();  // already looking
+    CHECK(backend.updateChecks == 1);
+    show(State::UpToDate);
+    CHECK(p.view().updateText == "Up to date");
+
+    backend.update.version = "0.2.0";
+    show(State::Available);
+    CHECK(p.view().updateText == "Install version 0.2.0");
+    p.touchUpdate();
+    CHECK(p.view().saveDialog == SaveDialog::ConfirmUpdate);
+    CHECK(backend.updateInstalls == 0);
+    p.cancelSaveDialog();
+    CHECK(backend.updateInstalls == 0);
+    p.touchUpdate();
+    p.showScreen(Screen::Home);  // the question does not outlive its screen
+    CHECK(p.view().saveDialog == SaveDialog::None);
+    p.showScreen(Screen::Settings);
+    p.touchUpdate();
+    p.confirmSave();
+    CHECK(backend.updateInstalls == 1);
+    CHECK(p.view().saveDialog == SaveDialog::None);
+
+    backend.update.percent = 45;
+    show(State::Installing);
+    CHECK(p.view().updateText == "Installing 45%, do not unplug");
+    p.touchUpdate();
+    CHECK(backend.updateInstalls == 1);
+    show(State::Installed);
+    CHECK(backend.restarts == 0);
+    p.touchUpdate();
+    CHECK(backend.restarts == 1);
+
+    backend.update.error = "connection lost";
+    show(State::Failed);
+    CHECK(p.view().updateText == "Not updated: connection lost");
+    CHECK(p.view().updateSeverity == Severity::Error);
+    p.touchUpdate();  // tries again
+    CHECK(backend.updateChecks == 2);
+}
+
+TEST_CASE("a recording is not cut by a firmware update") {
+    domain::DeviceState state = jamzero::testing::makeUiDeviceState();
+    state.recorder.recording = true;
+    DeviceBackend backend(state);
+    backend.update.supported = true;
+    backend.update.version = "0.2.0";
+    UiPresenter p(backend);
+    p.showScreen(Screen::Settings);
+    for (const auto s : {UpdateInfo::State::Available, UpdateInfo::State::Installed}) {
+        backend.update.state = s;
+        p.touchUpdate();
+        CHECK(p.view().saveDialog == SaveDialog::None);
+        CHECK(p.view().message == "Stop the recording first");
+    }
+    CHECK(backend.updateInstalls == 0);
+    CHECK(backend.restarts == 0);
+}

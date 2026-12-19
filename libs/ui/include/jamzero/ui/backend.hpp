@@ -29,6 +29,16 @@ struct DeviceInfo {
     uint32_t blockFrames = 64;
 };
 
+// The update of the device's own firmware, looked for and installed only when asked
+struct UpdateInfo {
+    enum class State : uint8_t { Idle, Checking, UpToDate, Available, Installing, Installed, Failed };
+    bool supported = false;  // a pedal; a computer's app is updated like any other
+    State state = State::Idle;
+    std::string version;     // of the update found or installed
+    int percent = 0;         // while it installs
+    std::string error;       // why it failed
+};
+
 // One audio device of the computer
 struct AudioDeviceEntry {
     std::string name;
@@ -91,6 +101,12 @@ public:
         if (error) *error = "not available on this device";
         return false;
     }
+    // The firmware's update: these return at once, updateInfo() tells how it goes; false when it cannot be done now
+    virtual UpdateInfo updateInfo() { return {}; }
+    virtual bool checkForUpdate() { return false; }
+    virtual bool installUpdate() { return false; }
+    // Starts the device again, on the firmware just installed
+    virtual void restart() {}
 };
 
 }  // namespace jamzero::ui

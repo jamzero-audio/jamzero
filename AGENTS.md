@@ -1091,9 +1091,10 @@ not run: no Rosetta on the development Mac).
   the next launch opens it, the device options of the command line win over it, and a saved device that is gone falls back to the system defaults.
   Devices are listed when the screen opens (reopen it after plugging a card in). Checked on a MacBook: speakers -> BlackHole -> speakers and a
   missing device, 0 frames starved. Not wired in `ui-sim` (its `--audio-*` options stay).
-- Windows (in progress: written on a Mac, NOT compiled on Windows yet; the CI job `windows` is the first check): the `windows` preset
+- Windows (the plugin builds and its 15 tests pass in the CI job `windows`, Visual Studio 2026; never opened in a DAW): the `windows` preset
   builds the plugin (VST3, CLAP) and the tests that matter there with clang-cl, the static runtime and Ninja, from a Visual Studio
-  command prompt: `cmake --preset windows && cmake --build --preset windows && ctest --preset windows`.
+  command prompt: `cmake --preset windows && cmake --build --preset windows && ctest --preset windows`. Visual Studio's own clang-cl
+  (`VC\Tools\Llvm\x64\bin`) must come first in PATH: its standard library refuses an older LLVM. The job keeps the plugins as an artifact.
   - Sockets go through `network/sockets.hpp` (`SocketHandle`, `pollSockets`, errors, options): POSIX, lwIP or Winsock. Include
     `jamzero/windows_api.hpp`, never `windows.h`: its macros rename our types (`DeviceCapabilities`).
   - The network thread is woken by `desktop::WakeSignal`: a pipe, or on Windows a loopback UDP socket connected to itself (WSAPoll takes

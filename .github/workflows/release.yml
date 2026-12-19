@@ -1,5 +1,5 @@
-# Publishes a GitHub release when a version tag (v0.1.0) is pushed: the macOS app and plugins, universal, as one zip, and the
-# pedal's firmware. The pedals ask GitHub for the latest release and check its files with the SHA-256 GitHub gives for each:
+# Publishes a GitHub release when a version tag (v0.1.0) is pushed: the macOS app and plugins, universal, as one zip, the
+# Windows plugins as another, and the pedal's firmware. The pedals ask GitHub for the latest release and check its files with the SHA-256 GitHub gives for each:
 # keep the names jamzero-pedal-firmware.bin and jamzero-pedal-package.bin.
 # The tag must match the version in CMakeLists.txt. Signing and notarization run when these repository secrets exist:
 #   MACOS_CERTIFICATE_P12 (base64 of a Developer ID Application .p12), MACOS_CERTIFICATE_PASSWORD, MACOS_SIGN_IDENTITY,
@@ -64,6 +64,43 @@ jobs:
           path: dist/*.zip
           if-no-files-found: error
 
+  windows:
+    name: Windows release
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build and test
+        shell: cmd
+        run: |
+          for /f "usebackq delims=" %%i in (`"%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -property installationPath`) do call "%%i\VC\Auxiliary\Build\vcvars64.bat" || exit /b 1
+          rem Visual Studio's own clang-cl: its standard library refuses the older LLVM of the image
+          set "PATH=%VCINSTALLDIR%Tools\Llvm\x64\bin;%PATH%"
+          cmake --preset windows || exit /b 1
+          cmake --build --preset windows || exit /b 1
+          ctest --preset windows || exit /b 1
+      - name: Package
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $name = "JamZero-$($env:GITHUB_REF_NAME.TrimStart('v'))-windows-x64"
+          New-Item -ItemType Directory -Force "dist/$name" | Out-Null
+          foreach ($plugin in "JamZero.vst3", "JamZero.clap") { Copy-Item -Recurse "build/windows/plugins/$plugin" "dist/$name/" }
+          @"
+          JamZero plugins for Windows 10 or newer (64 bits). Not signed: Windows may warn about them.
+
+          Copy them into your plugin folders, then restart your DAW:
+            JamZero.vst3  ->  C:\Program Files\Common Files\VST3\
+            JamZero.clap  ->  C:\Program Files\Common Files\CLAP\
+
+          Presets, models, impulses and tracks live in %APPDATA%\JamZero (created on first use).
+          "@ | Set-Content "dist/$name/INSTALL.txt"
+          Compress-Archive "dist/$name" "dist/$name.zip"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows
+          path: dist/*.zip
+          if-no-files-found: error
+
   firmware:
     name: Pedal firmware
     runs-on: ubuntu-latest
@@ -89,7 +126,7 @@ jobs:
 
   publish:
     name: Publish the release
-    needs: [macos, firmware]
+    needs: [macos, windows, firmware]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/download-artifact@v4

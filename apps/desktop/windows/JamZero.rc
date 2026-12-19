@@ -1,0 +1,2 @@
+// The icon of JamZero.exe; number 1 is also the one its window loads (platforms/desktop/src/window.cpp)
+1 ICON "JamZero.ico"

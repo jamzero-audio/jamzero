@@ -1071,7 +1071,8 @@ Real audio in `ui-sim` (window mode only, RtAudio duplex device like `jamzero`):
 CI and releases: `.github/workflows/ci.yml` (macOS host and asan suites, the Windows plugin and its tests, ESP32-P4 firmware build in `espressif/idf:v6.1`) on every push to
 `main` and pull request; `.github/workflows/release.yml` on a `v*` tag that must equal `project(jamzero VERSION ...)`: tests, the
 `release` preset (universal arm64 + x86_64, macOS 12+, no tests), `tools/package_macos.sh` (app, CLAP, VST3, AU and INSTALL.txt in one zip;
-signed and notarized only when the repository secrets exist), then a GitHub release. On macOS the standalone is `JamZero.app` (Info.plist
+signed and notarized only when the repository secrets exist), then a GitHub release. The app's icons (`JamZero.icns`, `JamZero.ico`) are drawn from the logo by `tools/make_icons.sh`: run it again when the logo
+changes. On macOS the standalone is `JamZero.app` (Info.plist
 with the microphone text in `apps/desktop/macos/`, audio-input entitlement for the hardened runtime); the plugin's version comes from
 `PROJECT_VERSION`. Not verified: a run on GitHub (the repository has no remote yet), signing (no certificate), the Intel slice (built,
 not run: no Rosetta on the development Mac).
@@ -1108,7 +1109,7 @@ not run: no Rosetta on the development Mac).
   - The network thread is woken by `desktop::WakeSignal`: a pipe, or on Windows a loopback UDP socket connected to itself (WSAPoll takes
     sockets only). The thread asks for a 1 ms system timer while it runs.
   - Without zlib (Windows, unless CMake finds it) there are no PNG screenshots. Serial ports (`--remote` on a board's cable) are not built there.
-  - Not done: the standalone app on Windows (`apps/desktop`: settings path, package, installer; WASAPI latency unknown, no ASIO), an
+  - `JamZero.exe` is built there too, with its icon, never run. Not done: the standalone app on Windows (settings path, package, installer; WASAPI latency unknown, no ASIO), an
     installer, code signing, a user folder whose name the system code page cannot write, a real DAW session.
 - The latency printed at startup is computed from buffer sizes (ASSUMED).
 - Sample rate: the node always runs at the package rate (48 kHz: the rate the models, IRs and measurements use). The device opens at its own rate

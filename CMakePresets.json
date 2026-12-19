@@ -76,6 +76,7 @@
       "configurePreset": "windows",
       "targets": [
         "jamzero_plugin_all",
+        "jamzero",
         "test_plugin",
         "test_udp_socket",
         "test_address_echo",

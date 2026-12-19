@@ -6,6 +6,8 @@
     <string>en</string>
     <key>CFBundleExecutable</key>
     <string>${MACOSX_BUNDLE_EXECUTABLE_NAME}</string>
+    <key>CFBundleIconFile</key>
+    <string>JamZero</string>
     <key>CFBundleIdentifier</key>
     <string>org.jamzero.app</string>
     <key>CFBundleInfoDictionaryVersion</key>

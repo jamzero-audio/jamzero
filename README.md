@@ -46,7 +46,7 @@ No subscription, no account: rooms run on your local network without any server,
 | --- | --- | --- |
 | **ESP32-P4 device** | A standalone pedal and network node: Waveshare ESP32-P4-ETH, custom ES8388 audio shield, touchscreen, Ethernet, microSD. No computer needed. | Runs on the board: live guitar through the shield, touchscreen, recording to microSD, rooms between boards on a cable, a LAN or across the Internet. |
 | **Plugin** | CLAP, VST3 and Audio Unit for your DAW, with the same touch UI as its editor. | Validated with `auval` and the VST3 validator on macOS; on Windows it builds and passes its tests, not tried in a DAW yet. |
-| **Standalone app** | The node and its UI on your computer's audio interface, with real UDP networking. | macOS; on Windows it builds, not run yet. |
+| **Standalone app** | The node and its UI on your computer's audio interface, with real UDP networking. | macOS; on Windows it starts in CI, not tried with a sound card yet. |
 
 ## Claim your free pedal
 
@@ -96,7 +96,7 @@ keep your postal address for the email. While stocks last, rock stars first.
 
 ## Getting started
 
-Prefer a ready-made build? Download the app and the plugins for macOS, or the plugins for Windows, from the [Releases](../../releases) page.
+Prefer a ready-made build? Download the app and the plugins for macOS, or for Windows, from the [Releases](../../releases) page.
 The builds are not notarized by Apple yet, so macOS blocks them the first time: `INSTALL.txt` in the zip has the command that allows them.
 
 To build it yourself, `make` lists every command.

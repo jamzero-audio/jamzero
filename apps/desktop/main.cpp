@@ -15,6 +15,10 @@
 #include "jamzero/desktop/duplex_audio.hpp"
 #include "jamzero/desktop/user_package.hpp"
 
+#if defined(_WIN32)
+#include "jamzero/windows_api.hpp"
+#endif
+
 #ifdef JAMZERO_DESKTOP_CONTROL
 #include "jamzero/control/tcp_server.hpp"
 #include "jamzero/desktop/remote_backend.hpp"
@@ -36,7 +40,8 @@ void printUsage() {
     std::fprintf(stderr,
                  "usage: jamzero [--package <dir>] [options]\n"
                  "  --package <dir>        the node's package (config.json, presets, models, tracks); presets are saved in it\n"
-                 "                         (default: ~/Library/Application Support/JamZero, created on the first run)\n"
+                 "                         (default: ~/Library/Application Support/JamZero, created on the first run;\n"
+                 "                         Windows: %%APPDATA%%\\JamZero, where the settings files below go too)\n"
                  "  --port <n>             UDP port of the AoO socket (default 9000; the peers' configuration points at it)\n"
                  "  --room-server <host[:port]>  where rooms also meet across networks (default relay.jamzero.audio:7078;\n"
                  "                         \"\" = local network only; a package's aoo.server wins)\n"
@@ -63,12 +68,40 @@ void printUsage() {
                  "window keys: S saves a screenshot, Esc quits\n");
 }
 
-// ~/.config/jamzero/<package folder>.settings
+#if defined(_WIN32)
+// The program has no console of its own (a double click must not open one): its messages go to the one it was started from
+void useParentConsole() {
+    const HANDLE out = GetStdHandle(STD_OUTPUT_HANDLE);
+    if (out && out != INVALID_HANDLE_VALUE) return;  // redirected to a file or a pipe
+    if (!AttachConsole(ATTACH_PARENT_PROCESS)) return;
+    std::FILE* ignored = nullptr;
+    freopen_s(&ignored, "CONOUT$", "w", stdout);
+    freopen_s(&ignored, "CONOUT$", "w", stderr);
+}
+#endif
+
+// Says why the program stops; `box`: also in a message box on Windows, where nobody may see the console
+void reportFailure(const std::string& why, bool box) {
+    std::fprintf(stderr, "%s\n", why.c_str());
+#if defined(_WIN32)
+    if (box) MessageBoxA(nullptr, why.c_str(), "JamZero", MB_OK | MB_ICONERROR);
+#else
+    (void)box;
+#endif
+}
+
+// ~/.config/jamzero/<package folder>.settings (Windows: %APPDATA%\JamZero)
 std::string defaultSettingsPath(const std::string& packageDir) {
+    namespace fs = std::filesystem;
+#if defined(_WIN32)
+    const char* appData = std::getenv("APPDATA");
+    if (!appData) return {};
+    const fs::path dir = fs::path(appData) / "JamZero";
+#else
     const char* home = std::getenv("HOME");
     if (!home) return {};
-    namespace fs = std::filesystem;
     const fs::path dir = fs::path(home) / ".config" / "jamzero";
+#endif
     std::error_code ec;
     fs::create_directories(dir, ec);
     std::string name = fs::path(packageDir).lexically_normal().filename().string();
@@ -136,6 +169,9 @@ int runRemote(const std::string& target, const std::string& password, bool portr
 }  // namespace
 
 int main(int argc, char** argv) {
+#if defined(_WIN32)
+    useParentConsole();
+#endif
     desktop::DesktopNodeConfig config;
     config.roomServer = "relay.jamzero.audio:7078";
     desktop::DuplexConfig audio;
@@ -211,12 +247,18 @@ int main(int argc, char** argv) {
         return 2;
 #endif
     }
+#ifdef JAMZERO_DESKTOP_WINDOW
+    const bool window = !headless;
+#else
+    const bool window = false;
+#endif
+    const bool box = window && exitAfterMs == 0;  // a run that stops by itself has nobody to close the box
     if (config.packageDir.empty()) {
         // No package named: the user's own, created on the first run (shared with the plugin)
         config.packageDir = desktop::defaultUserPackageDir();
         std::string err;
         if (!desktop::ensureUserPackage(config.packageDir, &err)) {
-            std::fprintf(stderr, "%s\n", err.c_str());
+            reportFailure(err, box);
             return 1;
         }
     }
@@ -227,7 +269,7 @@ int main(int argc, char** argv) {
     desktop::DesktopNode node(config);
     std::string error;
     if (!node.start(&error)) {
-        std::fprintf(stderr, "%s\n", error.c_str());
+        reportFailure(error, box);
         return 1;
     }
     std::printf("node: package %s, UDP port %u, %u Hz, block %u frames\n", config.packageDir.c_str(), static_cast<unsigned>(node.port()),
@@ -264,7 +306,6 @@ int main(int argc, char** argv) {
     if (audioChoiceFile.empty()) audioChoiceFile = desktop::defaultAudioDeviceChoicePath();
     audio.periodFrames = buffer ? buffer : node.blockFrames();
     desktop::AudioSession session(node, audio);
-    bool deviceRunning = false;
     if (!noAudio) {
         desktop::AudioDeviceChoice choice;
         const bool saved = desktop::loadAudioDeviceChoice(audioChoiceFile, choice);
@@ -273,30 +314,42 @@ int main(int argc, char** argv) {
         if (cliChannel) choice.inputChannel = audio.inputChannel;
         if (cliNoInput) choice.capture = false;
         // The device runs at its own rate unless asked otherwise; the node converts what differs from the package rate
-        if (!session.start(choice, &error)) {
-            if (!saved) {
-                std::fprintf(stderr, "%s (--list-devices shows the names)\n", error.c_str());
-                node.stop();
-                return 1;
-            }
+        bool running = session.start(choice, &error);
+        if (!running && (cliOutput || cliInput || cliChannel)) {
+            reportFailure(error + " (--list-devices shows the names)", box);
+            node.stop();
+            return 1;
+        }
+        if (!running && saved) {
             // A device saved last time may be unplugged: the system defaults then
             std::fprintf(stderr, "saved audio devices unavailable (%s): using the system defaults\n", error.c_str());
-            if (!session.start(desktop::AudioDeviceChoice{}, &error)) {
-                std::fprintf(stderr, "%s\n", error.c_str());
-                node.stop();
-                return 1;
-            }
+            desktop::AudioDeviceChoice defaults;
+            defaults.capture = !cliNoInput;
+            running = session.start(defaults, &error);
         }
-        deviceRunning = true;
+        if (!running) {
+            // A computer may have no microphone: play without an input
+            std::fprintf(stderr, "%s: trying without an input\n", error.c_str());
+            desktop::AudioDeviceChoice outputOnly;
+            outputOnly.capture = false;
+            running = session.start(outputOnly, &error);
+        }
+        if (!running && !window) {
+            reportFailure(error, false);
+            node.stop();
+            return 1;
+        }
+        // With a window the app opens anyway: Settings, Audio devices is where another device is chosen
+        if (!running) std::fprintf(stderr, "no audio: %s\n", error.c_str());
         std::fputs(session.describe().c_str(), stdout);
-        if (node.deviceRate() != node.sampleRate()) {
+        if (running && node.deviceRate() != node.sampleRate()) {
             std::printf("rate conversion: device %u Hz <-> node %u Hz, adds %.2f ms to the round trip (filters and FIFO, computed)\n", node.deviceRate(),
                         node.sampleRate(), node.conversionLatencySeconds() * 1e3);
         }
     } else {
         std::printf("no audio device\n");
     }
-    const auto hasInput = [&] { return deviceRunning && session.choice().capture; };
+    const auto hasInput = [&] { return session.running() && session.choice().capture; };
 
     int rc = 0;
     using Clock = std::chrono::steady_clock;

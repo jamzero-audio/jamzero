@@ -75,7 +75,7 @@ To publish a release:
 2. tag that commit `vx.y.z` and push the tag.
 
 `.github/workflows/release.yml` then runs the tests, builds the app and the plugins universal (Apple silicon and Intel), packages them with
-`tools/package_macos.sh` and publishes `JamZero-x.y.z-macos-universal.zip` (and `JamZero-x.y.z-windows-x64.zip`, the plugins, from `tools/package_windows.ps1`) on the Releases page. The same package locally:
+`tools/package_macos.sh` and publishes `JamZero-x.y.z-macos-universal.zip` (and `JamZero-x.y.z-windows-x64.zip`, the app and the plugins, from `tools/package_windows.ps1`) on the Releases page. The same package locally:
 
 ```sh
 cmake --preset release && cmake --build --preset release && tools/package_macos.sh

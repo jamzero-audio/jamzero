@@ -94,6 +94,24 @@ jobs:
             | sed 's/\r$//' | sort -u | cut -c1-300 | head -80 > errors.txt
           [ -s errors.txt ] || tail -40 windows.log > errors.txt
           echo "::error title=Windows errors::$(sed 's/%/%25/g' errors.txt | awk '{printf "%s%%0A", $0}')"
+      - name: Start the app
+        shell: pwsh
+        run: |
+          # The runner has no sound card: the last run checks that the window opens all the same
+          $app = "build/windows/apps/desktop/JamZero.exe"
+          $runs = "--list-devices", "--headless --no-audio --exit-after-ms 3000", "--no-audio --exit-after-ms 5000", "--exit-after-ms 5000"
+          $failed = 0
+          foreach ($arguments in $runs) {
+            $p = Start-Process $app -ArgumentList $arguments -PassThru -RedirectStandardOutput out.txt -RedirectStandardError err.txt
+            $null = $p.Handle  # else the exit code is lost
+            if (-not $p.WaitForExit(60000)) { $p.Kill(); $code = "still running after 60 s" } else { $code = $p.ExitCode }
+            $text = (@(Get-Content out.txt) + @(Get-Content err.txt)) -join "`n"
+            "== JamZero.exe $arguments -> $code`n$text"
+            $line = ($text -replace "%", "%25") -replace "`n", "%0A"
+            if ($code -ne 0) { $failed++; "::error title=JamZero.exe $arguments -> $code::$line" } else { "::notice title=JamZero.exe $arguments::$line" }
+          }
+          if (-not (Test-Path "$env:APPDATA/JamZero/JamZero.settings")) { $failed++; "::error::no settings file was written" }
+          exit $failed
       - name: Package (as the release does)
         shell: pwsh
         run: tools/package_windows.ps1

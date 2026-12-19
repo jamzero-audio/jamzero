@@ -13,6 +13,7 @@ concurrency:
 # The compilers' results are kept between runs (ccache), one cache per job; releases are always built from nothing
 env:
   CCACHE_MAXSIZE: 500M
+  CCACHE_COMPILERCHECK: content  # ESP-IDF writes its compiler specs file again at each build: by date nothing was ever reused
 
 jobs:
   test:

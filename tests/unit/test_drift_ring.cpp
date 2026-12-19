@@ -12,6 +12,7 @@ namespace {
 
 struct Run {
     double worstStep = 0.0;    // largest difference from the sample a steady sine predicts
+    double worstMix = 0.0;     // the second channel is the first one inverted: what is left of their sum
 
     uint64_t gaps = 0;
 
@@ -48,7 +49,7 @@ Run run(double ppm, uint32_t push, uint32_t pull, double seconds, double jitter)
         ring.pull(out.data(), pull, nextPull);
         for (uint32_t i = 0; i < pull; ++i) {
             const double x = out[2 * i];
-            CHECK_MESSAGE(out[2 * i + 1] == doctest::Approx(-x), "the channels stay apart");
+            result.worstMix = std::max(result.worstMix, std::fabs(out[2 * i + 1] + x));
             if (played == 0 && x == 0.0) continue;
             if (++played > 4) result.worstStep = std::max(result.worstStep, std::fabs(x - (2.0 * std::cos(w) * a - b)));
             b = a;
@@ -70,6 +71,7 @@ TEST_CASE("Two clocks apart: the sound goes through without a click") {
             CAPTURE(sizes.first);
             const Run r = run(ppm, sizes.first, sizes.second, 40.0, 0.0003);
             CHECK(r.gaps == 0);
+            CHECK(r.worstMix < 1e-5);    // the channels stay apart
             CHECK(r.worstStep < 0.001);  // one frame lost or repeated would be about 0.03
         }
     }
@@ -113,4 +115,108 @@ TEST_CASE("An output that stops does not leave a long delay behind") {
     for (int i = 0; i < 50; ++i) turn(false);
     for (int i = 0; i < 2000; ++i) turn(true);
     CHECK(static_cast<double>(n) - out[63] < ring.targetFrames() + 16);
+}
+
+namespace {
+
+// A device that works in packets far larger than a callback, as WASAPI's shared mode does under RtAudio: each packet makes
+// several callbacks in a row, the frames left over wait for the next one
+struct PacketSide {
+    double period;         // seconds between packets
+    uint32_t packet;       // frames
+    uint32_t call;         // frames of a callback
+    double spacing;        // seconds between the callbacks of one packet
+    double jitter;         // each packet late by up to this
+    uint32_t seed;
+    double at = 0.0;       // next callback
+    uint64_t packets = 0;
+    uint32_t held = 0;
+
+    void nextPacket() {
+        do {
+            ++packets;
+            held += packet;
+        } while (held < call);
+        seed = seed * 1664525u + 1013904223u;
+        at = std::max(at + spacing, static_cast<double>(packets) * period + jitter * (seed >> 8) / 16777216.0);
+    }
+    void called() {
+        held -= call;
+        if (held >= call) at += spacing;
+        else nextPacket();
+    }
+};
+
+struct PacketRun {
+    uint64_t gaps = 0;      // in all
+    uint64_t lateGaps = 0;  // after the first 5 seconds
+    double worstStep = 0.0; // after the first 5 seconds
+    double level = 0.0;     // loudest sample of the last second: the sound does come through
+    double target = 0.0;
+};
+
+PacketRun runPackets(uint32_t inPacket, uint32_t outPacket, double ppm, double jitter, double seconds = 40.0) {
+    constexpr double kRate = 48000.0;
+    constexpr uint32_t kCall = 64;
+    const double w = 2.0 * 3.14159265358979 * 440.0 / kRate;
+    DriftRing ring;
+    ring.prepare(1, 48000, kCall, kCall, 48);
+    PacketSide in{inPacket / (kRate * (1.0 + ppm * 1e-6)), inPacket, kCall, 20e-6, jitter, 1u};
+    PacketSide out{outPacket / kRate, outPacket, kCall, 200e-6, jitter, 77u};
+    in.nextPacket();
+    out.nextPacket();
+    out.at += 0.0037;
+    std::vector<float> a(kCall), b(kCall);
+    PacketRun r;
+    uint64_t pushed = 0, gapsAtFive = 0;
+    double y1 = 0.0, y2 = 0.0;
+    while (out.at < seconds) {
+        if (in.at <= out.at) {
+            for (float& x : a) x = static_cast<float>(0.5 * std::sin(w * static_cast<double>(pushed++)));
+            ring.push(a.data(), kCall, in.at);
+            in.called();
+            continue;
+        }
+        ring.pull(b.data(), kCall, out.at);
+        const bool settled = out.at > 5.0;
+        if (!settled) gapsAtFive = ring.gaps();
+        for (float x : b) {
+            if (settled) r.worstStep = std::max(r.worstStep, std::fabs(x - (2.0 * std::cos(w) * y1 - y2)));
+            if (out.at > seconds - 1.0) r.level = std::max(r.level, static_cast<double>(std::fabs(x)));
+            y2 = y1;
+            y1 = x;
+        }
+        out.called();
+    }
+    r.gaps = ring.gaps();
+    r.lateGaps = r.gaps - gapsAtFive;
+    r.target = ring.targetFrames();
+    return r;
+}
+
+}  // namespace
+
+TEST_CASE("Devices that work in packets (WASAPI): no click either") {
+    for (double ppm : {0.0, 100.0, -100.0}) {
+        for (auto packets : {std::pair<uint32_t, uint32_t>{480, 480}, {480, 128}, {128, 480}, {441, 480}, {1056, 480}}) {
+            CAPTURE(ppm);
+            CAPTURE(packets.first);
+            CAPTURE(packets.second);
+            const PacketRun r = runPackets(packets.first, packets.second, ppm, 0.0003);
+            CHECK(r.gaps == 0);
+            CHECK(r.worstStep < 0.001);
+            CHECK(r.level == doctest::Approx(0.5).epsilon(0.02));
+            CHECK(r.target < packets.first + packets.second + 300.0);  // no more delay than the packets ask for
+        }
+    }
+}
+
+TEST_CASE("Threads later than the margin: the ring gives itself more room and the clicks stop") {
+    for (double jitter : {0.002, 0.004}) {
+        CAPTURE(jitter);
+        const PacketRun r = runPackets(480, 480, 50.0, jitter, 120.0);
+        CHECK(r.level == doctest::Approx(0.5).epsilon(0.02));
+        CHECK(r.lateGaps <= 3);
+        CHECK(r.target < 480 + 480 + 600.0);
+    }
 }

@@ -1087,6 +1087,9 @@ not run: no Rosetta on the development Mac).
 - One device for input and output is one RtAudio stream. Two devices (a Mac's microphone and speakers; always with WASAPI, whose
   inputs and outputs are separate) are two streams on two clocks, the capture at its own rate: `DriftRing` joins them, its reader moving at most
   0.2% faster or slower, so the drift makes no click; it costs 2.4 ms more at 64 frames. RtAudio alone has nothing between two devices.
+  A device may work in packets larger than its callbacks (WASAPI's shared mode: 10 ms, which RtAudio cuts into callbacks in a row): the
+  ring measures the packets of both sides, silent for the first 0.1 s, and keeps one of each in reserve; a capture that came too late adds
+  a callback of margin (at most 20 ms). With the fixed reserve the sound broke up all the time on a Windows computer. The latency printed at startup does not count the packets.
   The ring's margin (48 frames) and time constants are ASSUMED. `jamzero` prints the gaps (capture too late) at the end.
 - RtAudio replaced miniaudio: half the round trip on a Mac with one device (`doc/MEASUREMENTS.md`, Audio library), and it can do ASIO.
   It opens WASAPI in shared mode only (miniaudio also had the exclusive one, never used here). Never pass `RTAUDIO_MINIMIZE_LATENCY` (it takes the

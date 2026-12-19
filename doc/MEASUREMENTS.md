@@ -981,7 +981,15 @@ nothing about a converter), the same in every run:
 
 Two devices (a sine read from BlackHole, a silent output on the speakers, 64 frames): no break in 5 minutes with either library alone, nor
 in 30 s with the ring, the input at 48 or 44.1 kHz. These two clocks are close: the drift itself is covered by `test_drift_ring` only
-(simulated, up to 300 ppm). Not measured: a real interface, Windows.
+(simulated, up to 300 ppm).
+
+Windows (WASAPI shared, one computer, by ear): sound broken up all the time with the first ring, whose reserve was one callback on each
+side. Simulated packets of 128 to 1056 frames cut into callbacks of 64 (`test_drift_ring`, host): 1,800 to 17,000 gaps in 40 s with that ring,
+none with the one that follows the packets, for a reserve of about 20 ms with 10 ms packets. Not measured: that ring on Windows.
+
+Komplete Audio 6 (44.1 kHz, one stream, 64 and 128 frames, a guitar, 8 to 22 s per run): no late block, no gap. macOS's Voice Isolation
+microphone mode, kept per app, takes a guitar for noise: the same app received -18 dBFS down to digital silence with it, -3 to -14 dBFS
+started from a terminal (which has its own mode). Standard mode brings the guitar back.
 
 ## UI
 

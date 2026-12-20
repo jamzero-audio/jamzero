@@ -14,6 +14,16 @@
   <img src="assets/jamzero-pedal.jpg" alt="The JamZero pedal: a speckled white case with a touchscreen showing the effects chain (3D render)" width="800">
 </p>
 
+<p align="center">
+  <img src="assets/jamzero-app-mac.png" alt="The JamZero app in a window on a Mac: the effects chain, with the amp's settings under it" width="800">
+</p>
+
+<p align="center">
+  <b>Download the app and the plugins:</b>
+  <a href="https://github.com/jamzero-audio/jamzero/releases/download/v0.3.2/JamZero-0.3.2-macos-universal.zip">Mac</a> /
+  <a href="https://github.com/jamzero-audio/jamzero/releases/download/v0.3.2/JamZero-0.3.2-windows-x64.zip">Windows</a>
+</p>
+
 ---
 
 JamZero is a complete guitar rig: neural amp captures, cabinets, drives, pitch effects, delays, stereo reverbs, a tuner, a backing-track

@@ -367,7 +367,7 @@ int main(int argc, char** argv) {
         ui::UiConfig uiConfig;
         if (portrait) uiConfig.width = 480, uiConfig.height = 640;
         if (light) uiConfig.theme = ui::Theme::Light;
-    uiConfig.scrollLists = true;
+        uiConfig.scrollLists = true;
         ui::UiView view(presenter, uiConfig);
         desktop::WindowOptions options;
         options.title = "JamZero";

@@ -1351,7 +1351,8 @@ cd platforms/esp32p4 && ./run_emu.sh   # builds, runs in the emulator, prints JA
   the bootloader cannot be changed by an update. `CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE`: an updated firmware that resets before
   two live status periods with audio gives way to the previous one (`confirmFirmware`).
 - A release: raise `project(jamzero VERSION ...)` and push the tag `v<version>`: GitHub builds the firmware and
-  publishes it; `jamzero-pedal-usb.bin` is the whole flash for a first installation.
+  publishes it; `jamzero-pedal-usb.bin` is the whole flash for a first installation. Then point the
+  two download links at the top of `README.md` to it: the files carry the version in their names.
 
 ## Git
 

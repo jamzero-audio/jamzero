@@ -786,9 +786,12 @@ One firmware; the mode is configuration (it selects the audio graph, controls an
   - The two clean paths go through `HalfBand::through`, the exact delay of the half-bands (`dsp/half_band.hpp`, shared with the treble booster), and
     meet the saturated one in phase. The treble of the diodes that R15 and C11 bring back to the second half of the gain pot counts: without it the
     middle of the knob loses 2 to 6 dB above 1 kHz.
+  - Three departures from the schematic, from recordings of two pedals (a KTR, a DIY clone; `doc/MEASUREMENTS.md`): the gain pot follows an S
+    (`gainTrack`: little below 2, nearly all of it by 8), and C7 is 180 nF instead of 82 (the bass of the gain stage at high gain), and
+    the gain op amp reaches one supply first (+2.8 and -3.6 V, the KTR only): loud notes at high gain get a second harmonic.
   - Full scale is 1.414 V (the codec's 1 Vrms). Output 10 is the pedal's own maximum, about 18 dB above its input at gain 0: the default is 2.5.
-  - ASSUMED: the diodes (Is 2.6 uA, N 1.6, 6.5 ohm: 0.25 V at 1 mA, as those picked for this circuit measure) and the op amps' swing (1.5 V short
-    of the supplies). Not modelled: part tolerances, the op amps' speed and noise. No listening test, no comparison with a real pedal.
+  - ASSUMED: the diodes (Is 2.6 uA, N 1.6, 6.5 ohm: 0.25 V at 1 mA, as those picked for this circuit measure) and the other op amps' swing (1.5 V short
+    of the supplies). Not modelled: part tolerances, the op amps' speed and noise. No listening test.
   - Checked against ngspice: `tests/fixtures/centaur/reference.py` holds the netlist and writes the reference runs; `test_stages`. Cost on the P4:
     7.4% of a block.
 - Screamer and Super Drive (`ScreamerEffect`, two kinds: `StageType::Screamer` and `SuperDrive`, keys `screamer` and `super_drive`, category Drive):

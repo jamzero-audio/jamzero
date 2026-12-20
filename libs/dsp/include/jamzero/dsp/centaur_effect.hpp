@@ -20,6 +20,9 @@ public:
     static constexpr float kVoltsFullScale = 1.41421356f;
 
     StageType type() const noexcept override { return StageType::Centaur; }
+
+    // How far the gain pot's track is (0..1) with its knob at 0..10: an S, as measured on two pedals
+    static float gainTrack(float knob) noexcept;
     void prepare(uint32_t sampleRate, uint32_t maxBlockSize) override;
     void reset() noexcept override;
     void process(const ConstAudioBlock& input, AudioBlock& output, const StageParams& params) noexcept override;
@@ -40,7 +43,7 @@ private:
     float tick(float volts) noexcept;
 
     float sampleRate_ = 48000.0f;
-    float gain_ = 0.0f, treble_ = 0.0f, level_ = 0.0f;  // 0..1, gliding
+    float gain_ = 0.0f, treble_ = 0.0f, level_ = 0.0f;  // positions on the tracks, 0..1, gliding
     float glide_ = 0.0f, levelGlide_ = 0.0f;
     int left_ = 0;
     bool first_ = true;

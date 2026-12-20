@@ -2091,6 +2091,13 @@ std::vector<float> centaur(const std::vector<float>& in, const dsp::StageParams&
     return runStereo(fx, in, params, blockSize).first;
 }
 
+// The gain knob that puts the Centaur's pot at `track` (0..1)
+float centaurKnob(float track) {
+    float a = 0.0f, b = 10.0f;
+    for (int i = 0; i < 30; ++i) (dsp::CentaurEffect::gainTrack(0.5f * (a + b)) < track ? a : b) = 0.5f * (a + b);
+    return track <= 0.0f ? 0.0f : b;
+}
+
 // Error of an effect against an ngspice run (input and output in volts, from reference.py in the same folder), in dB of the wanted output.
 // `render` takes the input and gives the output, `scale` brings it to volts
 template <typename Render>
@@ -2147,10 +2154,31 @@ TEST_CASE("the Centaur follows a simulation of its whole circuit") {
     for (const Run& run : {Run{"pluck_g0.0_t0.5_a0.3", 0, 5}, Run{"pluck_g0.4_t0.5_a0.3", 4, 5}, Run{"pluck_g0.5_t1.0_a0.1", 5, 10}, Run{"pluck_g1.0_t0.5_a1.0", 10, 5}}) {
         const double error = circuitErrorDb(std::string(JAMZERO_CENTAUR_FIXTURE_DIR) + "/" + run.name + ".f32", dsp::CentaurEffect::kVoltsFullScale,
                                             dsp::CentaurEffect::kVoltsFullScale * 1.056,  // the output pot's divider undone
-                                            [&](const std::vector<float>& in) { return centaur(in, {run.gain, run.treble, 10.0f}); });
+                                            [&](const std::vector<float>& in) { return centaur(in, {centaurKnob(run.gain * 0.1f), run.treble, 10.0f}); });
         MESSAGE(std::string(run.name) << ": error " << error << " dB");
         CHECK(error < -38.0);
     }
+}
+
+TEST_CASE("the Centaur's gain knob turns as the pedals measured") {
+    using C = dsp::CentaurEffect;
+    CHECK(C::gainTrack(0.0f) == 0.0f);
+    CHECK(C::gainTrack(10.0f) == 1.0f);
+    // Knob, then the track found on the KTR (mean of its six treble settings) or on the clone
+    const float measured[][2] = {{2, 0.11f}, {4, 0.45f}, {6, 0.74f}, {8, 0.98f}, {3, 0.175f}, {5, 0.50f}, {6, 0.75f}, {9, 0.95f}};
+    for (const auto& m : measured) CHECK(std::fabs(C::gainTrack(m[0]) - m[1]) < 0.08f);
+    for (float knob = 0.1f; knob <= 10.0f; knob += 0.1f) REQUIRE(C::gainTrack(knob) >= C::gainTrack(knob - 0.1f));
+}
+
+TEST_CASE("the Centaur's op amp reaches one supply first: loud notes get a second harmonic, quiet ones do not") {
+    const auto secondDb = [](double level) {
+        const auto out = centaur(sine(800.0, 1.0, level), {10.0f, 4.0f, 2.0f});
+        return 10 * std::log10(tonePower(out, 1600.0) / tonePower(out, 800.0));
+    };
+    const double loud = secondDb(0.058), quiet = secondDb(0.0145);  // the loudest and the quietest sweep the KTR was measured with
+    MESSAGE("second harmonic: " << loud << " dB loud, " << quiet << " dB quiet");
+    CHECK(loud == doctest::Approx(-26.0).epsilon(0.1));  // the KTR: -25
+    CHECK(quiet < -45.0);
 }
 
 TEST_CASE("the Centaur keeps its aliases low at full gain") {

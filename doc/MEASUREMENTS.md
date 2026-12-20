@@ -723,13 +723,61 @@ delay of the half-bands (about 1.7 samples) is taken out, over the first 100 ms 
 | 0 | 5 | 0.3 V | -57 dB |
 | 4 | 5 | 0.3 V | -50 dB |
 | 5 | 10 | 0.1 V | -45 dB |
-| 10 | 5 | 1.0 V | -44 dB |
+| 10 | 5 | 1.0 V | -41 dB |
 
-On 14 longer notes (gain 0 to 10, 0.05 to 1 V) the energy from 60 Hz to 4 kHz is within 0.21 dB of ngspice's. Tried first without the path from the
+Gain is the position on the pot's track (x 10), not the knob. C7 is 180 nF on both sides (with 82 nF: -44 dB at gain 10).
+
+With C7 at 82 nF, not measured again since: on 14 longer notes (gain 0 to 10, 0.05 to 1 V) the energy from 60 Hz to 4 kHz is within 0.21 dB of ngspice's. Tried first without the path from the
 diodes through R15 and C11 to the gain pot: -2.0 to -2.8 dB between 1 and 4 kHz at gain 3 to 6, right at 0 and 10.
 Aliasing at gain 10, strongest folded partial against the tone: 1 kHz -75 dB at 0.05 of full scale and -50 dB at 0.3; 2.5 kHz -47 and -36 dB; 4 kHz
--43 and -35 dB. It comes from the op amp's hard limit; four times the rate was not tried (nearly twice the cost). Not listened to, not
-compared with a real pedal.
+-43 and -35 dB. It comes from the op amp's hard limit; four times the rate was not tried (nearly twice the cost). With C7 at
+180 nF and the unequal swings below, 2.5 kHz gives -47 and -44 dB; the others were not measured again. Not listened to.
+
+Against real pedals (host, 2026-12-20). A KTR from the pOD-set (Zenodo 15389653, CC BY-NC 4.0: its files are not in the repository), gain and
+treble at 0, 2 ... 10, sweeps at three levels and music; a DIY clone from the ToneTwist AFx dataset, three settings with germanium
+diodes and two with silicon. The volts at either pedal's input are not documented: fitted.
+
+- Linear part (KTR, gain 0): within 0.4 dB from 125 Hz to 8 kHz at treble 2 to 6, about 1 dB at 8 and 10; at treble 0 the KTR is brighter
+  (as our knob at 1). We are 1 dB low at 12.5 kHz and 4 to 5 dB at 18 kHz (ASSUMED: the trapezoidal rule at 48 kHz). The KTR also
+  cuts below 26 Hz, maybe its re-amp box: left out.
+- Gain pot: the position on the track (x 10) that matches each of the KTR's 36 settings. The recording robot did not leave the knob at the same
+  place from one treble setting to the next (its play, ASSUMED): at 2, 4, 6, 8 it is at 0.3, 3.4, 6.6, 9.6 with the treble at 4 and 8, and
+  at 1.5-2, 5-5.3, 7.8-8, 9.9 at 2, 6 and 10. Means: 1.1, 4.5, 7.4, 9.8. Clone: 1.5-2, 5, 7.5, 9.5 at 3, 5, 6, 9. `gainTrack` gives 0.8, 3.9, 7.5, 9.5
+  at 2, 4, 6, 8. A first curve, set on the treble 4 column alone, was too low.
+- C7: freeing one part at a time at gain 4 to 10, it explains the most. 202 nF leaves 0.3 dB on the KTR's fundamental at gain 10 (82 nF: 1.8)
+  and 0.4 dB on its third harmonic (3.5). Every file of the clone fits better above 82 nF, best at 120 to 330. What is really
+  different in the pedals is not known: R11, R12 or R16 moved alone help too, less.
+- Error energy on two minutes of the KTR's music, not used for the fit (treble 4, our diodes, 0.14 V for a full scale of the file;
+  S curve: the first one, set on this column):
+
+| Gain knob | 0 | 2 | 4 | 6 | 8 | 10 |
+|---|---|---|---|---|---|---|
+| Linear knob, 82 nF (before) | 1.0% | 19.0% | 0.6% | 1.8% | 32.7% | 10.6% |
+| S curve, 82 nF | 1.0% | 2.7% | 0.5% | 0.6% | 5.9% | 10.6% |
+| S curve, 180 nF | 1.0% | 2.8% | 0.3% | 0.6% | 1.1% | 1.9% |
+
+All 36 settings with the effect as it is (0.13 V), error in %, and with the pot put where the robot left it (the rest of the model unchanged;
+positions found on the sweeps, error on the music):
+
+| Gain knob | Treble 0 | 2 | 4 | 6 | 8 | 10 | Pot where it really was |
+|---|---|---|---|---|---|---|---|
+| 0 | 2.2 | 1.1 | 1.0 | 1.0 | 1.4 | 1.6 | 1.0 to 1.6 |
+| 2 | 1.2 | 3.1 | 5.3 | 3.5 | 5.2 | 4.0 | 0.5 to 1.3 |
+| 4 | 1.5 | 2.4 | 0.5 | 3.2 | 0.9 | 4.5 | 0.2 to 0.8 |
+| 6 | 0.8 | 0.8 | 6.6 | 1.6 | 4.6 | 2.8 | 0.2 to 0.9 |
+| 8 | 1.1 | 4.5 | 1.2 | 6.6 | 0.8 | 8.5 | 0.8 to 6.4 |
+| 10 | 2.1 | 1.4 | 1.5 | 1.3 | 1.4 | 1.5 | 1.3 to 2.1 |
+
+At 0.18 V the last row of the first table is 3.4% at gain 8 and 5.4% at 10. Not changed: the diodes (their voltage and the unknown input level make up for each other), the
+treble pot (the clone's is darker than ours, the KTR's is not).
+
+The KTR's second harmonic at full gain: -25 dB of the fundamental at 800 Hz on the loudest sweep, but only between 390 Hz and 4.4 kHz; 6 dB
+lower between 800 Hz and 1.9 kHz; 12 dB lower never (-45 to -50 dB then, the same at gain 8). It is the gain stage's response reaching a
+limit: its op amp meets one supply before the other. With our diodes and C7 at 180 nF +2.8 and -3.6 V (3 V each way before) give
+the harmonic within 1 dB (rms) where it is strong, on both sweeps. The volts rest on our diodes and on the level fitted with them (0.13 V
+for a full scale of the file; at 0.115 V: +2.5 and -3.2); which side is first is not known for sure (the dataset may
+have turned the polarity) and is not heard. The dataset's music hardly reaches it: same error as in the table. The clone does not settle it
+(germanium: no difference; silicon: a little better with equal sides). The -47 dB left on quiet notes is two diodes about 3% apart: left out.
 
 ### Chorus and tremolo
 

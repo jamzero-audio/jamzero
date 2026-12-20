@@ -7,24 +7,32 @@ namespace jamzero::dsp {
 
 namespace {
 
-// Parts, named as on the published schematic (two independent analyses agree on every value)
+// Parts, named as on the published schematic (two independent analyses agree on every value). C7 alone differs: 82 nF there, but the two
+// pedals measured have more bass in the gain stage, as 120 to 200 nF gives (doc/MEASUREMENTS.md)
 constexpr float kR5 = 5100.0f, kR6 = 10e3f, kR7 = 1500.0f, kR8 = 1500.0f, kR9 = 1000.0f, kR10 = 2000.0f, kR11 = 15e3f, kR12 = 422e3f;
 constexpr float kR13 = 1000.0f, kR15 = 22e3f, kR16 = 47e3f, kR17 = 27e3f, kR18 = 12e3f, kR20 = 392e3f, kR21 = 1800.0f, kR22 = 100e3f;
 constexpr float kR23 = 4700.0f, kR24 = 15e3f, kGainPot = 100e3f, kTreblePot = 10e3f, kR25 = 560.0f, kOutputPot = 10e3f;
-constexpr float kC3 = 100e-9f, kC4 = 68e-9f, kC5 = 68e-9f, kC6 = 390e-9f, kC7 = 82e-9f, kC8 = 390e-12f, kC9 = 1e-6f, kC10 = 1e-6f;
+constexpr float kC3 = 100e-9f, kC4 = 68e-9f, kC5 = 68e-9f, kC6 = 390e-9f, kC7 = 180e-9f, kC8 = 390e-12f, kC9 = 1e-6f, kC10 = 1e-6f;
 constexpr float kC11 = 2.2e-9f, kC12 = 27e-9f, kC13 = 820e-12f, kC14 = 3.9e-9f, kC16 = 1e-6f;
 constexpr float kEnd = 1.0f;  // what is left of a pot at the end of its track (ohm)
 
 // Germanium pair, ASSUMED: 0.25 V at 1 mA, as the diodes picked for this circuit measure
 constexpr float kIs = 2.6e-6f, kNVt = 1.6f * 0.02585f, kRs = 6.5f;
 
-// Op amp swings, ASSUMED: 1.5 V short of the supplies (9 V for the gain stage, the charge pump's for the others)
-constexpr float kGainSwing = 3.0f, kHighSwing = 10.2f, kLowSwing = -11.6f;
+// Op amp swings. The gain stage (9 V supply) reaches one side first, which gives loud notes their second harmonic: fitted on a KTR, in
+// volts that rest on our diodes. The others (the charge pump's supply) are ASSUMED 1.5 V short of it
+constexpr float kGainHigh = 2.8f, kGainLow = -3.6f, kHighSwing = 10.2f, kLowSwing = -11.6f;
 
 // Current of the pair at a junction voltage
 float pairAmps(float v) noexcept { return 2.0f * kIs * std::sinh(v / kNVt); }
 
 }  // namespace
+
+// Between the two pedals measured (a KTR and a clone, doc/MEASUREMENTS.md)
+float CentaurEffect::gainTrack(float knob) noexcept {
+    const float k = std::clamp(knob * 0.1f, 0.0f, 1.0f), x = k + 0.16f * k * (1.0f - k);
+    return std::min(1.0f, x * x * x * (10.0f + x * (6.0f * x - 15.0f)));
+}
 
 void CentaurEffect::prepare(uint32_t sampleRate, uint32_t) {
     sampleRate_ = static_cast<float>(sampleRate);
@@ -134,8 +142,8 @@ inline float CentaurEffect::gainStage(float in) noexcept {
     const float legBack = s7_ * legZ_, feedBack = s8_ * feedZ_;
     float i = (in - legBack) * legG_;
     float out = in + i * feedZ_ + feedBack;
-    if (std::fabs(out) > kGainSwing) {
-        out = out > 0.0f ? kGainSwing : -kGainSwing;
+    if (out > kGainHigh || out < kGainLow) {
+        out = out > 0.0f ? kGainHigh : kGainLow;
         i = (out - feedBack - legBack) * stageG_;
     }
     s7_ = 2.0f * g7_ * (i * legZ_ + legBack) - s7_;
@@ -199,7 +207,7 @@ void CentaurEffect::process(const ConstAudioBlock& input, AudioBlock& output, co
     output.frames = frames;
     output.samplePosition = input.samplePosition;
 
-    const float gain = std::clamp(params[kGain], 0.0f, 10.0f) * 0.1f, treble = std::clamp(params[kTreble], 0.0f, 10.0f) * 0.1f;
+    const float gain = gainTrack(params[kGain]), treble = std::clamp(params[kTreble], 0.0f, 10.0f) * 0.1f;
     const float level = std::clamp(params[kOutput], 0.0f, 10.0f) * 0.1f * (kOutputPot / (kOutputPot + kR25)) / kVoltsFullScale;
     if (first_) {
         gain_ = gain;

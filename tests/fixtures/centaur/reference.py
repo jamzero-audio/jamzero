@@ -36,10 +36,10 @@ C11 y3 m 2.2n
 R10 a1 a2 {{2k+100k*(1-g)}}
 Rz a1 0 1m
 R11 a2 a3 15k
-C7 a2 a3 82n
+C7 a2 a3 180n
 R12 a3 o1 422k
 C8 a3 o1 390p
-X1 n4 a3 o1 opamp hi=3 lo=-3
+X1 n4 a3 o1 opamp hi=2.8 lo=-3.6
 C9 o1 c1 1u
 R13 c1 d 1k
 D2 d 0 DGE

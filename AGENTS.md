@@ -804,8 +804,8 @@ One firmware; the mode is configuration (it selects the audio graph, controls an
     Newton steps on the same table, so no exponential while it plays.
   - Full scale is 1.414 V, as for the Centaur. The default levels give a loud note back at its level at the default drive.
   - ASSUMED: the drive pots (and the Screamer's level pot) turn as the square of the knob, the others are linear; the diodes are the 1N4148's
-    usual model. Left out: the buffers (but for their high-passes), the op amp's speed, swing and noise. No listening test, no comparison
-    with a real pedal.
+    usual model. Left out: the buffers (but for their high-passes), the op amp's speed, swing and noise. No listening test. The Screamer matches
+    recordings of a TS9 as it is (`doc/MEASUREMENTS.md`); the Super Drive was not compared with a real pedal.
   - Checked against ngspice: `tests/fixtures/screamer/reference.py`, `test_stages`. Cost on the P4: 6.9% of a block each
     (measured on the Screamer). Its two Newton steps are needed: one gives 7 to 13 dB more aliasing.
 - Big Fuzz (`BigFuzzEffect`, `StageType::BigFuzz`, key `big_fuzz`, category Drive): Sustain, Tone, Volume (0..10), the sustaining four-transistor fuzz,

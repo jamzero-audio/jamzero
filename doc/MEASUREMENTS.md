@@ -793,6 +793,15 @@ tone 5, 0.3 V; -59.0 at 4, 5, 0.1 V; -50.9 at 6, 10, 0.3 V; -58.7 at 10, 2, 1 V.
 80 Hz, 22.8 at 720 Hz, 12.2 at 5 kHz (8.5 with the tone at 0, 24.9 at 10). Strongest alias of a 2.5 kHz tone at full drive: -52 dB at level 0.05,
 -43 dB at 0.3. A 196 Hz note at the default settings comes out 0.6 dB lower at a peak of 0.25 of full scale, 6.4 dB louder at 0.05.
 
+Screamer against a real pedal (host, 44.1 kHz, 2026-12-20): an Ibanez TS9 from the ToneTwist AFx dataset (its files are not in the repository),
+guitar recorded at drive 5 and 10, tone and volume at 5. Error: what is left of the magnitude spectrum from 80 Hz to 8 kHz, in amplitude, on 16 s
+not used for the fit; one output level for both files. The volts at the pedal's input are not documented: fitted (0.34 to 0.44 V for a full scale).
+
+- As it is, only the two levels fitted: 2.4% at drive 5 and 2.9% at 10, every octave from 90 Hz within 0.3 dB.
+- With the drive pot free: 0.19 of its track at 5 (ours, the square of the knob: 0.25), 2.1 and 2.3%. The tone comes out at 5.3.
+- Twelve parts freed one at a time: at best 1.7 and 2.0%, with C3 or R8 6 to 7% higher, within a part's tolerance. Nothing was changed.
+- Not covered: other positions of the tone and level, drive under 5. The TS9's output stage differs from the 808's: not in the model.
+
 Super Drive, the same runs: -58.4, -54.4, -48.8 and -52.2 dB of error; 6.3 dB at 80 Hz, 23.7 at 720 Hz, 13.5 at 5 kHz (5.5 and 23.4 with the
 tone at 0 and 10); aliases at -56 and -41 dB; second harmonic of a 440 Hz tone at 0.1, drive 6: -27.5 dB (none from the Screamer). Not
 listened to. Cost on the board: below.

@@ -149,7 +149,7 @@ private:
     };
 
     void rebuild();
-    // Asks the device to list its files again, at most every two seconds while a screen that lists them is shown
+    // On a computer, asks the node to list its files again, at most every two seconds while a screen that lists them is shown
     void rescanWhenDue();
     void closeTuner();
     // Submits the command; the success text is built only if the device accepted it

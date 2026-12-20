@@ -1083,6 +1083,9 @@ void UiPresenter::showScreen(Screen screen) {
 
 void UiPresenter::rescanWhenDue() {
     if (screen_ != Screen::Presets && screen_ != Screen::Library && screen_ != Screen::Player) return;
+    // Only where files can be dropped into the folders (a computer). On the pedal nothing else writes the card, and reading its
+    // folders held the screen for 0.7 s every two seconds
+    if (!backend_.canOpenFolders()) return;
     if (nowMs_ < nextRescanMs_) return;
     nextRescanMs_ = nowMs_ + kRescanPeriodMs;
     backend_.submit(domain::Command::rescanLibrary());  // quiet: nothing to report when nothing changed

@@ -1171,8 +1171,25 @@ TEST_CASE("a chosen preset follows its line when the list changes under it") {
     CHECK(backend.last.index == 4);
 }
 
-TEST_CASE("the screens that list files ask for a fresh list when they open and every two seconds") {
+TEST_CASE("the pedal's screens never ask for a fresh list: reading the card holds the screen") {
     DeviceBackend backend(testing::makeUiLibraryState());
+    UiPresenter p(backend);
+    p.refresh(0);
+    for (const Screen s : {Screen::Presets, Screen::Player}) {
+        p.showScreen(s);
+        p.refresh(5000);
+        p.refresh(10000);
+    }
+    p.showScreen(Screen::Effects);
+    p.openLibrary(LibraryKind::Model);
+    p.refresh(20000);
+    CHECK(p.view().screen == Screen::Library);
+    CHECK(backend.rescans == 0);
+}
+
+TEST_CASE("on a computer the screens that list files ask for a fresh list when they open and every two seconds") {
+    DeviceBackend backend(testing::makeUiLibraryState());
+    backend.foldersOpenable = true;
     UiPresenter p(backend);
     p.refresh(0);
     p.refresh(5000);

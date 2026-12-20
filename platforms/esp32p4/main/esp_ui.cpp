@@ -82,7 +82,18 @@ public:
     }
     // Commands run on the control task (internal stack: preparing a preset reads flash, which switches the cache off, and this
     // task's stack is in PSRAM); the UI task waits for the result, as it would for a direct call
-    domain::CommandStatus submit(const domain::Command& command) override { return runCommand(command); }
+    domain::CommandStatus submit(const domain::Command& command) override {
+        const int64_t start = esp_timer_get_time();
+        const domain::CommandStatus status = runCommand(command);
+        if (const int64_t took = esp_timer_get_time() - start; took > longestWaitUs) {
+            longestWaitUs = took;
+            longestWaitCommand = static_cast<int>(command.type);
+        }
+        return status;
+    }
+    // The longest wait for a command since the last report: the screen stands still meanwhile, and a redraw's time includes it
+    int64_t longestWaitUs = 0;
+    int longestWaitCommand = -1;
     ui::UpdateInfo updateInfo() override { return esp::updateInfo(); }
     bool checkForUpdate() override { return esp::checkForUpdate(); }
     bool installUpdate() override { return esp::installUpdate(); }
@@ -312,10 +323,12 @@ void uiTaskMain(void* arg) {
         if (now - lastReport >= 10'000'000) {
             size_t pool = 0, peak = 0;
             ui::UiView::poolUsage(pool, peak);
-            std::printf("  ui: %u redraws in 10 s, mean %.1f ms, worst %.1f ms (drawing and the copy), LVGL pool peak %u of %u KiB\n",
+            std::printf("  ui: %u redraws in 10 s, mean %.1f ms, worst %.1f ms (drawing, the copy and the commands; longest command %.1f ms, type %d), LVGL pool peak %u of %u KiB\n",
                         static_cast<unsigned>(frames), frames ? drawUs / 1000.0 / frames : 0.0, worstUs / 1000.0,
+                        backend.longestWaitUs / 1000.0, backend.longestWaitCommand,
                         static_cast<unsigned>(peak / 1024), static_cast<unsigned>(pool / 1024));
             frames = 0, drawUs = 0, worstUs = 0, lastReport = now;
+            backend.longestWaitUs = 0, backend.longestWaitCommand = -1;
         }
         xTaskDelayUntil(&wake, pdMS_TO_TICKS(kFrameMs));
     }

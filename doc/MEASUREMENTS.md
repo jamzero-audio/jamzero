@@ -1027,6 +1027,20 @@ started from a terminal (which has its own mode). Standard mode brings the guita
 
 ## UI
 
+### Screen held by the card's folders
+
+Board 1 (rev v3.2), live firmware, in an encrypted room of two, a FIR preset, 2026-12-20. A temporary build touched the tabs and the page
+buttons of the presets every 2 s. The Presets, Library and Player screens asked for the file lists every 2 s, as on a computer; the
+command reads every folder of the microSD card and the UI task waits for it.
+
+| | List read every 2 s | Never on the pedal |
+|---|---|---|
+| Wait for that command | 680-774 ms | none sent |
+| Worst redraw on Presets (the wait included) | 819 ms | 108 ms |
+| Core 0, control task, on Presets | 16-18% | 0.9% |
+
+What is left is the drawing: a new screen or page takes about 75 to 110 ms in a room.
+
 ### Late-block indicator and redraws
 
 it used to follow the live total, so an overloaded node (NAM Lite + cab, every block late) changed the text at every frame and the

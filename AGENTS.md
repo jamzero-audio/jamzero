@@ -574,7 +574,7 @@ One firmware; the mode is configuration (it selects the audio graph, controls an
  gain, ramped per block), in stereo in every mode. A track is never a stream of its own on the network. The local mix
  hears it at the same fader.
 - UI: the Player tab shows when there are files or the card can be recorded to. One folder at a time (Back, subfolders with their file
- count, files), opening where the loaded track is and listing again every 2 s; Loop and Record (elapsed time, red while recording) next
+ count, files), opening where the loaded track is (on a computer, listed again every 2 s); Loop and Record (elapsed time, red while recording) next
  to Play; Rename (keyboard dialog) and Delete (confirmation) on the loaded track when it is a recording. ui-sim edits a copy of the
  package, so recording works there.
 - `libs/player`: `Mp3Stream` (minimp3 in `third_party/minimp3`, streams through `IFileSource::readRange`, ID3v2 skip, exact duration from a Xing/Info frame else a CBR
@@ -1026,12 +1026,13 @@ One firmware; the mode is configuration (it selects the audio graph, controls an
   folder of the preset it was made from.
 - UI: the Presets screen shows one folder (Back, subfolders with their preset count, presets with their number in the whole list) and opens where
   the active preset is. The Amp and Cabinet cards of the Effects screen show their file and a Change button that opens `Screen::Library` (no tab:
-  Back, subfolders, None at the root, files; choosing one applies it and returns to Effects). Both screens send `RescanLibrary` when they open and
-  every 2 s while shown. `IUiBackend::canOpenFolders` / `openFolder` (desktop node and ui-sim: `desktop::openInFileBrowser`, Finder / Explorer /
+  Back, subfolders, None at the root, files; choosing one applies it and returns to Effects). On a computer (`canOpenFolders`) both screens, and the Player, send
+  `RescanLibrary` when they open and every 2 s while shown; never on the pedal, where reading the card's folders held the screen for
+  0.7 s each time, nor from a remote window. `IUiBackend::canOpenFolders` / `openFolder` (desktop node and ui-sim: `desktop::openInFileBrowser`, Finder / Explorer /
   xdg-open, no shell) show the "Open folder" button: drop files into the folder and they appear. The device has no such button.
 - Package paths accept ASCII letters, digits, space and `._-/()[]+,'&#!~@=` (model file names); nothing beyond ASCII yet.
 - Limits: a found preset's model and IR are not checked before it is chosen, and it is not counted in the memory estimate of the package; files
-  are not watched (the screens poll); dropping files into the folders of the card while the P4 runs is not a use case (no screen button there).
+  are not watched (a computer's screens poll); dropping files into the folders of the card while the P4 runs is not a use case (no screen button there).
 
 - Default amps of the pedal (`packages/pedal`): 17 presets on FIR amp profiles: Fan (Super Clean, Crunch, Drive), Mars (M45 Clean,
   Crunch, Treble, Blues Crunch, Drive, 59 Crunch, Drive), Voice (30 Crunch, Drive), Deez (D3 Drive, D4 Lead), Amp (V4 Crunch, Fuzz), Supo (Supro). Amps only: no artist or song presets. Input trim -17 dB, output

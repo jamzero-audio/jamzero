@@ -64,8 +64,7 @@ void printUsage() {
                  "  --password <text>      with --remote, when that node asks for one\n"
                  "  --headless             no window: run until Ctrl-C (or --exit-after-ms)\n"
                  "  --portrait --light --scale <f>   window layout\n"
-                 "  --exit-after-ms <n>    stop by itself (smoke tests)\n"
-                 "window keys: S saves a screenshot, Esc quits\n");
+                 "  --exit-after-ms <n>    stop by itself (smoke tests)\n");
 }
 
 #if defined(_WIN32)
@@ -157,11 +156,14 @@ int runRemote(const std::string& target, const std::string& password, bool portr
     ui::UiConfig uiConfig;
     if (portrait) uiConfig.width = 480, uiConfig.height = 640;
     if (light) uiConfig.theme = ui::Theme::Light;
+    uiConfig.scrollLists = true;
     ui::UiView view(presenter, uiConfig);
     desktop::WindowOptions options;
     options.title = "JamZero (remote)";
     options.scale = scale;
     options.exitAfterMs = exitAfterMs;
+    options.responsive = true;
+    if (portrait) options.width = uiConfig.width, options.height = uiConfig.height;
     return desktop::runWindow(view, options, [&](uint32_t dt) { view.update(dt); });
 }
 #endif
@@ -365,11 +367,14 @@ int main(int argc, char** argv) {
         ui::UiConfig uiConfig;
         if (portrait) uiConfig.width = 480, uiConfig.height = 640;
         if (light) uiConfig.theme = ui::Theme::Light;
+    uiConfig.scrollLists = true;
         ui::UiView view(presenter, uiConfig);
         desktop::WindowOptions options;
         options.title = "JamZero";
         options.scale = scale;
         options.exitAfterMs = exitAfterMs;
+        options.responsive = true;
+        if (portrait) options.width = uiConfig.width, options.height = uiConfig.height;
         rc = desktop::runWindow(view, options, [&](uint32_t dt) {
             view.update(dt);
             if (Clock::now() - lastLevels >= std::chrono::seconds(2)) {

@@ -14,6 +14,12 @@ enum class Theme : uint8_t { Dark, Light };
 struct UiConfig {
     uint32_t width = 640;  // landscape by default; 480 x 640 gives the panel's native portrait
     uint32_t height = 480;
+    // Pixels per unit of the screens' lengths and fonts: 1 on the pedal's panel, the display's scale factor in a computer's
+    // window, whose width and height are then in its real pixels. From 900 units of width the tabs move to a rail on the left,
+    // and with enough height the Effects screen keeps the chain above the page of the open block
+    float density = 1.0f;
+    // The lists scroll (a computer's window: scroll(), or a drag) instead of turning pages, which the pedal draws faster
+    bool scrollLists = false;
     Theme theme = Theme::Dark;
     // LVGL's clock follows the wall clock instead of the time given to update(): needed when several views run at once
     // (plugin editors), whose updates would otherwise add up
@@ -41,10 +47,19 @@ public:
     // Latest touch position in pixels and whether the finger is down; a press released before the next update still clicks
     void setPointer(int x, int y, bool pressed);
 
+    // Scrolls what is under this position by `dy` pixels, positive towards its top (a trackpad or a mouse wheel)
+    void scroll(int x, int y, float dy);
+
     // Advances UI time, handles input, refreshes the presenter and renders; true when the framebuffer changed
     bool update(uint32_t elapsedMs);
     // Draws the whole screen again at the next update (a platform that changed where its pixels go, e.g. turned the panel)
     void invalidateAll();
+
+    // Another size (a window that changes): the screens are laid out again for it and drawn before it returns; does nothing when
+    // the size and the density are the same. Not for band rendering
+    void resize(uint32_t width, uint32_t height, float density);
+    // Grows each time the framebuffer changes
+    uint64_t frames() const;
 
     uint32_t width() const;
     uint32_t height() const;
@@ -64,6 +79,8 @@ public:
 
 private:
     struct Impl;
+    static std::unique_ptr<Impl> open(UiPresenter& presenter, const UiConfig& config);
+    static void close(Impl& impl);
     std::unique_ptr<Impl> impl_;
 };
 

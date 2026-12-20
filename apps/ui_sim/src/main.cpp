@@ -36,6 +36,8 @@ void printUsage() {
                  "  --portrait           480x640 instead of 640x480\n"
                  "  --light              light theme\n"
                  "  --edit-in-place      save presets into the scenario's package folders (default: a temporary copy)\n"
+                 "  --size <w>x<h>       a computer's window of this size, in points (the screens follow the window)\n"
+                 "  --density <f>        with --size and --screenshot: pixels per point (default 1.0)\n"
                  "  --scale <f>          window scale (default 1.0)\n"
                  "  --input-wav <file>   the node's input is this WAV (48 kHz, looped) instead of the scenario's capture\n"
                  "real audio (window mode only; the audio device clock drives the node):\n"
@@ -52,7 +54,7 @@ void printUsage() {
                  "  --wait <ms>          let the node and the UI run, in order with the taps\n"
                  "  --screenshot <file>  write the final screen as PNG and exit\n"
                  "  --exit-after-ms <n>  close the window by itself (smoke tests)\n"
-                 "window keys: S saves a screenshot, Esc quits\n");
+                 "window keys: S saves a screenshot\n");
 }
 
 // The simulated node and the UI advance together; one step is 10 ms of node time.
@@ -99,12 +101,14 @@ bool saveScreenshot(const ui::UiView& view, const std::string& path) {
 
 #ifdef JAMZERO_HAVE_WINDOW
 // The window of the UI simulator; with real audio a level line every two seconds shows whether the capture and the output carry a signal
-int runUiWindow(Session& session, ui::UiView& view, float scale, uint32_t exitAfterMs, sim::LivePump* pump) {
+int runUiWindow(Session& session, ui::UiView& view, float scale, unsigned width, unsigned height, uint32_t exitAfterMs, sim::LivePump* pump) {
     desktop::WindowOptions options;
     options.title = "JamZero UI simulator";
     options.scale = scale;
     options.exitAfterMs = exitAfterMs;
     options.screenshotPrefix = "ui-sim";
+    options.responsive = width > 0;
+    if (options.responsive) options.width = width, options.height = height;
     auto lastLevels = std::chrono::steady_clock::now();
     return desktop::runWindow(view, options, [&](uint32_t dt) {
         // The node runs at the speed of the wall clock (or of the audio device when there is one)
@@ -136,6 +140,8 @@ int main(int argc, char** argv) {
     std::vector<Step> taps;
     ui::UiConfig config;
     float scale = 1.0f;
+    float density = 1.0f;
+    unsigned windowWidth = 0, windowHeight = 0;
     uint32_t exitAfterMs = 0;
     bool editInPlace = false;
     std::string inputWav;
@@ -159,6 +165,14 @@ int main(int argc, char** argv) {
         };
         if (arg == "--scenario") scenarioPath = next("--scenario");
         else if (arg == "--node") nodeName = next("--node");
+        else if (arg == "--size") {
+            const std::string size = next("--size");
+            if (std::sscanf(size.c_str(), "%ux%u", &windowWidth, &windowHeight) != 2 || windowWidth < 320 || windowHeight < 240 || windowWidth > 8192 || windowHeight > 8192) {
+                std::fprintf(stderr, "--size takes <width>x<height>\n");
+                return 1;
+            }
+        }
+        else if (arg == "--density") density = std::clamp(std::strtof(next("--density"), nullptr), 0.5f, 4.0f);
         else if (arg == "--portrait") config.width = 480, config.height = 640;
         else if (arg == "--edit-in-place") editInPlace = true;
         else if (arg == "--light") config.theme = ui::Theme::Light;
@@ -286,11 +300,16 @@ int main(int argc, char** argv) {
     }
     uisim::SimBackend backend(simulator, nodeName, controlledPackage);
     ui::UiPresenter presenter(backend);
+    config.scrollLists = windowWidth > 0;  // as in the real window of a computer
     ui::UiView view(presenter, config);
     Session session{simulator, view};
 
     const bool headless = !screenshot.empty() || !taps.empty();
     if (headless) {
+        if (windowWidth > 0) {
+            view.resize(static_cast<uint32_t>(std::lround(static_cast<float>(windowWidth) * density)),
+                        static_cast<uint32_t>(std::lround(static_cast<float>(windowHeight) * density)), density);
+        }
         session.advance(1500);  // lets the node connect to its peers
         for (const auto& step : taps) {
             if (step.widget.empty()) {
@@ -313,7 +332,7 @@ int main(int argc, char** argv) {
     }
 
 #ifdef JAMZERO_HAVE_WINDOW
-    if (!pump) return runUiWindow(session, view, scale, exitAfterMs, nullptr);
+    if (!pump) return runUiWindow(session, view, scale, windowWidth, windowHeight, exitAfterMs, nullptr);
 
     // Real audio: let the node connect to its peers at once, then hand the clock to the audio device
     simulator.runFor(1.5);
@@ -325,7 +344,7 @@ int main(int argc, char** argv) {
         return 1;
     }
     std::fputs(simAudio.describe().c_str(), stdout);
-    const int rc = runUiWindow(session, view, scale, exitAfterMs, pump.get());
+    const int rc = runUiWindow(session, view, scale, windowWidth, windowHeight, exitAfterMs, pump.get());
     simAudio.stop();
     const sim::LivePumpStats stats = pump->stats();
     const desktop::LiveInputStats in = pump->inputStats();

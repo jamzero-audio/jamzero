@@ -159,6 +159,7 @@ struct ViewModel {
     bool canMoveForward = false;  // towards the output
     // The page of one block
     int pageEffect = -1;          // row of `effects`
+    int openBlock = -1;           // row whose page or type picker is on screen
     std::string pageTitle;        // "Delay · Dual", "Amp"
     BlockTone pageTone = BlockTone::Utility;
     bool pageCanChangeType = false;

@@ -44,6 +44,9 @@ struct WindowState {
     PuglWorld* world = nullptr;
     GLuint texture = 0;
     bool textureReady = false;
+    uint32_t textureWidth = 0, textureHeight = 0;
+    uint64_t uploaded = 0;  // UiView::frames() of the pixels in the texture
+    double minWidth = 0, minHeight = 0;  // responsive: the smallest size the screens are laid out for, in points
     bool quit = false;
     bool pressed = false;
     int shots = 0;
@@ -64,6 +67,16 @@ struct WindowState {
         y = (height - h) * 0.5;
     }
 
+    // Responsive: lays the screens out for the view's size in pixels, at the display's density
+    void fit(PuglView* pv) {
+        if (!options || !options->responsive || width < 1 || height < 1) return;
+        double density = std::max(1.0, puglGetScaleFactor(pv)) * options->scale;
+        const double most = std::min(width / minWidth, height / minHeight);
+        // A window under the smallest size shrinks the screens, by steps: each density has its own fonts
+        if (most < density) density = std::max(0.25, std::floor(most * 8.0) / 8.0);
+        view->resize(static_cast<uint32_t>(width), static_cast<uint32_t>(height), static_cast<float>(density));
+    }
+
     // Window coordinates to panel pixels (clamped, so a drag that leaves the panel keeps its last edge)
     void pointer(double wx, double wy) {
         double x, y, w, h;
@@ -74,14 +87,35 @@ struct WindowState {
         view->setPointer(static_cast<int>(lx), static_cast<int>(ly), pressed);
     }
 
+    // A trackpad or a wheel; `dy` in Pugl's steps, times the display's scale factor
+    void scroll(double wx, double wy, double dy) {
+#if defined(__APPLE__)
+        constexpr double kStep = 20.0;  // Pugl divides the trackpad's points by 20
+#else
+        constexpr double kStep = 60.0;  // one notch of a wheel, in points (ASSUMED comfortable)
+#endif
+        double x, y, w, h;
+        panelRect(x, y, w, h);
+        if (w < 1 || h < 1 || wx < x || wy < y || wx >= x + w || wy >= y + h) return;
+        view->scroll(static_cast<int>((wx - x) * view->width() / w), static_cast<int>((wy - y) * view->height() / h),
+                     static_cast<float>(dy * kStep * view->height() / h));
+    }
+
     void draw() {
         const GLsizei pw = static_cast<GLsizei>(view->width()), ph = static_cast<GLsizei>(view->height());
+        if (textureReady && (textureWidth != view->width() || textureHeight != view->height())) {
+            glDeleteTextures(1, &texture);
+            textureReady = false;
+        }
+        const bool fresh = !textureReady;
         if (!textureReady) {
             glGenTextures(1, &texture);
             glBindTexture(GL_TEXTURE_2D, texture);
             glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
             glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
             glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, pw, ph, 0, GL_BGRA, GL_UNSIGNED_BYTE, nullptr);
+            textureWidth = view->width();
+            textureHeight = view->height();
             textureReady = true;
         }
         double x, y, w, h;
@@ -101,8 +135,11 @@ struct WindowState {
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, whole ? GL_NEAREST : GL_LINEAR);
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, whole ? GL_NEAREST : GL_LINEAR);
         // LVGL's 32-bit pixels are B, G, R, A in memory
-        glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
-        glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, pw, ph, GL_BGRA, GL_UNSIGNED_BYTE, view->pixels());
+        if (fresh || uploaded != view->frames()) {
+            glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
+            glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, pw, ph, GL_BGRA, GL_UNSIGNED_BYTE, view->pixels());
+            uploaded = view->frames();
+        }
         glColor4f(1.f, 1.f, 1.f, 1.f);
         glBegin(GL_QUADS);
         glTexCoord2f(0.f, 0.f);
@@ -131,8 +168,10 @@ struct WindowState {
         // A slow frame never makes the owner jump ahead by more than 50 ms
         const double dtMs = std::clamp((now - last) * 1000.0, 1.0, 50.0);
         last = now;
+        fit(pv);  // the window may have moved to a display of another density
         frame(static_cast<uint32_t>(dtMs));
-        puglObscureView(pv);
+        // A large window is several megapixels: nothing is drawn again while nothing changes
+        if (!options || !options->responsive || uploaded != view->frames()) puglObscureView(pv);
         if (options && options->exitAfterMs > 0 && (now - started) * 1000.0 >= options->exitAfterMs) quit = true;
     }
 };
@@ -151,6 +190,7 @@ PuglStatus onEvent(PuglView* pv, const PuglEvent* event) {
             s->textureReady = false;
             break;
         case PUGL_EXPOSE:
+            s->fit(pv);
             s->draw();
             break;
         case PUGL_TIMER:
@@ -161,8 +201,7 @@ PuglStatus onEvent(PuglView* pv, const PuglEvent* event) {
             break;
         case PUGL_KEY_PRESS:
             if (!s->options) break;  // a plugin view leaves the keys to its host
-            if (event->key.key == PUGL_KEY_ESCAPE) s->quit = true;
-            if (event->key.key == 's') {
+            if (event->key.key == 's' && !s->options->screenshotPrefix.empty()) {
                 const std::string path = s->options->screenshotPrefix + "-" + std::to_string(s->shots++) + ".png";
                 if (desktop::writePng(path, s->view->pixels(), s->view->width(), s->view->height())) std::printf("screenshot written to %s\n", path.c_str());
             }
@@ -171,6 +210,9 @@ PuglStatus onEvent(PuglView* pv, const PuglEvent* event) {
         case PUGL_BUTTON_RELEASE:
             if (event->button.button == 0) s->pressed = event->type == PUGL_BUTTON_PRESS;
             s->pointer(event->button.x, event->button.y);
+            break;
+        case PUGL_SCROLL:
+            if (s->options) s->scroll(event->scroll.x, event->scroll.y, event->scroll.dy * puglGetScaleFactor(pv));
             break;
         case PUGL_MOTION:
             s->pointer(event->motion.x, event->motion.y);
@@ -212,8 +254,11 @@ int runWindow(ui::UiView& view, const WindowOptions& options, const std::functio
     const double scale = std::max(0.25, static_cast<double>(options.scale)) * display;
     const auto span = [](double v) { return static_cast<PuglSpan>(std::lround(v)); };
     puglSetViewString(pv, PUGL_WINDOW_TITLE, options.title.c_str());
-    puglSetSizeHint(pv, PUGL_DEFAULT_SIZE, span(view.width() * scale), span(view.height() * scale));
-    puglSetSizeHint(pv, PUGL_MIN_SIZE, span(view.width() * 0.5 * display), span(view.height() * 0.5 * display));
+    s.minWidth = view.width();
+    s.minHeight = view.height();
+    const double firstWidth = options.responsive ? options.width : s.minWidth, firstHeight = options.responsive ? options.height : s.minHeight;
+    puglSetSizeHint(pv, PUGL_DEFAULT_SIZE, span(firstWidth * scale), span(firstHeight * scale));
+    puglSetSizeHint(pv, PUGL_MIN_SIZE, span(s.minWidth * 0.5 * display), span(s.minHeight * 0.5 * display));
     setGlHints(pv);
     puglSetViewHint(pv, PUGL_RESIZABLE, PUGL_TRUE);
     puglSetViewHint(pv, PUGL_IGNORE_KEY_REPEAT, PUGL_TRUE);

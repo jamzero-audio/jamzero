@@ -72,7 +72,7 @@ std::string ViewModel::describe() const {
         s += "\n";
     }
     s += std::string("move: ") + (moving ? moveText : std::string("-")) + (canMoveBack ? " <" : "") + (canMoveForward ? " >" : "") + "\n";
-    s += "page: " + std::to_string(pageEffect) + " " + pageTitle + (pageCanChangeType ? " type" : "") + (pageCanRemove ? " remove" : "") + "\n";
+    s += "page: " + std::to_string(pageEffect) + " " + std::to_string(openBlock) + " " + pageTitle + (pageCanChangeType ? " type" : "") + (pageCanRemove ? " remove" : "") + "\n";
     s += "picker: " + pickerTitle + "\n";
     addRows(s, "picker categories", pickerCategories);
     addRows(s, "picker models", pickerModels);

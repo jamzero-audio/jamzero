@@ -55,6 +55,10 @@ void* jamzero_lvgl_pool_alloc(unsigned long bytes);
 #define LV_FONT_MONTSERRAT_20 1
 #define LV_FONT_MONTSERRAT_28 1
 #define LV_FONT_MONTSERRAT_40 1
+// A computer's window draws the same letters from their outlines, at the density of its display (third_party/fonts)
+#ifdef JAMZERO_SCALABLE_FONTS
+#define LV_USE_TINY_TTF 1
+#endif
 #define LV_FONT_DEFAULT &lv_font_montserrat_16
 
 // Widgets: the screens only use these

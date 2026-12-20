@@ -1041,6 +1041,21 @@ command reads every folder of the microSD card and the UI task waits for it.
 
 What is left is the drawing: a new screen or page takes about 75 to 110 ms in a room.
 
+### Drawing a computer's window
+
+Host (MacBook, Apple M3 Max, Release), 2026-12-20, a throw-away program on `UiView` with the test device, Effects screen, drawing only (no
+OpenGL, no texture upload), means of 50 to 1000 runs. 1200 x 700 points at density 2 (2400 x 1400 pixels):
+
+| | Mean |
+|---|---|
+| Window resized: new widgets and the whole screen drawn | 9.7 ms |
+| Whole screen drawn again | 0.46 ms |
+| Page of another block opened | 0.87 ms |
+| Update with nothing to draw | 0.0006 ms |
+| Whole screen at 5120 x 2880 | 0.99 ms |
+
+Not measured: Windows, a slower computer.
+
 ### Late-block indicator and redraws
 
 it used to follow the live total, so an overloaded node (NAM Lite + cab, every block late) changed the text at every frame and the

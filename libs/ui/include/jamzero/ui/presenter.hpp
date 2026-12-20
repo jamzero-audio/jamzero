@@ -31,6 +31,10 @@ public:
     // Increments whenever the view model content changes
     uint64_t version() const { return version_; }
 
+    // The view shows the chain and the page of a block together (a large window): the Effects screen then always has a page
+    // open, the last one or the amp's
+    void setSideBySide(bool on);
+
     // --- Intents ---
     void showScreen(Screen screen);
     // A preset row is chosen (nothing is applied until confirmPreset()), a folder row opens that folder, Back goes up;
@@ -190,6 +194,8 @@ private:
     std::string dialogRoom_;   // id of the room the rename or forget dialog is about
     uint64_t nextRescanMs_ = 0;
     int pageEffect_ = -1;      // row the effect page shows
+    bool sideBySide_ = false;
+    int lastPage_ = -1;        // side by side: the row whose page comes back when nothing else is open
     int pickerEffect_ = -1;    // row the picker fills (an "add" row or the page's stage)
     int pickerCategory_ = -1;  // index in the categories of the effect types
     int moveEffect_ = -1;      // row of the held stage

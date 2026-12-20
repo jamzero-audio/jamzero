@@ -1256,3 +1256,208 @@ TEST_CASE("a pedal shows its firmware update in settings and asks before install
     CHECK(h.backend.updateInstalls == 0);
     checkScreenshot(h.view, "settings_update_confirm");
 }
+
+namespace {
+
+UiConfig computerWindow(uint32_t width, uint32_t height, float density) {
+    UiConfig c;
+    c.width = static_cast<uint32_t>(static_cast<float>(width) * density);
+    c.height = static_cast<uint32_t>(static_cast<float>(height) * density);
+    c.density = density;
+    c.scrollLists = true;
+    return c;
+}
+
+// The widget is on screen, whole
+void checkInside(const Harness& h, const std::string& name) {
+    int x = 0, y = 0, w = 0, t = 0;
+    REQUIRE_MESSAGE(h.view.widgetBounds(name, x, y, w, t), "no widget named " << name);
+    CHECK_MESSAGE(h.view.widgetShown(name), name);
+    CHECK_MESSAGE((x >= 0 && y >= 0 && x + w <= static_cast<int>(h.view.width()) && y + t <= static_cast<int>(h.view.height())), name << " at " << x << "," << y << " " << w << "x" << t);
+}
+
+}  // namespace
+
+TEST_CASE("a large window keeps the chain above the page of the open block") {
+    Harness h(computerWindow(1200, 700, 2.0f));
+    h.tap("nav_effects");
+    // The amp's page opens by itself, and there is nothing to go back to
+    REQUIRE(h.presenter.view().screen == Screen::EffectPage);
+    CHECK(h.presenter.view().pageTitle == "Amp");
+    CHECK(h.view.widgetShown("block_0"));
+    CHECK_FALSE(h.view.widgetShown("page_back"));
+    checkScreenshot(h.view, "window_effects");
+
+    // Another block is one touch away, an empty place opens the picker under the chain
+    h.tap("block_1");
+    CHECK(h.presenter.view().pageEffect == 1);
+    h.tap("block_2");
+    REQUIRE(h.presenter.view().screen == Screen::EffectPicker);
+    CHECK(h.presenter.view().openBlock == 2);
+    h.tap("picker_category_1");
+    h.tap("picker_model_0");
+    CHECK(h.presenter.view().pageTitle == "Delay - Single");
+    h.step(4000);  // the message goes away
+
+    // A long touch works with the page open; the page of the stage that moved comes back
+    hold(h, "block_2");
+    REQUIRE(h.presenter.view().moving);
+    checkInside(h, "move_done");
+    h.tap("move_forward");
+    h.tap("move_done");
+    CHECK_FALSE(h.presenter.view().moving);
+    CHECK(h.presenter.view().screen == Screen::EffectPage);
+    CHECK(h.presenter.view().pageTitle == "Delay - Single");
+    h.tap("page_remove");
+    CHECK(h.presenter.view().pageTitle == "Amp");
+}
+
+TEST_CASE("the longest chain fits in every wide layout") {
+    for (const auto& size : {std::pair{1200u, 700u}, std::pair{1200u, 540u}, std::pair{900u, 640u}, std::pair{1600u, 1000u}}) {
+        for (const float density : {1.0f, 1.25f, 2.0f}) {
+            CAPTURE(size.first);
+            CAPTURE(density);
+            Harness h(computerWindow(size.first, size.second, density));
+            h.presenter.showScreen(Screen::Effects);
+            // 14 blocks, the node's most: the test device keeps a free place after the stages, so three and that place on each side
+            for (int places = 0; places < 6; ++places) {
+                int add = -1;
+                for (const ChainBlock& b : places < 3 ? h.presenter.view().chainBeforeAmp : h.presenter.view().chainAfterAmp) {
+                    if (b.add) add = b.effect;
+                }
+                REQUIRE(add >= 0);
+                h.presenter.openEffectBlock(add);
+                h.presenter.pickCategory(1);
+                h.presenter.pickModel(0);
+            }
+            h.step(100);
+            REQUIRE(h.presenter.view().chainBeforeAmp.size() + h.presenter.view().chainAfterAmp.size() == 14);
+            for (int i = 0; i < 14; ++i) checkInside(h, "block_" + std::to_string(i));
+            checkInside(h, "page_type");
+            // The page starts under the chain
+            int x = 0, y = 0, w = 0, t = 0, px = 0, py = 0, pw = 0, pt = 0;
+            REQUIRE(h.view.widgetBounds("block_13", x, y, w, t));
+            REQUIRE(h.view.widgetBounds("page_title", px, py, pw, pt));
+            CHECK(y + t <= py);
+        }
+    }
+}
+
+TEST_CASE("a window that changes size keeps what it shows") {
+    Harness h(computerWindow(1200, 700, 1.0f));
+    h.tap("nav_effects");
+    h.tap("block_1");
+    const std::string title = h.presenter.view().pageTitle;
+    for (const auto& c : {computerWindow(640, 480, 1.0f), computerWindow(640, 480, 2.0f), computerWindow(1000, 700, 1.5f), computerWindow(640, 480, 0.5f), computerWindow(1200, 700, 1.0f)}) {
+        const uint64_t before = h.view.frames();
+        h.view.resize(c.width, c.height, c.density);
+        CHECK(h.view.frames() > before);  // drawn before it returns
+        CHECK(h.view.width() == c.width);
+        CHECK(h.presenter.view().pageTitle == title);
+        h.step(50);
+        checkInside(h, "page_title");
+        checkInside(h, "nav_settings");
+        // Back to the chain where the page has the whole screen
+        CHECK(h.view.widgetShown("page_back") == (static_cast<float>(c.width) / c.density < 900.0f));
+    }
+    const uint64_t still = h.view.frames();
+    h.view.resize(h.view.width(), h.view.height(), 1.0f);
+    CHECK(h.view.frames() == still);
+
+    // A name being typed survives too, and no size leaves memory behind in LVGL's pool
+    h.tap("effects_clone");
+    h.presenter.setCloneName("My copy");
+    size_t total = 0, peakBefore = 0, peakAfter = 0;
+    const auto cycle = [&] {
+        for (const float density : {1.0f, 1.25f, 1.5f, 2.0f}) {
+            h.view.resize(static_cast<uint32_t>(1200 * density), static_cast<uint32_t>(700 * density), density);
+            h.step(20);
+        }
+    };
+    cycle();
+    cycle();
+    UiView::poolUsage(total, peakBefore);
+    for (int i = 0; i < 20; ++i) cycle();
+    UiView::poolUsage(total, peakAfter);
+    CHECK(h.presenter.view().cloneName == "My copy");
+    CHECK(h.view.widgetShown("clone_save"));
+    CHECK(peakAfter < peakBefore + 64 * 1024);
+    CHECK(peakAfter < total / 2);
+}
+
+TEST_CASE("the lists of a computer's window scroll under a trackpad") {
+    domain::DeviceState s = testing::makeUiDeviceState();
+    s.presets.clear();
+    for (int i = 0; i < 40; ++i) s.presets.push_back({"p" + std::to_string(i), "Preset " + std::to_string(i + 1), ""});
+    s.presetIndex = 20;
+    Harness h(computerWindow(1200, 700, 2.0f), s);
+    h.tap("nav_presets");
+    h.step(50);
+    CHECK_FALSE(h.view.widgetShown("preset_list_down"));
+    int lx = 0, ly = 0, lw = 0, lh = 0;
+    REQUIRE(h.view.widgetBounds("preset_list", lx, ly, lw, lh));
+    const int mx = lx + lw / 2, my = ly + lh / 2;
+    const auto top = [&](int row) {
+        int x = 0, y = 0, w = 0, t = 0;
+        REQUIRE(h.view.widgetBounds("preset_row_" + std::to_string(row), x, y, w, t));
+        return y;
+    };
+    // Opens on the active preset
+    CHECK(top(20) >= ly);
+    CHECK(top(20) < ly + lh);
+
+    // Fractions of a pixel add up, and the first and last rows are the ends
+    const int before = top(20);
+    for (int i = 0; i < 10; ++i) h.view.scroll(mx, my, -2.5f);
+    CHECK(top(20) == before - 25);
+    h.view.scroll(mx, my, 100000.0f);
+    CHECK(top(0) == ly);
+    h.view.scroll(mx, my, -100000.0f);
+    CHECK(top(39) < ly + lh);
+    CHECK(top(39) > ly + lh / 2);
+    const int end = top(39);
+    h.step(3000);  // refreshes leave the list where it is
+    CHECK(top(39) == end);
+
+    // Elsewhere than on a list nothing moves; a row reached by scrolling is the one touched
+    h.view.scroll(20, my, 500.0f);
+    CHECK(top(39) == end);
+    h.tap("preset_row_39");
+    CHECK(h.presenter.view().presets[39].selected);
+    CHECK(top(39) == end);
+
+    // A drag scrolls too, and chooses nothing
+    h.tap("preset_row_39");
+    const int grabbed = top(39);
+    slide(h, mx, my, mx, my + 300);
+    h.step(1000);
+    CHECK(top(39) > grabbed + 200);
+}
+
+TEST_CASE("the settings of an effect scroll in a low window and More settings keeps the place") {
+    // Under the height of the wide layout: the page has the whole, low, screen
+    Harness h(computerWindow(1000, 380, 1.0f), testing::makeUiKnobAmpState());
+    openBlock(h, 3);
+    int lx = 0, ly = 0, lw = 0, lh = 0, x = 0, y = 0, w = 0, t = 0;
+    REQUIRE(h.view.widgetBounds("page_list", lx, ly, lw, lh));
+    const int mx = lx + lw / 2, my = ly + lh / 2;
+    const int sent = h.backend.submitted;
+    h.view.scroll(mx, my, -100000.0f);
+    REQUIRE(h.view.widgetBounds("page_slider_0", x, y, w, t));
+    const int scrolled = y;
+    CHECK(scrolled < ly);
+    h.tap("page_more");
+    REQUIRE(h.view.widgetBounds("page_slider_6", x, y, w, t));  // the others are there
+    REQUIRE(h.view.widgetBounds("page_slider_0", x, y, w, t));
+    CHECK(y == scrolled);
+    h.view.scroll(mx, my, -100000.0f);
+    REQUIRE(h.view.widgetBounds("page_slider_0", x, y, w, t));
+    CHECK(y < scrolled);
+    CHECK(h.backend.submitted == sent);  // scrolling over the sliders changed no setting
+    // Another effect starts at its top
+    h.tap("page_back");
+    h.tap("block_1");
+    REQUIRE(h.view.widgetBounds("page_list", lx, ly, lw, lh));
+    REQUIRE(h.view.widgetBounds("page_slider_0", x, y, w, t));
+    CHECK(y >= ly);
+}

@@ -1065,6 +1065,7 @@ UI simulator, run from the repository root:
 ```sh
 build/host/apps/ui_sim/ui-sim                      # 640x480 window, touch = mouse, S saves a screenshot
 build/host/apps/ui_sim/ui-sim --tap nav_presets --tap preset_row_1 --screenshot out.png   # headless
+build/host/apps/ui_sim/ui-sim --size 1200x700       # a computer's window; with --screenshot, --density 2 draws it as on a Retina display
 ```
 
 `ui-sim` drives a packaged node through the real `NodeController`, so effects, Save and Clone work. It edits a temporary copy of the package
@@ -1175,6 +1176,20 @@ not run: no Rosetta on the development Mac).
 - Screenshot tests compare against `tests/fixtures/ui/*.png`. After an intended visual change, regenerate with
   `JAMZERO_UPDATE_GOLDEN=1 build/host/tests/integration/test_ui_screens` and look at the images before committing them.
 - The default display is the 480x640 DSI panel in landscape (640x480); portrait is `UiConfig` width/height swapped.
+- Every length and font of the screens is in units of the panel: `px(n)` and `font(n)` in `ui_view.cpp` multiply them by
+  `UiConfig::density` (1 on the pedal, the display's scale factor in a computer's window). Never write a bare length in a widget.
+  At density 1 the fonts are the bitmap ones; at any other LVGL's Tiny TTF draws the same letters and icons from their outlines
+  (`third_party/fonts`, subsets compiled in by `libs/ui/CMakeLists.txt`; `JAMZERO_SCALABLE_FONTS`, never on the P4).
+- The computer's window (`WindowOptions::responsive`: `jamzero`, `jamzero --remote`, `ui-sim --size WxH`; 1200 x 700 points at first)
+  lays the screens out for its size (`UiView::resize`: new widgets, what they show lives in the presenter) instead of enlarging a
+  picture of the panel. Under 640 x 480 points everything shrinks. The plugin's editor still enlarges the panel.
+  - From 900 units of width the tabs stand in a rail on the left; the screens without a wide layout are centred, 820 units at most.
+  - With enough height too (520 with the chain on one line, from 1194 units of width; 630 on two) the Effects screen keeps the chain above
+    the page of the open block, its type picker or the library (`UiPresenter::setSideBySide`: a page is always open, the amp's at first;
+    the same screens and intents as on the pedal, only placed differently). Their lists have two columns.
+  - There the lists scroll (`UiConfig::scrollLists`: trackpad, wheel through `UiView::scroll`, or a drag) instead of turning pages. Esc does
+    nothing (it used to quit) and only `ui-sim` keeps the S key (screenshot).
+  - Not done: a wide layout for the other screens, typing on the computer's keyboard, the wheel in the plugin's editor.
 - Modes without a guitar chain (Audio, Monitor) swap the Presets tab for Mix (per-stream level and mute; `ViewModel::guitarChain`).
 - A node's deadline misses (`AudioNode::deadlineMisses`, the cost distribution) time the processing only, from the end of
   the capture read to the start of the output write: on the board those wait for the I2S DMA, and a read that waited a

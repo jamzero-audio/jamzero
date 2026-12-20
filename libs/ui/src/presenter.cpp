@@ -328,7 +328,21 @@ void UiPresenter::rebuild() {
     }
 
     ViewModel v;
+    if (sideBySide_) {
+        const auto hasPage = [&](int row) { return row >= 0 && row < effectCount && !(state->effects[static_cast<size_t>(row)].slot && state->effects[static_cast<size_t>(row)].type.empty()); };
+        if (screen_ == Screen::Effects && moveEffect_ < 0) {
+            for (int i = 0; i < effectCount && !hasPage(lastPage_); ++i) {
+                if (!state->effects[static_cast<size_t>(i)].slot && state->effects[static_cast<size_t>(i)].id == "amp") lastPage_ = i;
+            }
+            if (hasPage(lastPage_)) {
+                pageEffect_ = lastPage_;
+                screen_ = Screen::EffectPage;
+            }
+        }
+        if (screen_ == Screen::EffectPage) lastPage_ = pageEffect_;
+    }
     v.screen = screen_;
+    v.openBlock = screen_ == Screen::EffectPicker ? pickerEffect_ : screen_ == Screen::EffectPage || screen_ == Screen::Library ? pageEffect_ : -1;
     v.guitarChain = guitarChain;
     v.secondTabText = guitarChain ? "Presets" : "Mix";
 
@@ -1694,6 +1708,12 @@ std::vector<std::string> UiPresenter::categories(const domain::DeviceState& stat
     return out;
 }
 
+void UiPresenter::setSideBySide(bool on) {
+    if (on == sideBySide_) return;
+    sideBySide_ = on;
+    rebuild();
+}
+
 void UiPresenter::openEffectBlock(int effect) {
     const auto state = backend_.state();
     if (effect < 0 || effect >= static_cast<int>(state->effects.size())) return;
@@ -1713,8 +1733,12 @@ void UiPresenter::openEffectBlock(int effect) {
 
 void UiPresenter::holdEffectBlock(int effect) {
     const auto state = backend_.state();
-    if (screen_ != Screen::Effects || effect < 0 || effect >= static_cast<int>(state->effects.size())) return;
+    // Side by side the chain is also there with a page, the picker or the library under it
+    const bool chainShown = screen_ == Screen::Effects ||
+                            (sideBySide_ && (screen_ == Screen::EffectPage || screen_ == Screen::EffectPicker || screen_ == Screen::Library));
+    if (!chainShown || effect < 0 || effect >= static_cast<int>(state->effects.size())) return;
     if (!isStage(state->effects[static_cast<size_t>(effect)])) return;  // only the free stages move
+    screen_ = Screen::Effects;
     moveEffect_ = effect;
     rebuild();
 }
@@ -1740,6 +1764,7 @@ void UiPresenter::moveHeldEffect(int delta) {
 }
 
 void UiPresenter::endMove() {
+    if (moveEffect_ >= 0) lastPage_ = moveEffect_;  // side by side, the page of the stage that moved
     moveEffect_ = -1;
     rebuild();
 }
@@ -1775,7 +1800,7 @@ void UiPresenter::removePageEffect() {
     const int effect = pageEffect_;
     const std::string name = state->effects[static_cast<size_t>(effect)].name;
     screen_ = Screen::Effects;
-    pageEffect_ = -1;
+    pageEffect_ = lastPage_ = -1;
     send(domain::Command::setEffectType(effect, std::string()), [name] { return name + " removed"; });
 }
 

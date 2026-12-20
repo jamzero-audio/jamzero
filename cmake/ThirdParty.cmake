@@ -137,8 +137,9 @@ if(JAMZERO_BUILD_UI)
     add_library(jamzero_lvgl STATIC ${JAMZERO_LVGL_SOURCES})
     target_include_directories(jamzero_lvgl SYSTEM PUBLIC ${JAMZERO_ROOT}/third_party/lvgl ${JAMZERO_ROOT}/libs/ui/lvgl_conf)
     target_compile_definitions(jamzero_lvgl PUBLIC LV_CONF_INCLUDE_SIMPLE)
-    if(JAMZERO_BUILD_PLUGIN)
-        target_compile_definitions(jamzero_lvgl PUBLIC JAMZERO_LVGL_POOL_BYTES=4194304)  # several editors share it
+    if(NOT ESP_PLATFORM)
+        # A computer: fonts at the density of its display, and a pool for them and for several plugin editors
+        target_compile_definitions(jamzero_lvgl PUBLIC JAMZERO_LVGL_POOL_BYTES=4194304 JAMZERO_SCALABLE_FONTS=1)
     endif()
     set_target_properties(jamzero_lvgl PROPERTIES POSITION_INDEPENDENT_CODE ON C_STANDARD 99)
 endif()

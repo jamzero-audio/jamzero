@@ -7,9 +7,11 @@
 #include <vector>
 
 #include "jamzero/dsp/biquad.hpp"
+#include "jamzero/dsp/fft.hpp"
 #include "jamzero/dsp/noise_reducer.hpp"
 #include "jamzero/guitar/neural_model.hpp"
 #include "fir_amp_design.hpp"
+#include "fir_amp_stage.hpp"
 
 namespace jamzero::guitar {
 
@@ -80,7 +82,7 @@ public:
         OnePoleK inputShelf, highPass, tilt, lowCut1, cabShelf, clarityDry;
         std::array<OnePoleK, 3> eq;
         dsp::BiquadCoeffs lowCut2, clarityLow, clarityHigh, pickHigh;
-        std::array<dsp::BiquadCoeffs, 2> lowPass;  // after the curve, at the oversampled rate
+        firamp::Decimator lowPass;  // after the curve, from the oversampled rate back to the sample rate
         bool eqBeforeAmp = false;
         float preGain = 1.0f, postGain = 1.0f;
 
@@ -88,9 +90,7 @@ public:
         dsp::NoiseReducerCore::Settings gate;     // the gate's detectors and its constants at this sample rate
 
         int over = 16;                            // oversampling of the curve
-        float knee = 0.0f, kneeSpan = 0.0f, kneeCurve = 0.0f;
-        bool hardClip = false;
-        float clipUp = 1.0f, clipDown = 1.0f, invClipUp = 1.0f, invClipDown = 1.0f;
+        firamp::Curve curve;
         float boost = 1.0f, invBoost = 1.0f;      // extra drive of the two curves of Clarity, taken back after them
         float envCoef = 0.0f, invFullDrive = 1.0f;
         bool clarityOn = false;
@@ -104,10 +104,20 @@ public:
         float pickScale = 1.0f, pickCoefA = 0.0f, pickCoefB = 0.0f, pickRelease = 0.0f;
     };
 
+    static constexpr uint32_t kBlock = 64;  // samples the filters take at once when process() is called with whole blocks
+
+    // Taps of a filter in the two forms it runs with: last tap first, and the spectra of its parts of kBlock taps
+    struct FirTaps {
+        std::vector<float> reversed;
+        dsp::AlignedFloats spectra;
+        FirTaps() = default;
+        explicit FirTaps(std::vector<float> lastFirst);  // control thread
+    };
+
     // What the control thread hands over when a knob moves: complete, so the newest one is all the audio thread needs
     struct Update {
         Settings settings;
-        std::vector<float> postTaps;  // output filter, last tap first
+        FirTaps postTaps;  // output filter
     };
 
     // `design` false: filters of the right length but silent (a package check, never played)
@@ -128,7 +138,7 @@ public:
     static constexpr uint32_t kLatencySamples = 3;
     size_t preTaps() const noexcept { return pre_.size(); }
     size_t postTaps() const noexcept { return post_.size(); }
-    const std::vector<float>& postCoefficients() const noexcept { return post_.coefficients(); }
+    const std::vector<float>& postCoefficients() const noexcept { return post_.coefficients(); }  // last tap first
     int oversampling() const noexcept { return s_.over; }
     CostEstimate estimateCost() const;
 
@@ -141,44 +151,95 @@ private:
             y1 = y;
             return y;
         }
+        // `n` samples, in place or not
+        void runAll(const OnePoleK& k, const float* in, float* out, uint32_t n) noexcept {
+            OnePole f = *this;
+            for (uint32_t i = 0; i < n; ++i) out[i] = f.run(k, in[i]);
+            *this = f;
+        }
         void clear() noexcept { x1 = y1 = 0.0f; }
     };
+
+    // Several sections in series, in place. What each takes from its past is worked out for all of them first: only one
+    // multiply-add per section then waits for the section before
+    template <size_t N>
+    static void runSeries(const std::array<OnePole*, N>& sections, const std::array<const OnePoleK*, N>& coefficients, float* x, uint32_t n) noexcept {
+        std::array<OnePole, N> f;
+        std::array<OnePoleK, N> k;
+        for (size_t s = 0; s < N; ++s) {
+            f[s] = *sections[s];
+            k[s] = *coefficients[s];
+        }
+        for (uint32_t i = 0; i < n; ++i) {
+            std::array<float, N> past;
+            for (size_t s = 0; s < N; ++s) past[s] = k[s].b1 * f[s].x1;
+            for (size_t s = 0; s < N; ++s) past[s] += k[s].a1 * f[s].y1;
+            float v = x[i];
+            for (size_t s = 0; s < N; ++s) {
+                f[s].x1 = v;
+                v = k[s].b0 * v + past[s];
+                f[s].y1 = v;
+            }
+            x[i] = v;
+        }
+        for (size_t s = 0; s < N; ++s) *sections[s] = f[s];
+    }
 
     struct Biquad {
         dsp::BiquadState s;
         float run(const dsp::BiquadCoeffs& k, float x) noexcept { return dsp::processBiquad(k, s, x); }
+        void runAll(const dsp::BiquadCoeffs& k, const float* in, float* out, uint32_t n) noexcept {
+            dsp::BiquadState f = s;
+            for (uint32_t i = 0; i < n; ++i) out[i] = dsp::processBiquad(k, f, in[i]);
+            s = f;
+        }
         void clear() noexcept { s = dsp::BiquadState{}; }
     };
 
-    static constexpr int kGroup = 4;  // the envelopes run on every 4th sample
+    static constexpr int kGroup = firamp::kSamples;  // the envelopes run on every 4th sample
 
-    // Direct-form FIR run on a group of samples at once over a linear history, so the four outputs share every tap load
+    // FIR that runs on kBlock samples at once (partitioned FFT convolution: no delay, the block comes out as it goes in) or on
+    // a group of samples (direct form, the four outputs share every tap load). Both read the same history and differ by
+    // rounding only, so the caller may change from one to the other at any group.
     class Fir {
     public:
-        // Taps last first, their count a multiple of kGroup (see padTaps)
-        void set(const std::vector<float>& reversed);
-        // Exchanges the taps (last first) with another set of the same length; the history stays
-        void swapTaps(std::vector<float>& reversed) noexcept;
-        // Filters kGroup samples in place
-        void run(float* x) noexcept;
+        // Control thread. The tap count is a multiple of kGroup (see padTaps)
+        void set(FirTaps taps);
+        // Exchanges the taps with another set of the same length; the history stays
+        void swapTaps(FirTaps& taps) noexcept;
+        // Filters `n` samples in place: kGroup or kBlock
+        void run(float* x, uint32_t n) noexcept;
         void clear() noexcept;
         size_t size() const noexcept { return count_; }
-        const std::vector<float>& coefficients() const noexcept { return reversed_; }
+        size_t modelBytes() const noexcept { return (taps_.reversed.size() + taps_.spectra.size()) * sizeof(float); }
+        size_t stateBytes() const noexcept { return (history_.size() + inputs_.size() + frame_.size() + sum_.size() + work_.size()) * sizeof(float); }
+        // False when the next block first has to transform the past again (a group went through since the last block)
+        bool blockReady() const noexcept { return spectraValid_; }
+        const std::vector<float>& coefficients() const noexcept { return taps_.reversed; }
 
     private:
         static constexpr size_t kSpan = 256;  // samples written between two moves of the history to its start
-        std::vector<float> reversed_;  // taps, last first
-        std::vector<float> history_;   // count_ - 1 past samples, then up to kSpan new ones
-        size_t count_ = 0;
-        size_t end_ = 0;  // first free place in history_
+        void runGroup(float* x) noexcept;
+        void runBlock(float* x) noexcept;
+        void transform(const float* newest, size_t slot) noexcept;
+
+        FirTaps taps_;
+        const dsp::RealFft* fft_ = nullptr;
+        size_t count_ = 0;             // taps
+        size_t parts_ = 0;             // parts of kBlock taps
+        size_t keep_ = 0;              // past samples kept when the history moves
+        std::vector<float> history_;   // keep_ past samples, then up to kSpan new ones
+        size_t end_ = 0;               // first free place in history_
+        dsp::AlignedFloats inputs_;    // spectra of the last `parts_` blocks (each with the one before it), a ring
+        size_t newest_ = 0;            // slot of the newest in inputs_
+        bool spectraValid_ = true;     // inputs_ follows the history
+        dsp::AlignedFloats frame_, sum_, work_;
     };
     // Prepends zero taps (on the oldest samples) up to a multiple of kGroup
     static void padTaps(std::vector<float>& reversed);
 
-    void processGroup() noexcept;
-    float curve(float x) const noexcept;
-    float stageSample(float v, float drive, float undo) noexcept;
-    float pickRatio() noexcept;
+    void processGroups(const float* in, float* out, uint32_t n) noexcept;
+    float pickRatio(const float* in) noexcept;
     void compress(float* y) noexcept;
     void clearStage() noexcept;
     void clearGate() noexcept;
@@ -192,11 +253,12 @@ private:
     // --- State ---
     std::array<float, kGroup> in_{}, out_{};
     uint32_t fill_ = 0;
+    bool wholeBlocks_ = false;  // the last process() call was made of whole blocks
 
     OnePole inputShelf_, highPass_, tilt_, lowCut1_, cabShelf_, clarityDry_;
     std::array<OnePole, 3> eq_;
     Biquad lowCut2_, clarityLow_, clarityHigh_;
-    std::array<Biquad, 2> lowPass_;
+    std::array<float, 4> lowPass_{};  // states of the decimator
 
     float preGain_ = 1.0f, postGain_ = 1.0f, direct_ = 0.0f;  // the three gains as they are now, gliding to their settings
     float preStep_ = 0.0f, postStep_ = 0.0f, directStep_ = 0.0f;
@@ -207,7 +269,6 @@ private:
 
     float envelope_ = 0.0f;
     float groupDrive_ = 0.0f, groupUndo_ = 0.0f;    // drive factor and its inverse at the end of the previous group
-    float sampleDrive_ = 0.0f, sampleUndo_ = 0.0f;  // same at the previous sample
     std::array<float, 2> curveIn_{};                // previous input of each curve (one without Clarity)
 
     float compUp_ = 0.0f, compDown_ = 0.0f, compRatio_ = 1.0f;

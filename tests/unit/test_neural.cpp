@@ -65,7 +65,17 @@ TEST_CASE("Streaming inference is independent of the block size and keeps state 
         const Signal one = runModel(*a, di, 1);
         const Signal blocks = runModel(*b, di, 64);
         const Signal odd = runModel(*c, di, 37);
-        CHECK(hashSignal(one) == hashSignal(blocks));
+        if (file == kNam) {
+            CHECK(hashSignal(one) == hashSignal(blocks));
+        } else {
+            // The FIR amp filters whole blocks of 64 samples another way: the same sound within rounding (test_fir_amp)
+            double error = 0.0, power = 0.0;
+            for (size_t i = 0; i < one.size(); ++i) {
+                error += std::pow(static_cast<double>(one[i]) - blocks[i], 2.0);
+                power += std::pow(static_cast<double>(one[i]), 2.0);
+            }
+            CHECK(error < std::pow(10.0, -7.5) * power);
+        }
         CHECK(hashSignal(one) == hashSignal(odd));
     }
 }

@@ -94,6 +94,12 @@ float coarseRoot(float e) noexcept {
     return std::ldexp(1.0f / 3.0f + 2.0f / 3.0f * std::ldexp(e, 2 * k), -k);
 }
 
+// The transform of the FIR blocks, made by the first model (control thread)
+const dsp::RealFft& blockFft() {
+    static const dsp::RealFft fft(2 * FirAmp::kBlock);
+    return fft;
+}
+
 bool fail(std::string* error, const std::string& message) {
     if (error) *error = message;
     return false;
@@ -238,7 +244,7 @@ private:
         if (!unsent_) return;
         auto update = std::make_unique<FirAmp::Update>();
         update->settings = FirAmp::computeSettings(profile_, sampleRate_);
-        update->postTaps = postTaps_;
+        update->postTaps = FirAmp::FirTaps(postTaps_);
         unsent_ = !link_->handoff.publish(std::move(update));
     }
 
@@ -362,20 +368,42 @@ std::unique_ptr<NeuralModel> makeFirAmpModel(std::string_view text, uint32_t sam
 
 // ---------------------------------------------------------------------------------------------------------------------
 
-void FirAmp::Fir::set(const std::vector<float>& reversed) {
-    count_ = reversed.size();
-    reversed_ = reversed;
-    history_.assign(count_ + kSpan, 0.0f);
+FirAmp::FirTaps::FirTaps(std::vector<float> lastFirst) : reversed(std::move(lastFirst)) {
+    const dsp::RealFft& fft = blockFft();
+    const size_t count = reversed.size(), parts = (count + kBlock - 1) / kBlock;
+    spectra.resize(parts * fft.size());
+    dsp::AlignedFloats part(fft.size()), work(fft.size());
+    for (size_t p = 0; p < parts; ++p) {
+        for (size_t i = 0; i < kBlock; ++i) {
+            const size_t tap = p * kBlock + i;
+            part[i] = tap < count ? reversed[count - 1 - tap] : 0.0f;
+        }
+        fft.forward(part.data(), spectra.data() + p * fft.size(), work.data());
+    }
+}
+
+void FirAmp::Fir::set(FirTaps taps) {
+    taps_ = std::move(taps);
+    fft_ = &blockFft();
+    count_ = taps_.reversed.size();
+    parts_ = (count_ + kBlock - 1) / kBlock;
+    keep_ = (parts_ + 1) * kBlock;
+    history_.assign(keep_ + kSpan, 0.0f);
+    for (dsp::AlignedFloats* a : {&frame_, &sum_, &work_}) a->resize(fft_->size());
+    inputs_.resize(parts_ * fft_->size());
     clear();
 }
 
-void FirAmp::Fir::swapTaps(std::vector<float>& reversed) noexcept {
-    if (reversed.size() == count_) reversed_.swap(reversed);
+void FirAmp::Fir::swapTaps(FirTaps& taps) noexcept {
+    if (taps.reversed.size() == count_) std::swap(taps_, taps);
 }
 
 void FirAmp::Fir::clear() noexcept {
     std::fill(history_.begin(), history_.end(), 0.0f);
-    end_ = count_ - 1;
+    std::fill(inputs_.data(), inputs_.data() + inputs_.size(), 0.0f);
+    end_ = keep_;
+    newest_ = 0;
+    spectraValid_ = true;
 }
 
 void FirAmp::padTaps(std::vector<float>& reversed) {
@@ -383,17 +411,48 @@ void FirAmp::padTaps(std::vector<float>& reversed) {
     reversed.insert(reversed.begin(), extra, 0.0f);
 }
 
-void FirAmp::Fir::run(float* x) noexcept {
-    static_assert(kGroup == 4, "the kernel computes four outputs");
-    if (end_ + kGroup > history_.size()) {
+void FirAmp::Fir::run(float* x, uint32_t n) noexcept {
+    static_assert(kSpan % kBlock == 0 && kBlock % kGroup == 0, "a block always fits after a move");
+    if (end_ + n > history_.size()) {
         const float* last = history_.data() + end_;
-        std::copy(last + 1 - count_, last, history_.data());
-        end_ = count_ - 1;
+        std::copy(last - keep_, last, history_.data());
+        end_ = keep_;
     }
-    std::copy(x, x + kGroup, history_.data() + end_);
-    const float* h = history_.data() + end_ + 1 - count_;  // window of the first output, oldest sample first
-    end_ += kGroup;
-    const float* t = reversed_.data();
+    std::copy(x, x + n, history_.data() + end_);
+    end_ += n;
+    if (n == kBlock) {
+        runBlock(x);
+    } else {
+        runGroup(x);
+    }
+}
+
+// Spectrum of a block and the one before it; `newest` is the end of the block in the history
+void FirAmp::Fir::transform(const float* newest, size_t slot) noexcept {
+    std::copy(newest - 2 * kBlock, newest, frame_.data());
+    fft_->forward(frame_.data(), inputs_.data() + slot * fft_->size(), work_.data());
+}
+
+void FirAmp::Fir::runBlock(float* x) noexcept {
+    const float* last = history_.data() + end_;
+    newest_ = newest_ == 0 ? parts_ - 1 : newest_ - 1;
+    transform(last, newest_);
+    if (!spectraValid_) {
+        for (size_t p = 1; p < parts_; ++p) transform(last - p * kBlock, (newest_ + p) % parts_);
+        spectraValid_ = true;
+    }
+    const size_t size = fft_->size();
+    std::fill(sum_.data(), sum_.data() + size, 0.0f);
+    fft_->multiplyAccumulateRing(inputs_.data(), parts_, newest_, taps_.spectra.data(), parts_, sum_.data());
+    fft_->inverse(sum_.data(), frame_.data(), work_.data());
+    std::copy(frame_.data() + kBlock, frame_.data() + 2 * kBlock, x);  // the first half wraps around
+}
+
+void FirAmp::Fir::runGroup(float* x) noexcept {
+    static_assert(kGroup == 4, "the kernel computes four outputs");
+    spectraValid_ = false;
+    const float* h = history_.data() + end_ - kGroup + 1 - count_;  // window of the first output, oldest sample first
+    const float* t = taps_.reversed.data();
     // Output j is the dot product of the taps with h + j; even and odd taps go to two sums, so eight chains run side by side
     // (the P4 has a long multiply-add latency: one chain took 7 cycles per tap on silicon, this kernel 2)
     float a0 = 0.0f, a1 = 0.0f, a2 = 0.0f, a3 = 0.0f, b0 = 0.0f, b1 = 0.0f, b2 = 0.0f, b3 = 0.0f;
@@ -490,22 +549,24 @@ FirAmp::Settings FirAmp::computeSettings(const FirAmpProfile& profile, uint32_t 
     // --- Tube stage ---
     s.clarityOn = p.clarity > 0.0f;
     s.over = s.clarityOn ? 8 : 16;
-    s.knee = p.tubeShape;
-    s.hardClip = s.knee > 0.999f;
-    s.kneeSpan = 2.0f - 2.0f * s.knee;
-    s.kneeCurve = s.hardClip ? 0.0f : 0.25f / (1.0f - s.knee);
     const double bias = std::clamp(p.tubeBias + std::min(0.0, (curveSteps + claritySteps) / kBiasFadeSteps - 1.0), 0.0, 1.0);
-    s.clipUp = static_cast<float>(steps(kClipUp[0] * (1.0 - bias) + kClipUp[1] * bias));
-    s.clipDown = static_cast<float>(steps(-(kClipDown[0] * (1.0 - bias) + kClipDown[1] * bias)));
-    s.invClipUp = 1.0f / s.clipUp;
-    s.invClipDown = 1.0f / s.clipDown;
+    const float clipUp = static_cast<float>(steps(kClipUp[0] * (1.0 - bias) + kClipUp[1] * bias));
+    const float clipDown = static_cast<float>(steps(-(kClipDown[0] * (1.0 - bias) + kClipDown[1] * bias)));
+    const bool hardClip = p.tubeShape > 0.999f;  // no parabola: straight up to the clip level
+    const float knee = hardClip ? 1.0f : p.tubeShape, top = hardClip ? 1.0f : 2.0f - p.tubeShape;  // for a clip level of 1
+    const float bend = hardClip ? 0.0f : 0.25f / (1.0f - p.tubeShape);
+    s.curve.kneeUp = knee * clipUp;
+    s.curve.topUp = top * clipUp;
+    s.curve.bendUp = bend / clipUp;
+    s.curve.kneeDown = knee * clipDown;
+    s.curve.topDown = top * clipDown;
+    s.curve.bendDown = bend / clipDown;
     s.boost = static_cast<float>(steps(claritySteps));
     s.invBoost = 1.0f / s.boost;
     s.envCoef = static_cast<float>(1.0 - std::pow(1.0 - kEnvCoef, ratio));
     s.invFullDrive = static_cast<float>(1.0 / steps(kFullDrive[0] + kFullDrive[1] * p.tubeShape + kFullDrive[2] * p.powerSagging));
     const double* lp = s.clarityOn ? kLowPass8 : kLowPass16;
-    s.lowPass[0] = secondOrder(warp(lp[0], rate), lp[1], false);
-    s.lowPass[1] = secondOrder(warp(lp[0], rate), lp[2], false);
+    s.lowPass = firamp::Decimator::design(secondOrder(warp(lp[0], rate), lp[1], false), secondOrder(warp(lp[0], rate), lp[2], false), s.over);
     const double crossK = warp(kClarityK, rate);
     s.clarityLow = secondOrder(crossK, kClarityQ, false);
     s.clarityHigh = secondOrder(crossK, kClarityQ, true);
@@ -523,12 +584,12 @@ FirAmp::Settings FirAmp::computeSettings(const FirAmpProfile& profile, uint32_t 
     // --- Compressor ---
     s.compOn = p.compressor > 0.0f;
     {
-        const double knee = softKnee(kCompKnee - kCompBoost * p.compressor);
+        const double compKnee = softKnee(kCompKnee - kCompBoost * p.compressor);
         s.compLevel = static_cast<float>(steps(makeup - kStageSteps));
         s.compInvLevel = 1.0f / s.compLevel;
         s.compDrive = static_cast<float>(steps(kCompBoost * p.compressor));
-        s.compTarget = static_cast<float>(steps(knee - kStageSteps));
-        s.compCeiling = static_cast<float>(steps(-std::max(kCompCeiling - knee, 0.0)));
+        s.compTarget = static_cast<float>(steps(compKnee - kStageSteps));
+        s.compCeiling = static_cast<float>(steps(-std::max(kCompCeiling - compKnee, 0.0)));
         s.compCoef = static_cast<float>(2.0 * kPi * kCompHz * kGroup / rate);
     }
 
@@ -588,8 +649,8 @@ FirAmp::FirAmp(const FirAmpProfile& profile, uint32_t sampleRate, bool design) :
         std::vector<float> post = firamp::convertTaps(std::vector<float>(firamp::kPostTaps, 0.0f), firamp::kPostTaps, sampleRate);
         padTaps(pre);
         padTaps(post);
-        pre_.set(pre);
-        post_.set(post);
+        pre_.set(FirTaps(std::move(pre)));
+        post_.set(FirTaps(std::move(post)));
         const size_t hum = static_cast<size_t>(std::lround(kHumSeconds * sampleRate));
         gate_.allocate(hum, hum);
         rampGroups_ = static_cast<uint32_t>(std::max(1L, std::lround(kRampSeconds * sampleRate / kGroup)));
@@ -598,14 +659,14 @@ FirAmp::FirAmp(const FirAmpProfile& profile, uint32_t sampleRate, bool design) :
     }
     ContentKey key;
     key.value('i').value(sampleRate).value(profile.ampInput);
-    const std::vector<float> pre = firTapsCache().get(key, [&] {
+    std::vector<float> pre = firTapsCache().get(key, [&] {
         std::vector<float> taps = firamp::convertTaps(firamp::designFir(profile.ampInput, firamp::kPreTaps, firamp::kPreFirstCall), firamp::kPreTaps, sampleRate);
         std::reverse(taps.begin(), taps.end());
         padTaps(taps);
         return taps;
     });
-    pre_.set(pre);
-    post_.set(designPost(profile, sampleRate));
+    pre_.set(FirTaps(std::move(pre)));
+    post_.set(FirTaps(designPost(profile, sampleRate)));
     const size_t hum = static_cast<size_t>(std::lround(kHumSeconds * sampleRate));
     gate_.allocate(hum, hum);
     rampGroups_ = static_cast<uint32_t>(std::max(1L, std::lround(kRampSeconds * sampleRate / kGroup)));
@@ -613,7 +674,9 @@ FirAmp::FirAmp(const FirAmpProfile& profile, uint32_t sampleRate, bool design) :
 }
 
 void FirAmp::clearStage() noexcept {
-    for (Biquad* b : {&lowPass_[0], &lowPass_[1], &clarityLow_, &clarityHigh_}) b->clear();
+    lowPass_.fill(0.0f);
+    clarityLow_.clear();
+    clarityHigh_.clear();
     clarityDry_.clear();
     curveIn_.fill(0.0f);
 }
@@ -644,6 +707,7 @@ void FirAmp::reset() noexcept {
     in_.fill(0.0f);
     out_.fill(0.0f);
     fill_ = 0;
+    wholeBlocks_ = false;
     preGain_ = s_.preGain;
     postGain_ = s_.postGain;
     direct_ = s_.direct;
@@ -654,8 +718,8 @@ void FirAmp::reset() noexcept {
     clearCompressor();
     clearPick();
     envelope_ = 0.0f;
-    groupDrive_ = sampleDrive_ = kEnvFloor;
-    groupUndo_ = sampleUndo_ = 1.0f / kEnvFloor;
+    groupDrive_ = kEnvFloor;
+    groupUndo_ = 1.0f / kEnvFloor;
 }
 
 void FirAmp::apply(Update& update) noexcept {
@@ -685,73 +749,36 @@ void FirAmp::apply(Update& update) noexcept {
 
 void FirAmp::process(const float* in, float* out, uint32_t n) noexcept {
     played_ = played_ || n > 0;
+    // Whole blocks go through the filters kBlock samples at once. After other sizes the first whole block still goes group by
+    // group: the filters then have their past to transform again, which only pays off when more blocks follow.
+    const bool whole = n > 0 && fill_ == 0 && n % kBlock == 0;
+    const bool blocks = whole && (wholeBlocks_ || (pre_.blockReady() && post_.blockReady()));
+    wholeBlocks_ = whole;
+    if (blocks) {
+        for (uint32_t i = 0; i < n; i += kBlock) {
+            float y[kBlock];
+            processGroups(in + i, y, kBlock);
+            // The same delay as below: what a group gives is heard from its last sample on
+            std::copy(out_.begin() + 1, out_.end(), out + i);
+            std::copy(y, y + kBlock - kLatencySamples, out + i + kLatencySamples);
+            std::copy(y + kBlock - kGroup, y + kBlock, out_.begin());
+        }
+        return;
+    }
     for (uint32_t i = 0; i < n; ++i) {
         in_[fill_] = in[i];
         if (++fill_ == kGroup) {
-            processGroup();
+            processGroups(in_.data(), out_.data(), kGroup);
             fill_ = 0;
         }
         out[i] = out_[fill_];
     }
 }
 
-// Saturation curve with its own clip level per polarity: linear below the knee, a parabola up to the clip level, then flat
-float FirAmp::curve(float x) const noexcept {
-    const float clip = x >= 0.0f ? s_.clipUp : s_.clipDown;
-    const float a = std::fabs(x) * (x >= 0.0f ? s_.invClipUp : s_.invClipDown);
-    float r;
-    if (s_.hardClip) {
-        r = std::min(a, 1.0f);
-    } else {
-        const float u = std::clamp(a - s_.knee, 0.0f, s_.kneeSpan);
-        r = std::min(a, s_.knee) + u - u * u * s_.kneeCurve;
-    }
-    return std::copysign(clip * r, x);
-}
-
-// One sample through the oversampled curve: the input, the drive factor and its inverse ramp from their previous values
-float FirAmp::stageSample(float v, float drive, float undo) noexcept {
-    const int over = s_.over;
-    const float step = 1.0f / static_cast<float>(over);
-    const float driveStep = (drive - sampleDrive_) * step, undoStep = (undo - sampleUndo_) * step;
-    float d = sampleDrive_ * s_.boost, u = sampleUndo_ * s_.invBoost;
-    const float dStep = driveStep * s_.boost, uStep = undoStep * s_.invBoost;
-    float y = 0.0f;
-    if (!s_.clarityOn) {
-        float x = curveIn_[0];
-        const float xStep = (v - x) * step;
-        for (int m = 0; m < over; ++m) {
-            d += dStep;
-            u += uStep;
-            x += xStep;
-            y = lowPass_[1].run(s_.lowPass[1], lowPass_[0].run(s_.lowPass[0], curve(d * x) * u));
-        }
-        curveIn_[0] = v;
-    } else {
-        // Clarity: the low band and minus the high band, each keeping a share of the other, through their own curves
-        const float low = clarityLow_.run(s_.clarityLow, v), high = clarityHigh_.run(s_.clarityHigh, v);
-        const float in0 = s_.clarityNear * low - s_.clarityFar * high, in1 = s_.clarityFar * low - s_.clarityNear * high;
-        float x0 = curveIn_[0], x1 = curveIn_[1];
-        const float step0 = (in0 - x0) * step, step1 = (in1 - x1) * step;
-        for (int m = 0; m < over; ++m) {
-            d += dStep;
-            u += uStep;
-            x0 += step0;
-            x1 += step1;
-            y = lowPass_[1].run(s_.lowPass[1], lowPass_[0].run(s_.lowPass[0], (curve(d * x0) + curve(d * x1)) * u));
-        }
-        curveIn_[0] = in0;
-        curveIn_[1] = in1;
-    }
-    sampleDrive_ = drive;
-    sampleUndo_ = undo;
-    return y;
-}
-
 // Pick: gain from the ratio of two envelopes of the treble of the amp input, one of them slower
-float FirAmp::pickRatio() noexcept {
+float FirAmp::pickRatio(const float* in) noexcept {
     for (int i = 0; i < kGroup; ++i) {
-        const float s = std::fabs(pickHigh_[1].run(s_.pickHigh, pickHigh_[0].run(s_.pickHigh, in_[static_cast<size_t>(i)]))) + kPickFloor;
+        const float s = std::fabs(pickHigh_[1].run(s_.pickHigh, pickHigh_[0].run(s_.pickHigh, in[i]))) + kPickFloor;
         pickEnvA_ += s_.pickCoefA * (s_.pickScale * s - pickEnvA_);
         pickEnvB_ += s_.pickCoefB * (s - pickEnvB_);
     }
@@ -785,74 +812,93 @@ void FirAmp::compress(float* y) noexcept {
     compRatio_ = ratio;
 }
 
-void FirAmp::processGroup() noexcept {
-    float v[kGroup], y[kGroup];
-    const float pick = s_.pickOn ? pickRatio() : 1.0f;
-
-    // After a knob moved the gains glide to their new values, one step per group
-    if (rampLeft_ > 0) {
-        if (--rampLeft_ == 0) {
-            preGain_ = s_.preGain;
-            postGain_ = s_.postGain;
-            direct_ = s_.direct;
-        } else {
-            preGain_ += preStep_;
-            postGain_ += postStep_;
-            direct_ += directStep_;
+// `n` samples (a group or a block) through the whole amp, one part after the other; `in` and `out` do not overlap
+void FirAmp::processGroups(const float* in, float* out, uint32_t n) noexcept {
+    constexpr uint32_t kMostGroups = kBlock / kGroup;
+    const uint32_t groups = n / kGroup;
+    float v[kBlock], pick[kMostGroups], pre[kMostGroups], post[kMostGroups], direct[kMostGroups];
+    for (uint32_t g = 0; g < groups; ++g) {
+        pick[g] = s_.pickOn ? pickRatio(in + g * kGroup) : 1.0f;
+        // After a knob moved the gains glide to their new values, one step per group
+        if (rampLeft_ > 0) {
+            if (--rampLeft_ == 0) {
+                preGain_ = s_.preGain;
+                postGain_ = s_.postGain;
+                direct_ = s_.direct;
+            } else {
+                preGain_ += preStep_;
+                postGain_ += postStep_;
+                direct_ += directStep_;
+            }
         }
+        pre[g] = preGain_;
+        post[g] = postGain_;
+        direct[g] = direct_;
     }
 
     // Input filter, up to the curve input (1 = nominal clip level)
-    for (int i = 0; i < kGroup; ++i) {
-        float s = inputShelf_.run(s_.inputShelf, in_[static_cast<size_t>(i)]);
-        if (s_.gateOn) s = gate_.run(s_.gate, s);
-        v[i] = tilt_.run(s_.tilt, highPass_.run(s_.highPass, s));
-    }
-    pre_.run(v);
-    for (int i = 0; i < kGroup; ++i) {
-        float s = v[i];
-        if (s_.eqBeforeAmp) s = eq_[2].run(s_.eq[2], eq_[1].run(s_.eq[1], eq_[0].run(s_.eq[0], s)));
-        v[i] = s * preGain_;
-    }
+    inputShelf_.runAll(s_.inputShelf, in, v, n);
+    if (s_.gateOn) gate_.process(s_.gate, v, v, n);
+    runSeries<2>({&highPass_, &tilt_}, {&s_.highPass, &s_.tilt}, v, n);
+    pre_.run(v, n);
+    if (s_.eqBeforeAmp) runSeries<3>({&eq_[0], &eq_[1], &eq_[2]}, {&s_.eq[0], &s_.eq[1], &s_.eq[2]}, v, n);
 
-    // Gain computer: the drive of the curve follows the envelope of its input, down to a quarter for quiet signals
-    envelope_ += s_.envCoef * (std::min(std::fabs(v[kGroup - 1]) * s_.invFullDrive, 1.0f) - envelope_);
-    const float drive = std::max(2.0f * envelope_ - envelope_ * envelope_, kEnvFloor);
-    const float undo = 1.0f / drive;
-    for (int i = 0; i < kGroup; ++i) {
-        const float t = static_cast<float>(i + 1) / kGroup;
-        y[i] = stageSample(v[i], groupDrive_ + (drive - groupDrive_) * t, groupUndo_ + (undo - groupUndo_) * t);
-        if (direct_ != 0.0f) y[i] += direct_ * (s_.clarityOn ? clarityDry_.run(s_.clarityDry, v[i]) : v[i]);
+    for (uint32_t g = 0; g < groups; ++g) {
+        float* x = v + g * kGroup;
+        for (int i = 0; i < kGroup; ++i) x[i] *= pre[g];
+        // Gain computer: the drive of the curve follows the envelope of its input, down to a quarter for quiet signals
+        envelope_ += s_.envCoef * (std::min(std::fabs(x[kGroup - 1]) * s_.invFullDrive, 1.0f) - envelope_);
+        const float drive = std::max(2.0f * envelope_ - envelope_ * envelope_, kEnvFloor);
+        const float undo = 1.0f / drive;
+        float y[kGroup], bands[2][kGroup];
+        if (s_.clarityOn) {
+            // Clarity: the low band and minus the high band, each keeping a share of the other, through their own curves
+            for (int i = 0; i < kGroup; ++i) {
+                const float low = clarityLow_.run(s_.clarityLow, x[i]), high = clarityHigh_.run(s_.clarityHigh, x[i]);
+                bands[0][i] = s_.clarityNear * low - s_.clarityFar * high;
+                bands[1][i] = s_.clarityFar * low - s_.clarityNear * high;
+            }
+        }
+        const float step = 1.0f / static_cast<float>(kGroup * s_.over);
+        firamp::runStage(s_.curve, s_.lowPass, lowPass_, {groupDrive_ * s_.boost, (drive - groupDrive_) * step * s_.boost},
+                         {groupUndo_ * s_.invBoost, (undo - groupUndo_) * step * s_.invBoost}, s_.clarityOn ? bands[0] : x,
+                         s_.clarityOn ? bands[1] : nullptr, curveIn_, y);
+        if (direct[g] != 0.0f) {
+            for (int i = 0; i < kGroup; ++i) y[i] += direct[g] * (s_.clarityOn ? clarityDry_.run(s_.clarityDry, x[i]) : x[i]);
+        }
+        groupDrive_ = drive;
+        groupUndo_ = undo;
+        if (s_.compOn) compress(y);
+        for (int i = 0; i < kGroup; ++i) x[i] = y[i] * (pickGain_ + (pick[g] - pickGain_) * (static_cast<float>(i + 1) / kGroup));
+        pickGain_ = pick[g];
     }
-    groupDrive_ = drive;
-    groupUndo_ = undo;
-
-    if (s_.compOn) compress(y);
 
     // Output filter: low cut, amp x cab, cab shelf, EQ, level
-    for (int i = 0; i < kGroup; ++i) {
-        const float gain = pickGain_ + (pick - pickGain_) * (static_cast<float>(i + 1) / kGroup);
-        y[i] = lowCut2_.run(s_.lowCut2, lowCut1_.run(s_.lowCut1, y[i] * gain));
+    lowCut1_.runAll(s_.lowCut1, v, v, n);
+    lowCut2_.runAll(s_.lowCut2, v, v, n);
+    post_.run(v, n);
+    if (s_.eqBeforeAmp) {
+        cabShelf_.runAll(s_.cabShelf, v, v, n);
+    } else {
+        runSeries<4>({&cabShelf_, &eq_[0], &eq_[1], &eq_[2]}, {&s_.cabShelf, &s_.eq[0], &s_.eq[1], &s_.eq[2]}, v, n);
     }
-    post_.run(y);
-    for (int i = 0; i < kGroup; ++i) {
-        float s = cabShelf_.run(s_.cabShelf, y[i]);
-        if (!s_.eqBeforeAmp) s = eq_[2].run(s_.eq[2], eq_[1].run(s_.eq[1], eq_[0].run(s_.eq[0], s)));
-        out_[static_cast<size_t>(i)] = s * postGain_;
-    }
-    pickGain_ = pick;
+    for (uint32_t i = 0; i < n; ++i) out[i] = v[i] * post[i / kGroup];
 }
 
 CostEstimate FirAmp::estimateCost() const {
     CostEstimate c;
     c.name = "fir_amp";
     const double paths = s_.clarityOn ? 2.0 : 1.0;
-    // Two FIR, two biquads per oversampled sample, eight first-order sections and one biquad at the input rate
-    c.macsPerSample = static_cast<double>(pre_.size() + post_.size()) + s_.over * 10.0 + 8.0 * 3.0 + 5.0 + (s_.clarityOn ? 13.0 : 0.0);
-    // Ramps and the curve at the oversampled rate, then the gate, compressor and pick stages when they are on
-    c.otherOpsPerSample = s_.over * (4.0 + 10.0 * paths) + (s_.gateOn ? 30.0 : 0.0) + (s_.compOn ? 12.0 : 0.0) + (s_.pickOn ? 24.0 : 0.0);
-    c.modelBytes = (pre_.size() + post_.size()) * sizeof(float);
-    c.stateBytes = (2 * (pre_.size() + post_.size()) + gate_.capacity()) * sizeof(float);
+    // Whole blocks: each FIR is two real transforms of 2 kBlock samples (14 multiply-adds and 6 other operations per sample
+    // each) and four multiply-adds per part of kBlock taps
+    const double parts = std::ceil(static_cast<double>(pre_.size()) / kBlock) + std::ceil(static_cast<double>(post_.size()) / kBlock);
+    // Then four multiply-adds per oversampled value and 19 per sample for its low-passes, eight first-order sections and one
+    // biquad at the input rate
+    c.macsPerSample = 4.0 * 14.0 + 4.0 * parts + s_.over * 4.0 + 19.0 + 8.0 * 3.0 + 5.0 + (s_.clarityOn ? 13.0 : 0.0);
+    // The curve and its ramps at the oversampled rate, then the gate, compressor and pick stages when they are on
+    c.otherOpsPerSample = 4.0 * 6.0 + s_.over * (3.0 + 12.0 * paths) + (s_.gateOn ? 30.0 : 0.0) + (s_.compOn ? 12.0 : 0.0) + (s_.pickOn ? 24.0 : 0.0);
+    c.modelBytes = pre_.modelBytes() + post_.modelBytes();
+    c.stateBytes = pre_.stateBytes() + post_.stateBytes() + gate_.capacity() * sizeof(float);
     c.latencySamples = kLatencySamples;
     return c;
 }

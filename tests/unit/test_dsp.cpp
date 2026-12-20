@@ -171,6 +171,42 @@ double treble(const std::vector<float>& x, size_t from, size_t to) {
 
 }  // namespace
 
+TEST_CASE("The noise reduction does not depend on the sizes of the calls") {
+    // Quiet, loud and quiet again, so the hum canceller and the low-pass open and close
+    std::vector<float> in(24000);
+    for (size_t i = 0; i < in.size(); ++i) {
+        const float level = i > 8000 && i < 14000 ? 0.3f : 0.0004f;
+        in[i] = level * std::sin(0.05f * static_cast<float>(i)) + 0.0003f * std::sin(0.00654f * static_cast<float>(i)) + 0.0001f * std::sin(2.1f * static_cast<float>(i));
+    }
+    for (uint32_t rate : {44100u, 48000u, 96000u}) {
+        CAPTURE(rate);
+        const auto settings = NoiseReducerCore::settingsFor(0.5, rate);
+        const size_t period = rate / 50;
+        std::vector<float> outputs[3];
+        for (size_t which = 0; which < 3; ++which) {
+            NoiseReducerCore core;
+            core.allocate(period, period);
+            std::vector<float>& out = outputs[which];
+            out = in;  // in place
+            const uint32_t sizes[3][4] = {{1, 1, 1, 1}, {64, 64, 64, 64}, {37, 4, 200, 1}};
+            for (size_t pos = 0, i = 0; pos < out.size(); ++i) {
+                const uint32_t n = static_cast<uint32_t>(std::min<size_t>(sizes[which][i % 4], out.size() - pos));
+                core.process(settings, out.data() + pos, out.data() + pos, n);
+                pos += n;
+            }
+        }
+        float peak = 0.0f, blocks = 0.0f, mixed = 0.0f;
+        for (size_t i = 0; i < in.size(); ++i) {
+            peak = std::max(peak, std::fabs(outputs[0][i]));
+            blocks = std::max(blocks, std::fabs(outputs[0][i] - outputs[1][i]));
+            mixed = std::max(mixed, std::fabs(outputs[0][i] - outputs[2][i]));
+        }
+        CHECK(peak > 0.2f);
+        CHECK(blocks < 1e-6f * peak);
+        CHECK(mixed < 1e-6f * peak);
+    }
+}
+
 TEST_CASE("NoiseReducer cancels quiet hum and hiss, and lets a played note through") {
     const size_t n = kRate;  // 1 s; the second half is measured
     NoiseReducerParams full;

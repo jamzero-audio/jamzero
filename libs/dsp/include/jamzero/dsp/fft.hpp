@@ -58,6 +58,10 @@ public:
     // acc += a * b in the spectral domain, scaled so inverse(acc) is the circular convolution
     void multiplyAccumulate(const float* a, const float* b, float* acc) const noexcept;
 
+    // Partitioned convolution: multiplyAccumulate() of `count` spectra of a ring of `ringCount` (one after the other, from
+    // index `first` on, back to 0 at the end) with as many successive spectra of `kernel`
+    void multiplyAccumulateRing(const float* ring, size_t ringCount, size_t first, const float* kernel, size_t count, float* acc) const noexcept;
+
 private:
     PFFFT_Setup* setup_ = nullptr;
     size_t size_;

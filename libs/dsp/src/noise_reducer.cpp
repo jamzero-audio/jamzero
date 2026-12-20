@@ -3,6 +3,8 @@
 #include <cmath>
 #include <cstring>
 
+#include "jamzero/dsp/min_max.hpp"
+
 namespace jamzero::dsp {
 
 namespace {
@@ -40,6 +42,76 @@ void NoiseReducerCore::clear() noexcept {
     count_ = 0;
     detector_ = held_ = prev_ = low1_ = low2_ = 0.0f;
     coef_ = kFloor;  // starts closed
+}
+
+void NoiseReducerCore::process(const Settings& s, const float* in, float* out, uint32_t n) noexcept {
+    constexpr uint32_t kChunk = 64;
+    float m[kChunk], c[kChunk];  // the signal after the hum canceller, the coefficient of the low-pass
+    const float levelRate = s.rate * 0.25f, leakRate = s.rate * (1.0f / 512.0f), fall = s.rate * (1.0f / 64.0f), warp = 1.0f - s.rate;
+    while (n > 0) {
+        const uint32_t chunk = std::min(n, kChunk);
+        for (uint32_t i = 0; i < chunk;) {
+            // Up to the next limit of the hum detector or the end of the hum memory
+            if (count_ == 0) detector_ = held_;
+            const uint32_t run = std::min({chunk - i, s.block - count_, static_cast<uint32_t>(period_ - pos_)});
+            float* const past = hum_.data() + pos_;
+            float detector = detector_, held = held_;
+            for (uint32_t k = 0; k < run; ++k) {
+                // Hum canceller: while the level is low the signal is replaced by (signal - signal one period earlier) / 2
+                const float x = in[i + k], earlier = past[k];
+                past[k] = x;
+                held = lower(detector, kOne);
+                const float level = lower(upper(std::fabs(s.level * x) - kDead, 0.0f), kOne);
+                detector += levelRate * level - leakRate * held;
+                const float open = lower(2.0f * detector, kOne);
+                m[i + k] = 0.5f * ((x - earlier) + open * (x + earlier));
+            }
+            detector_ = detector;
+            held_ = held;
+            count_ = count_ + run >= s.block ? 0 : count_ + run;
+            pos_ = pos_ + run == period_ ? 0 : pos_ + run;
+            i += run;
+        }
+
+        // The coefficient of the low-pass rises with the sample-to-sample difference and falls as 1 / time. Each step has a
+        // loop of its own: only what depends on the sample before is left waiting for the FPU
+        c[0] = 1.0f + 64.0f * lower(std::fabs(s.diff * (m[0] - prev_)), kOne);
+#pragma GCC unroll 4
+        for (uint32_t i = 1; i < chunk; ++i) c[i] = 1.0f + 64.0f * lower(std::fabs(s.diff * (m[i] - m[i - 1])), kOne);
+        prev_ = m[chunk - 1];
+        float coef = coef_;
+        for (uint32_t i = 0; i < chunk; ++i) {
+            coef = lower(upper(coef * (c[i] - fall * coef), kFloor), kOne);
+            c[i] = coef;
+        }
+        coef_ = coef;
+
+        // The same corner at this sample rate: rate coef / (1 - warp coef). Up to 48 kHz warp coef is under 0.082 and five
+        // terms of the series are within 4e-6 of the division, which the P4's FPU takes one at a time
+        if (std::fabs(warp) < 0.082f) {
+#pragma GCC unroll 4
+            for (uint32_t i = 0; i < chunk; ++i) {
+                const float q = warp * c[i], q2 = q * q;
+                c[i] = s.rate * c[i] * ((1.0f + q) + q2 * ((1.0f + q) + q2));
+            }
+        } else {
+            for (uint32_t i = 0; i < chunk; ++i) c[i] = s.rate * c[i] / (1.0f - warp * c[i]);
+        }
+
+        // Sliding low-pass: two one-poles in series
+        float low1 = low1_, low2 = low2_;
+#pragma GCC unroll 4
+        for (uint32_t i = 0; i < chunk; ++i) {
+            low1 += c[i] * (m[i] - low1);
+            low2 += c[i] * (low1 - low2);
+            out[i] = low2;
+        }
+        low1_ = low1;
+        low2_ = low2;
+        in += chunk;
+        out += chunk;
+        n -= chunk;
+    }
 }
 
 double NoiseReducer::sensitivity(float reduction, float followingGainDb) noexcept {
@@ -86,7 +158,7 @@ void NoiseReducer::process(const ConstAudioBlock& input, AudioBlock& output) noe
     update();
     const float* in = input.channels[0];
     float* out = output.channels[0];
-    for (uint32_t i = 0; i < frames; ++i) out[i] = core_.run(s_, in[i]);
+    core_.process(s_, in, out, frames);
     for (uint32_t c = 1; c < channels; ++c) {
         if (output.channels[c] != out) std::memcpy(output.channels[c], out, frames * sizeof(float));
     }

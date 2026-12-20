@@ -3,6 +3,7 @@ add_library(jamzero_guitar STATIC
     src/nam_model.cpp
     src/design_cache.cpp
     src/fir_amp_design.cpp
+    src/fir_amp_stage.cpp
     src/fir_amp.cpp
     src/neural_amp.cpp
     src/guitar_chain.cpp

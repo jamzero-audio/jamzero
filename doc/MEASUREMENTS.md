@@ -603,6 +603,34 @@ block. Measured on the ESP32-P4 board (rev v3.2, 400 MHz, `p4bench` presets `fir
 audio, no shield): p99 46-48% of a 64-frame block, mean 238-252k cycles, 0 blocks over budget; with one running sum per output it
 was 102-105%. `estimateCost` (ASSUMED) still says 32%: below what the board measures.
 
+The figures above are those of the first engine. Rewritten on 2026-12-20, measured on board 1 (rev v3.2, 400 MHz, the firmware's memory
+setup, `probes/fir_amp`, the model alone, synthetic profiles, 48 kHz; mean cycles per block of 64 samples):
+
+| Profile | Before | Now | Share of a block | Worst block |
+|---|---|---|---|---|
+| crunch | 195,948 | 74,276 | 36.7 -> 13.9% | 15.0% |
+| lead (noise gate on) | 207,828 | 82,391 | 39.0 -> 15.4% | 16.5% |
+| clean (Clarity, compressor, pick) | 201,216 | 94,282 | 37.7 -> 17.7% | 18.8% |
+| direct (pick) | 181,180 | 79,035 | 34.0 -> 14.8% | 15.9% |
+
+Blocks of 32 samples keep the direct filters: 36.7 -> 28.5% (crunch). Error against the reference model, on the board: -70.6 to -71.3 dB
+(was -70.2 to -71.4). The whole firmware on the same board, live with a guitar and the
+screen on, out of a room: Mars M45 Crunch 29.4 to 30.0% mean, worst block 43 to 59%, none late in 20 s; AC30 Top Boost (NAM and cab,
+its model engine unchanged) 59 to 60% mean, worst 111%, 2 late in 20 s.
+
+- Filters (312 and 592 taps): about 116k cycles at 1.97 per tap (computed), now 13.3k and 16.9k. A 128-point transform takes 3.7k each way, the
+  products of 10 spectra 7.2k (PFFFT's own loop: 10.0k; `RealFft::multiplyAccumulateRing` sums in registers). The cabinet convolver
+  uses it too (not measured there).
+- Curve and low-passes: 50k cycles in C++ once the low-passes were a single step per sample, and still 47k after three ways to write
+  it (four or eight values side by side, GCC's scheduling on or off): GCC spills and splits the groups. In assembly 541
+  cycles per sample against 631 for the portable version in the same probe; they agree within 2.6e-6 for a peak of 2.9.
+- Noise reduction (`NoiseReducerCore`, also the chain's own noise block): 7.0k cycles per block, about 10.2k before (the lead
+  profile, part by part, less its shelf). Against the former code on a decaying note and noise (host): -132 dB at 48 kHz.
+- The FPU, measured with runs of one instruction: one operation starts per cycle; a result is ready after 3 cycles for a product or a
+  multiply-add, 4 for a sum, a minimum or a maximum, 2 for a load; a product with a subnormal operand takes 2 cycles.
+- Why not int16 on the PIE unit, as for NAM: the filters need more than 16 bits in front of a high gain, so two passes over split
+  samples, about 30 to 60k cycles for the two (ASSUMED, not built) against 30k for the transforms in float.
+
 ## Effect stages
 
 ### Noise reduction (the chain's noise block)

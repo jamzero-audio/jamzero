@@ -37,6 +37,7 @@
 #include "esp_timer.h"
 #include "resample_pie.hpp"
 #include "jamzero/control/json.hpp"
+#include "fir_amp_stage_p4.hpp"
 #include "wavenet_int16_pie.hpp"
 #include "esp_app_desc.h"
 #include "esp_ota_ops.h"
@@ -1984,6 +1985,7 @@ extern "C" void app_main(void) {
         jamzero::setFastMemory(fast, kFastMemoryBytes);
     }
     jamzero::guitar::registerWaveNetInt16Pie();  // before any model is built
+    jamzero::esp::registerFirAmpStageP4();
 #if CONFIG_JAMZERO_NET_PROFILE
     jamzero::network::setProfiling(true);
 #else

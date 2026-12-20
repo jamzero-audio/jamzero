@@ -134,8 +134,21 @@ TEST_CASE("FIR amp is block-size independent and resets") {
         m->reset();
         const Signal single = run(*m, g.in, 1);
         CHECK(hashSignal(whole) == hashSignal(blocks));
-        CHECK(hashSignal(whole) == hashSignal(odd));
-        CHECK(hashSignal(whole) == hashSignal(single));
+        CHECK(hashSignal(odd) == hashSignal(single));
+        // Whole blocks take the FFT, other sizes the direct filters: the same sound within rounding (measured:
+        // -80 to -86 dB, the floor of two float32 runs of this amp, see the knobs below)
+        CHECK(errorDb(single, blocks, 0) < -75.0);
+
+        // From one to the other while it plays, in and out of step with the groups of four
+        m->reset();
+        Signal mixed(g.in.size());
+        const size_t sizes[] = {64, 64, 4, 64, 64, 128, 37, 27, 64, 64, 64, 1, 63, 32, 64};
+        for (size_t pos = 0, i = 0; pos < mixed.size(); ++i) {
+            const size_t n = std::min(sizes[i % std::size(sizes)], mixed.size() - pos);
+            m->process(g.in.data() + pos, mixed.data() + pos, static_cast<uint32_t>(n));
+            pos += n;
+        }
+        CHECK(errorDb(single, mixed, 0) < -75.0);
 
         Signal inPlace = g.in;
         m->reset();

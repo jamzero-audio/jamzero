@@ -40,30 +40,8 @@ public:
     // Back to closed and empty
     void clear() noexcept;
 
-    float run(const Settings& s, float x) noexcept {
-        if (count_ == 0) detector_ = held_;
-        count_ = count_ + 1 >= s.block ? 0 : count_ + 1;
-        held_ = std::min(detector_, kOne);
-
-        // Hum canceller: while the level is low the signal is replaced by (signal - signal one period earlier) / 2
-        const float level = std::clamp(std::fabs(s.level * x) - kDead, 0.0f, kOne);
-        detector_ += s.rate * (level * 0.25f - held_ * (1.0f / 512.0f));
-        const float open = std::min(2.0f * detector_, kOne);
-        const float earlier = hum_[pos_];
-        hum_[pos_] = x;
-        pos_ = pos_ + 1 == period_ ? 0 : pos_ + 1;
-        const float m = 0.5f * (x * (1.0f + open) - earlier * (1.0f - open));
-
-        // Sliding low-pass: two one-poles whose coefficient rises with the sample-to-sample difference and falls as 1 / time
-        const float d = std::min(std::fabs(s.diff * (m - prev_)), kOne);
-        prev_ = m;
-        coef_ *= 1.0f - s.rate * coef_ * (1.0f / 64.0f) + 64.0f * d;
-        coef_ = std::clamp(coef_, kFloor, kOne);
-        const float c = s.rate * coef_ / (1.0f - (1.0f - s.rate) * coef_);  // the same corner at this sample rate
-        low1_ += c * (m - low1_);
-        low2_ += c * (low1_ - low2_);
-        return low2_;
-    }
+    // Audio thread: `n` samples, in place or not; the same output whatever the sizes of the calls
+    void process(const Settings& s, const float* in, float* out, uint32_t n) noexcept;
 
 private:
     std::vector<float> hum_;

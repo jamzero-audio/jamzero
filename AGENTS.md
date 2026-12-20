@@ -531,17 +531,25 @@ One firmware; the mode is configuration (it selects the audio graph, controls an
   - The two FIR are designed at load on the control thread (256 and 512 taps at 44.1 kHz, the rate of the tables), then converted to
     the device rate in the frequency domain (311 and 590 taps at 48 kHz, padded with leading zero taps to 312 and 592).
     `loadNeuralModel(..., sampleRate)` takes the rate; 44100 and 48000 are supported.
-  - `FirAmp::Fir::run` filters a group of four samples at once over a linear history (moved to its start every 256 samples): each
-    tap is loaded once for four outputs, and even and odd taps go to two sums, so eight multiply-add chains run side by side.
-    Outputs differ from one running sum by rounding only (4e-7); on the P4 it is about 3.5 times faster.
+  - `FirAmp::Fir` has two forms over one linear history. Calls made of whole blocks of 64 samples (the P4, the desktop, the
+    plugin) go through a partitioned FFT convolution, without any delay; any other size goes through the direct form, a
+    group of four samples at a time. They differ by rounding only, and the filter may change from one to the other at any group
+    (the first block after another size stays direct: the past has to be transformed again). At 32 samples per block the P4
+    pays the direct form: about twice the share of the core.
+  - The curve runs at 16x (8x with Clarity), then two low-passes: their state after a whole sample is computed in one step
+    from the state before and the 16 values (`firamp::Decimator`: the same filter, nothing approximated). `fir_amp_stage.cpp` is
+    the portable reference; the P4 has an assembly kernel (`platforms/esp32p4/main/fir_amp_stage_p4.cpp`, registered by
+    `setStageKernel` in `app_main`, one input only: Clarity stays portable): a change of one goes to the other.
+  - `platforms/esp32p4/probes/fir_amp/run.sh [flash]` prints the cycles per block, the error against the reference model and
+    the kernel against the portable stage (must say OK).
   - Samples are processed in groups of four (the envelopes look at the last sample of each group), so the output is 3 samples late
     at any block size (`FirAmp::kLatencySamples`); the rate conversion adds about one sample of delay per FIR at 48 kHz.
   - `tests/fixtures/guitar/fir_amp_*.json` are synthetic profiles (tables from formulas) and `golden_fir_amp_*.f32` hold the input
     then the output (float32, 44.1 kHz) of the double precision reference model for them. They are generated outside this
     repository, not by `guitar-fixture-gen`. Measured: -70 dB error against the reference at 44.1 kHz, harmonics of a steady note
     within 0.08 dB between 44.1 and 48 kHz.
-  - Cost: 1093 multiply-accumulates per sample for the crunch fixture (the two FIR are 904 of them). `estimateCost` (ASSUMED)
-    says 32%, below what the board measures.
+  - Cost on the P4 (model alone, 64-sample blocks): 13.9% of a block, 15.4% with the profile's noise gate (16 of the pedal's 17 amps),
+    17.7% with Clarity. It was 37 to 39%. `estimateCost` stays ASSUMED.
 
 ## Audio files and recording
 
@@ -617,8 +625,8 @@ One firmware; the mode is configuration (it selects the audio graph, controls an
   hard gate, default false), so older presets get the reduction and keep their gate. Measured on the host: the NAM fixture
   amplifies quiet noise by 23 dB; at full reduction hum at -66 dBFS and the treble of hiss at -70 dBFS drop by more than 40
   and 20 dB, a note at -12 dBFS passes at 80 dB SNR. Known: a lone click in silence comes back inverted and low-passed one
-  mains period later (the hum canceller), as in the FIR profiles; the cost on the P4 is ASSUMED (about 25 operations per
-  sample, a logarithm per block), not measured. Tests: `test_dsp` (`NoiseReducer`), `test_guitar_chain`.
+  mains period later (the hum canceller), as in the FIR profiles; the reduction itself costs 1.3% of a
+  block on the P4 (`probes/fir_amp`), the gain measurement after it is not measured alone. Tests: `test_dsp` (`NoiseReducer`), `test_guitar_chain`.
 - Chain order: trim, noise block (reduction, then hard gate), 4 free stages (before the amp), amp, cab, EQ, 4 free stages (after the amp), output gain. A free stage is a type (`dsp::StageType`)
   with up to 27 parameters (`dsp::kMaxStageParams`), or an empty slot; the effects list shows the used slots plus an "Add effect" row per zone while the zone has room.
 - `libs/dsp`: `StageEffect` (interface), `PitchEffect`, `DelayEffect` (kinds Single, Dual, TwoTap, Serial, Rhythm), `StageSlot` (the audio-thread owner of one slot: the control thread

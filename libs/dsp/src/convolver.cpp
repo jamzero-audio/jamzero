@@ -238,11 +238,7 @@ void Convolver::wetOutput(Channel& ch, const Kernel& kernel, float* out) noexcep
 
     const size_t n2 = 2u * p;
     std::fill(acc_.data(), acc_.data() + n2, 0.0f);
-    for (uint32_t j = 0; j < kernel.headPartitions; ++j) {
-        const uint32_t slot = (ch.head + j) % maxHeadPartitions_;
-        fft_->multiplyAccumulate(ch.fdl.data() + static_cast<size_t>(slot) * n2,
-                                 kernel.spectra.data() + static_cast<size_t>(j) * n2, acc_.data());
-    }
+    fft_->multiplyAccumulateRing(ch.fdl.data(), maxHeadPartitions_, ch.head, kernel.spectra.data(), kernel.headPartitions, acc_.data());
     fft_->inverse(acc_.data(), timeOut_.data(), work_.data());
     // Overlap-save: only the last partition of the circular result is free of wrap-around
     std::memcpy(out, timeOut_.data() + p, p * sizeof(float));
@@ -262,11 +258,8 @@ void Convolver::tailStep(Channel& ch, const Kernel* kernel) noexcept {
         const uint32_t slices = steps - 2;
         const uint32_t lo = static_cast<uint32_t>(static_cast<uint64_t>(sub_) * partsTotal / slices);
         const uint32_t hi = static_cast<uint32_t>(static_cast<uint64_t>(sub_ + 1) * partsTotal / slices);
-        for (uint32_t j = lo; j < hi; ++j) {
-            const uint32_t slot = (ch.tailHead + j) % maxTailPartitions_;
-            tailFft_->multiplyAccumulate(ch.tailFdl.data() + static_cast<size_t>(slot) * nt,
-                                         kernel->tailSpectra.data() + static_cast<size_t>(j) * nt, ch.tailAcc.data());
-        }
+        tailFft_->multiplyAccumulateRing(ch.tailFdl.data(), maxTailPartitions_, (ch.tailHead + lo) % maxTailPartitions_,
+                                         kernel->tailSpectra.data() + static_cast<size_t>(lo) * nt, hi - lo, ch.tailAcc.data());
     } else if (sub_ + 2 == steps) {
         if (partsTotal == 0) {
             std::fill(ch.tailPending.begin(), ch.tailPending.end(), 0.0f);

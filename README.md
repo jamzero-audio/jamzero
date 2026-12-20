@@ -20,8 +20,8 @@
 
 <p align="center">
   <b>Download the app and the plugins:</b>
-  <a href="https://github.com/jamzero-audio/jamzero/releases/download/v0.3.2/JamZero-0.3.2-macos-universal.zip">Mac</a> /
-  <a href="https://github.com/jamzero-audio/jamzero/releases/download/v0.3.2/JamZero-0.3.2-windows-x64.zip">Windows</a>
+  <a href="https://github.com/jamzero-audio/jamzero/releases/latest">Mac</a> /
+  <a href="https://github.com/jamzero-audio/jamzero/releases/latest">Windows</a>
 </p>
 
 ---

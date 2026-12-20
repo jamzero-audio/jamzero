@@ -215,12 +215,34 @@ TEST_CASE("touching a room joins it") {
     CHECK(h.presenter.view().roomStatus == "Garage: Connected");
 }
 
+namespace {
+
+// Moves the finger along a straight line and lifts it
+void slide(Harness& h, int x0, int y0, int x1, int y1) {
+    h.view.setPointer(x0, y0, true);
+    h.step(60);
+    for (int i = 1; i <= 12; ++i) {
+        h.view.setPointer(x0 + (x1 - x0) * i / 12, y0 + (y1 - y0) * i / 12, true);
+        h.step(20);
+    }
+    h.view.setPointer(x1, y1, false);
+    h.step(60);
+}
+
+// Slides sideways on a fader by a fraction of its width, from its middle
+void slideFader(Harness& h, const std::string& fader, float widths) {
+    int x = 0, y = 0, w = 0, hh = 0;
+    REQUIRE(h.view.widgetBounds(fader, x, y, w, hh));
+    const int from = x + w / 2;
+    slide(h, from, y + hh / 2, from + static_cast<int>(widths * static_cast<float>(w)), y + hh / 2);
+}
+
+}  // namespace
+
 TEST_CASE("the gain slider sets the input gain and leaves the output volume alone") {
     Harness h;
     h.tap("nav_volume");
-    int x = 0, y = 0, w = 0, hgt = 0;
-    REQUIRE(h.view.widgetBounds("gain_slider", x, y, w, hgt));
-    h.tapAt(x + w * 3 / 4, y + hgt / 2);  // three quarters of -24..+24 dB is about +12 dB
+    slideFader(h, "gain_slider", 0.3f);  // 0.3 of 48 dB, less what the finger moves before the knob follows
     const auto state = h.backend.device().snapshot();
     CHECK(state->inputGainDb >= 9.0f);
     CHECK(state->inputGainDb <= 15.0f);
@@ -231,18 +253,46 @@ TEST_CASE("the gain slider sets the input gain and leaves the output volume alon
 TEST_CASE("the volume slider sets the output volume and the switch mutes") {
     Harness h;
     h.tap("nav_volume");
-    int x = 0, y = 0, w = 0, hgt = 0;
-    REQUIRE(h.view.widgetBounds("volume_slider", x, y, w, hgt));
-    h.tapAt(x + w / 2, y + hgt / 2);  // middle of -60..+6 dB is about -27 dB
+    slideFader(h, "volume_slider", -0.25f);  // a quarter of 66 dB down from -12 dB
     const float db = h.backend.device().snapshot()->volumeDb;
-    CHECK(db <= -24.0f);
-    CHECK(db >= -30.0f);
+    CHECK(db <= -23.0f);
+    CHECK(db >= -29.0f);
     CHECK(h.presenter.view().volumeText == std::to_string(static_cast<int>(db)) + " dB");
 
     h.tap("mute_switch");
     CHECK(h.backend.device().snapshot()->muted);
     h.tap("mute_switch");
     CHECK_FALSE(h.backend.device().snapshot()->muted);
+}
+
+TEST_CASE("touching a fader changes nothing and its buttons move it by one step") {
+    Harness h;
+    h.tap("nav_volume");
+    int x = 0, y = 0, w = 0, hh = 0;
+    REQUIRE(h.view.widgetBounds("volume_slider", x, y, w, hh));
+    const int sent = h.backend.submitted;
+    h.tapAt(x + 10, y + hh / 2);                                  // far from the knob
+    slide(h, x + w / 2, y + hh / 2, x + w / 2 + 5, y + hh / 2);    // a finger that trembles
+    slide(h, x + w / 2, y + hh / 2, x + w / 2 + 60, y + hh / 2 + 120);  // a slide down that drifts
+    CHECK(h.backend.submitted == sent);
+
+    h.tap("volume_slider_plus");
+    CHECK(h.backend.device().snapshot()->volumeDb == -11.0f);
+    h.tap("volume_slider_minus");
+    h.tap("volume_slider_minus");
+    CHECK(h.backend.device().snapshot()->volumeDb == -13.0f);
+    CHECK(h.backend.submitted == sent + 3);
+
+    // Held: it goes on by itself, and stops when the finger lifts
+    REQUIRE(h.view.widgetBounds("volume_slider_plus", x, y, w, hh));
+    h.view.setPointer(x + w / 2, y + hh / 2, true);
+    h.step(1000);
+    h.view.setPointer(x + w / 2, y + hh / 2, false);
+    h.step(60);
+    const float held = h.backend.device().snapshot()->volumeDb;
+    CHECK(held >= -11.0f);
+    h.step(500);
+    CHECK(h.backend.device().snapshot()->volumeDb == held);
 }
 
 TEST_CASE("dragging the slider to its ends reaches the limits") {
@@ -372,10 +422,8 @@ TEST_CASE("the audio mode shows the mix tab and its controls work by touch") {
     h.tap("mix_mute_1");
     CHECK_FALSE(h.backend.device().snapshot()->streams[1].muted);
 
-    // A tap on the left part of the first slider lowers that stream only
-    int x = 0, y = 0, w = 0, hh = 0;
-    REQUIRE(h.view.widgetBounds("mix_slider_0", x, y, w, hh));
-    h.tapAt(x + w / 10, y + hh / 2);
+    // A slide to the left on the first one lowers that stream only
+    slideFader(h, "mix_slider_0", -0.8f);
     const auto state = h.backend.device().snapshot();
     CHECK(state->streams[0].gainDb < -30.0f);
     CHECK(state->streams[1].gainDb == 0.0f);
@@ -383,44 +431,11 @@ TEST_CASE("the audio mode shows the mix tab and its controls work by touch") {
 
 namespace {
 
-// Drags the finger from one point to another like a swipe
-void drag(Harness& h, int x, int y0, int y1) {
-    h.view.setPointer(x, y0, true);
-    h.step(60);
-    const int dir = y1 < y0 ? -1 : 1;
-    for (int y = y0; (y1 - y) * dir > 0; y += 15 * dir) {
-        h.view.setPointer(x, y, true);
-        h.step(20);
-    }
-    h.view.setPointer(x, y1, false);
-    h.step(300);
-}
-
-// Scrolls a list (the effect page's by default) by dragging until the named widget is inside it; returns its centre
-void scrollEffectsTo(Harness& h, const std::string& name, int& cx, int& cy, const std::string& list = "page_list") {
-    int lx = 0, ly = 0, lw = 0, lh = 0;
-    REQUIRE(h.view.widgetBounds(list, lx, ly, lw, lh));
-    for (int attempt = 0; attempt < 12; ++attempt) {
-        int x = 0, y = 0, w = 0, hh = 0;
-        REQUIRE_MESSAGE(h.view.widgetBounds(name, x, y, w, hh), "no widget named " << name);
-        if (y >= ly + 8 && y + hh <= ly + lh - 8) {
-            cx = x + w / 2;
-            cy = y + hh / 2;
-            return;
-        }
-        // Move the widget to the middle of the list, at most most of a viewport per drag
-        const int delta = std::clamp(y + hh / 2 - (ly + lh / 2), -(lh - 100), lh - 100);
-        const int from = ly + lh / 2 + delta / 2;
-        drag(h, lx + lw / 2, from, from - delta);
-    }
-    FAIL("cannot scroll to " << name);
-}
-
-// Scrolls the effects list to the named widget, then taps it
-void tapInEffects(Harness& h, const std::string& name) {
-    int x = 0, y = 0;
-    scrollEffectsTo(h, name, x, y);
-    h.tapAt(x, y);
+// Turns the pages of an effect's settings until the named widget shows
+void showSetting(Harness& h, const std::string& name) {
+    for (int i = 0; i < 8 && !h.view.widgetShown(name); ++i) h.tap("page_list_down");
+    for (int i = 0; i < 8 && !h.view.widgetShown(name); ++i) h.tap("page_list_up");
+    REQUIRE_MESSAGE(h.view.widgetShown(name), "no setting named " << name);
 }
 
 // Taps a key of the on-screen keyboard
@@ -552,13 +567,12 @@ TEST_CASE("the effects screen shows the chain in two lines and a block opens its
     CHECK(h.backend.last.type == domain::CommandType::SetEffectEnabled);
     CHECK(h.backend.last.index == kGateRow);
     CHECK(h.backend.device().snapshot()->effects[kGateRow].enabled);
-    // A tap a quarter along the noise gate threshold (-100..0 dB) lands near -75 dB
-    int x = 0, y = 0, w = 0, hh = 0;
-    REQUIRE(h.view.widgetBounds("page_slider_0", x, y, w, hh));
-    h.tapAt(x + w / 4, y + hh / 2);
+    // A slide of a quarter of the noise gate threshold's range (-100..0 dB)
+    const float before = h.backend.device().snapshot()->effects[kGateRow].params[0].value;
+    slideFader(h, "page_slider_0", -0.25f);
     const float threshold = h.backend.device().snapshot()->effects[kGateRow].params[0].value;
-    CHECK(threshold < -65.0f);
-    CHECK(threshold > -85.0f);
+    CHECK(threshold < before - 15.0f);
+    CHECK(threshold > before - 30.0f);
     h.step(3100);
     checkScreenshot(h.view, "effects_page_gate");
     h.tap("page_back");
@@ -655,34 +669,55 @@ TEST_CASE("an amp with knobs shows six sliders on its page and opens the others 
     CHECK_FALSE(h.view.widgetBounds("page_slider_6", x, y, w, hh));
     checkScreenshot(h.view, "effects_amp");
 
-    // The gain by touch: three quarters along 0..10
+    // A slide down or up, wherever it starts, turns the page and changes no setting
+    const int sent = h.backend.submitted;
+    CHECK(h.view.widgetShown("page_slider_0"));
+    for (const char* where : {"page_slider_2", "page_slider_2_minus", "page_slider_2_plus"}) {
+        REQUIRE(h.view.widgetBounds(where, x, y, w, hh));
+        const int cx = x + w / 2, cy = y + hh / 2;
+        slide(h, cx, cy, cx + 20, cy - 90);
+        CHECK_FALSE(h.view.widgetShown("page_slider_0"));
+        CHECK(h.view.widgetShown("page_slider_5"));
+        slide(h, cx, cy, cx - 20, cy + 90);
+        CHECK(h.view.widgetShown("page_slider_0"));
+    }
     REQUIRE(h.view.widgetBounds("page_slider_0", x, y, w, hh));
-    h.tapAt(x + w * 3 / 4, y + hh / 2);
+    h.tapAt(x + 5, y + hh / 2);
+    CHECK(h.backend.submitted == sent);
+
+    // One step of the gain, then a slide
+    const float start = h.backend.device().snapshot()->effects[3].params[0].value;
+    h.tap("page_slider_0_plus");
     CHECK(h.backend.last.type == domain::CommandType::SetEffectParam);
     CHECK(h.backend.last.index == 3);
     CHECK(h.backend.last.param == 0);
+    CHECK(h.backend.device().snapshot()->effects[3].params[0].value == doctest::Approx(start + 0.1f));
+    slideFader(h, "page_slider_0", -0.3f);
     const float gain = h.backend.device().snapshot()->effects[3].params[0].value;
-    CHECK(gain > 7.0f);
-    CHECK(gain < 8.0f);
+    CHECK(gain < start - 1.5f);
+    CHECK(gain > start - 3.5f);
     CHECK(h.presenter.view().effectsTitle == "Crunch *");
 
-    // More settings: the fourteen others appear below, the last one works
-    const int sent = h.backend.submitted;
-    tapInEffects(h, "page_more");
-    CHECK(h.backend.submitted == sent);
+    // More settings: the fourteen others come on the next pages, the last one works
+    const int edits = h.backend.submitted;
+    showSetting(h, "page_more");
+    REQUIRE(h.view.widgetBounds("page_more", x, y, w, hh));
+    slide(h, x + w / 2, y + hh / 2, x + w / 2, y + hh / 2 + 90);  // sliding over the button does not press it
+    CHECK(h.presenter.view().effects[3].params.size() == 6);
+    showSetting(h, "page_more");
+    h.tap("page_more");
+    CHECK(h.backend.submitted == edits);
     REQUIRE(h.presenter.view().effects[3].params.size() == 20);
-    int sx = 0, sy = 0;
-    scrollEffectsTo(h, "page_slider_19", sx, sy);
-    h.step(4000);  // the "Amp Gain" message has gone
-    REQUIRE(h.presenter.view().message.empty());
+    CHECK(h.view.widgetShown("page_slider_6"));  // still on the page of the button
+    showSetting(h, "page_slider_19");
     checkScreenshot(h.view, "effects_amp_more");
-    REQUIRE(h.view.widgetBounds("page_slider_19", x, y, w, hh));
-    h.tapAt(x + w - 4, y + hh / 2);  // Cab character fully right
+    slideFader(h, "page_slider_19", 1.2f);  // Cab character fully right
     CHECK(h.backend.last.param == 19);
     CHECK(h.backend.device().snapshot()->effects[3].params[19].value > 4.5f);
 
     // Fewer settings closes them again
-    tapInEffects(h, "page_more");
+    showSetting(h, "page_more");
+    h.tap("page_more");
     CHECK(h.presenter.view().effects[3].params.size() == 6);
     CHECK_FALSE(h.view.widgetBounds("page_slider_6", x, y, w, hh));
     CHECK(h.backend.device().snapshot()->effects[3].params[19].value > 4.5f);
@@ -879,8 +914,7 @@ TEST_CASE("the player tab appears with tracks and plays them by touch") {
     CHECK(h.presenter.view().playerProgressPermille > 700);
 
     // The level slider acts on the track stream only
-    REQUIRE(h.view.widgetBounds("track_slider", x, y, w, hgt));
-    h.tapAt(x + w / 10, y + hgt / 2);
+    slideFader(h, "track_slider", -0.8f);
     const auto state = h.backend.device().snapshot();
     REQUIRE(state->findStream(domain::kTrackStreamId));
     CHECK(state->findStream(domain::kTrackStreamId)->gainDb < -30.0f);

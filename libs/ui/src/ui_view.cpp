@@ -74,6 +74,25 @@ struct UiView::Impl {
         lv_obj_t* pageLabel = nullptr;
         std::string pageKey;  // what the list shows; another one opens on the page of the row in use
         int page = 0;
+        int rowHeight = kTallRow;
+    };
+
+    // A level: minus and plus buttons (one step a touch, repeated while held) around a slider that follows how far the finger
+    // moves. The knob never jumps to the finger, so touching it, or scrolling over it, changes nothing
+    struct Fader {
+        Impl* impl = nullptr;
+        IntentType type{};
+        int index = -1;  // row of a stream or a parameter: the value is then the intent's `arg`
+        lv_obj_t* row = nullptr;
+        lv_obj_t* slider = nullptr;  // only drawn: the pad around it takes the touches
+        lv_obj_t* pad = nullptr;
+        lv_obj_t* minus = nullptr;
+        lv_obj_t* plus = nullptr;
+        List* list = nullptr;  // the pages it is on: a finger that slides up or down turns them
+        bool moving = false;
+        bool vertical = false;  // this touch went up or down first: it no longer moves the knob
+        lv_point_t from = {};  // where the finger landed, then where the move began
+        int start = 0;         // the value then
     };
 
     UiPresenter& presenter;
@@ -147,11 +166,11 @@ struct UiView::Impl {
     lv_obj_t* updateLabel = nullptr;
     // Volume
     lv_obj_t* gainValueLabel = nullptr;
-    lv_obj_t* gainSlider = nullptr;
+    std::unique_ptr<Fader> gainFader;
     lv_obj_t* gainMinLabel = nullptr;
     lv_obj_t* gainMaxLabel = nullptr;
     lv_obj_t* volumeBigLabel = nullptr;
-    lv_obj_t* volumeSlider = nullptr;
+    std::unique_ptr<Fader> volumeFader;
     lv_obj_t* volumeMinLabel = nullptr;
     lv_obj_t* volumeMaxLabel = nullptr;
     lv_obj_t* muteSwitch = nullptr;
@@ -174,13 +193,13 @@ struct UiView::Impl {
     lv_obj_t* overwriteConfirmLabel = nullptr;
     lv_obj_t* cloneCaptionLabel = nullptr;
     lv_obj_t* cloneSaveLabel = nullptr;
-    lv_obj_t* trackSlider = nullptr;
+    std::unique_ptr<Fader> trackFader;
     lv_obj_t* trackGainLabel = nullptr;
     // Mix
     List mixList;
     struct StreamWidgets {
         lv_obj_t* gainLabel = nullptr;
-        lv_obj_t* slider = nullptr;
+        Fader* fader = nullptr;
         lv_obj_t* mute = nullptr;
         lv_obj_t* muteLabel = nullptr;
     };
@@ -198,10 +217,11 @@ struct UiView::Impl {
     std::vector<std::unique_ptr<Hook>> peerHooks;
     std::string mixSignature;
     std::vector<StreamWidgets> streamWidgets;
+    std::vector<std::unique_ptr<Fader>> mixFaders;
     // Effects
     struct ParamWidgets {
         lv_obj_t* value = nullptr;
-        lv_obj_t* slider = nullptr;
+        Fader* fader = nullptr;
     };
     struct EffectWidgets {
         lv_obj_t* title = nullptr;
@@ -228,7 +248,7 @@ struct UiView::Impl {
     lv_obj_t* pageSwitch = nullptr;
     lv_obj_t* pageFileLine = nullptr;
     lv_obj_t* pageFileLabel = nullptr;
-    lv_obj_t* pageList = nullptr;
+    List pageList;  // the settings, one row each
     lv_obj_t* pageStepsBar = nullptr;
     lv_obj_t* pageStepsLabel = nullptr;
     lv_obj_t* pageAddStep = nullptr;
@@ -239,6 +259,7 @@ struct UiView::Impl {
     lv_obj_t* pageRemoveButton = nullptr;
     std::string pageSignature;
     std::vector<ParamWidgets> pageParams;
+    std::vector<std::unique_ptr<Fader>> pageFaders;
     std::vector<std::unique_ptr<Hook>> pageHooks;
     std::unique_ptr<Hook> pageSwitchHook;
     std::unique_ptr<Hook> pageFileHook;
@@ -293,6 +314,9 @@ struct UiView::Impl {
     static constexpr int32_t kRowGap = 6;
     static constexpr int32_t kBarReach = 10;  // how far around a small control of a title line a touch still counts
     static constexpr int kSwipe = 40;
+    static constexpr int32_t kFaderHeight = 44;
+    static constexpr int32_t kSideButton = 52;  // width of the minus, plus, page up and page down buttons
+    static constexpr int32_t kFaderStart = 10;  // how far a finger moves sideways before the knob follows
     static constexpr int32_t kScrollLimit = 24;  // how far a finger moves before a touch becomes a scroll (LVGL's 10 is under 1 mm)
     // LVGL is one per process: views share it, each with its own display and pointer (several plugin editors in one host)
     static int instances;
@@ -340,7 +364,7 @@ struct UiView::Impl {
             clickCallback(e);
             return;
         }
-        for (List* list : {&self->presetList, &self->libraryList, &self->pickerList}) {
+        for (List* list : {&self->presetList, &self->libraryList, &self->pickerList, &self->pageList}) {
             if (lv_obj_get_parent(lv_event_get_target_obj(e)) == list->container) self->turnPage(*list, moved < 0 ? 1 : -1);
         }
     }
@@ -355,24 +379,81 @@ struct UiView::Impl {
         list->impl->turnPage(*list, 1);
     }
 
-    static void sliderCallback(lv_event_t* e) {
-        auto* hook = static_cast<Hook*>(lv_event_get_user_data(e));
-        hook->impl->queue(hook->type, static_cast<int>(lv_slider_get_value(lv_event_get_target_obj(e))));
+    // Moves a fader to `value` and tells the presenter when that changes it
+    static void setFader(Fader& f, int value) {
+        value = std::clamp<int>(value, lv_slider_get_min_value(f.slider), lv_slider_get_max_value(f.slider));
+        if (value == lv_slider_get_value(f.slider)) return;
+        lv_slider_set_value(f.slider, value, LV_ANIM_OFF);
+        if (f.index < 0) f.impl->queue(f.type, value);
+        else f.impl->queue(f.type, f.index, value);
+    }
+
+    // A touch that slid up or down is no touch of the control under it: it turns the page when it ends
+    static bool faderSlid(const Fader& f, lv_event_t* e) {
+        const int moved = f.impl->pointerY - f.impl->pressY;
+        if (std::abs(moved) < kScrollLimit) return false;
+        const lv_event_code_t code = lv_event_get_code(e);
+        if (f.list && std::abs(moved) >= kSwipe && (code == LV_EVENT_CLICKED || code == LV_EVENT_RELEASED)) f.impl->turnPage(*f.list, moved < 0 ? 1 : -1);
+        return true;
+    }
+
+    static void faderStep(lv_event_t* e, int by) {
+        auto* f = static_cast<Fader*>(lv_event_get_user_data(e));
+        const bool slid = faderSlid(*f, e);
+        if (!slid && lv_event_get_code(e) != LV_EVENT_CLICKED) setFader(*f, lv_slider_get_value(f->slider) + by);
+    }
+    static void faderMinusCallback(lv_event_t* e) { faderStep(e, -1); }
+    static void faderPlusCallback(lv_event_t* e) { faderStep(e, 1); }
+
+    static void faderPadCallback(lv_event_t* e) {
+        auto* f = static_cast<Fader*>(lv_event_get_user_data(e));
+        const lv_event_code_t code = lv_event_get_code(e);
+        if (code == LV_EVENT_RELEASED || code == LV_EVENT_PRESS_LOST) {
+            if (f->vertical) faderSlid(*f, e);
+            f->moving = f->vertical = false;
+            lv_obj_set_scroll_chain_ver(f->pad, true);
+            return;
+        }
+        if (code != LV_EVENT_PRESSED && code != LV_EVENT_PRESSING) return;
+        lv_indev_t* indev = lv_event_get_indev(e);
+        if (!indev) return;
+        lv_point_t p;
+        lv_indev_get_point(indev, &p);
+        if (code == LV_EVENT_PRESSED) {
+            f->moving = f->vertical = false;
+            f->from = p;
+            return;
+        }
+        if (f->vertical) return;
+        if (!f->moving) {
+            // The first direction decides for the whole touch: sideways moves the knob, up or down is for the list or the pages
+            const int32_t dx = std::abs(p.x - f->from.x), dy = std::abs(p.y - f->from.y);
+            if (std::max(dx, dy) < kFaderStart) return;
+            if (lv_indev_get_scroll_obj(indev) || dx <= dy) {
+                f->vertical = true;
+                return;
+            }
+            f->moving = true;
+            f->from = p;
+            f->start = lv_slider_get_value(f->slider);
+            lv_obj_set_scroll_chain_ver(f->pad, false);
+            return;
+        }
+        const int range = lv_slider_get_max_value(f->slider) - lv_slider_get_min_value(f->slider);
+        const int width = std::max<int>(1, lv_obj_get_width(f->slider));
+        setFader(*f, f->start + static_cast<int>(std::lround(static_cast<float>(p.x - f->from.x) * static_cast<float>(range) / static_cast<float>(width))));
+    }
+
+    // A slide that starts beside the controls of a settings row
+    static void pageSwipeCallback(lv_event_t* e) {
+        auto* list = static_cast<List*>(lv_event_get_user_data(e));
+        const int moved = list->impl->pointerY - list->impl->pressY;
+        if (std::abs(moved) >= kSwipe) list->impl->turnPage(*list, moved < 0 ? 1 : -1);
     }
 
     static void seekCallback(lv_event_t* e) {
         auto* hook = static_cast<Hook*>(lv_event_get_user_data(e));
         hook->impl->queue(hook->type, static_cast<int>(lv_slider_get_value(lv_event_get_target_obj(e))));
-    }
-
-    static void streamSliderCallback(lv_event_t* e) {
-        auto* hook = static_cast<Hook*>(lv_event_get_user_data(e));
-        hook->impl->queue(hook->type, hook->value, static_cast<int>(lv_slider_get_value(lv_event_get_target_obj(e))));
-    }
-
-    static void effectSliderCallback(lv_event_t* e) {
-        auto* hook = static_cast<Hook*>(lv_event_get_user_data(e));
-        hook->impl->queue(hook->type, hook->value, static_cast<int>(lv_slider_get_value(lv_event_get_target_obj(e))));
     }
 
     static void holdCallback(lv_event_t* e) {
@@ -539,6 +620,52 @@ struct UiView::Impl {
 
     void name(const std::string& n, lv_obj_t* o) { named[n] = o; }
 
+    // A fader in a row of its own (the caller sizes it); names: `faderName`, `faderName`_minus and _plus
+    std::unique_ptr<Fader> makeFader(lv_obj_t* parent, IntentType type, int index, const std::string& faderName) {
+        auto f = std::make_unique<Fader>();
+        f->impl = this;
+        f->type = type;
+        f->index = index;
+        f->row = box(parent, LV_FLEX_FLOW_ROW, 6);
+        lv_obj_set_size(f->row, lv_pct(100), kFaderHeight);
+        const auto step = [&](const char* symbol, lv_event_cb_t callback) {
+            lv_obj_t* b = button(f->row, symbol, false, nullptr);
+            lv_obj_remove_event_cb(b, clickCallback);
+            for (const lv_event_code_t code : {LV_EVENT_SHORT_CLICKED, LV_EVENT_LONG_PRESSED, LV_EVENT_LONG_PRESSED_REPEAT, LV_EVENT_CLICKED}) {
+                lv_obj_add_event_cb(b, callback, code, f.get());
+            }
+            lv_obj_set_style_pad_hor(b, 0, 0);
+            lv_obj_set_size(b, kSideButton, lv_pct(100));
+            return b;
+        };
+        f->minus = step(LV_SYMBOL_MINUS, faderMinusCallback);
+        f->pad = box(f->row, LV_FLEX_FLOW_ROW);
+        lv_obj_set_size(f->pad, 10, lv_pct(100));
+        lv_obj_set_flex_grow(f->pad, 1);
+        lv_obj_set_style_pad_hor(f->pad, 18, 0);  // the knob stays whole at both ends
+        lv_obj_set_flex_align(f->pad, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+        lv_obj_set_clickable(f->pad, true);
+        lv_obj_add_event_cb(f->pad, faderPadCallback, LV_EVENT_ALL, f.get());
+        f->slider = lv_slider_create(f->pad);
+        lv_obj_set_clickable(f->slider, false);
+        lv_obj_set_size(f->slider, lv_pct(100), 18);
+        setStyle(LV_STYLE_BG_COLOR, f->slider, color(colors.surfaceRaised), LV_PART_MAIN);
+        setStyle(LV_STYLE_BG_COLOR, f->slider, color(colors.accent), LV_PART_INDICATOR);
+        setStyle(LV_STYLE_BG_COLOR, f->slider, color(colors.text), LV_PART_KNOB);
+        lv_obj_set_style_pad_all(f->slider, 8, LV_PART_KNOB);
+        f->plus = step(LV_SYMBOL_PLUS, faderPlusCallback);
+        name(faderName, f->slider);
+        name(faderName + "_minus", f->minus);
+        name(faderName + "_plus", f->plus);
+        return f;
+    }
+
+    // Shows the device's value, except under a finger that moves the knob
+    static void applyFader(Fader& f, int min, int max, int value) {
+        lv_slider_set_range(f.slider, min, max);
+        if (!f.moving) lv_slider_set_value(f.slider, value, LV_ANIM_OFF);
+    }
+
     // The Back button at the start of a title line
     lv_obj_t* backButton(lv_obj_t* bar, IntentType type) {
         lv_obj_t* b = button(bar, LV_SYMBOL_LEFT, false, makeStaticHook(type, 0));
@@ -657,7 +784,7 @@ struct UiView::Impl {
         lv_obj_set_size(list.container, 10, lv_pct(100));
         lv_obj_set_flex_grow(list.container, 1);
         list.pager = box(line, LV_FLEX_FLOW_COLUMN, 6);
-        lv_obj_set_size(list.pager, 88, lv_pct(100));
+        lv_obj_set_size(list.pager, kSideButton, lv_pct(100));
         lv_obj_set_flex_align(list.pager, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
         const auto turn = [&](const char* symbol, lv_event_cb_t callback) {
             lv_obj_t* b = button(list.pager, symbol, false, nullptr);
@@ -684,7 +811,7 @@ struct UiView::Impl {
     // Shows the rows of the current page only
     void showPage(List& list) {
         lv_obj_update_layout(list.container);
-        const int perPage = std::max<int>(1, (lv_obj_get_height(list.container) + kRowGap) / (kTallRow + kRowGap));
+        const int perPage = std::max<int>(1, (lv_obj_get_height(list.container) + kRowGap) / (list.rowHeight + kRowGap));
         const int count = static_cast<int>(list.rows.size());
         const int pages = std::max(1, (count + perPage - 1) / perPage);
         list.page = std::clamp(list.page, 0, pages - 1);
@@ -709,7 +836,7 @@ struct UiView::Impl {
                 if (rows[i].active) use = static_cast<int>(i);
             }
             lv_obj_update_layout(list.container);
-            list.page = use / std::max<int>(1, (lv_obj_get_height(list.container) + kRowGap) / (kTallRow + kRowGap));
+            list.page = use / std::max<int>(1, (lv_obj_get_height(list.container) + kRowGap) / (list.rowHeight + kRowGap));
         }
         showPage(list);
     }
@@ -833,14 +960,10 @@ struct UiView::Impl {
         name("page_add_step", pageAddStep);
         name("page_remove_step", pageRemoveStep);
 
-        pageList = box(s, LV_FLEX_FLOW_COLUMN, 8);
-        lv_obj_set_size(pageList, lv_pct(100), 10);
-        lv_obj_set_flex_grow(pageList, 1);
-        lv_obj_set_scrollable(pageList, true);
-        lv_obj_set_scroll_dir(pageList, LV_DIR_VER);
-        lv_obj_set_scrollbar_mode(pageList, LV_SCROLLBAR_MODE_OFF);
-        lv_obj_set_style_pad_bottom(pageList, 16, 0);  // the last control clears the action buttons
-        name("page_list", pageList);
+        buildPagedList(s, pageList, "page_list");
+        pageList.rowHeight = kFaderHeight;
+        lv_obj_set_clickable(pageList.container, true);
+        lv_obj_add_event_cb(pageList.container, pageSwipeCallback, LV_EVENT_CLICKED, &pageList);
 
         lv_obj_t* actions = box(s, LV_FLEX_FLOW_ROW, 8);
         lv_obj_set_size(actions, lv_pct(100), LV_SIZE_CONTENT);
@@ -1008,31 +1131,26 @@ struct UiView::Impl {
         for (lv_obj_t* b : {loopButton, recordButton}) lv_obj_set_style_pad_hor(b, 12, 0);
         name("track_loop", loopButton);
         name("track_record", recordButton);
-        lv_obj_t* level = box(controls, LV_FLEX_FLOW_COLUMN, 4);
-        lv_obj_set_height(level, LV_SIZE_CONTENT);
-        lv_obj_set_flex_grow(level, 1);
-        lv_obj_t* levelHead = box(level, LV_FLEX_FLOW_ROW);
-        lv_obj_set_size(levelHead, lv_pct(100), LV_SIZE_CONTENT);
-        lv_obj_set_flex_align(levelHead, LV_FLEX_ALIGN_SPACE_BETWEEN, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
-        label(levelHead, &lv_font_montserrat_12, colors.textDim, "TRACK LEVEL");
-        trackGainLabel = label(levelHead, &lv_font_montserrat_16, colors.text);
-        trackSlider = lv_slider_create(level);
-        lv_obj_set_size(trackSlider, lv_pct(100), 18);
-        lv_obj_set_style_bg_color(trackSlider, color(colors.surfaceRaised), LV_PART_MAIN);
-        lv_obj_set_style_bg_color(trackSlider, color(colors.accent), LV_PART_INDICATOR);
-        lv_obj_set_style_bg_color(trackSlider, color(colors.text), LV_PART_KNOB);
-        lv_obj_set_style_pad_all(trackSlider, 8, LV_PART_KNOB);
-        lv_obj_add_event_cb(trackSlider, sliderCallback, LV_EVENT_VALUE_CHANGED, makeStaticHook(IntentType::TrackGain, 0));
-
-        playerStatusLabel = label(now, &lv_font_montserrat_14, colors.textDim);
-        lv_obj_set_width(playerStatusLabel, lv_pct(100));
+        playerStatusLabel = label(controls, &lv_font_montserrat_14, colors.textDim);
+        lv_obj_set_flex_grow(playerStatusLabel, 1);
+        lv_obj_set_style_max_height(playerStatusLabel, 36, 0);  // two lines at most
         lv_label_set_long_mode(playerStatusLabel, LV_LABEL_LONG_MODE_DOTS);
+
+        lv_obj_t* level = box(now, LV_FLEX_FLOW_ROW, 10);
+        lv_obj_set_size(level, lv_pct(100), LV_SIZE_CONTENT);
+        lv_obj_set_flex_align(level, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+        lv_obj_t* levelHead = box(level, LV_FLEX_FLOW_COLUMN, 2);
+        lv_obj_set_size(levelHead, 100, LV_SIZE_CONTENT);
+        label(levelHead, &lv_font_montserrat_12, colors.textDim, "TRACK LEVEL");
+        trackGainLabel = label(levelHead, &lv_font_montserrat_20, colors.text);
+        trackFader = makeFader(level, IntentType::TrackGain, -1, "track_slider");
+        lv_obj_set_width(trackFader->row, 10);
+        lv_obj_set_flex_grow(trackFader->row, 1);
         name("player_title", playerTitleLabel);
         name("player_time", playerTimeLabel);
         name("player_bar", playerBar);
         name("player_button", playerButton);
         name("player_status", playerStatusLabel);
-        name("track_slider", trackSlider);
         name("track_gain", trackGainLabel);
     }
 
@@ -1184,7 +1302,7 @@ struct UiView::Impl {
 
     // Caption and value on one line, the slider under it, the range under the slider
     lv_obj_t* sliderSection(lv_obj_t* parent, const char* caption, const char* sliderName, IntentType type, lv_obj_t** value,
-                            lv_obj_t** slider, lv_obj_t** minLabel, lv_obj_t** maxLabel) {
+                            std::unique_ptr<Fader>& fader, lv_obj_t** minLabel, lv_obj_t** maxLabel) {
         lv_obj_t* sec = box(parent, LV_FLEX_FLOW_COLUMN, 6);
         lv_obj_set_size(sec, lv_pct(100), LV_SIZE_CONTENT);
 
@@ -1194,14 +1312,7 @@ struct UiView::Impl {
         label(head, &lv_font_montserrat_12, colors.textDim, caption);
         *value = label(head, &lv_font_montserrat_28, colors.text);
 
-        *slider = lv_slider_create(sec);
-        lv_obj_set_size(*slider, lv_pct(100), 18);
-        lv_obj_set_style_bg_color(*slider, color(colors.surfaceRaised), LV_PART_MAIN);
-        lv_obj_set_style_bg_color(*slider, color(colors.accent), LV_PART_INDICATOR);
-        lv_obj_set_style_bg_color(*slider, color(colors.text), LV_PART_KNOB);
-        lv_obj_set_style_pad_all(*slider, 8, LV_PART_KNOB);
-        lv_obj_add_event_cb(*slider, sliderCallback, LV_EVENT_VALUE_CHANGED, makeStaticHook(type, 0));
-        name(sliderName, *slider);
+        fader = makeFader(sec, type, -1, sliderName);
 
         lv_obj_t* scale = box(sec, LV_FLEX_FLOW_ROW);
         lv_obj_set_size(scale, lv_pct(100), LV_SIZE_CONTENT);
@@ -1213,8 +1324,8 @@ struct UiView::Impl {
 
     void buildVolume(lv_obj_t* s) {
         lv_obj_set_style_pad_gap(s, 14, 0);
-        sliderSection(s, "INPUT GAIN", "gain_slider", IntentType::Gain, &gainValueLabel, &gainSlider, &gainMinLabel, &gainMaxLabel);
-        sliderSection(s, "OUTPUT VOLUME", "volume_slider", IntentType::Volume, &volumeBigLabel, &volumeSlider, &volumeMinLabel,
+        sliderSection(s, "INPUT GAIN", "gain_slider", IntentType::Gain, &gainValueLabel, gainFader, &gainMinLabel, &gainMaxLabel);
+        sliderSection(s, "OUTPUT VOLUME", "volume_slider", IntentType::Volume, &volumeBigLabel, volumeFader, &volumeMinLabel,
                       &volumeMaxLabel);
         name("gain_value", gainValueLabel);
         name("volume_value", volumeBigLabel);
@@ -1593,11 +1704,10 @@ struct UiView::Impl {
             for (auto it = named.begin(); it != named.end();) it = it->first.compare(0, 4, "mix_") == 0 && it->first != "mix_list" && it->first != "mix_status" ? named.erase(it) : std::next(it);
             lv_obj_clean(mixList.container);
             streamWidgets.clear();
+            mixFaders.clear();
             mixList.hooks.clear();
             for (size_t i = 0; i < v.streams.size(); ++i) {
                 const int idx = static_cast<int>(i);
-                mixList.hooks.push_back(std::make_unique<Hook>(Hook{this, IntentType::StreamGain, idx}));
-                Hook* sliderHook = mixList.hooks.back().get();
                 mixList.hooks.push_back(std::make_unique<Hook>(Hook{this, IntentType::StreamMute, idx}));
                 Hook* muteHook = mixList.hooks.back().get();
 
@@ -1618,15 +1728,8 @@ struct UiView::Impl {
                 w.gainLabel = label(head, &lv_font_montserrat_20, colors.text);
                 w.mute = button(head, "Mute", false, muteHook, &w.muteLabel);
 
-                w.slider = lv_slider_create(c);
-                lv_obj_set_size(w.slider, lv_pct(100), 18);
-                setStyle(LV_STYLE_BG_COLOR, w.slider, color(colors.surfaceRaised), LV_PART_MAIN);
-                setStyle(LV_STYLE_BG_COLOR, w.slider, color(colors.accent), LV_PART_INDICATOR);
-                setStyle(LV_STYLE_BG_COLOR, w.slider, color(colors.text), LV_PART_KNOB);
-                lv_obj_set_style_pad_all(w.slider, 8, LV_PART_KNOB);
-                lv_obj_add_event_cb(w.slider, streamSliderCallback, LV_EVENT_VALUE_CHANGED, sliderHook);
-
-                named["mix_slider_" + std::to_string(i)] = w.slider;
+                mixFaders.push_back(makeFader(c, IntentType::StreamGain, idx, "mix_slider_" + std::to_string(i)));
+                w.fader = mixFaders.back().get();
                 named["mix_mute_" + std::to_string(i)] = w.mute;
                 streamWidgets.push_back(w);
             }
@@ -1637,8 +1740,7 @@ struct UiView::Impl {
             StreamWidgets& w = streamWidgets[i];
             setText(w.gainLabel, r.gainText);
             setStyle(LV_STYLE_TEXT_COLOR, w.gainLabel, color(r.muted ? colors.error : colors.text), 0);
-            lv_slider_set_range(w.slider, static_cast<int32_t>(v.minStreamGainDb), static_cast<int32_t>(v.maxStreamGainDb));
-            if (!lv_slider_is_dragged(w.slider)) lv_slider_set_value(w.slider, static_cast<int32_t>(r.gainDb), LV_ANIM_OFF);
+            applyFader(*w.fader, static_cast<int>(v.minStreamGainDb), static_cast<int>(v.maxStreamGainDb), static_cast<int>(r.gainDb));
             setStyle(LV_STYLE_BG_COLOR, w.mute, color(r.muted ? colors.error : colors.surfaceRaised), 0);
             setStyle(LV_STYLE_TEXT_COLOR, w.muteLabel, color(r.muted ? colors.accentText : colors.text), 0);
         }
@@ -1732,44 +1834,56 @@ struct UiView::Impl {
             for (auto it = named.begin(); it != named.end();) {
                 it = it->first.compare(0, 12, "page_slider_") == 0 || it->first == "page_more" || it->first == "page_tap" ? named.erase(it) : std::next(it);
             }
-            lv_obj_clean(pageList);
+            lv_obj_clean(pageList.container);
+            pageList.rows.clear();
+            if (pageList.pageKey != std::to_string(idx) + e.name) pageList.page = 0;  // another effect; more settings or steps stay on the page
+            pageList.pageKey = std::to_string(idx) + e.name;
             pageParams.clear();
+            pageFaders.clear();
             pageHooks.clear();
             for (size_t p = 0; p < e.params.size(); ++p) {
                 ParamWidgets pw;
-                lv_obj_t* line = box(pageList, LV_FLEX_FLOW_ROW);
-                lv_obj_set_size(line, lv_pct(100), LV_SIZE_CONTENT);
-                lv_obj_set_flex_align(line, LV_FLEX_ALIGN_SPACE_BETWEEN, LV_FLEX_ALIGN_END, LV_FLEX_ALIGN_CENTER);
-                label(line, &lv_font_montserrat_14, colors.textDim, e.params[p].name.c_str());
+                lv_obj_t* line = box(pageList.container, LV_FLEX_FLOW_ROW, 8);
+                lv_obj_set_size(line, lv_pct(100), kFaderHeight);
+                RowWidgets row;
+                row.box = line;
+                pageList.rows.push_back(row);
+                lv_obj_set_flex_align(line, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+                lv_obj_t* head = box(line, LV_FLEX_FLOW_COLUMN, 2);
+                lv_obj_set_size(head, 124, LV_SIZE_CONTENT);
+                lv_obj_t* title = label(head, &lv_font_montserrat_14, colors.textDim, e.params[p].name.c_str());
+                lv_obj_set_width(title, lv_pct(100));
+                lv_label_set_long_mode(title, LV_LABEL_LONG_MODE_DOTS);
+                pw.value = label(head, &lv_font_montserrat_16, colors.text);
                 if (e.params[p].tap) {
                     // It counts when the finger lands, not when it leaves
                     pageHooks.push_back(std::make_unique<Hook>(Hook{this, IntentType::TempoTap, idx}));
                     lv_obj_t* tap = button(line, "Tap", false, pageHooks.back().get());
                     lv_obj_remove_event_cb(tap, clickCallback);
                     lv_obj_add_event_cb(tap, clickCallback, LV_EVENT_PRESSED, pageHooks.back().get());
-                    lv_obj_set_style_pad_hor(tap, 40, 0);
+                    lv_obj_set_height(tap, kFaderHeight);
+                    lv_obj_set_style_pad_hor(tap, 28, 0);
                     named["page_tap"] = tap;
                 }
-                pw.value = label(line, &lv_font_montserrat_16, colors.text);
-                pageHooks.push_back(std::make_unique<Hook>(Hook{this, IntentType::EffectParam, idx * 32 + static_cast<int>(p)}));
-                pw.slider = lv_slider_create(pageList);
-                lv_obj_set_size(pw.slider, lv_pct(96), 18);
-                setStyle(LV_STYLE_BG_COLOR, pw.slider, color(colors.surfaceRaised), LV_PART_MAIN);
-                setStyle(LV_STYLE_BG_COLOR, pw.slider, color(colors.accent), LV_PART_INDICATOR);
-                setStyle(LV_STYLE_BG_COLOR, pw.slider, color(colors.text), LV_PART_KNOB);
-                lv_obj_set_style_pad_all(pw.slider, 8, LV_PART_KNOB);
-                lv_slider_set_range(pw.slider, 0, sliderSteps(e.params[p]));
-                lv_obj_add_event_cb(pw.slider, effectSliderCallback, LV_EVENT_VALUE_CHANGED, pageHooks.back().get());
-                named["page_slider_" + std::to_string(p)] = pw.slider;
+                pageFaders.push_back(makeFader(line, IntentType::EffectParam, idx * 32 + static_cast<int>(p), "page_slider_" + std::to_string(p)));
+                pw.fader = pageFaders.back().get();
+                pw.fader->list = &pageList;
+                lv_obj_set_width(pw.fader->row, 10);
+                lv_obj_set_flex_grow(pw.fader->row, 1);
                 pageParams.push_back(pw);
             }
             if (!e.moreText.empty()) {
                 pageHooks.push_back(std::make_unique<Hook>(Hook{this, IntentType::EffectDetails, idx}));
-                lv_obj_t* b = button(pageList, e.moreText.c_str(), false, pageHooks.back().get());
+                lv_obj_t* b = button(pageList.container, e.moreText.c_str(), false, pageHooks.back().get());
                 lv_obj_set_style_pad_ver(b, 8, 0);
+                lv_obj_set_height(b, kFaderHeight);
+                lv_obj_remove_event_cb(b, clickCallback);
+                lv_obj_add_event_cb(b, pagedRowCallback, LV_EVENT_CLICKED, pageHooks.back().get());
+                RowWidgets row;
+                row.box = b;
+                pageList.rows.push_back(row);
                 named["page_more"] = b;
             }
-            lv_obj_scroll_to_y(pageList, 0, LV_ANIM_OFF);
         }
         setText(pageTitleLabel, v.pageTitle);
         pageSwitchHook->value = idx;
@@ -1784,9 +1898,7 @@ struct UiView::Impl {
             const EffectParamRow& r = e.params[p];
             setText(pageParams[p].value, r.valueText);
             setStyle(LV_STYLE_TEXT_COLOR, pageParams[p].value, color(off || r.idle ? colors.textDim : colors.text), 0);
-            if (!lv_slider_is_dragged(pageParams[p].slider)) {
-                lv_slider_set_value(pageParams[p].slider, static_cast<int32_t>(std::lround((r.value - r.min) / r.step)), LV_ANIM_OFF);
-            }
+            applyFader(*pageParams[p].fader, 0, sliderSteps(r), static_cast<int>(std::lround((r.value - r.min) / r.step)));
         }
         lv_obj_set_hidden(pageStepsBar, !e.hasSteps);
         setText(pageStepsLabel, e.stepsText);
@@ -1798,6 +1910,7 @@ struct UiView::Impl {
         else lv_obj_add_state(pageRemoveStep, LV_STATE_DISABLED);
         lv_obj_set_hidden(pageTypeButton, !v.pageCanChangeType);
         lv_obj_set_hidden(pageRemoveButton, !v.pageCanRemove);
+        showPage(pageList);
     }
 
     void applyEffectPicker(const ViewModel& v) {
@@ -1964,8 +2077,7 @@ struct UiView::Impl {
         setText(playerStatusLabel, v.playerStatus);
         setStyle(LV_STYLE_TEXT_COLOR, playerStatusLabel, color(severityColor(v.playerStatusSeverity)), 0);
         setText(trackGainLabel, v.trackGainText);
-        lv_slider_set_range(trackSlider, static_cast<int32_t>(v.minStreamGainDb), static_cast<int32_t>(v.maxStreamGainDb));
-        if (!lv_slider_is_dragged(trackSlider)) lv_slider_set_value(trackSlider, static_cast<int32_t>(v.trackGainDb), LV_ANIM_OFF);
+        applyFader(*trackFader, static_cast<int>(v.minStreamGainDb), static_cast<int>(v.maxStreamGainDb), static_cast<int>(v.trackGainDb));
 
         applyTuner(v);
         applyMix(v);
@@ -1988,14 +2100,12 @@ struct UiView::Impl {
         setStyle(LV_STYLE_TEXT_COLOR, updateLabel, color(v.updateSeverity == Severity::Neutral ? colors.text : severityColor(v.updateSeverity)), 0);
 
         setText(gainValueLabel, v.inputGainText);
-        lv_slider_set_range(gainSlider, static_cast<int32_t>(v.minGainDb), static_cast<int32_t>(v.maxGainDb));
-        if (!lv_slider_is_dragged(gainSlider)) lv_slider_set_value(gainSlider, static_cast<int32_t>(v.inputGainDb), LV_ANIM_OFF);
+        applyFader(*gainFader, static_cast<int>(v.minGainDb), static_cast<int>(v.maxGainDb), static_cast<int>(v.inputGainDb));
         setText(gainMinLabel, std::to_string(static_cast<int>(v.minGainDb)) + " dB");
         setText(gainMaxLabel, "+" + std::to_string(static_cast<int>(v.maxGainDb)) + " dB");
 
         setText(volumeBigLabel, v.volumeText);
-        lv_slider_set_range(volumeSlider, static_cast<int32_t>(v.minVolumeDb), static_cast<int32_t>(v.maxVolumeDb));
-        if (!lv_slider_is_dragged(volumeSlider)) lv_slider_set_value(volumeSlider, static_cast<int32_t>(v.volumeDb), LV_ANIM_OFF);
+        applyFader(*volumeFader, static_cast<int>(v.minVolumeDb), static_cast<int>(v.maxVolumeDb), static_cast<int>(v.volumeDb));
         setText(volumeMinLabel, std::to_string(static_cast<int>(v.minVolumeDb)) + " dB");
         setText(volumeMaxLabel, "+" + std::to_string(static_cast<int>(v.maxVolumeDb)) + " dB");
         if (v.muted) lv_obj_add_state(muteSwitch, LV_STATE_CHECKED);

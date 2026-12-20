@@ -154,8 +154,9 @@ private:
     void closeTuner();
     // Submits the command; the success text is built only if the device accepted it
     // `failureText` replaces the generic message of a Failed command when given
+    // `quiet`: no message when it worked (a level: its value is on screen, and the message covered the controls)
     void send(const domain::Command& command, const std::function<std::string()>& successText,
-              const std::function<std::string()>& failureText = nullptr);
+              const std::function<std::string()>& failureText = nullptr, bool quiet = false);
     void notify(const std::string& text, Severity severity);
 
     IUiBackend& backend_;

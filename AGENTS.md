@@ -1199,6 +1199,13 @@ not run: no Rosetta on the development Mac).
   show whole pages (`buildPagedList`: up and down buttons, or a finger that slides 40 pixels), so a page costs one redraw where
   a scroll redraws the list at every frame, too slow on the pedal, above all in a room. A finger may slip 24 pixels before
   a touch becomes a scroll elsewhere (`kScrollLimit`). The sizes and distances are ASSUMED (to be confirmed by use).
+- Levels and settings (`Fader` in `ui_view.cpp`: Volume, track level, Mix, every effect and amp setting): a minus and a plus
+  button, one step a touch and repeated while held, around a slider that moves by as much as the finger slides sideways, from
+  where it was: the knob never jumps to the finger, so a touch on it changes nothing. The first direction of a touch decides (10
+  pixels, ASSUMED): one that goes up or down first never changes a setting. A value set this way shows no message (it covered
+  the controls), unless it was limited or refused. The seek bar of the player still goes where it is touched.
+- The settings of an effect are pages too (rows of 44 pixels, same up and down buttons, or a slide of 40 pixels anywhere on them,
+  the minus and plus buttons included); More settings and Add step stay on the page shown.
 - A preset is chosen, then applied with the Activate button shown in its own row; the title line warns when unsaved edits
   would be lost; touching the active preset drops the choice.
 - No header bar: the screens use the whole height above the tabs; the connection shows on Home (network card) and Rooms, the

@@ -197,7 +197,7 @@ TEST_CASE("input gain is sent in whole dB with its own limits") {
     CHECK(backend.last.type == CommandType::SetGain);
     CHECK(backend.last.value == doctest::Approx(5.0f));
     CHECK(p.view().inputGainText == "+5 dB");
-    CHECK(p.view().message == "Input gain +5 dB");
+    CHECK(p.view().message.empty());  // the value on screen tells
     CHECK(p.view().volumeText == "-12 dB");  // the output volume is a separate setting
 
     p.setInputGainDb(5.0f);  // already there
@@ -335,7 +335,7 @@ TEST_CASE("the mix controls send stream commands and report what the device kept
     CHECK(backend.last.type == CommandType::SetStreamGain);
     CHECK(backend.last.streamId == 2);
     CHECK(p.view().streams[1].gainDb == -12.0f);
-    CHECK(p.view().message == "Bass -12 dB");
+    CHECK(p.view().message.empty());  // the value on screen tells
 
     const int submitted = backend.submitted;
     p.setStreamGainDb(1, -12.0f);  // same value: nothing is sent
@@ -512,7 +512,7 @@ TEST_CASE("an effect parameter is snapped to its step and clamped") {
     CHECK(backend.last.param == 1);
     CHECK(backend.last.value == 240.0f);
     CHECK(p.view().effects[kGate].params[1].valueText == "240 ms");
-    CHECK(p.view().message == "Noise gate Release 240 ms");
+    CHECK(p.view().message.empty());  // the value on screen tells
 
     p.setEffectParam(kOutput, 0, 500.0f);
     CHECK(backend.last.value == 12.0f);
@@ -548,7 +548,7 @@ TEST_CASE("an amp with knobs shows its main ones and opens the others on request
     CHECK(backend.last.param == 0);
     CHECK(backend.last.value == doctest::Approx(7.3f));
     CHECK(p.view().effects[kAmp].params[0].valueText == "7.3");
-    CHECK(p.view().message == "Amp Gain 7.3");
+    CHECK(p.view().message.empty());  // the value on screen tells
     CHECK(p.view().presetModified);
     p.setEffectParam(kAmp, 5, 4.3f);  // the volume moves by half dB
     CHECK(backend.last.value == 4.5f);
@@ -957,7 +957,7 @@ TEST_CASE("the track level is its own stream and stays out of the mix") {
     CHECK(backend.last.type == CommandType::SetStreamGain);
     CHECK(backend.last.streamId == domain::kTrackStreamId);
     CHECK(p.view().trackGainDb == -12.0f);
-    CHECK(p.view().message == "Track level -12 dB");
+    CHECK(p.view().message.empty());  // the value on screen tells
     const int submitted = backend.submitted;
     p.setTrackGainDb(-12.0f);
     CHECK(backend.submitted == submitted);

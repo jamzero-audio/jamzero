@@ -1003,11 +1003,14 @@ void UiPresenter::notify(const std::string& text, Severity severity) {
 }
 
 void UiPresenter::send(const domain::Command& command, const std::function<std::string()>& successText,
-                       const std::function<std::string()>& failureText) {
+                       const std::function<std::string()>& failureText, bool quiet) {
     const CommandStatus status = backend_.submit(command);
     const std::string text = isAccepted(status) ? successText() : std::string();
     switch (status) {
-        case CommandStatus::Ok: notify(text, Severity::Ok); break;
+        case CommandStatus::Ok:
+            if (quiet) message_.clear();
+            else notify(text, Severity::Ok);
+            break;
         case CommandStatus::Clamped: notify(text + " (limited)", Severity::Warning); break;
         case CommandStatus::InvalidArgument: notify("Invalid value", Severity::Error); break;
         case CommandStatus::UnknownStream: notify("Unknown stream", Severity::Error); break;
@@ -1287,13 +1290,13 @@ void UiPresenter::setVolumeDb(float db) {
     const float rounded = std::round(db);
     if (rounded == backend_.state()->volumeDb) return;
     // The message states what the device ended up with, which differs from the request when it was limited
-    send(domain::Command::setVolume(rounded), [&] { return "Volume " + volumeText(backend_.state()->volumeDb, false); });
+    send(domain::Command::setVolume(rounded), [&] { return "Volume " + volumeText(backend_.state()->volumeDb, false); }, nullptr, true);
 }
 
 void UiPresenter::setInputGainDb(float db) {
     const float rounded = std::round(db);
     if (rounded == backend_.state()->inputGainDb) return;
-    send(domain::Command::setGain(rounded), [&] { return "Input gain " + gainText(backend_.state()->inputGainDb); });
+    send(domain::Command::setGain(rounded), [&] { return "Input gain " + gainText(backend_.state()->inputGainDb); }, nullptr, true);
 }
 
 void UiPresenter::setMuted(bool muted) {
@@ -1312,7 +1315,7 @@ void UiPresenter::setStreamGainDb(int row, float db) {
     send(domain::Command::setStreamGain(id, rounded), [&] {
         const domain::StreamState* now = backend_.state()->findStream(id);
         return name + " " + gainText(now ? now->gainDb : rounded);
-    });
+    }, nullptr, true);
 }
 
 void UiPresenter::setStreamMuted(int row, bool muted) {
@@ -1438,7 +1441,7 @@ void UiPresenter::setTrackGainDb(float db) {
     send(domain::Command::setStreamGain(domain::kTrackStreamId, rounded), [&] {
         const domain::StreamState* now = backend_.state()->findStream(domain::kTrackStreamId);
         return "Track level " + gainText(now ? now->gainDb : rounded);
-    });
+    }, nullptr, true);
 }
 
 void UiPresenter::setEffectEnabled(int effect, bool enabled) {
@@ -1473,7 +1476,7 @@ void UiPresenter::setEffectParam(int effect, int param, float value) {
     send(domain::Command::setEffectParam(effect, param, target), [&] {
         const auto now = backend_.state();
         return label + " " + paramText(now->effects[static_cast<size_t>(effect)].params[static_cast<size_t>(param)]);
-    });
+    }, nullptr, true);
 }
 
 void UiPresenter::tapTempo(int effect) {

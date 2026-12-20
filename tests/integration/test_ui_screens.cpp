@@ -197,11 +197,12 @@ TEST_CASE("touching a preset selects it and the Activate button applies it") {
     CHECK(h.presenter.view().presetName == "Crunch");
 }
 
-TEST_CASE("Cancel drops the choice and sends nothing") {
+TEST_CASE("touching the active preset drops the choice and sends nothing") {
     Harness h;
     h.tap("nav_presets");
     h.tap("preset_row_3");
-    h.tap("preset_cancel");
+    CHECK(h.presenter.view().confirmVisible);
+    h.tap("preset_row_0");
     CHECK_FALSE(h.presenter.view().confirmVisible);
     CHECK(h.backend.submitted == 0);
 }
@@ -290,30 +291,70 @@ TEST_CASE("feedback is shown after a command and goes away by itself") {
     CHECK(h.presenter.view().message.empty());
 }
 
-TEST_CASE("many presets scroll and every row can still be reached") {
+TEST_CASE("many presets are shown page by page and every row can be reached") {
     domain::DeviceState s = testing::makeUiDeviceState();
     s.presets.clear();
     for (int i = 0; i < 20; ++i) s.presets.push_back({"p" + std::to_string(i), "Preset " + std::to_string(i + 1), ""});
+    s.presetIndex = 9;
     Harness h({}, s);
     h.tap("nav_presets");
-    int x = 0, y = 0, w = 0, hgt = 0;
-    REQUIRE(h.view.widgetBounds("preset_list", x, y, w, hgt));
+    h.step(50);
+    checkScreenshot(h.view, "presets_pages");
+    // Opens on the page of the active preset
+    CHECK(h.view.widgetShown("preset_row_9"));
+    CHECK_FALSE(h.view.widgetShown("preset_row_0"));
 
-    // Drag the list up like a finger would
-    const int cx = x + w / 2;
-    h.view.setPointer(cx, y + hgt - 20, true);
+    // Every page down to the last row, each with whole rows on the list
+    for (int i = 0; i < 10; ++i) h.tap("preset_list_down");
+    CHECK(h.view.widgetShown("preset_row_19"));
+    for (int i = 0; i < 10; ++i) h.tap("preset_list_up");
+    CHECK(h.view.widgetShown("preset_row_0"));
+    CHECK(h.backend.submitted == 0);
+    CHECK_FALSE(h.presenter.view().confirmVisible);
+
+    // A finger that slides up turns one page, however few frames the screen draws, and chooses nothing
+    int x = 0, y = 0;
+    REQUIRE(h.center("preset_row_2", x, y));
+    h.view.setPointer(x, y, true);
+    h.step(10);
+    h.view.setPointer(x, y - 120, true);
+    h.view.setPointer(x, y - 120, false);
     h.step(60);
-    for (int py = y + hgt - 20; py > y + 20; py -= 15) {
-        h.view.setPointer(cx, py, true);
-        h.step(20);
-    }
-    h.view.setPointer(cx, y + 20, false);
-    h.step(300);
-    CHECK(h.backend.submitted == 0);  // scrolling is not a tap
+    CHECK_FALSE(h.view.widgetShown("preset_row_4"));  // five on a page
+    CHECK(h.view.widgetShown("preset_row_5"));
+    CHECK(h.view.widgetShown("preset_row_9"));
+    CHECK_FALSE(h.presenter.view().confirmVisible);
 
-    int rx = 0, ry = 0, rw = 0, rh = 0;
-    REQUIRE(h.view.widgetBounds("preset_row_0", rx, ry, rw, rh));
-    CHECK(ry < y);  // the first rows moved out of view
+    // The page stays while a row is chosen, and the chosen one is applied
+    h.tap("preset_row_6");
+    CHECK(h.view.widgetShown("preset_row_5"));
+    h.tap("preset_confirm");
+    CHECK(h.backend.device().snapshot()->presetIndex == 6);
+    CHECK(h.view.widgetShown("preset_row_5"));
+}
+
+TEST_CASE("a finger that slips still touches the row it landed on") {
+    Harness h;
+    h.tap("nav_presets");
+    int x = 0, y = 0;
+    REQUIRE(h.center("preset_row_1", x, y));
+    h.view.setPointer(x, y, true);
+    h.step(40);
+    h.view.setPointer(x + 5, y + 22, true);
+    h.step(40);
+    h.view.setPointer(x + 5, y + 22, false);
+    h.step(60);
+    CHECK(h.presenter.view().confirmText == "Activate Crunch?");
+}
+
+TEST_CASE("the file line of an amp opens the library wherever it is touched") {
+    Harness h({}, testing::makeUiLibraryState());
+    h.tap("nav_effects");
+    h.tap("block_3");
+    int x = 0, y = 0, w = 0, hgt = 0;
+    REQUIRE(h.view.widgetBounds("page_file_line", x, y, w, hgt));
+    h.tapAt(x + 60, y + hgt / 2);
+    CHECK(h.presenter.view().screen == Screen::Library);
 }
 
 TEST_CASE("the audio mode shows the mix tab and its controls work by touch") {

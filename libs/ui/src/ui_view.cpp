@@ -24,7 +24,7 @@ constexpr Palette kDark = {0x0E1116, 0x1A1F27, 0x2A323E, 0xE8ECF1, 0x8A94A3, 0x3
 constexpr Palette kLight = {0xF2F4F7, 0xFFFFFF, 0xDDE3EA, 0x14181F, 0x5C6675, 0x1F7AE0, 0xFFFFFF, 0x1E9E52, 0xC98A00, 0xCC3B33};
 
 enum class IntentType : uint8_t {
-    Screen, PresetRow, PresetConfirm, PresetCancel, Room, Volume, Gain, Mute, Mode, StreamGain, StreamMute,
+    Screen, PresetRow, PresetConfirm, Room, Volume, Gain, Mute, Mode, StreamGain, StreamMute,
     EffectToggle, EffectParam, EffectType, EffectDetails, PresetRevert, SaveOverwriteAsk, SaveCloneAsk, SaveConfirm, SaveCancel, CloneText,
     TrackRow, TrackToggle, TrackGain, TrackSeek, TrackLoop, TrackRecord, TrackRename, TrackDelete, PresetFolderOpen, LibraryOpen, LibraryRow, LibraryClose, LibraryFolderOpen,
     AudioOpen, AudioTab, AudioRow, AudioChannel, AudioClose,
@@ -56,6 +56,7 @@ struct UiView::Impl {
         lv_obj_t* box = nullptr;
         lv_obj_t* text = nullptr;
         lv_obj_t* detail = nullptr;
+        lv_obj_t* action = nullptr;  // the Activate button of a preset, shown in the chosen row
     };
 
     // A scrollable list that is rebuilt only when its row texts change; other changes restyle the rows in place
@@ -64,6 +65,15 @@ struct UiView::Impl {
         std::string signature;
         std::vector<RowWidgets> rows;
         std::vector<std::unique_ptr<Hook>> hooks;
+        // A paged list shows whole pages instead of scrolling: one redraw per page, where a scroll on the pedal redraws the
+        // list at every frame (slow, and slower still in a room)
+        Impl* impl = nullptr;
+        lv_obj_t* pager = nullptr;
+        lv_obj_t* pageUp = nullptr;
+        lv_obj_t* pageDown = nullptr;
+        lv_obj_t* pageLabel = nullptr;
+        std::string pageKey;  // what the list shows; another one opens on the page of the row in use
+        int page = 0;
     };
 
     UiPresenter& presenter;
@@ -120,8 +130,7 @@ struct UiView::Impl {
     lv_obj_t* presetFolderLabel = nullptr;
     lv_obj_t* presetFolderButton = nullptr;
     List presetList;
-    lv_obj_t* confirmBar = nullptr;
-    lv_obj_t* confirmLabel = nullptr;
+    std::unique_ptr<Hook> confirmHook;  // of every Activate button
     List roomList;
     lv_obj_t* roomStatusLabel = nullptr;
     SaveDialog keyboardDialog = SaveDialog::None;  // the text dialog the keyboard is set up for
@@ -279,6 +288,12 @@ struct UiView::Impl {
     lv_obj_t* toastLabel = nullptr;
 
     static constexpr int32_t kNavHeight = 72;
+    // The panel has 11 pixels per millimetre: the rows of the paged lists are 5.5 mm high, five on the Presets screen
+    static constexpr int32_t kTallRow = 62;
+    static constexpr int32_t kRowGap = 6;
+    static constexpr int32_t kBarReach = 10;  // how far around a small control of a title line a touch still counts
+    static constexpr int kSwipe = 40;
+    static constexpr int32_t kScrollLimit = 24;  // how far a finger moves before a touch becomes a scroll (LVGL's 10 is under 1 mm)
     // LVGL is one per process: views share it, each with its own display and pointer (several plugin editors in one host)
     static int instances;
     static uint32_t tickMs;  // LVGL's clock: advanced by update() (one view), or the wall clock (UiConfig::realTimeClock)
@@ -315,6 +330,29 @@ struct UiView::Impl {
     static void clickCallback(lv_event_t* e) {
         auto* hook = static_cast<Hook*>(lv_event_get_user_data(e));
         hook->impl->queue(hook->type, hook->value);
+    }
+
+    // A touch on a row of a paged list; a finger that slid up or down turns the page instead
+    static void pagedRowCallback(lv_event_t* e) {
+        Impl* self = static_cast<Hook*>(lv_event_get_user_data(e))->impl;
+        const int moved = self->pointerY - self->pressY;
+        if (std::abs(moved) < kSwipe) {
+            clickCallback(e);
+            return;
+        }
+        for (List* list : {&self->presetList, &self->libraryList, &self->pickerList}) {
+            if (lv_obj_get_parent(lv_event_get_target_obj(e)) == list->container) self->turnPage(*list, moved < 0 ? 1 : -1);
+        }
+    }
+
+    static void pageUpCallback(lv_event_t* e) {
+        auto* list = static_cast<List*>(lv_event_get_user_data(e));
+        list->impl->turnPage(*list, -1);
+    }
+
+    static void pageDownCallback(lv_event_t* e) {
+        auto* list = static_cast<List*>(lv_event_get_user_data(e));
+        list->impl->turnPage(*list, 1);
     }
 
     static void sliderCallback(lv_event_t* e) {
@@ -501,6 +539,13 @@ struct UiView::Impl {
 
     void name(const std::string& n, lv_obj_t* o) { named[n] = o; }
 
+    // The Back button at the start of a title line
+    lv_obj_t* backButton(lv_obj_t* bar, IntentType type) {
+        lv_obj_t* b = button(bar, LV_SYMBOL_LEFT, false, makeStaticHook(type, 0));
+        lv_obj_set_ext_click_area(b, kBarReach);
+        return b;
+    }
+
     // --- Build ---
     void build() {
         const int32_t w = static_cast<int32_t>(config.width);
@@ -601,6 +646,74 @@ struct UiView::Impl {
         name(listName, list.container);
     }
 
+    // A list shown page by page, with large up and down buttons on its right when there is more than one
+    void buildPagedList(lv_obj_t* s, List& list, const std::string& listName) {
+        lv_obj_set_style_pad_all(s, 12, 0);
+        lv_obj_t* line = box(s, LV_FLEX_FLOW_ROW, 10);
+        lv_obj_set_size(line, lv_pct(100), 10);
+        lv_obj_set_flex_grow(line, 1);
+        list.impl = this;
+        list.container = box(line, LV_FLEX_FLOW_COLUMN, kRowGap);
+        lv_obj_set_size(list.container, 10, lv_pct(100));
+        lv_obj_set_flex_grow(list.container, 1);
+        list.pager = box(line, LV_FLEX_FLOW_COLUMN, 6);
+        lv_obj_set_size(list.pager, 88, lv_pct(100));
+        lv_obj_set_flex_align(list.pager, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+        const auto turn = [&](const char* symbol, lv_event_cb_t callback) {
+            lv_obj_t* b = button(list.pager, symbol, false, nullptr);
+            lv_obj_remove_event_cb(b, clickCallback);
+            lv_obj_add_event_cb(b, callback, LV_EVENT_CLICKED, &list);
+            lv_obj_set_style_text_font(lv_obj_get_child(b, 0), &lv_font_montserrat_28, 0);
+            lv_obj_set_width(b, lv_pct(100));
+            lv_obj_set_flex_grow(b, 1);
+            return b;
+        };
+        list.pageUp = turn(LV_SYMBOL_UP, pageUpCallback);
+        list.pageLabel = label(list.pager, &lv_font_montserrat_16, colors.textDim);
+        list.pageDown = turn(LV_SYMBOL_DOWN, pageDownCallback);
+        name(listName, list.container);
+        name(listName + "_up", list.pageUp);
+        name(listName + "_down", list.pageDown);
+    }
+
+    void turnPage(List& list, int by) {
+        list.page += by;
+        showPage(list);
+    }
+
+    // Shows the rows of the current page only
+    void showPage(List& list) {
+        lv_obj_update_layout(list.container);
+        const int perPage = std::max<int>(1, (lv_obj_get_height(list.container) + kRowGap) / (kTallRow + kRowGap));
+        const int count = static_cast<int>(list.rows.size());
+        const int pages = std::max(1, (count + perPage - 1) / perPage);
+        list.page = std::clamp(list.page, 0, pages - 1);
+        for (int i = 0; i < count; ++i) lv_obj_set_hidden(list.rows[static_cast<size_t>(i)].box, i / perPage != list.page);
+        lv_obj_set_hidden(list.pager, pages < 2);
+        setText(list.pageLabel, std::to_string(list.page + 1) + " / " + std::to_string(pages));
+        const auto enable = [](lv_obj_t* b, bool on) {
+            if (on) lv_obj_remove_state(b, LV_STATE_DISABLED);
+            else lv_obj_add_state(b, LV_STATE_DISABLED);
+        };
+        enable(list.pageUp, list.page > 0);
+        enable(list.pageDown, list.page < pages - 1);
+    }
+
+    // Opens on the page of the row in use when the list shows something else than before (`key`), else stays where it is
+    void applyPagedList(List& list, const std::vector<Row>& rows, IntentType type, const std::string& prefix, const std::string& key) {
+        applyList(list, rows, type, prefix, false, true);
+        if (key != list.pageKey) {
+            list.pageKey = key;
+            int use = 0;
+            for (size_t i = 0; i < rows.size(); ++i) {
+                if (rows[i].active) use = static_cast<int>(i);
+            }
+            lv_obj_update_layout(list.container);
+            list.page = use / std::max<int>(1, (lv_obj_get_height(list.container) + kRowGap) / (kTallRow + kRowGap));
+        }
+        showPage(list);
+    }
+
     // A title line with a folder button on its right (the button opens the folder in the computer's file browser)
     lv_obj_t* folderBar(lv_obj_t* s, lv_obj_t** titleOut, Hook* hook, lv_obj_t** buttonOut) {
         lv_obj_t* bar = box(s, LV_FLEX_FLOW_ROW, 8);
@@ -620,16 +733,7 @@ struct UiView::Impl {
         folderBar(s, &presetFolderLabel, makeStaticHook(IntentType::PresetFolderOpen, 0), &presetFolderButton);
         name("preset_folder", presetFolderLabel);
         name("presets_open_folder", presetFolderButton);
-        buildListScreen(s, presetList, "preset_list");
-        confirmBar = card(s);
-        lv_obj_set_size(confirmBar, lv_pct(100), LV_SIZE_CONTENT);
-        lv_obj_set_style_bg_color(confirmBar, color(colors.surfaceRaised), 0);
-        confirmLabel = label(confirmBar, &lv_font_montserrat_20, colors.text);
-        lv_obj_set_flex_grow(confirmLabel, 1);
-        lv_label_set_long_mode(confirmLabel, LV_LABEL_LONG_MODE_DOTS);
-        name("preset_confirm_text", confirmLabel);
-        name("preset_cancel", button(confirmBar, "Cancel", false, makeStaticHook(IntentType::PresetCancel, 0)));
-        name("preset_confirm", button(confirmBar, "Activate", true, makeStaticHook(IntentType::PresetConfirm, 0)));
+        buildPagedList(s, presetList, "preset_list");
     }
 
     // Preset name and the save bar on top, the chain under it in two lines (before the amp, the amp and after), the move bar last
@@ -683,12 +787,13 @@ struct UiView::Impl {
         lv_obj_t* bar = box(s, LV_FLEX_FLOW_ROW, 10);
         lv_obj_set_size(bar, lv_pct(100), LV_SIZE_CONTENT);
         lv_obj_set_flex_align(bar, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
-        name("page_back", button(bar, LV_SYMBOL_LEFT, false, makeStaticHook(IntentType::PageBack, 0)));
+        name("page_back", backButton(bar, IntentType::PageBack));
         pageTitleLabel = label(bar, &lv_font_montserrat_20, colors.text);
         lv_obj_set_flex_grow(pageTitleLabel, 1);
         lv_label_set_long_mode(pageTitleLabel, LV_LABEL_LONG_MODE_DOTS);
         pageSwitchHook = std::make_unique<Hook>(Hook{this, IntentType::EffectToggle, 0});
         pageSwitch = lv_switch_create(bar);
+        lv_obj_set_ext_click_area(pageSwitch, kBarReach);
         lv_obj_set_style_anim_duration(pageSwitch, 0, 0);
         lv_obj_set_style_bg_color(pageSwitch, color(colors.surfaceRaised), LV_PART_MAIN);
         lv_obj_set_style_bg_color(pageSwitch, color(colors.accent), LV_PART_INDICATOR | LV_STATE_CHECKED);
@@ -697,9 +802,11 @@ struct UiView::Impl {
         name("page_title", pageTitleLabel);
         name("page_switch", pageSwitch);
 
+        // The whole line opens the library, not only its button
         pageFileLine = card(s);
         lv_obj_set_width(pageFileLine, lv_pct(100));
         lv_obj_set_style_pad_ver(pageFileLine, 8, 0);
+        lv_obj_set_clickable(pageFileLine, true);
         label(pageFileLine, &lv_font_montserrat_14, colors.textDim, LV_SYMBOL_FILE);
         pageFileLabel = label(pageFileLine, &lv_font_montserrat_16, colors.text);
         lv_obj_set_flex_grow(pageFileLabel, 1);
@@ -707,7 +814,9 @@ struct UiView::Impl {
         pageFileHook = std::make_unique<Hook>(Hook{this, IntentType::LibraryOpen, 0});
         lv_obj_t* change = button(pageFileLine, "Change", false, pageFileHook.get());
         lv_obj_set_style_pad_ver(change, 8, 0);
+        lv_obj_add_event_cb(pageFileLine, clickCallback, LV_EVENT_CLICKED, pageFileHook.get());
         name("page_file", change);
+        name("page_file_line", pageFileLine);
 
         // A sequencer's steps: how many, and one more or less at the end
         pageStepsBar = card(s);
@@ -748,14 +857,14 @@ struct UiView::Impl {
         lv_obj_t* bar = box(s, LV_FLEX_FLOW_ROW, 10);
         lv_obj_set_size(bar, lv_pct(100), LV_SIZE_CONTENT);
         lv_obj_set_flex_align(bar, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
-        name("picker_back", button(bar, LV_SYMBOL_LEFT, false, makeStaticHook(IntentType::PickerBack, 0)));
+        name("picker_back", backButton(bar, IntentType::PickerBack));
         pickerTitleLabel = label(bar, &lv_font_montserrat_20, colors.text);
         lv_obj_set_flex_grow(pickerTitleLabel, 1);
         lv_label_set_long_mode(pickerTitleLabel, LV_LABEL_LONG_MODE_DOTS);
         name("picker_title", pickerTitleLabel);
         pickerCategoryLine = box(s, LV_FLEX_FLOW_ROW, 8);
         lv_obj_set_size(pickerCategoryLine, lv_pct(100), LV_SIZE_CONTENT);
-        buildListScreen(s, pickerList, "picker_list");
+        buildPagedList(s, pickerList, "picker_list");
         lv_obj_set_style_pad_all(s, 12, 0);
     }
 
@@ -763,7 +872,7 @@ struct UiView::Impl {
     void buildLibrary(lv_obj_t* s) {
         lv_obj_set_style_pad_all(s, 12, 0);
         lv_obj_t* bar = folderBar(s, &libraryTitleLabel, makeStaticHook(IntentType::LibraryFolderOpen, 0), &libraryFolderButton);
-        lv_obj_move_to_index(button(bar, LV_SYMBOL_LEFT, false, makeStaticHook(IntentType::LibraryClose, 0)), 0);
+        lv_obj_move_to_index(backButton(bar, IntentType::LibraryClose), 0);
         libraryPathLabel = label(s, &lv_font_montserrat_14, colors.textDim);
         libraryHintLabel = label(s, &lv_font_montserrat_16, colors.warning);
         lv_obj_set_width(libraryHintLabel, lv_pct(100));
@@ -772,7 +881,7 @@ struct UiView::Impl {
         name("library_path", libraryPathLabel);
         name("library_hint", libraryHintLabel);
         name("library_open_folder", libraryFolderButton);
-        buildListScreen(s, libraryList, "library_list");
+        buildPagedList(s, libraryList, "library_list");
         lv_obj_set_style_pad_all(s, 12, 0);
     }
 
@@ -782,7 +891,7 @@ struct UiView::Impl {
         lv_obj_t* bar = box(s, LV_FLEX_FLOW_ROW, 8);
         lv_obj_set_size(bar, lv_pct(100), LV_SIZE_CONTENT);
         lv_obj_set_flex_align(bar, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
-        name("audio_back", button(bar, LV_SYMBOL_LEFT, false, makeStaticHook(IntentType::AudioClose, 0)));
+        name("audio_back", backButton(bar, IntentType::AudioClose));
         lv_obj_t* title = label(bar, &lv_font_montserrat_20, colors.text, "Audio devices");
         lv_obj_set_flex_grow(title, 1);
         audioOutputsButton = button(bar, "Output", true, makeStaticHook(IntentType::AudioTab, 0));
@@ -815,7 +924,7 @@ struct UiView::Impl {
         lv_obj_t* bar = box(s, LV_FLEX_FLOW_ROW, 8);
         lv_obj_set_size(bar, lv_pct(100), LV_SIZE_CONTENT);
         lv_obj_set_flex_align(bar, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
-        name("licenses_back", button(bar, LV_SYMBOL_LEFT, false, makeStaticHook(IntentType::LicensesBack, 0)));
+        name("licenses_back", backButton(bar, IntentType::LicensesBack));
         licenseTitleLabel = label(bar, &lv_font_montserrat_20, colors.text);
         lv_obj_set_flex_grow(licenseTitleLabel, 1);
         lv_label_set_long_mode(licenseTitleLabel, LV_LABEL_LONG_MODE_DOTS);
@@ -1358,6 +1467,16 @@ struct UiView::Impl {
         lv_obj_set_clickable(r.box, row.enabled);
         setText(r.text, rowText(row));
         setText(r.detail, row.detail);
+        if (r.action) {
+            lv_obj_set_hidden(r.action, !row.selected);
+            lv_obj_set_hidden(r.detail, row.selected);
+            if (row.selected) named["preset_confirm"] = r.action;
+        }
+    }
+
+    Hook* makeConfirmHook() {
+        if (!confirmHook) confirmHook = std::make_unique<Hook>(Hook{this, IntentType::PresetConfirm, 0});
+        return confirmHook.get();
     }
 
     // The row text behind the symbol of what it leads to
@@ -1371,12 +1490,13 @@ struct UiView::Impl {
         return row.text;
     }
 
-    // `horizontal` lays the rows out as equal buttons (modes), otherwise as full-width list lines
-    void applyList(List& list, const std::vector<Row>& rows, IntentType type, const std::string& prefix, bool horizontal) {
+    // `tall` is for the lists used while playing; `horizontal` lays the rows out as equal buttons (modes), otherwise as full-width list lines
+    void applyList(List& list, const std::vector<Row>& rows, IntentType type, const std::string& prefix, bool horizontal, bool tall = false) {
         std::string signature;
         for (const Row& r : rows) signature += rowText(r) + "\n" + r.detail + "\n" + (r.enabled ? "1" : "0") + "\n";
         if (signature != list.signature || list.rows.size() != rows.size()) {
             for (auto it = named.begin(); it != named.end();) it = it->first.compare(0, prefix.size(), prefix) == 0 ? named.erase(it) : std::next(it);
+            if (type == IntentType::PresetRow) named.erase("preset_confirm");
             lv_obj_clean(list.container);
             list.rows.clear();
             list.hooks.clear();
@@ -1395,12 +1515,22 @@ struct UiView::Impl {
                     lv_obj_set_flex_grow(r.box, 1);
                     lv_obj_set_height(r.box, LV_SIZE_CONTENT);
                 } else {
-                    lv_obj_set_size(r.box, lv_pct(100), LV_SIZE_CONTENT);
+                    lv_obj_set_size(r.box, lv_pct(100), tall ? kTallRow : static_cast<int32_t>(LV_SIZE_CONTENT));
+                    lv_obj_set_ext_click_area(r.box, kRowGap / 2);  // no dead line between two rows
                 }
                 r.text = label(r.box, &lv_font_montserrat_20, colors.text);
                 r.detail = label(r.box, &lv_font_montserrat_16, colors.textDim);
                 if (!horizontal) lv_obj_set_flex_grow(r.text, 1);
-                lv_obj_add_event_cb(r.box, clickCallback, LV_EVENT_CLICKED, list.hooks.back().get());
+                lv_obj_add_event_cb(r.box, tall ? pagedRowCallback : clickCallback, LV_EVENT_CLICKED, list.hooks.back().get());
+                if (tall) lv_label_set_long_mode(r.text, LV_LABEL_LONG_MODE_DOTS);
+                if (type == IntentType::PresetRow) {
+                    r.action = button(r.box, "Activate", true, makeConfirmHook());
+                    lv_obj_set_size(r.action, 180, kTallRow - 8);
+                    lv_obj_set_style_text_font(lv_obj_get_child(r.action, 0), &lv_font_montserrat_20, 0);
+                    lv_obj_set_ext_click_area(r.action, 10);
+                    lv_obj_set_style_pad_right(r.box, 4, 0);
+                    lv_obj_set_style_margin_right(r.detail, 12, 0);
+                }
                 named[prefix + std::to_string(i)] = r.box;
                 list.rows.push_back(r);
             }
@@ -1556,7 +1686,7 @@ struct UiView::Impl {
             for (const ChainBlock& b : *lines[line]) {
                 chainHooks.push_back(std::make_unique<Hook>(Hook{this, IntentType::BlockOpen, b.effect}));
                 lv_obj_t* o = box(chainLines[line], LV_FLEX_FLOW_COLUMN, 2);
-                lv_obj_set_size(o, 70, 74);
+                lv_obj_set_size(o, 70, 100);
                 lv_obj_set_flex_align(o, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
                 lv_obj_set_style_radius(o, 10, 0);
                 lv_obj_set_style_pad_all(o, 4, 0);
@@ -1695,7 +1825,7 @@ struct UiView::Impl {
                 named["picker_category_" + std::to_string(i)] = b;
             }
         }
-        applyList(pickerList, v.pickerModels, IntentType::PickerModel, "picker_model_", false);
+        applyPagedList(pickerList, v.pickerModels, IntentType::PickerModel, "picker_model_", signature);
     }
 
     void applyEffects(const ViewModel& v) {
@@ -1799,17 +1929,18 @@ struct UiView::Impl {
         setText(networkLabel, v.networkHealthText);
         setDot(networkDot, v.networkHealthSeverity);
 
-        setText(presetFolderLabel, v.presetFolderText);
+        // The title line warns when the choice would lose unsaved edits; the Activate button is in the chosen row
+        const bool warns = v.confirmVisible && v.presetModified;
+        setText(presetFolderLabel, warns ? v.confirmText : v.presetFolderText);
+        setStyle(LV_STYLE_TEXT_COLOR, presetFolderLabel, color(warns ? colors.warning : colors.text), 0);
         lv_obj_set_hidden(presetFolderButton, !v.canOpenFolders);
-        applyList(presetList, v.presets, IntentType::PresetRow, "preset_row_", false);
+        applyPagedList(presetList, v.presets, IntentType::PresetRow, "preset_row_", v.screen == Screen::Presets ? "p" + v.presetFolderText : "");
         setText(libraryTitleLabel, v.libraryTitle);
         setText(libraryPathLabel, v.libraryPathText);
         setText(libraryHintLabel, v.libraryHint);
         lv_obj_set_hidden(libraryHintLabel, v.libraryHint.empty());
         lv_obj_set_hidden(libraryFolderButton, !v.canOpenFolders);
-        applyList(libraryList, v.libraryRows, IntentType::LibraryRow, "library_row_", false);
-        lv_obj_set_hidden(confirmBar, !v.confirmVisible);
-        setText(confirmLabel, v.confirmText);
+        applyPagedList(libraryList, v.libraryRows, IntentType::LibraryRow, "library_row_", v.screen == Screen::Library ? "l" + v.libraryPathText : "");
 
         applyList(trackList, v.tracks, IntentType::TrackRow, "track_row_", false);
         setText(trackFolderLabel, v.trackFolderText);
@@ -1919,7 +2050,6 @@ struct UiView::Impl {
             case IntentType::Screen: presenter.showScreen(static_cast<Screen>(i.value)); break;
             case IntentType::PresetRow: presenter.selectPresetRow(i.value); break;
             case IntentType::PresetConfirm: presenter.confirmPreset(); break;
-            case IntentType::PresetCancel: presenter.cancelPreset(); break;
             case IntentType::Room: presenter.joinRoom(i.value); break;
             case IntentType::RoomCreate: presenter.createRoom(); break;
             case IntentType::RoomJoinAsk: presenter.requestJoinRoom(); break;
@@ -2053,6 +2183,7 @@ UiView::UiView(UiPresenter& presenter, UiConfig config) : impl_(std::make_unique
     lv_indev_set_display(s.pointerDevice, s.display);
     lv_indev_set_type(s.pointerDevice, LV_INDEV_TYPE_POINTER);
     lv_indev_set_read_cb(s.pointerDevice, Impl::readCallback);
+    lv_indev_set_scroll_limit(s.pointerDevice, Impl::kScrollLimit);
     lv_timer_set_period(lv_indev_get_read_timer(s.pointerDevice), 10);
 
     s.build();

@@ -1192,6 +1192,14 @@ not run: no Rosetta on the development Mac).
   every set, and a count that changed redrew the tab bar and every list row; `test_ui_screens` checks that only its label is
   drawn again).
   The network indicator counts dropped blocks over the same 10 s window (`UiPresenter::RecentCount`).
+- Touch sizes: the panel has 11 pixels per millimetre. The rows of the presets, the library and the effect picker are 62 pixels
+  high (`kTallRow`: five presets on a page, four files or effect types); the small controls of a title line keep their size and take
+  a touch 10 pixels around them (`kBarReach`; larger ones were tried and looked bad). Those three lists do not scroll: they
+  show whole pages (`buildPagedList`: up and down buttons, or a finger that slides 40 pixels), so a page costs one redraw where
+  a scroll redraws the list at every frame, too slow on the pedal, above all in a room. A finger may slip 24 pixels before
+  a touch becomes a scroll elsewhere (`kScrollLimit`). The sizes and distances are ASSUMED (to be confirmed by use).
+- A preset is chosen, then applied with the Activate button shown in its own row; the title line warns when unsaved edits
+  would be lost; touching the active preset drops the choice.
 - No header bar: the screens use the whole height above the tabs; the connection shows on Home (network card) and Rooms, the
   mode in Settings.
 - The Rooms screen: Create room and Join with code (a keyboard dialog) and Leave, the active room's code in large type with

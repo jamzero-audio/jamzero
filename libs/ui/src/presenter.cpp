@@ -1192,11 +1192,6 @@ void UiPresenter::confirmPreset() {
     send(domain::Command::selectPreset(row), [&] { return "Preset: " + name; });
 }
 
-void UiPresenter::cancelPreset() {
-    pendingPreset_ = -1;
-    rebuild();
-}
-
 void UiPresenter::joinRoom(int row) {
     const auto state = backend_.state();
     if (row < 0 || row >= static_cast<int>(state->rooms.size()) || row == state->roomIndex) return;

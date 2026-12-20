@@ -33,12 +33,12 @@ public:
 
     // --- Intents ---
     void showScreen(Screen screen);
-    // A preset row is chosen (nothing is applied until confirmPreset()), a folder row opens that folder, Back goes up
+    // A preset row is chosen (nothing is applied until confirmPreset()), a folder row opens that folder, Back goes up;
+    // the active preset drops the choice
     void selectPresetRow(int row);
     // Shows the folder on screen in the computer's file browser (preset files dropped there appear in the list)
     void openPresetFolder();
     void confirmPreset();
-    void cancelPreset();
     // Joins the room of a row immediately
     void joinRoom(int row);
     // Rooms screen: makes a room with a new code and joins it; asks for a code to join; leaves the active room

@@ -116,7 +116,7 @@ TEST_CASE("cancelling, leaving the screen or choosing the active preset sends no
     p.showScreen(Screen::Presets);
 
     p.selectPresetRow(1);
-    p.cancelPreset();
+    p.selectPresetRow(0);  // the active one drops the choice
     CHECK_FALSE(p.view().confirmVisible);
 
     p.selectPresetRow(1);
@@ -763,7 +763,7 @@ TEST_CASE("activating another preset warns about unsaved edits") {
     p.showScreen(Screen::Presets);
     p.selectPresetRow(2);
     CHECK(p.view().confirmText == "Activate Lead?");
-    p.cancelPreset();
+    p.selectPresetRow(0);  // the active one drops the choice
     p.toggleEffect(kGate);
     p.selectPresetRow(2);
     CHECK(p.view().confirmText == "Activate Lead? Unsaved changes are lost.");

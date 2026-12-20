@@ -136,8 +136,9 @@ TEST_CASE("FIR amp is block-size independent and resets") {
         CHECK(hashSignal(whole) == hashSignal(blocks));
         CHECK(hashSignal(odd) == hashSignal(single));
         // Whole blocks take the FFT, other sizes the direct filters: the same sound within rounding (measured:
-        // -80 to -86 dB, the floor of two float32 runs of this amp, see the knobs below)
-        CHECK(errorDb(single, blocks, 0) < -75.0);
+        // -80 to -86 dB, the floor of two float32 runs of this amp, see the knobs below; -75 to -81 dB on
+        // x86-64). The bound is the distance of the engine itself to the reference model, above
+        CHECK(errorDb(single, blocks, 0) < -70.0);
 
         // From one to the other while it plays, in and out of step with the groups of four
         m->reset();
@@ -148,7 +149,7 @@ TEST_CASE("FIR amp is block-size independent and resets") {
             m->process(g.in.data() + pos, mixed.data() + pos, static_cast<uint32_t>(n));
             pos += n;
         }
-        CHECK(errorDb(single, mixed, 0) < -75.0);
+        CHECK(errorDb(single, mixed, 0) < -70.0);
 
         Signal inPlace = g.in;
         m->reset();

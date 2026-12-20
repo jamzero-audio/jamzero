@@ -162,7 +162,7 @@ TEST_CASE("a remote UI survives the node going away and comes back with it") {
     server = std::make_unique<control::ControlServer>(rig.api, rig.config);
     REQUIRE_MESSAGE(server->start(port, &error, true), error);
     CHECK(eventually([&] { return remote.connected(); }, 5.0));
-    CHECK(remote.reconnects() == 1);
+    CHECK(eventually([&] { return remote.reconnects() == 1; }));  // counted just after the connection shows
     CHECK(remote.state()->volumeDb == doctest::Approx(-9.0f));
     CHECK(remote.submit(Command::setMute(true)) == CommandStatus::Ok);
     CHECK(rig.api.state()->muted);

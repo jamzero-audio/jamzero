@@ -63,6 +63,7 @@ void printUsage() {
                  "                         or on a serial device (/dev/cu.usbmodem...: a board on its USB cable, 921600 baud)\n"
                  "  --password <text>      with --remote, when that node asks for one\n"
                  "  --headless             no window: run until Ctrl-C (or --exit-after-ms)\n"
+                 "  --no-update-check      do not look for a later version at start (Settings still can)\n"
                  "  --portrait --light --scale <f>   window layout\n"
                  "  --exit-after-ms <n>    stop by itself (smoke tests)\n");
 }
@@ -177,7 +178,7 @@ int main(int argc, char** argv) {
     desktop::DesktopNodeConfig config;
     config.roomServer = "relay.jamzero.audio:7078";
     desktop::DuplexConfig audio;
-    bool listDevices = false, noAudio = false, headless = false, portrait = false, light = false;
+    bool listDevices = false, noAudio = false, headless = false, portrait = false, light = false, updateCheck = true;
     float scale = 1.0f;
     uint32_t exitAfterMs = 0;
     uint32_t buffer = 0;
@@ -216,6 +217,7 @@ int main(int argc, char** argv) {
         else if (arg == "--remote") remoteTarget = next();
         else if (arg == "--password") password = next();
         else if (arg == "--headless") headless = true;
+        else if (arg == "--no-update-check") updateCheck = false;
         else if (arg == "--portrait") portrait = true;
         else if (arg == "--light") light = true;
         else if (arg == "--scale") scale = std::strtof(next(), nullptr);
@@ -363,6 +365,10 @@ int main(int argc, char** argv) {
     if (!headless) {
         desktop::DesktopBackend backend(node, "UDP port " + std::to_string(node.port()), hardwareName(), noAudio ? nullptr : &session,
                                         audioChoiceFile);
+        // Looks for a later release once at start (never in a run that stops by itself: the smoke tests); Settings says it
+        desktop::AppUpdate appUpdate(JAMZERO_UPDATE_URL, JAMZERO_VERSION);
+        backend.setAppUpdate(&appUpdate);
+        if (updateCheck && exitAfterMs == 0) appUpdate.check();
         ui::UiPresenter presenter(backend);
         ui::UiConfig uiConfig;
         if (portrait) uiConfig.width = 480, uiConfig.height = 640;
@@ -388,6 +394,7 @@ int main(int argc, char** argv) {
     (void)light;
     (void)scale;
     (void)headless;
+    (void)updateCheck;
 #endif
     {
         std::printf("headless: running until Ctrl-C\n");

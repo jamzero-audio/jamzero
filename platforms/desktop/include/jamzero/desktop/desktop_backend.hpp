@@ -2,6 +2,7 @@
 
 #include <string>
 
+#include "jamzero/desktop/app_update.hpp"
 #include "jamzero/desktop/audio_session.hpp"
 #include "jamzero/desktop/desktop_node.hpp"
 #include "jamzero/ui/backend.hpp"
@@ -25,6 +26,11 @@ public:
     bool canSelectAudioDevices() override { return audio_ != nullptr; }
     ui::AudioSetup audioSetup(bool listDevices) override;
     bool selectAudioDevices(const ui::AudioSelection& selection, std::string* error) override;
+    // The app's update check (the standalone app; the plugin has none): Settings looks for a later release
+    void setAppUpdate(AppUpdate* update) { update_ = update; }
+    ui::UpdateInfo updateInfo() override { return update_ ? update_->info() : ui::UpdateInfo{}; }
+    bool checkForUpdate() override { return update_ && update_->check(); }
+    bool installUpdate() override { return update_ && update_->openDownload(); }
 
 private:
     node::AudioNode& current() const { return *node_.host().current()->node; }
@@ -34,6 +40,7 @@ private:
     std::string hardware_;
     AudioSession* audio_;
     std::string choicePath_;
+    AppUpdate* update_ = nullptr;
 };
 
 }  // namespace jamzero::desktop

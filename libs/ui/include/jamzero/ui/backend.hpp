@@ -29,10 +29,11 @@ struct DeviceInfo {
     uint32_t blockFrames = 64;
 };
 
-// The update of the device's own firmware, looked for and installed only when asked
+// The update of the device's own firmware, looked for and installed only when asked; or a computer's app, which only looks
 struct UpdateInfo {
     enum class State : uint8_t { Idle, Checking, UpToDate, Available, Installing, Installed, Failed };
-    bool supported = false;  // a pedal; a computer's app is updated like any other
+    bool supported = false;  // a pedal, or a computer's app whose releases have a file for it
+    bool download = false;   // a computer's app: installUpdate() opens the release's file in the browser, nothing installs here
     State state = State::Idle;
     std::string version;     // of the update found or installed
     int percent = 0;         // while it installs
@@ -101,7 +102,8 @@ public:
         if (error) *error = "not available on this device";
         return false;
     }
-    // The firmware's update: these return at once, updateInfo() tells how it goes; false when it cannot be done now
+    // The firmware's update (or the app's download, see UpdateInfo::download): these return at once, updateInfo() tells how it
+    // goes; false when it cannot be done now
     virtual UpdateInfo updateInfo() { return {}; }
     virtual bool checkForUpdate() { return false; }
     virtual bool installUpdate() { return false; }

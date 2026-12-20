@@ -309,6 +309,11 @@ void UiPresenter::rebuild() {
     const bool fileDialog = saveDialog_ == SaveDialog::RenameTrack || saveDialog_ == SaveDialog::ConfirmDelete;
     const bool roomDialog = saveDialog_ == SaveDialog::RoomCode || saveDialog_ == SaveDialog::RoomName || saveDialog_ == SaveDialog::ConfirmForget;
     const UpdateInfo update = backend_.updateInfo();
+    // A computer's app found a later version (it looks at start): said once, wherever the person is
+    if (update.supported && update.download && update.state == UpdateInfo::State::Available && update.version != announcedUpdate_) {
+        announcedUpdate_ = update.version;
+        notify("JamZero " + update.version + " is available: Settings", Severity::Ok);
+    }
     if (saveDialog_ == SaveDialog::ConfirmUpdate) {
         if (screen_ != Screen::Settings || update.state != UpdateInfo::State::Available) saveDialog_ = SaveDialog::None;
     } else if (saveDialog_ == SaveDialog::PlayerName) {
@@ -834,7 +839,7 @@ void UiPresenter::rebuild() {
                 v.updateText = "Up to date";
                 v.updateSeverity = Severity::Ok;
                 break;
-            case UpdateInfo::State::Available: v.updateText = "Install version " + update.version; break;
+            case UpdateInfo::State::Available: v.updateText = (update.download ? "Download version " : "Install version ") + update.version; break;
             case UpdateInfo::State::Installing: v.updateText = format("Installing %d%%, do not unplug", update.percent); break;
             case UpdateInfo::State::Installed:
                 v.updateText = "Version " + update.version + " is ready: touch to restart";
@@ -1287,7 +1292,11 @@ void UiPresenter::touchUpdate() {
             if (!backend_.checkForUpdate()) notify("Cannot look for an update now", Severity::Error);
             break;
         case UpdateInfo::State::Available:
-            if (backend_.state()->recorder.recording) notify("Stop the recording first", Severity::Error);
+            // A computer's app: the browser downloads it, nothing here stops
+            if (update.download) {
+                if (backend_.installUpdate()) notify("The browser downloads version " + update.version, Severity::Ok);
+                else notify("Cannot open the browser", Severity::Error);
+            } else if (backend_.state()->recorder.recording) notify("Stop the recording first", Severity::Error);
             else saveDialog_ = SaveDialog::ConfirmUpdate;
             break;
         case UpdateInfo::State::Installed:

@@ -13,6 +13,9 @@ bool openInFileBrowser(const std::string& folder, std::string* error = nullptr, 
 // `highlight` ("presets", "models"...) selected
 bool showPackageInFileBrowser(const std::string& packageRoot, const std::string& highlight, std::string* error = nullptr);
 
+// Opens an https:// address in the default browser, without a shell; false with a reason for any other address
+bool openUrl(const std::string& url, std::string* error = nullptr);
+
 // Absolute path of the package folder `packageFolder` ("presets/Blues") below `packageRoot`; empty when the name is not a
 // plain package path
 std::string packageFolderPath(const std::string& packageRoot, const std::string& packageFolder);

@@ -69,12 +69,13 @@ std::string textOf(const Json& object, const char* key) {
     return it != object.end() && it->is_string() ? it->get<std::string>() : std::string();
 }
 
-bool readFile(const Json& asset, File& out) {
+// maxBytes: what the pedal can hold (64 MiB), or a computer's app (1 GiB, never downloaded here)
+bool readFile(const Json& asset, File& out, uint64_t maxBytes = 64u * 1024 * 1024) {
     const auto size = asset.find("size");
     if (size == asset.end() || !size->is_number_unsigned()) return false;
     const uint64_t bytes = size->get<uint64_t>();
     const std::string digest = textOf(asset, "digest"), prefix = "sha256:";
-    if (bytes == 0 || bytes > 64u * 1024 * 1024 || digest.compare(0, prefix.size(), prefix) != 0) return false;
+    if (bytes == 0 || bytes > maxBytes || digest.compare(0, prefix.size(), prefix) != 0) return false;
     out.size = static_cast<uint32_t>(bytes);
     out.url = textOf(asset, "browser_download_url");
     return validUrl(out.url) && fromHex(digest.substr(prefix.size()), out.hash.data(), out.hash.size());
@@ -87,19 +88,30 @@ bool isNewer(const std::string& candidate, const std::string& current) {
     return parseVersion(candidate, a) && parseVersion(current, b) && a > b;
 }
 
-bool readRelease(const std::string& json, Release& out, std::string* error) {
+namespace {
+
+// The root object of the description and the version of its tag (v0.2.0)
+bool readHeader(const std::string& json, Json& root, std::string& version, std::string* error) {
     if (json.size() > kMaxReleaseBytes) return fail(error, "the release's description is too long");
-    const Json root = Json::parse(json, nullptr, /*allow_exceptions=*/false);
+    root = Json::parse(json, nullptr, /*allow_exceptions=*/false);
     if (!root.is_object()) return fail(error, "the release's description cannot be read");
-    Release r;
     const std::string tag = textOf(root, "tag_name");
-    std::array<uint32_t, 3> version{};
-    if (tag.empty() || tag[0] != 'v' || !parseVersion(tag.substr(1), version)) return fail(error, "the release has no version");
-    r.version = tag.substr(1);
+    std::array<uint32_t, 3> numbers{};
+    if (tag.empty() || tag[0] != 'v' || !parseVersion(tag.substr(1), numbers)) return fail(error, "the release has no version");
+    version = tag.substr(1);
     const auto assets = root.find("assets");
     if (assets == root.end() || !assets->is_array()) return fail(error, "the release's description cannot be read");
+    return true;
+}
+
+}  // namespace
+
+bool readRelease(const std::string& json, Release& out, std::string* error) {
+    Json root;
+    Release r;
+    if (!readHeader(json, root, r.version, error)) return false;
     bool firmware = false, package = false;
-    for (const Json& asset : *assets) {
+    for (const Json& asset : root["assets"]) {
         if (!asset.is_object()) continue;
         const std::string name = textOf(asset, "name");
         const bool isFirmware = name == kFirmwareName;
@@ -110,6 +122,21 @@ bool readRelease(const std::string& json, Release& out, std::string* error) {
     if (!firmware || !package) return fail(error, "the release holds no pedal firmware");
     out = std::move(r);
     return true;
+}
+
+bool readReleaseFile(const std::string& json, const std::string& name, std::string& version, File& out, std::string* error) {
+    Json root;
+    std::string v;
+    if (!readHeader(json, root, v, error)) return false;
+    for (const Json& asset : root["assets"]) {
+        if (!asset.is_object() || textOf(asset, "name") != name) continue;
+        File file;
+        if (!readFile(asset, file, 1024u * 1024 * 1024)) return fail(error, "the release's file has no checksum");
+        version = std::move(v);
+        out = std::move(file);
+        return true;
+    }
+    return fail(error, "the release holds no file for this computer");
 }
 
 }  // namespace jamzero::update

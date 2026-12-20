@@ -1101,7 +1101,7 @@ not run: no Rosetta on the development Mac).
 - `build/host/apps/desktop/JamZero.app/Contents/MacOS/JamZero --package tests/fixtures/packages/guitarist` (or without `--package`: the user package, see Plugin) runs a real node: RtAudio duplex device (callback = audio thread), a
   `network::UdpSocket` thread with a real monotonic clock, a service thread (player decoder, retired objects) and the LVGL window (or `--headless`).
   Options: `--control-port`, `--remote host[:port]` and `--password` (see Control protocol), `--list-devices`, `--input-device`, `--output-device` (substring), `--input-channel`, `--input-channels`, `--no-input`, `--no-audio`, `--buffer`,
-  `--device-rate` (default: the device's own rate), `--margin`, `--port`, `--settings`, `--portrait`, `--light`, `--scale`, `--exit-after-ms`. Settings default to `~/.config/jamzero/<package>.settings`.
+  `--device-rate` (default: the device's own rate), `--margin`, `--port`, `--settings`, `--portrait`, `--light`, `--scale`, `--exit-after-ms`, `--no-update-check`. Settings default to `~/.config/jamzero/<package>.settings`.
 - `platforms/desktop`: `DuplexAudio` (RtAudio, vendored in `third_party/rtaudio`; the only class that knows it), `DriftRing`, `DuplexBridge` (device callback of any size -> node blocks, unit-tested),
   `DesktopNode` (threads and wiring), `RateAdapter` (device rate <-> node rate, below), `runWindow` (window loop shared with `ui-sim`). `apps/desktop/desktop_backend` is its `ui::IUiBackend`.
 - One device for input and output is one RtAudio stream. Two devices (a Mac's microphone and speakers; always with WASAPI, whose
@@ -1337,11 +1337,20 @@ cd platforms/esp32p4 && ./run_emu.sh   # builds, runs in the emulator, prints JA
   The same build measures the latency between the two boards (a click every 200 ms of each clock, the clocks related by
   NTP-style pings, onsets timed on the receiver's output).
 
-## Firmware updates (pedal)
+## Firmware updates (pedal) and the app's check
 
 - From the Settings screen, only when asked: a touch looks for an update, a second one asks, then installs it, a third restarts
   (`IUiBackend::updateInfo`, `checkForUpdate`, `installUpdate`, `restart`; `UiPresenter::touchUpdate`). Refused while recording. The
-  row shows only on a pedal. No command of the control protocol yet.
+  row shows on a pedal and in the standalone app (macOS, Windows), not in the plugin nor a remote window. No command of the
+  control protocol yet.
+- The app (`desktop::AppUpdate`, `update::AppCheck`): looks once at start (on a thread of its own; not with `--no-update-check`
+  nor in a run that stops by itself), and again from Settings, for a later release that holds its zip (`JamZero-macos.zip`,
+  `JamZero-windows.zip`; `readReleaseFile`). A version found is said once on whatever screen is open, and the Settings row
+  then reads "Download version X": a touch opens the zip's address in the browser (`desktop::openUrl`, https only, no shell).
+  Nothing is installed by the app: the person replaces it as at the first installation. HTTPS through the system's client
+  (`desktop::HttpsSource`: NSURLSession, WinHTTP; 15 s), `JAMZERO_UPDATE_URL` (CMake, same API as the pedal's). Checked on
+  macOS against GitHub; WinHTTP is built, never run. Not done: installing in place (the app and plugins replaced, then a
+  restart), a check from the plugin.
 - `libs/update`, portable: `readRelease` (GitHub's own description of the latest release: the version from the tag, and the address,
   size and SHA-256 it gives for each file; the pedal's two files are known by their names, `kFirmwareName`, `kPackageName`) and
   `Updater` (check, install, progress; `ISource` and `ITarget` are the platform's). Only a later version is offered, and the

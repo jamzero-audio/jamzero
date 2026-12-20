@@ -34,4 +34,8 @@ bool isNewer(const std::string& candidate, const std::string& current);
 // False with a reason
 bool readRelease(const std::string& json, Release& out, std::string* error);
 
+// The same description, for a computer's app: the version and one file of the release, by its name (JamZero-macos.zip). False
+// with a reason
+bool readReleaseFile(const std::string& json, const std::string& name, std::string& version, File& out, std::string* error);
+
 }  // namespace jamzero::update

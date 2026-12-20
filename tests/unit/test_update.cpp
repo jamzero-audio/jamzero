@@ -5,6 +5,7 @@
 
 #include <doctest.h>
 #include "jamzero/crypto/crypto.hpp"
+#include "jamzero/update/app_check.hpp"
 #include "jamzero/update/updater.hpp"
 
 using namespace jamzero;
@@ -223,4 +224,58 @@ TEST_CASE("A check without a usable description, or of an update that does not f
     CHECK(u.status().state == State::Failed);
     CHECK_FALSE(u.status().error.empty());
     CHECK_FALSE(u.requestInstall());
+}
+
+TEST_CASE("A computer's app finds a later release and the address of its own file, and installs nothing") {
+    FakeSource source;
+    const std::string mac = "JamZero-macos.zip", windows = "JamZero-windows.zip";
+    const auto publish = [&](const std::string& tag, const std::string& assets) { source.files[kUrl] = describe(tag, assets); };
+    publish("v0.4.0", asset(windows, "w") + "," + asset(mac, std::string(3000, 'm')));
+
+    std::string version, error;
+    File file;
+    REQUIRE_MESSAGE(readReleaseFile(source.files[kUrl], mac, version, file, &error), error);
+    CHECK(version == "0.4.0");
+    CHECK(file.url == kFiles + mac);
+    CHECK(file.size == 3000);
+    CHECK_FALSE(readReleaseFile(source.files[kUrl], "JamZero-linux.zip", version, file, &error));
+    CHECK(error == "the release holds no file for this computer");
+
+    AppCheck check(source, kUrl, mac, "0.3.3");
+    CHECK(check.status().state == State::Idle);
+    CHECK_FALSE(check.run());  // nothing asked
+    REQUIRE(check.requestCheck());
+    CHECK(check.status().state == State::Checking);
+    CHECK_FALSE(check.requestCheck());  // already looking
+    CHECK(check.run());
+    AppCheck::Status s = check.status();
+    CHECK(s.state == State::Available);
+    CHECK(s.version == "0.4.0");
+    CHECK(s.url == kFiles + mac);
+
+    // The same release, an older one, a release without this computer's file, no answer
+    AppCheck same(source, kUrl, mac, "0.4.0");
+    REQUIRE(same.requestCheck());
+    same.run();
+    CHECK(same.status().state == State::UpToDate);
+    CHECK(same.status().url.empty());
+
+    publish("v0.5.0", asset(windows, "w"));
+    REQUIRE(check.requestCheck());
+    check.run();
+    s = check.status();
+    CHECK(s.state == State::Failed);
+    CHECK(s.error == "the release holds no file for this computer");
+    CHECK(s.url.empty());
+
+    source.files.clear();
+    REQUIRE(check.requestCheck());
+    check.run();
+    CHECK(check.status().state == State::Failed);
+    CHECK(check.status().error == "not found");
+
+    source.files[kUrl] = std::string(kMaxReleaseBytes + 1, 'x');
+    REQUIRE(check.requestCheck());
+    check.run();
+    CHECK(check.status().error == "the release's description is too long");
 }

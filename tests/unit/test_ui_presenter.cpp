@@ -1956,6 +1956,41 @@ TEST_CASE("settings looks for a firmware update, asks before installing it and r
     CHECK(backend.updateChecks == 2);
 }
 
+TEST_CASE("a computer's app announces a later version once and opens its download in the browser") {
+    using State = UpdateInfo::State;
+    domain::DeviceState state = jamzero::testing::makeUiDeviceState();
+    state.recorder.recording = true;  // a download stops nothing
+    DeviceBackend backend(state);
+    backend.update.supported = true;
+    backend.update.download = true;
+    UiPresenter p(backend);
+    uint64_t now = 0;
+    const auto show = [&](State s) {
+        backend.update.state = s;
+        p.refresh(now += 1000);
+    };
+    show(State::Checking);  // looking at start
+    CHECK(p.view().message.empty());
+    backend.update.version = "0.4.0";
+    show(State::Available);
+    CHECK(p.view().message == "JamZero 0.4.0 is available: Settings");
+    p.refresh(now += 5000);
+    CHECK(p.view().message.empty());
+    show(State::Available);
+    CHECK(p.view().message.empty());  // said once
+
+    p.showScreen(Screen::Settings);
+    CHECK(p.view().updateText == "Download version 0.4.0");
+    p.touchUpdate();
+    CHECK(p.view().saveDialog == SaveDialog::None);  // nothing to confirm: the browser downloads it
+    CHECK(backend.updateInstalls == 1);
+    CHECK(p.view().message == "The browser downloads version 0.4.0");
+
+    backend.update.version = "0.5.0";  // a later check finds another
+    show(State::Available);
+    CHECK(p.view().message == "JamZero 0.5.0 is available: Settings");
+}
+
 TEST_CASE("a recording is not cut by a firmware update") {
     domain::DeviceState state = jamzero::testing::makeUiDeviceState();
     state.recorder.recording = true;

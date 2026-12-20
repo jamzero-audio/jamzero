@@ -2,7 +2,9 @@
 # Without the UI or a window library it runs headless.
 add_executable(jamzero main.cpp)
 target_link_libraries(jamzero PRIVATE jamzero::desktop)
-target_compile_definitions(jamzero PRIVATE JAMZERO_VERSION="${PROJECT_VERSION}")
+set(JAMZERO_UPDATE_URL "https://api.github.com/repos/jamzero-audio/jamzero/releases/latest" CACHE STRING
+    "Where the app looks for its latest release (GitHub's API; the pedal's is CONFIG_JAMZERO_UPDATE_URL)")
+target_compile_definitions(jamzero PRIVATE JAMZERO_VERSION="${PROJECT_VERSION}" JAMZERO_UPDATE_URL="${JAMZERO_UPDATE_URL}")
 jamzero_target_defaults(jamzero)
 if(TARGET jamzero::desktop_control)
     target_link_libraries(jamzero PRIVATE jamzero::desktop_control)

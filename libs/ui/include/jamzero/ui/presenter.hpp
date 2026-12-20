@@ -193,6 +193,7 @@ private:
     std::string dialogTrack_;  // id of the file the rename or delete dialog is about
     std::string dialogRoom_;   // id of the room the rename or forget dialog is about
     uint64_t nextRescanMs_ = 0;
+    std::string announcedUpdate_;  // the app's version found and already announced
     int pageEffect_ = -1;      // row the effect page shows
     bool sideBySide_ = false;
     int lastPage_ = -1;        // side by side: the row whose page comes back when nothing else is open

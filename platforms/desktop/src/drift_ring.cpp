@@ -15,7 +15,7 @@ constexpr double kLearnSeconds = 0.1;    // silence at the start, while the pack
 constexpr double kMaxMargin = 0.02;      // seconds, the most the late calls may add
 }  // namespace
 
-bool DriftRing::Packets::add(uint32_t frames, double now, double rate) noexcept {
+bool PacketMeter::add(uint32_t frames, double now, double rate) noexcept {
     // Closer to the last call than it would be at the pace of the sound: the same packet (0.6: room for the jitter of steady calls)
     const bool same = count + current > 0 && now - lastAt < 0.6 * lastFrames / rate;
     if (!same) {
@@ -28,7 +28,7 @@ bool DriftRing::Packets::add(uint32_t frames, double now, double rate) noexcept 
     return !same;
 }
 
-uint32_t DriftRing::Packets::usual() const noexcept {
+uint32_t PacketMeter::usual() const noexcept {
     // The third largest of the recent ones: a thread that caught up once after a stall does not count
     const uint32_t seen = std::min(count, kRecent);
     if (seen == 0) return current;
@@ -55,8 +55,9 @@ void DriftRing::prepare(uint32_t channels, uint32_t sampleRate, uint32_t pushFra
     packetAt_ = 0.0;
     packetBase_ = 0;
     pushPacket_ = pushFrames;
-    pushes_ = Packets{};
-    pulls_ = Packets{};
+    measuredPush_ = 0;
+    pushes_ = PacketMeter{};
+    pulls_ = PacketMeter{};
     frac_ = error_ = 0.0;
     firstPull_ = -1.0;
     primed_ = false;
@@ -67,6 +68,7 @@ void DriftRing::push(const float* interleaved, uint32_t frames, double now) noex
     const uint64_t w = write_.load(std::memory_order_relaxed);
     if (pushes_.add(frames, now, rate_)) {
         pushPacket_.store(std::min(pushes_.usual(), capacity_ / 8), std::memory_order_relaxed);
+        if (pushes_.count >= 8) measuredPush_.store(pushes_.usual(), std::memory_order_relaxed);
         packetBase_.store(w, std::memory_order_relaxed);
         packetAt_.store(now, std::memory_order_relaxed);
     }

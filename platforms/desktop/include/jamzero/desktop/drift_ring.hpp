@@ -6,6 +6,21 @@
 
 namespace jamzero::desktop {
 
+// Groups the calls of one device thread that follow each other at once (a packet), and tells the usual size of one.
+// One thread only.
+struct PacketMeter {
+    static constexpr uint32_t kRecent = 32;
+    uint32_t recent[kRecent] = {};
+    uint32_t count = 0;  // packets complete
+    uint32_t current = 0;
+    uint32_t lastFrames = 0;
+    double lastAt = 0.0;
+    // True when this call starts a new packet; `now` in seconds
+    bool add(uint32_t frames, double now, double rate) noexcept;
+    // Frames of the usual packet (the third largest of the recent ones once 8 are complete)
+    uint32_t usual() const noexcept;
+};
+
 // Joins a capture device to an output device that runs on another clock: the capture thread pushes, the output thread pulls.
 // The reader moves a little faster or slower than one frame per frame (cubic interpolation, at most 0.2%) so that the
 // distance between the two stays at its target: no block is ever dropped or repeated because of the drift.
@@ -25,21 +40,10 @@ public:
     double targetFrames() const noexcept { return target_.load(std::memory_order_relaxed); }
     // Times the capture was too late after it had started (each is heard as a gap)
     uint64_t gaps() const noexcept { return gaps_.load(std::memory_order_relaxed); }
+    // Usual packet of the capture, in frames of `sampleRate`; 0 until 8 packets were seen (any thread)
+    uint32_t capturePacketFrames() const noexcept { return measuredPush_.load(std::memory_order_relaxed); }
 
 private:
-    // Groups the calls of one side that follow each other at once, and tells the usual size of a group
-    struct Packets {
-        static constexpr uint32_t kRecent = 32;
-        uint32_t recent[kRecent] = {};
-        uint32_t count = 0;
-        uint32_t current = 0;
-        uint32_t lastFrames = 0;
-        double lastAt = 0.0;
-        // True when this call starts a new packet
-        bool add(uint32_t frames, double now, double rate) noexcept;
-        uint32_t usual() const noexcept;
-    };
-
     uint32_t channels_ = 1;
     uint32_t capacity_ = 0;  // frames, power of two
     double rate_ = 48000.0;
@@ -51,13 +55,14 @@ private:
     std::atomic<double> packetAt_{0.0};
     std::atomic<uint64_t> packetBase_{0};
     std::atomic<uint32_t> pushPacket_{0};
-    Packets pushes_;  // capture thread only
+    std::atomic<uint32_t> measuredPush_{0};
+    PacketMeter pushes_;  // capture thread only
     // Output thread only
     double frac_ = 0.0;   // read position after read_, 0..1
     double error_ = 0.0;  // smoothed distance less the target, frames
     double margin_ = 0.0;
     double firstPull_ = -1.0;
-    Packets pulls_;
+    PacketMeter pulls_;
     bool primed_ = false;
     std::atomic<uint64_t> gaps_{0};
 };

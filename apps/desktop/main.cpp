@@ -1,4 +1,5 @@
 // Standalone desktop node: the firmware's node runtime on a real audio device, a real UDP socket and a real clock.
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <cmath>
@@ -354,6 +355,18 @@ int main(int argc, char** argv) {
         std::printf("no audio device\n");
     }
     const auto hasInput = [&] { return session.running() && session.choice().capture; };
+    // The packets the driver delivers, once measured and again when they change (another device chosen)
+    desktop::DevicePackets shownPackets;
+    const auto printPackets = [&] {
+        const desktop::DevicePackets p = session.packets();
+        if (!session.running() || p.output == 0 || (hasInput() && p.input == 0)) return;
+        if (p.output == shownPackets.output && p.input == shownPackets.input) return;
+        shownPackets = p;
+        const double ms = 1000.0 / std::max(1u, session.sampleRate());
+        std::printf("audio packets: out %u frames (%.2f ms)", p.output, p.output * ms);
+        if (p.input) std::printf(", in %u frames (%.2f ms)", p.input, p.input * ms);
+        std::printf(" (measured from the callback times)\n");
+    };
 
     int rc = 0;
     using Clock = std::chrono::steady_clock;
@@ -385,6 +398,7 @@ int main(int argc, char** argv) {
             view.update(dt);
             if (Clock::now() - lastLevels >= std::chrono::seconds(2)) {
                 lastLevels = Clock::now();
+                printPackets();
                 printLevels(node, hasInput());
             }
         });
@@ -402,6 +416,7 @@ int main(int argc, char** argv) {
             std::this_thread::sleep_for(std::chrono::milliseconds(100));
             if (Clock::now() - lastLevels >= std::chrono::seconds(2)) {
                 lastLevels = Clock::now();
+                printPackets();
                 printLevels(node, hasInput());
             }
         }

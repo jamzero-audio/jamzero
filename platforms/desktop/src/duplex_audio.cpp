@@ -101,6 +101,8 @@ struct DuplexAudio::Impl {
     std::vector<float> stereo;    // for an output of one channel
     std::atomic<bool> playing{false};
     std::atomic<int> inside{0};   // callbacks running now
+    PacketMeter outputPackets;    // output thread only
+    std::atomic<uint32_t> outputPacket{0};
 
     // Capture of another device: converted to the output's rate by its own thread, then pulled by the output's
     DriftRing ring;
@@ -127,9 +129,11 @@ struct DuplexAudio::Impl {
             std::fill_n(device, static_cast<size_t>(frames) * s.outputChannels, 0.0f);
             return 0;
         }
+        const double now = nowSeconds();
+        if (s.outputPackets.add(frames, now, s.rate) && s.outputPackets.count >= 8) s.outputPacket.store(s.outputPackets.usual(), std::memory_order_relaxed);
         const float* capture = static_cast<const float*>(in);
         if (s.input) {
-            s.ring.pull(s.captured.data(), frames, nowSeconds());
+            s.ring.pull(s.captured.data(), frames, now);
             capture = s.captured.data();
         }
         float* play = s.outputChannels == 2 ? device : s.stereo.data();
@@ -201,6 +205,8 @@ struct DuplexAudio::Impl {
         while (inside.load() != 0) std::this_thread::yield();
         if (input) input->close();
         output.close();
+        outputPackets = PacketMeter{};
+        outputPacket = 0;
         open = false;
     }
 };
@@ -309,6 +315,15 @@ std::string DuplexAudio::outputName() const { return impl_->open ? impl_->output
 std::string DuplexAudio::inputName() const { return impl_->open ? impl_->inputName : std::string(); }
 
 uint32_t DuplexAudio::periodFrames() const { return impl_->open ? impl_->period : 0; }
+
+DevicePackets DuplexAudio::packets() const {
+    const Impl& s = *impl_;
+    if (!s.open) return {};
+    DevicePackets p;
+    p.output = s.outputPacket.load(std::memory_order_relaxed);
+    if (s.inputChannels) p.input = s.input ? s.ring.capturePacketFrames() : p.output;
+    return p;
+}
 
 uint32_t DuplexAudio::sampleRate() const { return impl_->open ? impl_->rate : 0; }
 

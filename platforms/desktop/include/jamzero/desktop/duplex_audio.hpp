@@ -22,6 +22,13 @@ struct DuplexConfig {
     bool separateStreams = false;  // opens one device as if it were two (to test that path)
 };
 
+// Packets a running device delivers, measured from the times of its callbacks (frames at the callbacks' rate; 0 = not
+// measured yet). A driver may call several times in a row for one packet (WASAPI's shared mode: its engine period)
+struct DevicePackets {
+    uint32_t output = 0;
+    uint32_t input = 0;  // 0 also without capture
+};
+
 // Duplex audio (RtAudio: CoreAudio on macOS, WASAPI on Windows, ALSA on Linux). A single callback gets the captured frames and
 // returns the frames to play, on the output device's real-time thread. When the capture is another device (always the case of
 // WASAPI, whose inputs and outputs are separate), it has a stream and a thread of its own and a DriftRing joins the two clocks.
@@ -52,6 +59,7 @@ public:
     std::string outputName() const;  // name of the open playback device
     std::string inputName() const;   // name of the open capture device, empty without capture
     uint32_t periodFrames() const;   // playback buffer the driver granted
+    DevicePackets packets() const;   // any thread
     // Device names, buffers granted by the driver and the software latency they add around the node (ASSUMED: buffer sizes only)
     std::string describe() const;
 

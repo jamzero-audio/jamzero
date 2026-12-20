@@ -1109,7 +1109,10 @@ not run: no Rosetta on the development Mac).
   0.2% faster or slower, so the drift makes no click; it costs 2.4 ms more at 64 frames. RtAudio alone has nothing between two devices.
   A device may work in packets larger than its callbacks (WASAPI's shared mode: 10 ms, which RtAudio cuts into callbacks in a row): the
   ring measures the packets of both sides, silent for the first 0.1 s, and keeps one of each in reserve; a capture that came too late adds
-  a callback of margin (at most 20 ms). With the fixed reserve the sound broke up all the time on a Windows computer. The latency printed at startup does not count the packets.
+  a callback of margin (at most 20 ms). With the fixed reserve the sound broke up all the time on a Windows computer. The latency printed at startup does not count the packets; `jamzero` prints the packets measured on each side once
+  known (`audio packets:`, `DuplexAudio::packets`, `PacketMeter`). RtAudio's WASAPI already asks each endpoint for the smallest period of
+  its shared engine (`IAudioClient3`, Windows 10 and later: 128 frames where the driver allows it), else the default 10 ms; a
+  driver that refuses (`AUDCLNT_E_ENGINE_PERIODICITY_LOCKED`) fails the open, without a fallback. Not measured on a Windows computer.
   The ring's margin (48 frames) and time constants are ASSUMED. `jamzero` prints the gaps (capture too late) at the end.
 - RtAudio replaced miniaudio: half the round trip on a Mac with one device (`doc/MEASUREMENTS.md`, Audio library), and it can do ASIO.
   It opens WASAPI in shared mode only (miniaudio also had the exclusive one, never used here). Never pass `RTAUDIO_MINIMIZE_LATENCY` (it takes the

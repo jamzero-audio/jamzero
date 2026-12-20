@@ -139,6 +139,11 @@ uint64_t AudioSession::inputGaps() const {
     return device_ ? device_->inputGaps() : 0;
 }
 
+DevicePackets AudioSession::packets() const {
+    std::lock_guard<std::mutex> lock(mutex_);
+    return device_ ? device_->packets() : DevicePackets{};
+}
+
 std::string AudioSession::describe() const {
     std::lock_guard<std::mutex> lock(mutex_);
     return device_ ? device_->describe() : std::string("audio device closed\n");

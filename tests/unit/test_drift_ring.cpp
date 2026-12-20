@@ -220,3 +220,27 @@ TEST_CASE("Threads later than the margin: the ring gives itself more room and th
         CHECK(r.target < 480 + 480 + 600.0);
     }
 }
+
+TEST_CASE("Packets measured from the times of the calls") {
+    using jamzero::desktop::PacketMeter;
+    // 10 ms packets delivered as 8 calls of 60 frames in a row, a few microseconds apart
+    PacketMeter wasapi;
+    for (int p = 0; p < 20; ++p) {
+        for (int c = 0; c < 8; ++c) wasapi.add(60, p * 0.010 + c * 5e-6, 48000.0);
+    }
+    CHECK(wasapi.count >= 8);
+    CHECK(wasapi.usual() == 480);
+    // A device that calls at the pace of the sound: one call is one packet
+    PacketMeter steady;
+    for (int i = 0; i < 20; ++i) steady.add(128, i * 128.0 / 48000.0, 48000.0);
+    CHECK(steady.usual() == 128);
+
+    // The ring reports the capture's packet once 8 were seen
+    DriftRing ring;
+    ring.prepare(1, 48000, 64, 64, 48);
+    std::vector<float> in(64, 0.0f);
+    for (int i = 0; i < 4; ++i) ring.push(in.data(), 64, i * 64.0 / 48000.0);
+    CHECK(ring.capturePacketFrames() == 0);
+    for (int i = 4; i < 20; ++i) ring.push(in.data(), 64, i * 64.0 / 48000.0);
+    CHECK(ring.capturePacketFrames() == 64);
+}

@@ -51,6 +51,7 @@ public:
     uint32_t sampleRate() const;
     uint32_t periodFrames() const;
     uint64_t inputGaps() const;  // DuplexAudio::inputGaps of the open device
+    DevicePackets packets() const;  // DuplexAudio::packets of the open device
     std::string describe() const;
 
 private:

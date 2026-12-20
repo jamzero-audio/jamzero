@@ -1,5 +1,6 @@
 #include <doctest.h>
 
+#include <cmath>
 #include <cstring>
 
 #include "jamzero/testkit/analysis.hpp"

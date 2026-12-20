@@ -66,15 +66,15 @@ cd platforms/esp32p4 && ./run_emu.sh                             # the ESP32-P4 
 
 ## Continuous integration and releases
 
-Every push to `main` and every pull request runs `.github/workflows/ci.yml`: the test suite on macOS, the same under the sanitizers, and
+Every push to `main` and every pull request runs `.github/workflows/ci.yml`: the test suite on macOS, the same under the sanitizers on Linux, and
 the ESP32-P4 firmware build (ESP-IDF 6.1). A pull request is reviewed once it is green.
 
 To publish a release:
 
 1. set the new version in `project(jamzero VERSION x.y.z)` in `CMakeLists.txt` and commit it;
-2. tag that commit `vx.y.z` and push the tag.
+2. tag that commit `vx.y.z` and push `main` and the tag.
 
-`.github/workflows/release.yml` then runs the tests, builds the app and the plugins universal (Apple silicon and Intel), packages them with
+`.github/workflows/release.yml` then waits for the tests of that commit, builds the app and the plugins universal (Apple silicon and Intel), packages them with
 `tools/package_macos.sh` and publishes `JamZero-x.y.z-macos-universal.zip` (and `JamZero-x.y.z-windows-x64.zip`, the app and the plugins, from `tools/package_windows.ps1`) on the Releases page. The same package locally:
 
 ```sh

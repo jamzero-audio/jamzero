@@ -239,7 +239,7 @@ TEST_CASE("any method with parameters of any type is answered, never thrown") {
                              "volume.set", "mute.set", "gain.set", "stream.set", "effect.enable", "param.set", "effect.set_type",
                              "effect.move", "preset.clone", "model.set", "cabinet.set", "track.play", "track.seek", "tuner.set",
                              "track.loop", "record.start", "record.stop", "track.rename", "track.delete", "screen.turn"};
-    const json values[] = {nullptr, true, -1, 1e300, "x", json::array({1, "a"}), json::object({{"k", 1}})};
+    const json values[] = {nullptr, true, -1, 1e300, 5e9, "x", json::array({1, "a"}), json::object({{"k", 1}})};
     const char* keys[] = {"mode", "id", "db", "muted", "effect", "enabled", "param", "value", "type", "delta", "name", "path", "ms",
                           "active", "topics", "password", "gain_db", "loop", "turned"};
     for (const char* method : methods) {

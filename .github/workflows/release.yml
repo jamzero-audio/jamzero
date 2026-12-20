@@ -14,6 +14,33 @@ permissions:
   contents: write
 
 jobs:
+  # The tests are those of the CI on the same commit: nothing is published before they pass, and they do not run twice
+  tests:
+    name: Tests of the CI
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+    steps:
+      - name: Wait for the CI of this commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          for attempt in $(seq 120); do
+            run=$(gh api "repos/$GH_REPO/actions/workflows/ci.yml/runs?head_sha=$GITHUB_SHA&per_page=1" --jq '.workflow_runs[0] | "\(.status) \(.conclusion) \(.html_url)"') || run=""
+            echo "CI: $run"
+            case "$run" in
+              "completed success "*) exit 0 ;;
+              completed*) echo "::error::the CI did not pass on this commit: $run. Run it again, then this job"; exit 1 ;;
+            esac
+            # Pushed together, the CI may not be listed yet; without a push to main it never is
+            if [ "$attempt" -ge 20 ] && [ -z "${run##null*}" ]; then
+              echo "::error::no CI run for this commit: push it to main first, then run this job again"; exit 1
+            fi
+            sleep 15
+          done
+          echo "::error::the CI is still running after 30 minutes"; exit 1
+
   macos:
     name: macOS release
     runs-on: macos-15
@@ -27,9 +54,6 @@ jobs:
             echo "tag $GITHUB_REF_NAME does not match the project version $version in CMakeLists.txt" >&2
             exit 1
           fi
-
-      - name: Test
-        run: cmake --preset host && cmake --build --preset host && ctest --preset host
 
       - name: Build (universal)
         run: cmake --preset release && cmake --build --preset release
@@ -69,7 +93,7 @@ jobs:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
-      - name: Build and test
+      - name: Build
         shell: cmd
         run: |
           for /f "usebackq delims=" %%i in (`"%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -property installationPath`) do call "%%i\VC\Auxiliary\Build\vcvars64.bat" || exit /b 1
@@ -77,7 +101,6 @@ jobs:
           set "PATH=%VCINSTALLDIR%Tools\Llvm\x64\bin;%PATH%"
           cmake --preset windows || exit /b 1
           cmake --build --preset windows || exit /b 1
-          ctest --preset windows || exit /b 1
       - name: Package
         shell: pwsh
         run: tools/package_windows.ps1
@@ -112,7 +135,7 @@ jobs:
 
   publish:
     name: Publish the release
-    needs: [macos, windows, firmware]
+    needs: [tests, macos, windows, firmware]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/download-artifact@v4

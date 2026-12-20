@@ -2,6 +2,7 @@
 
 #include "jamzero/control/codec.hpp"
 
+#include <limits>
 #include <map>
 #include <nlohmann/json.hpp>
 
@@ -235,7 +236,7 @@ std::string Session::dispatch(const json& m, bool skip, double now) {
     if (method == "gain.set") return num("db", v) ? done(api_.setGain(static_cast<float>(v))) : bad("db: a number");
     if (method == "stream.set") {
         double stream = 0.0;
-        if (!num("id", stream) || stream < 0) return bad("id: a stream number");
+        if (!num("id", stream) || stream < 0 || stream > std::numeric_limits<domain::StreamId>::max()) return bad("id: a stream number");
         const auto sid = static_cast<domain::StreamId>(stream);
         const bool hasGain = num("gain_db", v), hasMute = flag("muted", b);
         if (!hasGain && !hasMute) return bad("gain_db or muted");
@@ -276,7 +277,7 @@ std::string Session::dispatch(const json& m, bool skip, double now) {
     if (method == "library.rescan") return done(api_.rescanLibrary());
     if (method == "track.play") return str("id", s) ? done(api_.playTrack(s)) : bad("id: a string");
     if (method == "track.stop") return done(api_.stopTrack());
-    if (method == "track.seek") return num("ms", v) && v >= 0 ? done(api_.seekTrack(static_cast<int>(v))) : bad("ms: a position");
+    if (method == "track.seek") return num("ms", v) && v >= 0 && v <= std::numeric_limits<int>::max() ? done(api_.seekTrack(static_cast<int>(v))) : bad("ms: a position");
     if (method == "track.loop") return flag("loop", b) ? done(api_.setTrackLoop(b)) : bad("loop: true or false");
     if (method == "record.start" || method == "record.stop") return done(api_.record(method == "record.start"));
     if (method == "track.rename") {

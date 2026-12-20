@@ -1,5 +1,7 @@
 #include "jamzero/control/codec.hpp"
 
+#include <type_traits>
+#include <limits>
 #include <cmath>
 
 namespace jamzero::control {
@@ -149,7 +151,12 @@ void readNumber(const json& j, const char* key, T& v) {
     const json* m = at(j, key);
     if (!m || !m->is_number()) return;
     const double d = m->get<double>();
-    if (std::isfinite(d)) v = static_cast<T>(d);
+    if (!std::isfinite(d)) return;
+    if constexpr (std::is_integral_v<T>) {
+        // A number the type cannot hold is left out, like one of the wrong kind
+        if (d < static_cast<double>(std::numeric_limits<T>::min()) || d >= std::ldexp(1.0, std::numeric_limits<T>::digits)) return;
+    }
+    v = static_cast<T>(d);
 }
 void read(const json& j, const char* key, float& v) { readNumber(j, key, v); }
 void read(const json& j, const char* key, double& v) { readNumber(j, key, v); }

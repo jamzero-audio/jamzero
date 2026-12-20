@@ -1802,7 +1802,7 @@ TEST_CASE("Settings opens the licenses of this build; a row shows its text a pag
         CHECK(std::string(notices.items[i].text).size() > 100);  // a whole license, not a name
         aoo = aoo || p.view().licenseRows[i].text.find("AoO") == 0;
         lvgl = lvgl || p.view().licenseRows[i].text == "LVGL";
-        if (std::string(notices.items[i].license).find("Apache-2.0") == 0) apache = i;
+        if (std::string(notices.items[i].text).find("Apache License") != std::string::npos) apache = i;  // not the same component on every platform
     }
     CHECK(aoo);
     CHECK(lvgl);
@@ -1810,7 +1810,7 @@ TEST_CASE("Settings opens the licenses of this build; a row shows its text a pag
     // A long text (the Apache License) is cut into pages
     REQUIRE(apache < notices.count);
     p.selectLicenseRow(static_cast<int>(apache));
-    CHECK(p.view().licenseText.find("Apache License") != std::string::npos);
+    CHECK(p.view().licenseText == licensePages(notices.items[apache].text, 2400).front());
     CHECK(p.view().licensePageText == "Page 1 of " + std::to_string(licensePages(notices.items[apache].text, 2400).size()));
     CHECK_FALSE(p.view().licensePrev);
     CHECK(p.view().licenseNext);

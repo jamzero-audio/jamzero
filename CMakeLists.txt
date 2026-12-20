@@ -19,7 +19,7 @@ option(JAMZERO_BUILD_PLUGIN "Build the CLAP / VST3 / AU plugin (platforms/plugin
 option(JAMZERO_SANITIZE "Build host targets with ASan + UBSan" OFF)
 option(JAMZERO_WERROR "Treat warnings in project code as errors" OFF)
 
-if(JAMZERO_BUILD_PLUGIN AND (NOT JAMZERO_BUILD_UI OR NOT JAMZERO_BUILD_DESKTOP OR NOT (APPLE OR WIN32)))
+if(JAMZERO_BUILD_PLUGIN AND (NOT JAMZERO_BUILD_UI OR NOT JAMZERO_BUILD_DESKTOP OR NOT (APPLE OR WIN32 OR JAMZERO_SANITIZE)))
     message(STATUS "plugin: needs the UI and the desktop platform on macOS or Windows; not built")
     set(JAMZERO_BUILD_PLUGIN OFF)
 endif()

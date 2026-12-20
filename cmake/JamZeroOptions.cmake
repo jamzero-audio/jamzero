@@ -14,7 +14,7 @@ function(jamzero_target_defaults target)
         endif()
     endif()
     if(JAMZERO_SANITIZE AND CMAKE_CXX_COMPILER_ID MATCHES "Clang|GNU")
-        target_compile_options(${target} PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer)
+        target_compile_options(${target} PRIVATE -fsanitize=address,undefined -fno-sanitize-recover=undefined -fno-omit-frame-pointer)  # undefined behaviour fails the test instead of a line nobody reads
         target_link_options(${target} PRIVATE -fsanitize=address,undefined)
     endif()
 endfunction()

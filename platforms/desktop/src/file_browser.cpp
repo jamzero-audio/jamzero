@@ -34,7 +34,7 @@ bool openInFileBrowser(const std::string& folder, std::string* error, const std:
     fs::create_directories(folder, ec);
     if (!fs::is_directory(folder, ec)) return fail(folder + ": not a folder");
     const fs::path selected = select.empty() ? fs::path() : fs::path(folder) / select;
-    const bool reveal = !select.empty() && fs::exists(selected, ec);
+    [[maybe_unused]] const bool reveal = !select.empty() && fs::exists(selected, ec);
 #if defined(_WIN32)
     const std::wstring params = reveal ? L"/select,\"" + selected.wstring() + L"\"" : L"\"" + fs::path(folder).wstring() + L"\"";
     const auto result = reinterpret_cast<INT_PTR>(ShellExecuteW(nullptr, L"open", L"explorer.exe", params.c_str(), nullptr, SW_SHOWNORMAL));

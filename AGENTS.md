@@ -1084,8 +1084,8 @@ Real audio in `ui-sim` (window mode only, RtAudio duplex device like `jamzero`):
   have unrealistic capture timing and say nothing about hardware.
 
 
-CI and releases: `.github/workflows/ci.yml` (macOS host and asan suites, the Windows plugin and its tests, ESP32-P4 firmware build in `espressif/idf:v6.1`) on every push to
-`main` and pull request; `.github/workflows/release.yml` on a `v*` tag that must equal `project(jamzero VERSION ...)`: tests, the
+CI and releases: `.github/workflows/ci.yml` (the host suite on macOS, the asan suite on Linux with clang and libc++, the Windows plugin and its tests, ESP32-P4 firmware build in `espressif/idf:v6.1`) on every push to
+`main` and pull request, unless only documentation changed; `.github/workflows/release.yml` on a `v*` tag that must equal `project(jamzero VERSION ...)`: it runs no test itself but publishes only once the CI passed on the tagged commit (push `main` with the tag, or before), the
 `release` preset (universal arm64 + x86_64, macOS 12+, no tests), `tools/package_macos.sh` (app, CLAP, VST3, AU and INSTALL.txt in one zip;
 signed and notarized only when the repository secrets exist), the Windows app and plugins in another zip (`tools/package_windows.ps1`, not signed), the pedal's firmware, then a GitHub release. The app's icons are `apps/desktop/macos/JamZero.icns` and `apps/desktop/windows/JamZero.ico`: the logo on a red rounded square, its three
 bars alone at 16 and 32 pixels. On macOS the standalone is `JamZero.app` (Info.plist

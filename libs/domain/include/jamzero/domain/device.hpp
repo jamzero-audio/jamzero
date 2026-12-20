@@ -103,7 +103,7 @@ struct DeviceCapabilities {
     float minGainDb = -24.0f;
     float maxGainDb = 24.0f;
 
-    bool supportsMode(DeviceMode m) const noexcept { return (supportedModes >> static_cast<unsigned>(m)) & 1u; }
+    bool supportsMode(DeviceMode m) const noexcept { return static_cast<unsigned>(m) < 32u && ((supportedModes >> static_cast<unsigned>(m)) & 1u); }
 };
 
 // One adjustable value of an effect

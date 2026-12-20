@@ -4,7 +4,9 @@ name: CI
 on:
   push:
     branches: [main]
+    paths-ignore: ['**.md', 'doc/**']  # documentation alone builds nothing
   pull_request:
+    paths-ignore: ['**.md', 'doc/**']
 
 concurrency:
   group: ci-${{ github.ref }}
@@ -46,19 +48,26 @@ jobs:
           path: build/host/ui-out/
           if-no-files-found: ignore
 
+  # On Linux: a macOS minute costs about ten of these. Clang and libc++, as on the Mac
   sanitizers:
-    name: Tests under ASan and UBSan (macOS)
-    runs-on: macos-15
+    name: Tests under ASan and UBSan (Linux)
+    runs-on: ubuntu-24.04
+    env:
+      CC: clang
+      CXX: clang++
+      CXXFLAGS: -stdlib=libc++
+      ASAN_OPTIONS: alloc_dealloc_mismatch=0  # false alarms in Ubuntu's libc++ exceptions; off by default on macOS too
     steps:
       - uses: actions/checkout@v4
       - uses: actions/cache@v4
         with:
           path: .ccache
-          key: ccache-asan-${{ github.sha }}
-          restore-keys: ccache-asan-
-      - name: Compiler cache
+          key: ccache-asan-linux-${{ github.sha }}
+          restore-keys: ccache-asan-linux-
+      - name: Packages
         run: |
-          command -v ccache || brew install ccache
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends ccache clang llvm libclang-rt-dev libc++-dev libc++abi-dev zlib1g-dev libx11-dev libgl-dev
           echo "CCACHE_DIR=$GITHUB_WORKSPACE/.ccache" >> "$GITHUB_ENV"
           echo "CMAKE_C_COMPILER_LAUNCHER=ccache" >> "$GITHUB_ENV"
           echo "CMAKE_CXX_COMPILER_LAUNCHER=ccache" >> "$GITHUB_ENV"
@@ -67,7 +76,13 @@ jobs:
       - name: Build
         run: cmake --build --preset asan && ccache --show-stats
       - name: Test
-        run: ctest --preset asan
+        shell: bash
+        run: ctest --preset asan | tee asan.log
+      - name: Sum up the errors
+        if: failure()
+        run: |
+          grep -E 'ERROR: |runtime error|SUMMARY|\(Failed\)|\(Timeout\)' asan.log | sort -u | cut -c1-250 | head -40 > errors.txt || true
+          echo "::error title=Sanitizer errors::$(sed 's/%/%25/g' errors.txt | awk '{printf "%s%%0A", $0}')"
 
   windows:
     name: Windows build

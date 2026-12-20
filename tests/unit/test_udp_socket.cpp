@@ -1,6 +1,7 @@
 #include <doctest.h>
 
 #include <chrono>
+#include <cmath>
 #include <thread>
 
 #include "jamzero/sim/virtual_audio.hpp"

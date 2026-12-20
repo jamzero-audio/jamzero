@@ -1186,7 +1186,7 @@ not run: no Rosetta on the development Mac).
   - From 900 units of width the tabs stand in a rail on the left; the screens without a wide layout are centred, 820 units at most.
   - With enough height too (520 with the chain on one line, from 1194 units of width; 630 on two) the Effects screen keeps the chain above
     the page of the open block, its type picker or the library (`UiPresenter::setSideBySide`: a page is always open, the amp's at first;
-    the same screens and intents as on the pedal, only placed differently). Their lists have two columns.
+    the same screens and intents as on the pedal, only placed differently). Their lists have two columns. A short chain has wider blocks.
   - There the lists scroll (`UiConfig::scrollLists`: trackpad, wheel through `UiView::scroll`, or a drag) instead of turning pages. Esc does
     nothing (it used to quit) and only `ui-sim` keeps the S key (screenshot).
   - Not done: a wide layout for the other screens, typing on the computer's keyboard, the wheel in the plugin's editor.

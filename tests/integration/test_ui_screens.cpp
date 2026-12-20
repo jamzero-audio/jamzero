@@ -1461,3 +1461,28 @@ TEST_CASE("the settings of an effect scroll in a low window and More settings ke
     REQUIRE(h.view.widgetBounds("page_slider_0", x, y, w, t));
     CHECK(y >= ly);
 }
+
+TEST_CASE("a long effect name is not cut in two in its block") {
+    for (const bool computer : {false, true}) {
+        CAPTURE(computer);
+        domain::DeviceState s = testing::makeUiDeviceState();
+        s.effectTypes.push_back({"screamer", "Screamer", "drive", "Drive", "Screamer"});
+        Harness h(computer ? computerWindow(1200, 700, 1.25f) : UiConfig{}, s);
+        h.presenter.showScreen(Screen::Effects);
+        int x = 0, y = 0, narrow = 0, wide = 0, t = 0;
+        const float density = computer ? 1.25f : 1.0f;
+        for (int stages = 0; stages < 6; ++stages) {
+            int add = -1;
+            for (const ChainBlock& b : stages < 3 ? h.presenter.view().chainBeforeAmp : h.presenter.view().chainAfterAmp) {
+                if (b.add) add = b.effect;
+            }
+            REQUIRE(h.backend.submit(domain::Command::setEffectType(add, "screamer")) == domain::CommandStatus::Ok);
+            h.step(600);
+            REQUIRE(h.view.widgetBounds("block_title_2", x, y, narrow, t));
+            CHECK(static_cast<float>(t) < 22.0f * density);  // one line
+            if (stages == 0) wide = narrow;
+        }
+        // In a large window a short chain has wider blocks than a full one; the pedal's never change
+        CHECK((wide > narrow) == computer);
+    }
+}

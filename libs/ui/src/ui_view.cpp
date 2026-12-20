@@ -7,6 +7,8 @@
 #include <cstring>
 #include <map>
 #include <memory>
+#include <sstream>
+#include <string>
 #include <vector>
 
 #include "lvgl.h"
@@ -802,7 +804,6 @@ struct UiView::Impl {
         wide = rail && unitsH >= (oneLine ? kChainOneLine : kChainTwoLines) + kPanelMin;
         if (!wide) oneLine = false;
         chainHeight = px(oneLine ? kChainOneLine : kChainTwoLines);
-        if (oneLine) blockWidth = std::min(kBlockWidthMax, (roomForChain - 24 - (kChainBlocks - 1) * kBlockGap) / kChainBlocks);
         presenter.setSideBySide(wide);
 
         lv_obj_t* root = lv_screen_active();
@@ -1948,6 +1949,17 @@ struct UiView::Impl {
         return 0x4A5260;
     }
 
+    // Font of a block's title: smaller when one of its words would be cut in two
+    const lv_font_t* titleFont(const std::string& title) {
+        std::istringstream words(title);
+        for (std::string word; words >> word;) {
+            lv_point_t size;
+            lv_text_get_size(&size, word.c_str(), font(14), 0, 0, LV_COORD_MAX, LV_TEXT_FLAG_NONE);
+            if (size.x > px(blockWidth - 8)) return font(12);
+        }
+        return font(14);
+    }
+
     void applyChain(const ViewModel& v) {
         // The block whose page is under the chain
         const auto isOpen = [&](const ChainBlock& b) { return wide && b.effect == v.openBlock; };
@@ -1964,6 +1976,12 @@ struct UiView::Impl {
         for (auto it = named.begin(); it != named.end();) it = it->first.compare(0, 6, "block_") == 0 ? named.erase(it) : std::next(it);
         chainHooks.clear();
         const std::vector<ChainBlock>* lines[2] = {&v.chainBeforeAmp, &v.chainAfterAmp};
+        if (wide) {
+            // A short chain takes the room of the places it does not use
+            const size_t before = lines[0]->size(), after = lines[1]->size();
+            const int32_t blocks = std::max<int32_t>(1, static_cast<int32_t>(oneLine ? before + after : std::max(before, after)));
+            blockWidth = std::clamp((units(contentW) - 24 - (blocks - 1) * kBlockGap) / blocks, kBlockWidth, kBlockWidthMax);
+        }
         for (int line = 0; line < 2; ++line) {
             lv_obj_clean(chainLines[line]);
             for (const ChainBlock& b : *lines[line]) {
@@ -1991,7 +2009,7 @@ struct UiView::Impl {
                 const uint32_t ink = b.add ? colors.textDim : 0xFFFFFF;
                 lv_obj_t* cap = label(o, font(12), ink, b.caption.c_str());
                 setStyle(LV_STYLE_TEXT_OPA, cap, LV_OPA_70, 0);
-                lv_obj_t* title = label(o, b.add ? font(28) : font(14), ink, b.title.c_str());
+                lv_obj_t* title = label(o, b.add ? font(28) : titleFont(b.title), ink, b.title.c_str());
                 lv_obj_set_width(title, px(blockWidth - 8));
                 lv_obj_set_style_text_align(title, LV_TEXT_ALIGN_CENTER, 0);
                 lv_label_set_long_mode(title, LV_LABEL_LONG_MODE_DOTS);
@@ -2000,6 +2018,7 @@ struct UiView::Impl {
                 lv_obj_add_event_cb(o, clickCallback, LV_EVENT_SHORT_CLICKED, chainHooks.back().get());
                 lv_obj_add_event_cb(o, holdCallback, LV_EVENT_LONG_PRESSED, chainHooks.back().get());
                 named["block_" + std::to_string(b.effect)] = o;
+                named["block_title_" + std::to_string(b.effect)] = title;
             }
         }
     }

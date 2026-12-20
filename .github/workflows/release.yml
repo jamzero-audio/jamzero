@@ -146,4 +146,8 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-        run: gh release create "$GITHUB_REF_NAME" dist/* --title "JamZero ${GITHUB_REF_NAME#v}" --generate-notes
+        # No version in the names: releases/latest/download/JamZero-macos.zip is always the last one
+        run: |
+          mv dist/JamZero-*-macos-*.zip dist/JamZero-macos.zip
+          mv dist/JamZero-*-windows-*.zip dist/JamZero-windows.zip
+          gh release create "$GITHUB_REF_NAME" dist/* --title "JamZero ${GITHUB_REF_NAME#v}" --generate-notes

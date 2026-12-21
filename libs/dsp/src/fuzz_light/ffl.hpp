@@ -439,29 +439,38 @@ private:
 
     // Capacitor voltages and currents, and the output, from the solved junction currents i_
     FFL_HOT R finish(const LinR<R>& L, R u, const R* x) {
-        R out = 0;
+        R v[NO];
         FFL_UNROLL
-        for (int r = 0; r < NO; ++r) {
-            R v = L.Q0[r] + L.Qu[r] * u;
+        for (int r = 0; r < NO; ++r) v[r] = L.Q0[r] + L.Qu[r] * u;
+        FFL_UNROLL
+        for (int k = 0; k < NC; ++k) {
+            const R xk = x[k];
             FFL_UNROLL
-            for (int k = 0; k < NC; ++k) v += L.Qx[r][k] * x[k];
-            FFL_UNROLL
-            for (int k = 0; k < NP; ++k) v += L.Qi[r][k] * i_[k];
-            if (r < NC) vc_[r] = v, ic_[r] = L.gc[r] * v - x[r];
-            else out = v;
+            for (int r = 0; r < NO; ++r) v[r] += L.Qx[r][k] * xk;
         }
-        return out;
+        FFL_UNROLL
+        for (int k = 0; k < NP; ++k) {
+            const R ik = i_[k];
+            FFL_UNROLL
+            for (int r = 0; r < NO; ++r) v[r] += L.Qi[r][k] * ik;
+        }
+        FFL_UNROLL
+        for (int r = 0; r < NC; ++r) vc_[r] = v[r], ic_[r] = L.gc[r] * v[r] - x[r];
+        return v[NC];
     }
     // Newton on the junction voltages: F(w) = P0 + Pu u + Px x + K i(w) - w = 0. On success i_ holds the currents at the
     // solution, from the last evaluation corrected to first order by the last change of w.
     FFL_HOT bool solve(const LinR<R>& L, R u, const R* x, int maxit) {
+        // Every sum below runs over its terms in the same order as one row at a time, but the rows go side by side: the P4's
+        // multiply-add takes 3 cycles to give its result, and one row alone would wait on each of its own
         R p[NP];
         FFL_UNROLL
-        for (int r = 0; r < NP; ++r) {
-            R t = L.P0[r] + L.Pu[r] * u;
+        for (int r = 0; r < NP; ++r) p[r] = L.P0[r] + L.Pu[r] * u;
+        FFL_UNROLL
+        for (int k = 0; k < NC; ++k) {
+            const R xk = x[k];
             FFL_UNROLL
-            for (int k = 0; k < NC; ++k) t += L.Px[r][k] * x[k];
-            p[r] = t;
+            for (int r = 0; r < NP; ++r) p[r] += L.Px[r][k] * xk;
         }
         FFL_PROF(0);
         const bool tr = &L == &tr_;
@@ -473,12 +482,15 @@ private:
             for (int q = 0; q < 3; ++q) dev_[q].eval(w_[2 * q], w_[2 * q + 1], i_[2 * q], i_[2 * q + 1], d + 4 * q);
             FFL_PROF(1);
             FFL_UNROLL
-            for (int r = 0; r < NP; ++r) {
-                R f = p[r] - w_[r];
+            for (int r = 0; r < NP; ++r) b[r] = p[r] - w_[r];
+            FFL_UNROLL
+            for (int k = 0; k < NP; ++k) {
+                const R ik = i_[k];
                 FFL_UNROLL
-                for (int k = 0; k < NP; ++k) f += L.K[r][k] * i_[k];
-                b[r] = -f;
+                for (int r = 0; r < NP; ++r) b[r] += L.K[r][k] * ik;
             }
+            FFL_UNROLL
+            for (int r = 0; r < NP; ++r) b[r] = -b[r];
             // Chord step: the first iteration of a trapezoid step reuses the last factorization (the junctions change little
             // in 10 us); the next ones, and any step after a refusal, factor the Jacobian at the current point
             if (!(chord && tr && it == 1 && lu_ok_)) {

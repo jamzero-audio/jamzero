@@ -726,8 +726,12 @@ One firmware; the mode is configuration (it selects the audio graph, controls an
   then Input and Output levels in dB (the circuit sees 4 V for a digital full scale of 1.0; the output volts are scaled by Output, default -12 dB as in the fuzz-maker app: ASSUMED, set by ear in that project).
   Knobs glide in the engine (30 ms); the level changes ramp over the block. Not modelled: temperature and battery voltage (fixed at 25 C and 9 V), a stereo pedal chain.
   The pedal gates and self-oscillates by design (Gate, Stab): a silent input can sound.
-  It does NOT fit one core of the P4 (see `doc/MEASUREMENTS.md`) and `estimateCost` (ASSUMED 9000 cycles per sample) says so.
+  This full solver does NOT fit one core of the P4 (see `doc/MEASUREMENTS.md`) and `estimateCost` (ASSUMED 9000 cycles per sample) says so.
   Not run on the P4 firmware or the board. About 31 KB of state.
+  The P4 firmware builds the same stage on a light engine instead (`JAMZERO_FUZZ_MAKER_LIGHT`, `libs/dsp/src/fuzz_light/ffl.hpp`,
+  `fuzz_maker_light_effect.cpp`): the same circuit reduced to six junction unknowns, at 48 kHz without oversampling (more aliasing than the full
+  solver). Measured on the board, the engine alone: 28-30% of a block played, 55% (worst block 140%) at 6/2/5/7/8, 68-70% self-oscillating. With a FIR
+  amp some settings still give late blocks. No unit test covers it; the declared `stageLoad` 0.45 is a choice, not a measured bound.
 - Reverb (`ReverbEffect`, `StageType::Reverb` / `Ambience`, keys `reverb` / `ambience`, category Reverb): our own design. Input low cut and high cut, pre-delay
   (0..200 ms), four Schroeder allpasses (0.7, Ambience 0.6), then an eight-line feedback delay network (Hadamard mix, a one-pole damping at the high cut in
   the loop, half the lines modulated up to 0.5 ms). Reverb: Mix, Decay (0.2..20 s, the time of the lows and mids to fall 60 dB; the highs die sooner),

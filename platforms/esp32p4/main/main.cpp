@@ -1344,7 +1344,7 @@ float stageLoad(dsp::StageType type) {
         case dsp::StageType::Spring: return 0.18f;
         case dsp::StageType::Compressor: return 0.03f;
         case dsp::StageType::TrebleBooster: return 0.05f;
-        case dsp::StageType::Phaser90: return 0.03f;
+        case dsp::StageType::Phaser90: return 0.06f;  // ASSUMED: the circuit model, not measured on the board yet (the former one cost 2.2%)
         case dsp::StageType::Chorus: return 0.04f;
         case dsp::StageType::Tremolo: return 0.015f;
         case dsp::StageType::Centaur: return 0.08f;

@@ -213,9 +213,9 @@ template <typename R>
 struct Dev {
     R is, isbf, isbr, ise, ivt, ivte, ivaf, vcrit;
     bool nobc = false;
-    void set(const Bjt& b, double vt) {
+    void set(const Bjt& b, double vt, double vcmax) {
         is = R(b.Is), isbf = R(b.Is / b.BF), isbr = R(b.Is / b.BR), ise = R(b.Ise), ivt = R(1 / vt), ivte = R(1 / (b.Ne * vt)),
-        ivaf = R(1 / b.VAF), vcrit = R(std::min(vt * std::log(vt / (std::sqrt(2.0) * b.Is)), VCRIT_MAX));
+        ivaf = R(1 / b.VAF), vcrit = R(std::min(vt * std::log(vt / (std::sqrt(2.0) * b.Is)), vcmax));
     }
     void eval(R vbe, R vbc, R& ic, R& ib, R d[4]) const {
         const R ef = fexp(R(vbe * ivt)), er = nobc ? R(0) : fexp(R(vbc * ivt)), ee = fexp(R(vbe * ivte));
@@ -285,6 +285,9 @@ public:
     int max_it = 10, sub_it = 4;  // 10: in self-oscillation the trapezoid step converges in 4-8 iterations; refusing at 6 cost 3-6% of steps as substeps
     int fallback_budget = 1 << 30;  // refused steps still redone as substeps (the caller refills it each block); then the last iterate stands
     double tol = 3e-3, predict = 0.02;
+    double tol_newton = 1e-2;  // accepted change after a full Newton iteration: what is left is about change^2 / 2 vt (2 mV)
+    double vcrit_max = 0;  // the limiter acts on any forward step: at 0.1 V an overshoot walked back by one vt per iteration
+    int chord_max = 99;  // the first iteration reuses the last factorization only if the last step took at most this many
     bool trace = false;
     bool chord = true;
     bool half_first = false;
@@ -298,8 +301,8 @@ public:
 #else
         Lin L;
 #endif
-        for (int q = 0; q < 3; ++q) dev_[q].set(prm.q[q], prm.vt), dev_[q].nobc = (nobc >> q) & 1;
-        vt_ = R(prm.vt), tol_ = R(tol), pred_ = R(predict);
+        for (int q = 0; q < 3; ++q) dev_[q].set(prm.q[q], prm.vt, vcrit_max), dev_[q].nobc = (nobc >> q) & 1;
+        vt_ = R(prm.vt), tol_ = R(tol), toln_ = R(tol_newton), pred_ = R(predict);
         Lin Ld;  // the rest point once, in double (not per knob move)
         build(prm, kn, 0, Ld);  // DC: capacitors open
         LinR<R> dc;
@@ -383,7 +386,8 @@ private:
     LinR<R> tr_, be1_, be2_;
     R lu_[NP][NP], inv_[NP];
     bool lu_ok_ = false;
-    R vc_[NC], ic_[NC], w_[NP], wp_[NP] = {}, i_[NP], vt_, tol_, pred_, u_ = 0;
+    int last_it_ = 0;
+    R vc_[NC], ic_[NC], w_[NP], wp_[NP] = {}, i_[NP], vt_, tol_, toln_, pred_, u_ = 0;
     Dev<R> dev_[3];
 
     void save(R* w, R* v, R* i) const { std::memcpy(w, w_, sizeof w_), std::memcpy(v, vc_, sizeof vc_), std::memcpy(i, ic_, sizeof ic_); }
@@ -493,7 +497,8 @@ private:
             for (int r = 0; r < NP; ++r) b[r] = -b[r];
             // Chord step: the first iteration of a trapezoid step reuses the last factorization (the junctions change little
             // in 10 us); the next ones, and any step after a refusal, factor the Jacobian at the current point
-            if (!(chord && tr && it == 1 && lu_ok_)) {
+            const bool reuse = chord && tr && it == 1 && lu_ok_ && last_it_ <= chord_max;
+            if (!reuse) {
                 ++st.builds;
                 R J[NP][NP];
                 FFL_UNROLL
@@ -549,7 +554,8 @@ private:
             FFL_PROF(4);
             if (trace) { printf("  it %d big %.3g w:", it, double(big)); for (int k = 0; k < NP; ++k) printf(" %.4f", double(w_[k])); printf("\n"); }
             if (probe) for (int r = 0; r < NP; ++r) { const int q = r / 2; const R dd = (r % 2) ? L.K[r][r - 1] * d[4 * q + 1] + L.K[r][r] * d[4 * q + 3] : L.K[r][r] * d[4 * q] + L.K[r][r + 1] * d[4 * q + 2]; probe[r] = dd; }
-            if (big < tol_) {
+            if (big < (reuse ? tol_ : toln_)) {
+                last_it_ = it;
                 FFL_UNROLL
                 for (int q = 0; q < 3; ++q) {
                     i_[2 * q] += d[4 * q] * dw[2 * q] + d[4 * q + 1] * dw[2 * q + 1];

@@ -251,13 +251,15 @@ TEST_CASE("health problems turn the indicators to warnings") {
     backend.health_.deadlineMisses = 6;
     backend.health_.blocksDropped = 24;
     p.refresh(1000);
+    CHECK(p.view().audioHealthText == "Audio OK");  // the texts change at the next health tick only
+    p.refresh(UiPresenter::kHealthTickMs);
     CHECK(p.view().audioHealthText == "Audio: 3 late blocks (10 s)");
     CHECK(p.view().audioHealthSeverity == Severity::Warning);
     CHECK(p.view().networkHealthText == "Network: 12 dropped (10 s), loss 2.5%");
     CHECK(p.view().networkHealthSeverity == Severity::Warning);
 
     backend.health_.available = false;
-    p.refresh(1000 + UiPresenter::kIdleRebuildMs);  // health is read again at least every kIdleRebuildMs
+    p.refresh(UiPresenter::kHealthTickMs + UiPresenter::kIdleRebuildMs);  // health is read again at least every kIdleRebuildMs
     CHECK(p.view().audioHealthText == "Audio: no data");
     CHECK(p.view().audioHealthSeverity == Severity::Neutral);
 }
@@ -1550,30 +1552,31 @@ TEST_CASE("a sequencer's page shows its used steps, adds and removes one at the 
     CHECK_FALSE(p.view().effects[2].canAddStep);
 }
 
-TEST_CASE("late blocks are those of the last 10 s") {
+TEST_CASE("late blocks are those of the last 10 s, shown once per health tick") {
     DeviceBackend backend;
     UiPresenter p(backend);
     backend.health_.deadlineMisses = 5;  // start-up, before the screen
     p.refresh(0);
     CHECK(p.view().audioHealthText == "Audio OK");
     backend.health_.deadlineMisses = 6;  // a preset change
-    p.refresh(2000);
+    for (uint64_t t = 500; t < 10000; t += 500) p.refresh(t);
+    CHECK(p.view().audioHealthText == "Audio OK");  // not before the tick
+    p.refresh(10000);
     CHECK(p.view().audioHealthText == "Audio: 1 late block (10 s)");
     CHECK(p.view().audioHealthSeverity == Severity::Warning);
-    for (uint64_t t = 2500; t <= 11500; t += 500) p.refresh(t);
+    for (uint64_t t = 10500; t < 20000; t += 500) p.refresh(t);
     CHECK(p.view().audioHealthText == "Audio: 1 late block (10 s)");
-    p.refresh(12500);  // more than 10 s after it
+    p.refresh(20000);  // more than 10 s after it
     CHECK(p.view().audioHealthText == "Audio OK");
     CHECK(p.view().audioHealthSeverity == Severity::Ok);
     backend.health_.deadlineMisses = 0;  // the node started again
-    p.refresh(13000);
-    CHECK(p.view().audioHealthText == "Audio OK");
+    p.refresh(20500);
     backend.health_.deadlineMisses = 2;
-    p.refresh(13500);
+    for (uint64_t t = 21000; t <= 30000; t += 500) p.refresh(t);
     CHECK(p.view().audioHealthText == "Audio: 2 late blocks (10 s)");
 }
 
-TEST_CASE("an overloaded node changes the late block count twice a second at most, not at every frame") {
+TEST_CASE("an overloaded node changes the late block count once per health tick, not at every frame") {
     DeviceBackend backend;
     UiPresenter p(backend);
     p.refresh(0);
@@ -1583,8 +1586,8 @@ TEST_CASE("an overloaded node changes the late block count twice a second at mos
         p.refresh(t);
         if (p.version() != last) ++versions, last = p.version();
     }
-    CHECK(versions <= 4);
-    p.refresh(2500);  // the next sample
+    CHECK(versions == 0);
+    p.refresh(UiPresenter::kHealthTickMs);  // the tick: the samples up to 2 s
     CHECK(p.view().audioHealthText == "Audio: 1500 late blocks (10 s)");
 }
 
@@ -1605,7 +1608,7 @@ TEST_CASE("the view model is built again on a new state, an intent, or every kId
     CHECK(p.view().volumeText == "-6 dB");
 }
 
-TEST_CASE("dropped network blocks are those of the last 10 s") {
+TEST_CASE("dropped network blocks are those of the last 10 s, shown once per health tick") {
     DeviceBackend backend;
     UiPresenter p(backend);
     REQUIRE(backend.state()->connection == domain::ConnectionState::Connected);
@@ -1615,14 +1618,16 @@ TEST_CASE("dropped network blocks are those of the last 10 s") {
     CHECK(p.view().networkHealthSeverity == Severity::Ok);
     backend.health_.blocksDropped = 2;  // a short glitch on the link
     p.refresh(1000);
+    CHECK(p.view().networkHealthSeverity == Severity::Ok);  // not before the tick
+    for (uint64_t t = 1500; t <= 10000; t += 500) p.refresh(t);
     CHECK(p.view().networkHealthText == "Network: 2 dropped (10 s), loss 0.0%");
     CHECK(p.view().networkHealthSeverity == Severity::Warning);
-    for (uint64_t t = 1500; t <= 10500; t += 500) p.refresh(t);
+    for (uint64_t t = 10500; t < 20000; t += 500) p.refresh(t);
     CHECK(p.view().networkHealthSeverity == Severity::Warning);
-    p.refresh(11500);  // more than 10 s after it
+    p.refresh(20000);  // more than 10 s after it
     CHECK(p.view().networkHealthSeverity == Severity::Ok);
     backend.health_.blocksDropped = 0;  // a new network session (mode or room change)
-    p.refresh(12000);
+    for (uint64_t t = 20500; t <= 30000; t += 500) p.refresh(t);
     CHECK(p.view().networkHealthSeverity == Severity::Ok);
 }
 

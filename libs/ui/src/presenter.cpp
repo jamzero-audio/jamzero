@@ -382,8 +382,14 @@ void UiPresenter::rebuild() {
     v.volumePercent = static_cast<int>(std::lround(std::clamp(fraction, 0.0f, 1.0f) * 100.0f));
     v.inputGainText = gainText(state->inputGainDb);
 
-    const uint64_t late = misses_.update(nowMs_, health.deadlineMisses, health.available);
-    const uint64_t dropped = drops_.update(nowMs_, health.blocksDropped, health.available);
+    const uint64_t lateNow = misses_.update(nowMs_, health.deadlineMisses, health.available);
+    const uint64_t droppedNow = drops_.update(nowMs_, health.blocksDropped, health.available);
+    // Taken once per kHealthTickMs (and at once when the data comes or goes): see kHealthTickMs
+    if (!shown_.set || nowMs_ >= nextHealthTickMs_ || health.available != shown_.available) {
+        shown_ = {true, health.available, lateNow, droppedNow, health.packetLossPercent, health.activePeers};
+        nextHealthTickMs_ = nowMs_ + kHealthTickMs;
+    }
+    const uint64_t late = shown_.late, dropped = shown_.dropped;
     if (!health.available) {
         v.audioHealthText = "Audio: no data";
         v.audioHealthSeverity = Severity::Neutral;
@@ -396,13 +402,13 @@ void UiPresenter::rebuild() {
     }
     switch (state->connection) {
         case ConnectionState::Connected:
-            if (health.available && (dropped > 0 || health.packetLossPercent > 1.0)) {
+            if (health.available && (dropped > 0 || shown_.loss > 1.0)) {
                 v.networkHealthText = format("Network: %llu dropped (10 s), loss %.1f%%", static_cast<unsigned long long>(dropped),
-                                             health.packetLossPercent);
+                                             shown_.loss);
                 v.networkHealthSeverity = Severity::Warning;
             } else {
-                v.networkHealthText = health.available ? format("Network OK: %u peer%s, loss %.1f%%", health.activePeers,
-                                                                health.activePeers == 1 ? "" : "s", health.packetLossPercent)
+                v.networkHealthText = health.available ? format("Network OK: %u peer%s, loss %.1f%%", shown_.peers,
+                                                                shown_.peers == 1 ? "" : "s", shown_.loss)
                                                        : std::string("Network OK");
                 v.networkHealthSeverity = Severity::Ok;
             }

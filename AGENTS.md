@@ -1204,8 +1204,11 @@ not run: no Rosetta on the development Mac).
 - The home screen's audio indicator shows the late blocks of the last 10 s (`UiPresenter::recentMisses`: samples of the
   node's total every 500 ms), not the total since the node started: the first blocks after a start or a preset change are
   late on the P4 (cold caches) and used to stay on screen for good; those from before the screen opened are not shown.
-  The count moves only when a 500 ms sample is taken (a text changing at every frame made the P4 redraw 35-45 times a second,
-  which through the shared L2 cache doubled the audio core's costs).
+  The count is sampled every 500 ms, but the health texts (late and dropped blocks, loss, peers) change once per 10 s
+  (`UiPresenter::kHealthTickMs`; the data going or coming shows at once): a text changing at every frame made the P4 redraw
+  35-45 times a second, which through the shared L2 cache doubled the audio core's costs, and with the Fuzz Maker in
+  self-oscillation behind a FIR amp (76% mean) a count changing every 500 ms kept 20-50 late blocks per 5 s alive, every one
+  of them while the screen drew.
   Every redraw on the P4 used to make one or two audio blocks late on a heavy preset (a NAM model with a cab IR, 64% mean;
   live log: `late blocks while the screen draws`), so a count on screen keeps itself alive: about 10-25 over per 5 s there,
   none while nothing is drawn; with the model's history in fast memory 0-1, and the count dies out. The UI keeps its work small for that reason: the presenter builds the view model again only

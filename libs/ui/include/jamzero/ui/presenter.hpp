@@ -26,6 +26,10 @@ public:
     // kIdleRebuildMs (health, device info), not at every frame; the version moves only if the view model changed
     void refresh(uint64_t nowMs);
     static constexpr uint64_t kIdleRebuildMs = 500;
+    // The health texts (late blocks, dropped blocks, loss, peers) change once per kHealthTickMs: their counts are taken over a
+    // sliding 10 s all the time, but a text that changed every 500 ms made the P4 redraw, which slowed the audio core, which made
+    // more blocks late (the count kept itself alive on a heavy chain)
+    static constexpr uint64_t kHealthTickMs = 10000;
 
     const ViewModel& view() const { return view_; }
     // Increments whenever the view model content changes
@@ -179,6 +183,14 @@ private:
         uint64_t update(uint64_t nowMs, uint64_t total, bool available);
     };
     RecentCount misses_, drops_;
+    struct ShownHealth {
+        bool set = false, available = false;
+        uint64_t late = 0, dropped = 0;
+        double loss = 0.0;
+        uint32_t peers = 0;
+    };
+    ShownHealth shown_;  // what the health texts show until the next tick
+    uint64_t nextHealthTickMs_ = 0;
 
     Screen screen_ = Screen::Home;
     int pendingPreset_ = -1;

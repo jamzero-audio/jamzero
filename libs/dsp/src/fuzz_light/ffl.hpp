@@ -30,6 +30,10 @@
 #define FFL_HOT inline
 #define FFL_NOINLINE
 #endif
+// Where the solver's code goes (the ESP32-P4 runs code from PSRAM through the caches: the audio path is placed in internal RAM)
+#ifndef FFL_SECTION
+#define FFL_SECTION
+#endif
 namespace ffl {
 
 constexpr int N = 13;  // nodes (VP is the ideal supply, ground implicit)
@@ -284,6 +288,7 @@ public:
     bool trace = false;
     bool chord = true;
     bool half_first = false;
+    bool no_sub2 = false;  // a substep that does not converge is accepted instead of split in SUB2 (bounds the worst step)
     int nobc = 0;  // experiment: bit q removes the base-collector junction of transistor q
     R* probe = nullptr;  // debug: the diagonal of K D (how much each junction's own nonlinearity acts on it)
 
@@ -348,6 +353,32 @@ public:
     }
     const R* w() const { return w_; }
 
+    // The whole solver state, to replay a limit cycle and come back to the exact point of it
+    struct State {
+        R vc[NC], ic[NC], w[NP], wp[NP], i[NP], u;
+    };
+    void save(State& s) const {
+        std::memcpy(s.vc, vc_, sizeof vc_), std::memcpy(s.ic, ic_, sizeof ic_), std::memcpy(s.w, w_, sizeof w_);
+        std::memcpy(s.wp, wp_, sizeof wp_), std::memcpy(s.i, i_, sizeof i_), s.u = u_;
+    }
+    void load(const State& s) {
+        std::memcpy(vc_, s.vc, sizeof vc_), std::memcpy(ic_, s.ic, sizeof ic_), std::memcpy(w_, s.w, sizeof w_);
+        std::memcpy(wp_, s.wp, sizeof wp_), std::memcpy(i_, s.i, sizeof i_), u_ = s.u;
+        lu_ok_ = false;
+    }
+    // Largest gaps between the state now and s: junction voltages and capacitor voltages (volts)
+    void gaps(const State& s, R& gw, R& gc) const {
+        gw = 0, gc = 0;
+        for (int k = 0; k < NP; ++k) gw = std::fmax(gw, std::fabs(w_[k] - s.w[k]));
+        for (int k = 0; k < NC; ++k) gc = std::fmax(gc, std::fabs(vc_[k] - s.vc[k]));
+    }
+    R distance(const State& s) const {
+        R d = 0;
+        for (int k = 0; k < NP; ++k) d = std::fmax(d, std::fabs(w_[k] - s.w[k]));
+        for (int k = 0; k < NC; ++k) d = std::fmax(d, std::fabs(vc_[k] - s.vc[k]));
+        return d;
+    }
+
 private:
     LinR<R> tr_, be1_, be2_;
     R lu_[NP][NP], inv_[NP];
@@ -359,7 +390,7 @@ private:
     void restore(const R* w, const R* v, const R* i) { std::memcpy(w_, w, sizeof w_), std::memcpy(vc_, v, sizeof vc_), std::memcpy(ic_, i, sizeof ic_); }
 
     // The trapezoid step did not converge: redo it as backward-Euler substeps (rare, out of the hot path)
-    FFL_NOINLINE R refused(R u0, R u, const R* wk) {
+    FFL_NOINLINE FFL_SECTION R refused(R u0, R u, const R* wk) {
         if (fallback_budget <= 0) {  // over the block's share: keep the last (limited) iterate rather than run late
             ++st.fails3;
             R x[NC];
@@ -392,6 +423,7 @@ private:
                 out = finish(be1_, uj, x), ++st.finishes;
                 continue;
             }
+            if (no_sub2) { out = finish(be1_, uj, x), ++st.finishes, ++st.fails2; continue; }  // 4 substeps at most: accept as it is
             restore(w2, v2, i2);
             ++st.fails2;
             const R ua = u0 + (u - u0) * R(j - 1) / R(SUB1);

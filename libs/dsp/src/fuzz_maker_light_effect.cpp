@@ -4,7 +4,14 @@
 #include <cmath>
 #include <new>
 
+#if JAMZERO_FUZZ_IRAM
+#define FFL_SECTION __attribute__((section(".iram1.fuzz_refused")))  // the solver's fallback (a template: its own section)
+#define FUZZ_PROCESS_SECTION __attribute__((section(".iram1.fuzz_process")))
+#else
+#define FUZZ_PROCESS_SECTION
+#endif
 #define FFL_NC 4
+#define FFL_SUB1 8  // a refused step is redone as 8 backward-Euler substeps, never split further: bounds the worst block
 #define FFL_EXP_TABLE 1
 #include "fuzz_light/ffl.hpp"
 #include "jamzero/dsp/fuzz_maker_effect.hpp"
@@ -57,6 +64,7 @@ void FuzzMakerEffect::prepare(uint32_t sampleRate, uint32_t maxBlockSize) {
     const double rate = static_cast<double>(sampleRate) * kOversampling;
     engine_->h = 1.0 / rate;
     engine_->dcCoef = static_cast<float>(1.0 / (1.8 * rate));  // C5 into its 180k load
+    engine_->core.no_sub2 = true;
     engine_->core.set(engine_->knobs, engine_->h);  // the rest point (heavy: here, not on the audio thread)
     reset();
 }
@@ -71,7 +79,7 @@ void FuzzMakerEffect::reset() noexcept {
 
 long FuzzMakerEffect::solverFailures() const noexcept { return engine_ ? engine_->core.st.fails : 0; }
 
-void FuzzMakerEffect::process(const ConstAudioBlock& input, AudioBlock& output, const StageParams& params) noexcept {
+FUZZ_PROCESS_SECTION void FuzzMakerEffect::process(const ConstAudioBlock& input, AudioBlock& output, const StageParams& params) noexcept {
     const uint32_t frames = std::min({input.frames, output.frames, maxBlock_});
     const uint32_t channels = std::min(input.channelCount, output.channelCount);
     if (!engine_ || channels == 0 || frames == 0) return;

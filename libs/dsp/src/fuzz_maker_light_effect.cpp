@@ -1,5 +1,5 @@
 // Fuzz Maker stage, light engine (JAMZERO_FUZZ_MAKER_LIGHT): the same circuit solved with 6 unknowns per step (fuzz_light/ffl.hpp),
-// at 2x through the steep half-band filters. Fits the ESP32-P4, which cannot run the full solver (fuzz_maker_effect.cpp).
+// at the device rate. Fits the ESP32-P4, which cannot run the full solver (fuzz_maker_effect.cpp).
 #include <algorithm>
 #include <cmath>
 #include <new>
@@ -32,6 +32,7 @@ float dbToLinear(float db) { return std::pow(10.0f, std::clamp(db, kMinDb, kMaxD
 
 struct FuzzMakerEffect::Engine {
     ffl::Core<float> core;
+    ffl::Core<float>::State rest;  // the circuit at rest: where a diverged one, or a reset, starts again
     HalfBand<5> up{kHalfBandSteep}, down{kHalfBandSteep};
     double h = 0, knobs[5] = {5, 5, 5, 5, 5};  // volume, gate, comp, drive, stab as the circuit has them now
     float dc = 0, dcCoef = 0;
@@ -65,13 +66,16 @@ void FuzzMakerEffect::prepare(uint32_t sampleRate, uint32_t maxBlockSize) {
     engine_->h = 1.0 / rate;
     engine_->dcCoef = static_cast<float>(1.0 / (1.8 * rate));  // C5 into its 180k load
     engine_->core.no_sub2 = true;
+    engine_->core.sub_it = 10;  // enough for every substep at usual knobs, for the same load; 4 left some unconverged
     engine_->core.set(engine_->knobs, engine_->h);  // the rest point (heavy: here, not on the audio thread)
+    engine_->core.save(engine_->rest);
     reset();
 }
 
 void FuzzMakerEffect::reset() noexcept {
     first_ = true;
     if (!engine_) return;
+    engine_->core.load(engine_->rest);
     engine_->up.reset();
     engine_->down.reset();
     engine_->dcFirst = true;
@@ -114,8 +118,13 @@ FUZZ_PROCESS_SECTION void FuzzMakerEffect::process(const ConstAudioBlock& input,
     for (uint32_t i = 0; i < frames; ++i) {
         gi += inStep;
         go += outStep;
-        float v = e.core.step(in[i] * gi);
-        if (!std::isfinite(v)) v = 0.0f;
+        const float v = e.core.step(in[i] * gi);
+        if (!std::isfinite(v)) {  // a bad input sample or a diverged circuit would stay in the capacitors for good
+            e.core.load(e.rest);
+            e.dcFirst = true;
+            out0[i] = 0.0f;
+            continue;
+        }
         if (e.dcFirst) e.dc = v, e.dcFirst = false;
         e.dc += (v - e.dc) * e.dcCoef;
         out0[i] = (v - e.dc) * go;

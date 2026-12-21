@@ -7,6 +7,15 @@ jamzero_add_test(test_rate_converter SOURCES test_rate_converter.cpp LIBS jamzer
 if(JAMZERO_FUZZ_MAKER)
     jamzero_add_test(test_fuzz_maker SOURCES test_fuzz_maker.cpp LIBS jamzero::dsp jamzero::testkit jamzero::alloc_guard)
     target_include_directories(test_fuzz_maker PRIVATE ${CMAKE_SOURCE_DIR}/libs/dsp/src)
+    # The pedal's own engine, whichever one the library was built with: compiled here, without the dsp library (it may hold the other one)
+    jamzero_add_test(test_fuzz_light SOURCES test_fuzz_light.cpp ${CMAKE_SOURCE_DIR}/libs/dsp/src/fuzz_maker_light_effect.cpp
+        LIBS jamzero::audio_core jamzero::alloc_guard)
+    target_include_directories(test_fuzz_light PRIVATE ${CMAKE_SOURCE_DIR}/libs/dsp/include)
+    target_include_directories(test_fuzz_light SYSTEM PRIVATE ${CMAKE_SOURCE_DIR}/libs/dsp/src)
+    target_compile_definitions(test_fuzz_light PRIVATE JAMZERO_FUZZ_MAKER=1 JAMZERO_FUZZ_MAKER_LIGHT_BUILD=1)
+    if(CMAKE_CXX_COMPILER_ID MATCHES "Clang")
+        target_compile_options(test_fuzz_light PRIVATE -Wno-pass-failed)  # the unroll hints are for the P4's GCC
+    endif()
 endif()
 jamzero_add_test(test_audiobus SOURCES test_audiobus.cpp LIBS jamzero::audiobus jamzero::testkit)
 jamzero_add_test(test_concealment SOURCES test_concealment.cpp LIBS jamzero::audiobus jamzero::testkit jamzero::alloc_guard)

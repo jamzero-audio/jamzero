@@ -74,8 +74,10 @@ struct LinT {
 };
 using Lin = LinT<double>;
 
+// What a pot leaves at the end of its travel (ohms). Two pots at their ends in parallel (COMP 0, DRIVE 10) cancel in the single-precision
+// elimination when it is much smaller: at 1e-3 the step matrices came out as NaN
 #ifndef FFL_POT_END
-#define FFL_POT_END 1e-3
+#define FFL_POT_END 0.1
 #endif
 // The network is solved for the 2 + NC + NP right-hand sides at once by Gaussian elimination (the nodal matrix of resistors and
 // capacitors is diagonally dominant: no pivoting); the junction and capacitor rows are differences of two node voltages.
@@ -89,7 +91,7 @@ inline void build(const Params& p, const double kn[5], double h, LinT<T>& L) {
     constexpr int NR = 2 + NC + NP;  // right-hand sides: supply, input, capacitor histories, junction currents
     T G[N][N] = {}, B[N][NR] = {};
     auto res = [&](int a, int b, T r) {
-        const T g = T(1) / std::max(r, tiny);
+        const T g = T(1) / r;  // a pot's part carries its own end resistance; a capacitor's companion may be smaller
         if (a >= 0) G[a][a] += g;
         if (b >= 0) G[b][b] += g;
         if (a >= 0 && b >= 0) G[a][b] -= g, G[b][a] -= g;
@@ -427,7 +429,11 @@ private:
                 out = finish(be1_, uj, x), ++st.finishes;
                 continue;
             }
-            if (no_sub2) { out = finish(be1_, uj, x), ++st.finishes, ++st.fails2; continue; }  // 4 substeps at most: accept as it is
+            if (no_sub2) {  // no smaller substep: accept the iterate, within what the supply allows
+                out = finish(be1_, uj, x), ++st.finishes, ++st.fails2;
+                out = bound(out, w2, v2);
+                continue;
+            }
             restore(w2, v2, i2);
             ++st.fails2;
             const R ua = u0 + (u - u0) * R(j - 1) / R(SUB1);
@@ -439,6 +445,18 @@ private:
             }
         }
         return out;
+    }
+
+    // An iterate that did not converge can hold currents that no circuit gives, and the next steps would start from them (the output went to
+    // 1e13 V at a knob corner): a capacitor beyond the supply keeps its last voltage, junctions far out go back, the output is clipped
+    static constexpr R kRail = 10;
+    FFL_NOINLINE FFL_SECTION R bound(R out, const R* w, const R* v) {
+        for (int k = 0; k < NC; ++k)
+            if (!(std::fabs(vc_[k]) < kRail)) vc_[k] = v[k], ic_[k] = 0, ++st.fails3;
+        bool wild = false;
+        for (int k = 0; k < NP; ++k) wild |= !(std::fabs(w_[k]) < 2 * kRail);
+        if (wild) std::memcpy(w_, w, sizeof w_);
+        return std::fmin(std::fmax(out, -kRail), kRail);
     }
 
     // Capacitor voltages and currents, and the output, from the solved junction currents i_

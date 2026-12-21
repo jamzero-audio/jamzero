@@ -709,9 +709,17 @@ the Compressor after it. Worst block 72.5%, no late block.
 
 ### Phaser 90
 
-Host, 48 kHz, synthetic tones (`test_stages`), over a sweep at speed 4: a 500 Hz tone goes from 0.0 down to -40.5 dB in the Script
-version and from 2.1 down to -17.8 dB in the Block version, a 1 kHz tone from 0.0 to -48.2 and from 2.1 to -17.8 dB. Not compared
-with the pedal, not listened to. Cost on the board: below (The later stages, on the board).
+Circuit model (2026-12-22), host, 48 kHz, against ngspice on the same circuit (ideal op amps, the gates driven by the same triangle,
+`tests/fixtures/phaser_90/reference.py`), a ringing chord of three notes over 0.3 s (`test_stages`): error -61.5 dB in the Script version,
+-57.5 dB in the Block version at 0.3 V and -57.3 dB at 1 V (the JFETs bend it), -62.1 dB with the triangle's top 0.5 V lower. Over a sweep
+at speed 4 with the default bias, a tone at full scale: 500 Hz from 0.3 down to -37.3 dB (Script) and from 2.4 down to -21.3 dB (Block);
+1 kHz from 0.2 to -20.4 dB and from 2.7 to -4.1 dB (the feedback fills the upper notch there). Lower notch along half a sweep, bottom to
+top in tenths: 64, 124, 184, 244, 303, 363, 423, 483, 543, 603, 663 Hz (the former model: 62, 79, 100, 126, 159, 202, 256, 323, 409,
+518, 656 Hz). Not compared with the pedal, not listened to, not measured on the board.
+
+Former model (until 2026-12-21: a triangle in octaves from a 150 Hz to a 1.6 kHz corner, feedback 0.35 around the four stages): a 500 Hz
+tone from 0.0 down to -40.5 dB (Script) and from 2.1 down to -17.8 dB (Block), a 1 kHz tone from 0.0 to -48.2 and from 2.1 to -17.8 dB;
+2.2% of a block on the board (below).
 
 ### Centaur
 

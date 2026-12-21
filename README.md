@@ -86,7 +86,7 @@ keep your postal address for the email. While stocks last, rock stars first.
 - Drive: Centaur, Screamer, Super Drive (overdrives), Remy Drive (distortion), Big Fuzz and Round Fuzz, modelled on the circuits of well-known pedals; Treble Booster; Fuzz Maker, a transient circuit simulation (computer only: too heavy for the pedal).
 - Delay: Single, Dual, TwoTap, Serial TwoTap, Rhythm and Crystal (reversed and transposed at each repeat), in ms or as a note at a tapped tempo, with a stereo width, sharing modulation, flutter, grit, ducking, swell, reverse, infinity and freeze.
 - Reverb: Reverb, Ambience and Spring (after J. Parker's efficient dispersion structures), all three in stereo.
-- Mod: Phaser 90 (a four-stage phaser with one Speed knob), a stereo Chorus and a Tremolo.
+- Mod: Phaser 90 (a simulation of its four-stage JFET circuit, Script and Block versions, one Speed knob), a stereo Chorus and a Tremolo.
 - Dynamics: Compressor (Intensity, Attack, Volume).
 - EQ: an Equalizer to place before or after the amp (Low, Mid, High, Volume, a movable middle and two cuts).
 - Noise gate, three-band EQ, input trim and output level.

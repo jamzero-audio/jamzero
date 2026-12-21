@@ -222,8 +222,9 @@ const EffectInfo kStages[static_cast<int>(dsp::StageType::Count)] = {
       {"Tone", "", 0.0f, 10.0f, 0.1f, "tone", 7.0f},
       {"Volume", "dB", -24.0f, 12.0f, 1.0f, "volume_db", 0.0f}}},
     // Order of dsp::PhaserEffect::Param
-    {"phaser_90", "Phaser 90", true, EffectNeeds::Nothing, 2,
-     {{"Speed", "", 0.0f, 10.0f, 0.1f, "speed", 4.0f}, {"Version", "", 0.0f, 1.0f, 1.0f, "version", 1.0f, kPhaserLabels}}},
+    {"phaser_90", "Phaser 90", true, EffectNeeds::Nothing, 3,
+     {{"Speed", "", 0.0f, 10.0f, 0.1f, "speed", 4.0f}, {"Version", "", 0.0f, 1.0f, 1.0f, "version", 1.0f, kPhaserLabels},
+      {"Bias", "", 0.0f, 10.0f, 0.1f, "bias", 7.0f}}},
     // Order of dsp::ChorusEffect::Param
     {"chorus", "Chorus", true, EffectNeeds::Nothing, 3,
      {{"Speed", "", 0.0f, 10.0f, 0.1f, "speed", 4.0f},

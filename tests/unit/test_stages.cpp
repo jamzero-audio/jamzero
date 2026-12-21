@@ -1899,12 +1899,36 @@ std::pair<float, float> sweepRange(double hz, const dsp::StageParams& params) {
 
 }  // namespace
 
+TEST_CASE("the Phaser 90 follows a simulation of its circuit") {
+    struct Run { const char* name; float version, bias, rate; double limit; };
+    for (const Run& run : {Run{"script_t0_r4_a0.3", 0, 7, 4, -40}, Run{"block_t0_r4_a0.3", 1, 7, 4, -40}, Run{"block_t0_r4_a1.0", 1, 7, 4, -40},
+                           Run{"script_t-0.5_r2_a0.3", 0, 7.0f - 0.5f / 0.14f, 2, -40}}) {
+        std::ifstream file(std::string(JAMZERO_PHASER_90_FIXTURE_DIR) + "/" + run.name + ".f32", std::ios::binary);
+        std::vector<float> in, wanted;
+        for (float pair[2]; file.read(reinterpret_cast<char*>(pair), sizeof(pair));) {
+            in.push_back(pair[0] / dsp::PhaserEffect::kVoltsFullScale);
+            wanted.push_back(pair[1]);
+        }
+        REQUIRE(in.size() > 4000);
+        const float speed = 10.0f * std::log(run.rate / 0.1f) / std::log(80.0f);
+        const auto out = phase90(in, {speed, run.version, run.bias});
+        double error = 0, power = 0;
+        for (size_t i = 0; i < in.size(); ++i) {
+            const double y = out[i] * dsp::PhaserEffect::kVoltsFullScale - wanted[i];
+            error += y * y;
+            power += static_cast<double>(wanted[i]) * wanted[i];
+        }
+        MESSAGE(run.name << ": error " << 10 * std::log10(error / power) << " dB");
+        CHECK(10 * std::log10(error / power) < run.limit);
+    }
+}
+
 TEST_CASE("the Phaser 90 sweeps deep notches through the mids, and its block version stands out more") {
     for (double hz : {500.0, 1000.0}) {
-        const auto script = sweepRange(hz, {4.0f, 0.0f}), block = sweepRange(hz, {4.0f, 1.0f});
+        const auto script = sweepRange(hz, {4.0f, 0.0f, 7.0f}), block = sweepRange(hz, {4.0f, 1.0f, 7.0f});
         MESSAGE(hz << " Hz: script " << script.first << " to " << script.second << " dB, block " << block.first << " to " << block.second << " dB");
         CHECK(script.first < -18.0f);
-        CHECK(std::fabs(script.second) < 0.2f);
+        CHECK(std::fabs(script.second) < 0.5f);  // the input's high-pass and a JFET that bends a loud tone
         CHECK(block.second > 1.0f);
         CHECK(block.second < 3.0f);
     }
@@ -1914,7 +1938,7 @@ TEST_CASE("the Phaser 90 repeats its sweep at the rate of its Speed knob") {
     CHECK(dsp::PhaserEffect::rateHz(0.0f) == doctest::Approx(0.1f));
     CHECK(dsp::PhaserEffect::rateHz(10.0f) == doctest::Approx(8.0f));
     // 8 Hz: one sweep is 6000 samples, 50 periods of a 400 Hz tone
-    const auto out = phase90(sine(400.0, 2.0, 0.5), {10.0f, 1.0f});
+    const auto out = phase90(sine(400.0, 2.0, 0.5), {10.0f, 1.0f, 7.0f});
     float same = 0.0f, half = 0.0f;
     for (size_t i = kRate; i + 6000 < out.size(); ++i) {
         same = std::max(same, std::fabs(out[i + 6000] - out[i]));
@@ -1926,7 +1950,7 @@ TEST_CASE("the Phaser 90 repeats its sweep at the rate of its Speed knob") {
 
 TEST_CASE("the Phaser 90 plays the same at any block size, switches version without a click and does not allocate") {
     const auto in = note(196.0, 1.0);
-    const auto out = phase90(in, {6.0f, 1.0f}), odd = phase90(in, {6.0f, 1.0f}, 13);
+    const auto out = phase90(in, {6.0f, 1.0f, 7.0f}), odd = phase90(in, {6.0f, 1.0f, 7.0f}, 13);
     for (size_t i = 0; i < out.size(); ++i) REQUIRE(odd[i] == out[i]);
 
     dsp::PhaserEffect fx;
@@ -1940,7 +1964,7 @@ TEST_CASE("the Phaser 90 plays the same at any block size, switches version with
         float* chans[1] = {buffer};
         AudioBlock block{chans, 1, kBlock, offset};
         const bool one = (offset / 4800) % 2 == 0;
-        fx.process(block, block, {one ? 10.0f : 2.0f, one ? 1.0f : 0.0f});
+        fx.process(block, block, {one ? 10.0f : 2.0f, one ? 1.0f : 0.0f, one ? 7.0f : 4.0f});
         for (float y : buffer) {
             worst = std::max(worst, std::fabs(y - last));
             last = y;

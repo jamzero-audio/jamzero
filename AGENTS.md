@@ -848,12 +848,24 @@ One firmware; the mode is configuration (it selects the audio graph, controls an
   - ASSUMED: the op amp's figures and its swing (3.5 V each way), the pots (the square of the knob). Left out: noise, the output's load. No listening test, no
     comparison with a real pedal. The default volume gives a loud note back at its level.
   - Checked against ngspice: `tests/fixtures/remy_drive/reference.py`, `test_stages`. Cost on the P4: 9.5% of a block.
-- Phaser 90 (`PhaserEffect`, `StageType::Phaser90`, key `phaser_90`, category Mod): after the one-knob JFET phasers. Four first-order allpasses
-  swept together, mixed with the dry signal in equal parts: two notches 2.5 octaves apart. Speed (0.1 to 8 Hz) is the only control shown; Version
-  in More settings: Script (no feedback, softer) or Block (default; feedback 0.35 around the four stages, solved without a delay in the loop,
-  2 dB louder at its peaks). The sweep is a triangle in octaves, its corner from 150 Hz to 1.6 kHz (notches 62-660 Hz and 0.36-3.8 kHz). The
-  structure is the pedal's; the range, the speed law, the sweep's shape and the feedback are ASSUMED, not measured on one, and the JFETs' own
-  distortion is left out. One channel. Cost on the P4: 2.2% of a block. `test_stages`.
+- Phaser 90 (`PhaserEffect`, `StageType::Phaser90`, key `phaser_90`, category Mod): after its published schematic (three agree: ElectroSmash,
+  GEOFEX with Nero Rox's mods, a DIY layout). Input high-pass (10 kohm, 10 nF, 470 kohm, 33 Hz), four allpass stages (47 nF into 22 kohm
+  in parallel with a 2N5952 JFET, an op amp with 10 kohm and 10 kohm), dry and wet in equal parts, the output's high-pass (50 nF into
+  150 kohm). Speed (0.1 to 8 Hz) is the only control shown; Version and Bias in More settings. Version: Script (no feedback) or Block
+  (default: the last stage back into the first one's inverting input through 22 kohm, R28; the sources give 22, 24 or a 25 kohm trimmer).
+  Bias is the trimmer of the gates: at 7 (the default) the triangle goes from Vgs 0 down to cutoff, the widest sweep; lower, the JFETs
+  stay cut off for part of each sweep; higher, the sweep never reaches the bottom.
+  - The gates follow a triangle; a JFET's conductance grows in proportion to Vgs above cutoff, so the corner moves linearly in hertz: the
+    notches leave the bottom (64 and 372 Hz, 22 kohm alone) at once and climb evenly to the top. The former model swept evenly in octaves.
+  - Each JFET is a square-law channel (ngspice's NJF, LAMBDA 0) with the signal across it, solved by three Newton steps per stage and
+    sample (trapezoidal capacitors); in the block version the stages after the first are linearised where they were to solve the loop,
+    which has no delay, then solved again. A loud note bends.
+  - ASSUMED: VTO -2 V (the 2N5952 cuts off between -1.3 and -3.5 V), BETA 1.07e-4 so that Vgs 0 puts a corner at 1.6 kHz (notches up to
+    660 Hz and 3.9 kHz): the sources give neither the LFO's swing at the gates nor the JFETs' IDSS, and the trimmer is set by ear on every
+    pedal. The speed law, the LFO as a pure triangle (the gate network's 0.05 uF may round it), and the mixer as an exact sum (its PNP
+    stage, its gain and the block version's treble cut are left out). Not compared with a real pedal, not listened to.
+  - Checked against ngspice: `tests/fixtures/phaser_90/reference.py`, `test_stages`. Cost on the board not measured yet (`stageLoad`
+    0.06, ASSUMED; the former model cost 2.2%).
 - Chorus (`ChorusEffect`, `StageType::Chorus`, key `chorus`, category Mod): Speed (0.1 to 8 Hz) and Depth, Mix in More settings (equal power; 50%
   = as much of each, 100% a vibrato). One delay line around 7 ms, a sine sway of at most 4 ms either way, shortened at fast speeds so the detune
   never passes Depth's (40 cents at 10), cubic interpolation, a 7 kHz first-order high cut on the copy. Stereo: the two sides sway in opposite

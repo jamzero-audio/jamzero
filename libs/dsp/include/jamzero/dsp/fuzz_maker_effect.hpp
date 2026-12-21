@@ -26,9 +26,15 @@ public:
     // Circuit steps that did not converge since prepare() (the engine falls back to smaller steps)
     long solverFailures() const noexcept;
 
-private:
     struct Engine;
+
+private:
+#if JAMZERO_FUZZ_MAKER_LIGHT_BUILD
+    struct EngineDelete { void operator()(Engine* e) const noexcept; };
+    std::unique_ptr<Engine, EngineDelete> engine_;
+#else
     std::unique_ptr<Engine> engine_;
+#endif
     std::vector<float> in_;   // input with the level ramp applied
     std::vector<float> out_;  // circuit output in volts
     float inGain_ = 1.0f;     // linear gain reached at the end of the previous block

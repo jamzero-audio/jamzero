@@ -1355,7 +1355,7 @@ float stageLoad(dsp::StageType type) {
         case dsp::StageType::RoundFuzz: return 0.17f;  // at worst: it takes more steps on a loud signal
         case dsp::StageType::RemyDrive: return 0.10f;
         case dsp::StageType::SynthSequencer: return 0.17f;  // measured with a guitar played
-        case dsp::StageType::FuzzMaker:  // not built here (95 to 114% of a block)
+        case dsp::StageType::FuzzMaker: return 0.45f;  // the light engine: 37 to 54% in the emulator with a guitar (UNVERIFIED on the board: set low enough to test it behind an amp)
         case dsp::StageType::Count: break;
     }
     return 1.0f;

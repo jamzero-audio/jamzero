@@ -278,7 +278,7 @@ public:
     static constexpr int SUB1 = FFL_SUB1, SUB2 = FFL_SUB2;
     Params prm;
     Stats st;
-    int max_it = 6, sub_it = 4;
+    int max_it = 10, sub_it = 4;  // 10: in self-oscillation the trapezoid step converges in 4-8 iterations; refusing at 6 cost 3-6% of steps as substeps
     int fallback_budget = 1 << 30;  // refused steps still redone as substeps (the caller refills it each block); then the last iterate stands
     double tol = 3e-3, predict = 0.02;
     bool trace = false;

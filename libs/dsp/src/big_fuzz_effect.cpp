@@ -10,8 +10,8 @@ namespace {
 // Parts, named as in reference.py (tests/fixtures/big_fuzz)
 constexpr float kR1 = 39e3f, kR2 = 47e3f, kR3 = 100.0f, kFeedback = 470e3f, kCollector = 10e3f, kR6 = 1000.0f, kR7 = 10e3f, kR8 = 100e3f, kR9 = 150.0f;
 constexpr float kR17 = 39e3f, kR18 = 22e3f, kR19 = 100e3f, kR20 = 430e3f, kR21 = 3300.0f, kR22 = 15e3f, kPot = 100e3f;
-constexpr float kC1 = 1e-6f, kFeedbackC = 470e-12f, kC3 = 1e-6f, kC4 = 100e-9f, kC6 = 1e-6f, kC7 = 100e-9f, kC10 = 10e-9f, kC11 = 4e-9f;
-constexpr float kC12 = 100e-9f, kC13 = 100e-9f;
+constexpr float kC1 = 1e-6f, kFeedbackC = 470e-12f, kC3 = 1e-6f, kC4 = 470e-9f, kC6 = 1e-6f, kC7 = 470e-9f, kC10 = 10e-9f, kC11 = 4e-9f;
+constexpr float kC12 = 100e-9f, kC13 = 100e-9f;  // C4 and C7 are 100 nF on the schematic: 470 matches three real pedals (doc/MEASUREMENTS.md)
 constexpr float kG1 = 1.0f / kR1, kG7 = 1.0f / kR7, kG17 = 1.0f / kR17, kGc = 1.0f / kCollector;
 constexpr float kEnd = 1.0f, kSupply = 9.0f;  // what is left of a pot at the end of its track (ohm); the battery (V)
 

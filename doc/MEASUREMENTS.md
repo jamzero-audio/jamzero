@@ -832,12 +832,28 @@ the signal's, whole band, gain and delay taken out. Both on 10 s of guitar not u
 
 ### Big Fuzz
 
-Host, 48 kHz (`test_stages`). Against ngspice on a plucked 110 Hz note, the half-bands' delay taken out: error of -50.5 dB at sustain 0,
-tone 5, 0.3 V; -49.4 at 5, 5, 0.1 V; -51.0 at 7, 2, 0.3 V. At 10, 10, 0.3 V the error is -26.8 dB: only treble is left, which the half-bands
-delay by more than the rest; the levels of three bands from 40 Hz to 10 kHz are within 0.11 dB on the four runs. A 196 Hz note that falls by
-26.5 dB comes out falling by 1.8 dB (sustain 8). Gain of a soft tone at 800 Hz: 24.4, 16.7 and 20.3 dB with the tone at 0, 5 and 10. Strongest
-alias of a 2.5 kHz tone at full sustain: -47 dB at level 0.05, -53 dB at 0.3. Default settings: 1.1 dB louder for a note at a peak of 0.25 of
-full scale, 14.4 dB at 0.05. Not listened to.
+Host, 48 kHz (`test_stages`). Against ngspice on a plucked 110 Hz note, the half-bands' delay taken out: error of -52.1 dB at sustain 0,
+tone 5, 0.3 V; -45.3 at 5, 5, 0.1 V; -46.5 at 7, 2, 0.3 V. At 10, 10, 0.3 V the error is -19.4 dB (-26.8 with the 100 nF capacitors below):
+only treble is left there, and the edges of the clipped wave, steeper with more gain, come a fraction of a sample off; four times the rate gives
+-23.6 dB, a finer ngspice step changes nothing, and the levels of three bands from 40 Hz to 10 kHz are within 0.07 dB. A 196 Hz note that falls by
+26.5 dB comes out falling by 1.8 dB (sustain 8). Gain of a soft tone at 800 Hz: 24.5, 16.5 and 20.4 dB with the tone at 0, 5 and 10. Strongest
+alias of a 2.5 kHz tone at full sustain: -47 dB at level 0.05, -50 dB at 0.3. Default settings: 1.5 dB louder for a note at a peak of 0.25 of
+full scale, 14.9 dB at 0.05. Not listened to.
+
+Against real pedals: NAM captures of three of them on TONE3000 (tones 61106: 25 settings, 100353: 8, 2626: 11), the same guitar through each
+capture and through the effect on the host, knobs as marked, one input level per pack (none says its own). ESR, the energy of the difference
+of the waveforms once gain and delay are taken out, median and worst:
+
+| C4 / C7 | 61106 | 100353 | 2626 |
+|---|---|---|---|
+| 100 / 100 nF (schematic) | 0.441 / 0.721 | 0.254 / 0.442 | 0.110 / 0.234 |
+| 220 / 470 nF | 0.124 / 0.304 | 0.025 / 0.051 | 0.013 / 0.075 |
+| 470 / 470 nF (kept) | 0.081 / 0.143 | 0.043 / 0.120 | 0.014 / 0.074 |
+| 1 / 1 uF | 0.040 / 0.075 | 0.086 / 0.203 | 0.021 / 0.076 |
+
+The three pedals do not have the same parts: 61106 fits 1 uF, the others less. With the knobs fitted on 3 to 5 settings of each: 0.056 to 0.179,
+0.005 to 0.051 and 0.000 to 0.008. Freed one at a time, C7, C4 and the resistor after C7 were the parts that helped on both of the first two packs.
+Other laws for the sustain and tone pots gained nothing consistent: linear kept. The volume pot was not compared.
 
 Cost on the board (same setup as below): the first version took 37.5% of a block (92.9% with the AC30, 0-2 late blocks per 5 s), the same at any sustain.
 One Newton step instead of two, no division by a constant and the cubic pieces of the tables computed beforehand: 17.5%, the same precision.

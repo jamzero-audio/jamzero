@@ -2475,7 +2475,7 @@ std::vector<float> bigFuzz(const std::vector<float>& in, const dsp::StageParams&
 TEST_CASE("the Big Fuzz follows a simulation of its whole circuit") {
     struct Run { const char* name; float sustain, tone; double limit; };
     // The last run has only treble left, which the half-bands delay by more than the rest: its levels are right, its shape is not compared as closely
-    for (const Run& run : {Run{"pluck_s0.0_t0.5_a0.3", 0, 5, -45}, Run{"pluck_s0.5_t0.5_a0.1", 5, 5, -45}, Run{"pluck_s0.7_t0.2_a0.3", 7, 2, -45}, Run{"pluck_s1.0_t1.0_a0.3", 10, 10, -25}}) {
+    for (const Run& run : {Run{"pluck_s0.0_t0.5_a0.3", 0, 5, -45}, Run{"pluck_s0.5_t0.5_a0.1", 5, 5, -45}, Run{"pluck_s0.7_t0.2_a0.3", 7, 2, -45}, Run{"pluck_s1.0_t1.0_a0.3", 10, 10, -19}}) {
         const double error = circuitErrorDb(std::string(JAMZERO_BIG_FUZZ_FIXTURE_DIR) + "/" + run.name + ".f32", dsp::BigFuzzEffect::kVoltsFullScale,
                                             dsp::BigFuzzEffect::kVoltsFullScale, [&](const std::vector<float>& in) { return bigFuzz(in, {run.sustain, run.tone, 10.0f}); });
         MESSAGE(std::string(run.name) << ": error " << error << " dB");

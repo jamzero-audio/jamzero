@@ -21,7 +21,7 @@ C3 c1 t 1u
 Rt t w {{100k*(1-su)+1}}
 Rb w y {{100k*su+1}}
 R6 y 0 1k
-C4 w w2 100n
+C4 w w2 470n
 R7 w2 b2 10k
 R8 b2 0 100k
 R10 c2 b2 470k
@@ -32,7 +32,7 @@ D2 c2 d2 DSI
 R9 e2 0 150
 R11 vcc c2 10k
 Q2 c2 b2 e2 QN
-C7 c2 x3 100n
+C7 c2 x3 470n
 R12 x3 b3 10k
 R13 b3 0 100k
 R15 c3 b3 470k

@@ -822,9 +822,10 @@ One firmware; the mode is configuration (it selects the audio graph, controls an
     three stages is one equation in one unknown (base less collector) from two tables (`dsp/curve_table.hpp`, shared with the Screamer: the
     transistor with its emitter resistor, the diodes with the feedback) and one Newton step from the half sample before (more give the same output and cost twice as much). A stage sees the next
     one's base half a sample late; the coupling capacitors are explicit (time constants of 1 ms or more).
-  - ASSUMED: the transistors (Is 1e-14, gain 590) and diodes are the usual models, the pots are linear; the booster saturates 0.6 V from
-    base to collector; the output stage is linear. Left out: the transistors' own capacitances and noise. No listening test, no comparison
-    with a real pedal. It brings up whatever is quiet, noise included: keep the noise reduction on.
+  - From NAM captures of three real pedals (44 settings; `doc/MEASUREMENTS.md`): the coupling capacitors before the second and the third transistor (C4, C7)
+    are 470 nF, not the schematic's 100: more lows go into the clipping. The three differ (one fits 1 uF); the pots are linear.
+  - ASSUMED: the transistors (Is 1e-14, gain 590) and diodes are the usual models, the volume pot is linear; the booster saturates 0.6 V from
+    base to collector; the output stage is linear. Left out: the transistors' own capacitances and noise. No listening test. It brings up whatever is quiet, noise included: keep the noise reduction on.
   - Checked against ngspice: `tests/fixtures/big_fuzz/reference.py`, `test_stages`. Cost on the P4: 17.5% of a block.
 - Round Fuzz (`RoundFuzzEffect`, `StageType::RoundFuzz`, key `round_fuzz`, category Drive): Fuzz and Volume (0..10), Transistors in More settings (Germanium,
   the default, or Silicon): the two-transistor fuzz in a round case, after its published schematic. The whole circuit and the guitar's

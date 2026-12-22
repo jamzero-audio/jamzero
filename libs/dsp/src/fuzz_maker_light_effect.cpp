@@ -118,7 +118,8 @@ FUZZ_PROCESS_SECTION void FuzzMakerEffect::process(const ConstAudioBlock& input,
     for (uint32_t i = 0; i < frames; ++i) {
         gi += inStep;
         go += outStep;
-        const float v = e.core.step(in[i] * gi);
+        const float raw = e.core.step(in[i] * gi);
+        const float v = raw < 0.0f ? 0.0f : raw > 9.0f ? 9.0f : raw;  // no circuit leaves its 9 V supply: a step that did not converge can
         if (!std::isfinite(v)) {  // a bad input sample or a diverged circuit would stay in the capacitors for good
             e.core.load(e.rest);
             e.dcFirst = true;

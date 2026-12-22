@@ -185,8 +185,8 @@ TEST_CASE("the light engine whistles on its own at the settings where the circui
 }
 
 TEST_CASE("the light engine goes quiet where the circuit does") {
-    const Signal in = knock(3.0);
-    const size_t from = 2 * kRate, to = in.size();
+    const Signal in = knock(5.0);
+    const size_t from = 4 * kRate, to = in.size();
     for (const Knobs& k : {Knobs{6, 10, 0, 7, 10}, Knobs{6, 8, 0, 7, 10}, Knobs{6, 7, 3, 8, 6}, Knobs{2, 7.9f, 7.8f, 3.1f, 8.2f}}) {
         CAPTURE(k.gate);
         CAPTURE(k.comp);
@@ -212,9 +212,26 @@ TEST_CASE("the light engine stays within the supply with every knob at 0, 5 or 1
             const Signal out = light(in, k);
             float worst = 0.0f;
             for (float v : out) worst = std::isfinite(v) ? std::max(worst, std::fabs(v)) : 1e9f;
-            CHECK(worst < 16.0f);  // volts at an output level of 0 dB: the supply is 9, the output blocks its rest voltage
+            CHECK(worst < 9.0f);  // volts at an output level of 0 dB: the supply; the full circuit reaches it too at a few corners
         }
     }
+}
+
+TEST_CASE("the whistle at high DRIVE has the swing of the circuit, without spikes") {
+    const auto swing = [](const Signal& x) {
+        const auto [lo, hi] = std::minmax_element(x.begin() + kRate / 2, x.end());
+        return *hi - *lo;
+    };
+    const Signal in = knock(1.0);
+    for (float drive : {8.0f, 9.5f, 9.8f, 10.0f})
+        for (float stab : {2.0f, 3.7f, 7.0f})
+            for (float comp : {2.0f, 5.0f, 8.0f}) {
+                CAPTURE(drive);
+                CAPTURE(stab);
+                CAPTURE(comp);
+                const Knobs k{6, 0, comp, drive, stab};
+                CHECK(swing(light(in, k)) < swing(full(in, k)) + 0.5f);  // it was up to 18 V over
+            }
 }
 
 TEST_CASE("the light engine sounds with COMP and STAB at 0 and DRIVE at 10") {

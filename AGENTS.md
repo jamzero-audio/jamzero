@@ -735,10 +735,12 @@ One firmware; the mode is configuration (it selects the audio graph, controls an
     time: 1 s at most (a longer note is halved). Infinity and freeze hold the loop without the transposition. Linear reads: what passes
     24 kHz once transposed folds back (the high cut, 7 kHz by default, holds it). No smear (a diffusion), no second crystal loop. Cost on the P4: 14.3% of a block.
 - Fuzz Maker (`FuzzMakerEffect`, `StageType::FuzzMaker`, key `fuzz_maker`): a transient circuit simulation of a fuzz pedal, vendored from the separate fuzz-maker project
-  (`cpp/fuzzcore` at commit b8efb76, in `libs/dsp/src/fuzz_maker/`; the only local change is `EngineT::recover()`, so a diverged circuit restarts on the audio thread without allocating).
+  (`cpp/fuzzcore` at commit b8efb76, in `libs/dsp/src/fuzz_maker/`; the local changes are `EngineT::recover()`, so a diverged circuit restarts on the audio thread without allocating, and the tracks of the pots).
   3 transistors (2N3904 + two AC128 germanium), 17 nodes, port-reduced Newton solver in single precision at 2x oversampling, knob laws and parts fitted on the real pedal by that project.
   Parameters: Volume, Gate, Comp, Drive, Stab (the five knobs, 0..10; defaults 6/0/5/5/3.7 are those of the fuzz-maker `Knobs` except Volume, which is 0 there (silent) and 6 here),
   then Input and Output levels in dB (the circuit sees 4 V for a digital full scale of 1.0; the output volts are scaled by Output, default -12 dB as in the fuzz-maker app: ASSUMED, set by ear in that project).
+  The drive pot is linear, Stab and Gate follow a power law, set on the self-oscillations of a video and on captures (2026-12-22, both engines). A preset
+  made before then sounds the same with its drive at 10 x (drive / 10)^2.22 (5 becomes 2.1, 8 becomes 6.1).
   Knobs glide in the engine (30 ms); the level changes ramp over the block. Not modelled: temperature and battery voltage (fixed at 25 C and 9 V), a stereo pedal chain.
   The pedal gates and self-oscillates by design (Gate, Stab): a silent input can sound.
   This full solver does NOT fit one core of the P4 (see `doc/MEASUREMENTS.md`) and `estimateCost` (ASSUMED 9000 cycles per sample) says so.
@@ -746,7 +748,8 @@ One firmware; the mode is configuration (it selects the audio graph, controls an
   The P4 firmware builds the same stage on a light engine instead (`JAMZERO_FUZZ_MAKER_LIGHT`, `libs/dsp/src/fuzz_light/ffl.hpp`,
   `fuzz_maker_light_effect.cpp`): the same circuit reduced to six junction unknowns, at 48 kHz without oversampling (more aliasing than the full
   solver). Measured on the board, the engine alone: 28-30% of a block played, 55% (worst block 140%) at 6/2/5/7/8, 68-70% self-oscillating. With a FIR
-  amp some settings still give late blocks. `test_fuzz_light` runs it on the host against the full
+  amp some settings still give late blocks. From drive 8.5 to 9 the last transistor's base-collector capacitance doubles (`Core::slowed`): it switched
+  too fast for a 48 kHz step and the whistle had spikes up to 20 V; the output is also held within the 9 V supply. `test_fuzz_light` runs it on the host against the full
   solver (level, harmonics, whistle, silence, knob grid, refused steps, recovery); its solver figures are not P4 timings. The declared `stageLoad` 0.45 is a choice, not a measured bound.
 - Reverb (`ReverbEffect`, `StageType::Reverb` / `Ambience`, keys `reverb` / `ambience`, category Reverb): our own design. Input low cut and high cut, pre-delay
   (0..200 ms), four Schroeder allpasses (0.7, Ambience 0.6), then an eight-line feedback delay network (Hadamard mix, a one-pole damping at the high cut in

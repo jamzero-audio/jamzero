@@ -48,7 +48,7 @@ struct Params {
     double k_in = 4.0;                       // volts at the circuit input for a digital full scale of 1.0
     BjtParams q[NQ] = {si2n3904(), ac128(), ac128()};
     // pot laws (power-law exponents) and part scales fitted on the real pedal
-    double tS = 2.277, tG = 0.5637, tC = 1.0, tD = 2.224, tV = 1.0, RG = 0.8629;
+    double tS = 2.445, tG = 0.385, tC = 1.0, tD = 1.0, tV = 1.0, RG = 0.625;
     double c1_scale = 0.996, c3_scale = 2.356;
 };
 

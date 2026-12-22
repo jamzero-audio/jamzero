@@ -60,7 +60,7 @@ struct Params {
     double vbat = 9.0, rsrc = 2000.0, rload = 1e6, k_in = 4.0, vt = 0.025693;
     Bjt q[3] = {q2n3904(), ac128(), ac128()};
     double cbe3 = NC == 5 ? 3e-9 : 0.0, cbc3 = NC == 5 ? 100e-12 : 300e-12;
-    double tS = 2.277, tG = 0.5637, tD = 2.224, RG = 0.8629, c1 = 99.6e-9, c3 = 23.56e-6;
+    double tS = 2.445, tG = 0.385, tD = 1.0, RG = 0.625, c1 = 99.6e-9, c3 = 23.56e-6;
 };
 
 constexpr int QC[3] = {NC1, NB3, NE3}, QB[3] = {NB1, NB2, NB3}, QE[3] = {GND, VS, NC3};
@@ -318,25 +318,34 @@ public:
             for (int j = 0; j < NP; ++j) v += dc.Qi[k][j] * i_[j];
             vc_[k] = v, ic_[k] = 0;
         }
-        build(prm, kn, h, L), tr_.from(L);                 // trapezoid, step h: gc = 2C/h
-        build(prm, kn, 2 * h / SUB1, L), be1_.from(L);     // backward Euler, h/SUB1: gc = C/(h/SUB1)
-        build(prm, kn, 2 * h / (SUB1 * SUB2), L), be2_.from(L);
+        build(slowed(kn, 1), kn, h, L), tr_.from(L);                 // trapezoid, step h: gc = 2C/h
+        build(slowed(kn, 1.5), kn, 2 * h / SUB1, L), be1_.from(L);     // backward Euler, h/SUB1: gc = C/(h/SUB1)
+        build(slowed(kn, 1.5), kn, 2 * h / (SUB1 * SUB2), L), be2_.from(L);
         u_ = 0;
         lu_ok_ = false;
         std::memcpy(wp_, w_, sizeof w_);
+    }
+
+    // The parts with a larger base-collector capacitance on the last transistor: from drive 9 it switches too fast for a step at 48 kHz
+    // (spikes up to 20 V). Twice from drive 8.5 to 9, `more` times that in the substeps; lower drives need none and would lose pitch
+    Params slowed(const double kn[5], double more) const {
+        Params p = prm;
+        const double much = std::fmin(std::fmax((kn[3] - 8.5) / 0.5, 0.0), 1.0);
+        p.cbc3 *= (1 + much) * (1 + (more - 1) * much);
+        return p;
     }
 
     // New knobs without touching the state (capacitors, junctions): only the matrices of the steps change
     void retune(const double kn[5], double h) { retuneStep(kn, h), retuneFallback(kn, h); }
     void retuneStep(const double kn[5], double h) {
         LinT<float> L;
-        build(prm, kn, h, L), tr_.from(L);
+        build(slowed(kn, 1), kn, h, L), tr_.from(L);
         lu_ok_ = false;
     }
     void retuneFallback(const double kn[5], double h) {
         LinT<float> L;
-        build(prm, kn, 2 * h / SUB1, L), be1_.from(L);
-        build(prm, kn, 2 * h / (SUB1 * SUB2), L), be2_.from(L);
+        build(slowed(kn, 1.5), kn, 2 * h / SUB1, L), be1_.from(L);
+        build(slowed(kn, 1.5), kn, 2 * h / (SUB1 * SUB2), L), be2_.from(L);
     }
 
     FFL_HOT R step(R u) {

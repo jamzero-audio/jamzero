@@ -1104,6 +1104,16 @@ captures were fitted (C1, Comp, Stab, each drive mark, the source of each guitar
   rough: they rank the two values, they do not validate Gate, Comp and Stab. A home-made clone (6 captures) could not be fitted (0.85 to 0.89).
 - C1 sets the pitch of the self-oscillation, which is what the 99.6 nF was found from: at 33 nF it goes up by 17 to 18.5 semitones at most
   settings (54 tried, about 43 oscillate). So C1 stays at 100 nF.
+- Tracks of the pots (2026-12-22): the drive's exponent was 2.22 (set on the video); the marked drives of the unbuffered pedal (9 captures, C1
+  fitted) want 0.85, and the video alone, left free, gave 1.02 in one of two runs (1.8 in the other, a little worse): it is now 1, the linear pot
+  of both schematics. Captures at the marked drives, worst ESR 0.26 -> 0.21, median unchanged (0.037). Stab and Gate set again on the video's 13
+  marks (11 pitches, 2 silences), on the P4's engine, Volume 3.1 and 8: median 3.2 -> 2.1 semitones, silences right 25 of 26 -> 26 of 26,
+  the default setting still at 787 Hz (797 in the video). Worse than before: 1500 Hz comes out at 2400 (2087), 630 at 400 (462).
+- Light engine at high drive (2026-12-22, whistling after a knock, no note): from drive 9.5 some steps did not converge even as substeps and gave
+  spikes (swing 20 V against 2.0 V for the full solver). With the last transistor slowed from drive 8.5 (capacitance x2, x1.5 more in the
+  substeps): settings with spikes 34 -> 1 of 240 (host). Slowed everywhere (x3) the default whistle fell by 3 to 6 semitones: dropped. On the
+  board, FIR amp lead preset, no guitar, late blocks per 5 s: drive 10 404-409 -> 8-22, drive 8 8-22 -> 21-27, drive 9 95 (not
+  measured before), default 1-3 both. Known: with Comp at 0 and Volume at 10 a few samples still go past the full solver, within the supply.
 - The input's polarity cannot be told from steady tones (a sine turned over is the same sine later), only from a guitar.
 
 ### Reverb and Ambience

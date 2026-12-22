@@ -5,7 +5,7 @@ JamZero: a low-latency guitar and audio-over-IP system. One set of portable C++ 
 - **ESP32-P4 device** (`platforms/esp32p4`): a standalone pedal/node on a Waveshare ESP32-P4-ETH with a custom ES8388 shield, touchscreen,
   Ethernet and microSD; works without a computer.
 - **Plugin** (`platforms/plugin`): CLAP, VST3 and AU (clap-wrapper, no JUCE) for DAWs.
-- **Standalone app** (`apps/desktop`, `platforms/desktop`): the same node and UI on a computer's audio interface (macOS first, Windows later).
+- **Standalone app** (`apps/desktop`, `platforms/desktop`): the same node and UI on a computer's audio interface (macOS, Windows, Linux).
 
 The simulators (`node_sim`, `ui_sim`, the ESP32-P4 emulator) are development tools, not products. The ESP32-P4 has the tightest CPU and memory
 budget: DSP is sized for it, and latency or capacity claims need a measurement on it. This file is the project's brief (design, rules,
@@ -1169,7 +1169,7 @@ Real audio in `ui-sim` (window mode only, RtAudio duplex device like `jamzero`):
 CI and releases: `.github/workflows/ci.yml` (the host suite on macOS, the asan suite on Linux with clang and libc++, the Windows plugin and its tests, ESP32-P4 firmware build in `espressif/idf:v6.1`) on every push to
 `main` and pull request, unless only documentation changed; `.github/workflows/release.yml` on a `v*` tag that must equal `project(jamzero VERSION ...)`: it runs no test itself but publishes only once the CI passed on the tagged commit (push `main` with the tag, or before), the
 `release` preset (universal arm64 + x86_64, macOS 12+, no tests), `tools/package_macos.sh` (app, CLAP, VST3, AU and INSTALL.txt in one zip;
-signed and notarized only when the repository secrets exist), the Windows app and plugins in another zip (`tools/package_windows.ps1`, not signed), the pedal's firmware, then a GitHub release. The app's icons are `apps/desktop/macos/JamZero.icns` and `apps/desktop/windows/JamZero.ico`: the logo on a red rounded square, its three
+signed and notarized only when the repository secrets exist), the Windows app and plugins in another zip (`tools/package_windows.ps1`, not signed), the Linux app as `JamZero-linux-amd64.deb` and `-arm64.deb`, the pedal's firmware, then a GitHub release. The app's icons are `apps/desktop/macos/JamZero.icns` and `apps/desktop/windows/JamZero.ico`: the logo on a red rounded square, its three
 bars alone at 16 and 32 pixels. On macOS the standalone is `JamZero.app` (Info.plist
 with the microphone text in `apps/desktop/macos/`, audio-input entitlement for the hardened runtime); the plugin's version comes from
 `PROJECT_VERSION`. Not verified: a run on GitHub (the repository has no remote yet), signing (no certificate), the Intel slice (built,
@@ -1218,6 +1218,12 @@ not run: no Rosetta on the development Mac).
     same. Never tried with a real audio device, nor by hand.
   - Not done: an installer, code signing, ASIO (WASAPI's latency is unknown), a user folder whose name the system code page cannot
     write, a real DAW session.
+- Linux (the app only, no plugin): the `linux` preset, then `cpack` in `build/linux`, writes `JamZero-linux-<arch>.deb` (`cmake/LinuxPackage.cmake`:
+  `/usr/bin/jamzero`, menu entry, icon). Built on Debian 12 (the CI job `linux`, which installs and starts it), it installs on Ubuntu 22.04 and 24.04,
+  Debian 12 and 13 (tried in containers, arm64: window, clicks, an ALSA stream into a virtual PulseAudio device). Sound goes through ALSA, so through the
+  desktop's sound server. Window: X11 (XWayland on Wayland); Pugl has no timer there without the XSync extension, so `runWindow` makes the frames itself.
+  GCC's library includes less than Clang's: a header names `<cstddef>` when it uses `size_t`.
+  - Not done: the plugin, the update check (no HTTPS client there), a real sound card or guitar, a real desktop session, an apt repository.
 - The latency printed at startup is computed from buffer sizes (ASSUMED).
 - Sample rate: the node always runs at the package rate (48 kHz: the rate the models, IRs and measurements use). The device opens at its own rate
   and `RateAdapter` converts both directions with `dsp::RateConverter` (exact rational polyphase, Kaiser-windowed sinc, float, linear phase; any pair of

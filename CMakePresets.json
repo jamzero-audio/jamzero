@@ -26,6 +26,16 @@
       }
     },
     {
+      "name": "linux",
+      "displayName": "Linux release: the app and its Debian package, no tests",
+      "generator": "Ninja",
+      "binaryDir": "${sourceDir}/build/${presetName}",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Release",
+        "JAMZERO_BUILD_TESTS": "OFF"
+      }
+    },
+    {
       "name": "asan",
       "displayName": "Native build with AddressSanitizer and UBSan",
       "binaryDir": "${sourceDir}/build/${presetName}",
@@ -65,6 +75,11 @@
       "name": "release",
       "configurePreset": "release",
       "jobs": 8
+    },
+    {
+      "name": "linux",
+      "configurePreset": "linux",
+      "targets": ["jamzero"]
     },
     {
       "name": "asan",

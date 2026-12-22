@@ -1,5 +1,5 @@
 # Publishes a GitHub release when a version tag (v0.1.0) is pushed: the macOS app and plugins, universal, as one zip, the
-# Windows plugins as another, and the pedal's firmware. The pedals ask GitHub for the latest release and check its files with the SHA-256 GitHub gives for each:
+# Windows plugins as another, the Linux app as Debian packages, and the pedal's firmware. The pedals ask GitHub for the latest release and check its files with the SHA-256 GitHub gives for each:
 # keep the names jamzero-pedal-firmware.bin and jamzero-pedal-package.bin.
 # The tag must match the version in CMakeLists.txt. Signing and notarization run when these repository secrets exist:
 #   MACOS_CERTIFICATE_P12 (base64 of a Developer ID Application .p12), MACOS_CERTIFICATE_PASSWORD, MACOS_SIGN_IDENTITY,
@@ -110,6 +110,29 @@ jobs:
           path: dist/*.zip
           if-no-files-found: error
 
+  linux:
+    name: Linux release (${{ matrix.arch }})
+    strategy:
+      matrix:
+        include:
+          - {arch: amd64, runner: ubuntu-latest}
+          - {arch: arm64, runner: ubuntu-24.04-arm}
+    runs-on: ${{ matrix.runner }}
+    container: debian:12
+    steps:
+      - name: Packages
+        run: |
+          apt-get update -qq
+          apt-get install -y -qq --no-install-recommends ca-certificates g++ cmake ninja-build git file dpkg-dev zlib1g-dev libasound2-dev libx11-dev libgl-dev
+      - uses: actions/checkout@v4
+      - name: Build
+        run: cmake --preset linux && cmake --build --preset linux && cd build/linux && cpack
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux-${{ matrix.arch }}
+          path: build/linux/*.deb
+          if-no-files-found: error
+
   firmware:
     name: Pedal firmware
     runs-on: ubuntu-latest
@@ -135,7 +158,7 @@ jobs:
 
   publish:
     name: Publish the release
-    needs: [tests, macos, windows, firmware]
+    needs: [tests, macos, windows, linux, firmware]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/download-artifact@v4

@@ -286,9 +286,13 @@ int runWindow(ui::UiView& view, const WindowOptions& options, const std::functio
 
     s.started = s.last = puglGetTime(s.world);
     frame(10);
-    puglStartTimer(pv, kFrameTimer, kFramePeriod);
-    while (!s.quit) puglUpdate(s.world, kFramePeriod);
-    puglStopTimer(pv, kFrameTimer);
+    // Pugl has no timers on X11 without the XSync extension (not built): the loop then makes the frames itself
+    const bool timer = puglStartTimer(pv, kFrameTimer, kFramePeriod) == PUGL_SUCCESS;
+    while (!s.quit) {
+        puglUpdate(s.world, kFramePeriod);
+        if (!timer && !s.quit) s.tick(pv);
+    }
+    if (timer) puglStopTimer(pv, kFrameTimer);
 
     puglFreeView(pv);
     puglFreeWorld(s.world);

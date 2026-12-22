@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=JamZero
+GenericName=Guitar amp and effects
+Comment=Play guitar through amps and effects, alone or in a room over the network
+Exec=jamzero
+Icon=jamzero
+Terminal=false
+Categories=AudioVideo;Audio;
+Keywords=guitar;amp;effects;pedal;jam;
+StartupWMClass=JamZero

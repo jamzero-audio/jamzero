@@ -136,6 +136,34 @@ jobs:
           path: dist/*.zip
           if-no-files-found: error
 
+  # Debian 12: what is built there installs on it, on Ubuntu 22.04 and on everything later
+  linux:
+    name: Linux app and Debian package
+    runs-on: ubuntu-latest
+    container: debian:12
+    steps:
+      - name: Packages
+        run: |
+          apt-get update -qq
+          apt-get install -y -qq --no-install-recommends ca-certificates g++ cmake ninja-build git file dpkg-dev zlib1g-dev libasound2-dev libx11-dev libgl-dev xvfb xauth libgl1-mesa-dri curl
+      - uses: actions/checkout@v4
+      - name: Build
+        run: cmake --preset linux && cmake --build --preset linux && cd build/linux && cpack
+      - name: Install and start the app
+        shell: bash
+        run: |
+          apt-get install -y -qq --no-install-recommends ./build/linux/JamZero-linux-*.deb
+          # No sound card here; the window must open, run and close by itself, and the MCP server answer (405: it takes POST only)
+          timeout 60 xvfb-run -a jamzero --no-audio --exit-after-ms 6000 --no-update-check &
+          sleep 4
+          [ "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:9002/mcp)" = 405 ]
+          wait $!
+      - uses: actions/upload-artifact@v4
+        with:
+          name: JamZero-linux
+          path: build/linux/*.deb
+          if-no-files-found: error
+
   firmware:
     name: ESP32-P4 firmware build
     runs-on: ubuntu-latest

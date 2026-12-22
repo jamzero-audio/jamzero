@@ -1155,10 +1155,17 @@ of the blocks during which the screen draws, computed from the means at rest and
 | Mars 59 Drive (FIR) | 19.4 | 25.2 | 30.4 | 41.5 | 48 | 71 | 0 |
 | Amp V4 Fuzz (FIR) | 19.9 | 25.9 | 30.8 | 42.4 | 49 | 79 | 0 |
 
-The prediction is about 5 points low on all three at rest. The board's room keeps its network task at 11% of core 0, which shares the caches, and the emulator has no
-room: the likely cause, not proven (without a room nor a screen the AC30 was measured at 55.5%). The two values of the screen's model were
+The prediction is about 5 points low on all three at rest, most of it the room, which the emulator does not have. Same board, same start, in its room (alone)
+then out of it: AC30 58.4 and 54.6-54.8%, Mars 59 Drive 29.2 and 26.4%, the network task 10.3 and 1.4% of core 0. So being in a room costs the audio core 3 to 4 points
+before anyone joins, and without it the prediction is 4 to 5% low (52.6 for 54.7, 25.2 for 26.4).
+The two values of the screen's model were
 chosen on these presets. While it draws, about 430 lines a block come from PSRAM with the AC30, 144 of them the spectra of the cabinet
 (`multiplyAccumulateRing`), and 400 with the FIR amps, 80 of them their filters.
+
+Internal RAM while a node is rebuilt (Board B, screen and card; about 13 KB free in a room before the change). In the emulator with the AC30 the chain takes 16 to 28 KB
+and the node of a room 25 KB. Before: leaving the room reset the board every time (3 of 3), a FreeRTOS mutex that could not be made. With the chain kept and the node in PSRAM:
+leaving works (0.05 s), but one reset in 53 mode, room and preset changes in a row, with pauses of 0 to 2 s. With the small FreeRTOS objects in PSRAM too: none in
+250. The AC30 costs the same (58.4% in a room). The lowest free internal RAM is still 0 to 1 KB for a moment.
 
 ### Stage guard
 

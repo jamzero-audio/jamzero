@@ -1471,6 +1471,9 @@ void controlTaskMain(void*) {
     settings.stageLoad = stageLoad;
 #endif
     // The shield's input follows the active mode: Hi-Z instrument for Guitar, line for Audio and Monitor (I2C, control thread)
+    // A node is built while the previous one still runs: only its smallest blocks take internal RAM. With the usual limit
+    // (1024 bytes) leaving a room left none for a FreeRTOS mutex, and the board reset
+    settings.onNodeBuild = [](bool building) { heap_caps_malloc_extmem_enable(building ? 64 : CONFIG_SPIRAM_MALLOC_ALWAYSINTERNAL); };
     settings.onModeActive = [](DeviceMode mode) {
         App& app_ = *app;
         if (!app_.shield) return;
@@ -1665,11 +1668,11 @@ void controlTaskMain(void*) {
         lastOverruns = io.rxOverruns;
         lastTimeouts = io.txTimeouts;
         lastUnderruns = io.txUnderruns;
-        std::printf("  heap: internal %u KiB free (minimum %u, largest block %u), psram %u KiB free\n",
+        std::printf("  heap: internal %u KiB free (minimum %u, largest block %u), psram %u KiB free, %u FreeRTOS objects made there\n",
                     static_cast<unsigned>(heap_caps_get_free_size(MALLOC_CAP_INTERNAL) / 1024),
                     static_cast<unsigned>(heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL) / 1024),
                     static_cast<unsigned>(heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL) / 1024),
-                    static_cast<unsigned>(heap_caps_get_free_size(MALLOC_CAP_SPIRAM) / 1024));
+                    static_cast<unsigned>(heap_caps_get_free_size(MALLOC_CAP_SPIRAM) / 1024), static_cast<unsigned>(esp::rtosObjectsInPsram()));
         {
             // Where core 0's time went since the last status, per task (FreeRTOS run-time statistics, microseconds): the screen
             // (priority 2) gets what the network, control, player and security tasks leave

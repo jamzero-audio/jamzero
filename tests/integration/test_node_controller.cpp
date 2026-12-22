@@ -661,6 +661,49 @@ TEST_CASE("Audio mode has no effects and refuses effect commands") {
     CHECK(rig.controller.submit(Command::savePreset()) == CommandStatus::Unsupported);
 }
 
+TEST_CASE("A room change keeps the guitar chain and its unsaved edits, and only the node is announced to the platform") {
+    PackageBuilder b = standardPackage();
+    node::ControllerSettings settings;
+    std::vector<bool> told;
+    settings.onNodeBuild = [&](bool building) { told.push_back(building); };
+    Rig rig(b, settings);
+    REQUIRE_MESSAGE(rig.import(), rig.error);
+    CHECK(told == std::vector<bool>{true, false, true, false});  // around the chain, not during it
+    rig.run(300);
+    const double before = playedPeak(rig, 200);
+    REQUIRE(before > 0.01);
+    REQUIRE(rig.controller.submit(Command::setEffectParam(kEffectOutput, 0, -23.0f)) == CommandStatus::Ok);
+    const auto edited = stateOf(rig);
+    const auto* chain = rig.host.current()->chain.get();
+
+    told.clear();
+    REQUIRE(rig.controller.submit(Command::createRoom("")) == CommandStatus::Ok);
+    CHECK(told == std::vector<bool>{true, false});
+    rig.run(300);
+    CHECK(playedPeak(rig, 200) < before * 0.2);
+    REQUIRE(rig.controller.submit(Command::leaveRoom()) == CommandStatus::Ok);
+    rig.run(300);
+    CHECK(rig.controller.room().empty());
+    CHECK(rig.host.current()->chain.get() == chain);
+    CHECK(playedPeak(rig, 200) < before * 0.2);
+    const auto now = stateOf(rig);
+    CHECK(now->presetModified);
+    CHECK(now->modelPath == edited->modelPath);
+    REQUIRE(now->effects.size() == edited->effects.size());
+    CHECK(now->effects[kEffectOutput].params[0].value == edited->effects[kEffectOutput].params[0].value);
+
+    // Edits still reach the chain, and choosing the preset again reverts them
+    REQUIRE(rig.controller.submit(Command::selectPreset(now->presetIndex)) == CommandStatus::Ok);
+    rig.run(300);
+    CHECK(playedPeak(rig, 200) > before * 0.5);
+    CHECK_FALSE(stateOf(rig)->presetModified);
+
+    // Another mode drops the chain
+    REQUIRE(rig.controller.submit(Command::changeMode(DeviceMode::Audio)) == CommandStatus::Ok);
+    rig.run(100);
+    CHECK(rig.host.current()->chain == nullptr);
+}
+
 TEST_CASE("Editing an effect changes the sound and marks the preset modified") {
     PackageBuilder b = standardPackage();
     Rig rig(b);

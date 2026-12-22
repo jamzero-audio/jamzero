@@ -16,7 +16,7 @@ namespace jamzero::node {
 // One complete audio graph: the node plus the guitar chain attached to its local input
 struct NodeInstance {
     std::shared_ptr<player::TrackPlayer> track;  // shared by the instances of one package; outlives the node that reads it
-    std::unique_ptr<guitar::GuitarChain> chain;  // declared first so it outlives the node that points at it
+    std::shared_ptr<guitar::GuitarChain> chain;  // declared first so it outlives the node that points at it; a room change keeps it
     std::unique_ptr<AudioNode> node;
     domain::DeviceMode mode = domain::DeviceMode::Audio;
     std::string room;

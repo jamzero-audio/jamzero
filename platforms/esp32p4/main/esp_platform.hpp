@@ -200,4 +200,7 @@ private:
     bool ready_ = false;
 };
 
+// FreeRTOS objects made in PSRAM since boot because internal RAM was short
+uint32_t rtosObjectsInPsram() noexcept;
+
 }  // namespace jamzero::esp

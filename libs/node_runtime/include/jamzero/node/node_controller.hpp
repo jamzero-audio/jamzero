@@ -65,6 +65,9 @@ struct ControllerSettings {
     // Whether the network link is up (any thread; called from the network thread): down, a node in a room reports NoLink
     // instead of Connecting. Empty: the link is not known (the desktop).
     std::function<bool()> linkUp;
+    // Called around the building of a node, its guitar chain left out (true, then false; control thread): the platform may take
+    // the memory from elsewhere. The previous node still runs then, so both are in memory. Empty: nothing to do
+    std::function<void(bool building)> onNodeBuild;
     // Shows the device's own screen turned by 180 degrees or not (control thread, once at the first import with the saved
     // choice, then on each SetScreenTurned). Empty: the screen cannot be turned (no screen, or a window on a computer)
     std::function<void(bool turned)> onScreenTurned;
@@ -134,9 +137,11 @@ public:
     ControllerStats stats() const;
 
 private:
-    // Builds and starts an instance; no state of the controller is modified
+    // Builds and starts an instance; no state of the controller is modified. `keep`: the instance whose guitar chain it takes
+    // over as it is, with its unsaved edits (null: a chain is made for the preset)
     std::shared_ptr<NodeInstance> build(config::LoadedPackage& package, domain::DeviceMode mode, const std::string& room,
-                                        int32_t presetIndex, const std::shared_ptr<player::TrackPlayer>& track, std::string* error);
+                                        int32_t presetIndex, const std::shared_ptr<player::TrackPlayer>& track, std::string* error,
+                                        const NodeInstance* keep = nullptr);
     void carryState(const domain::DeviceState& previous, domain::Device& next);
     domain::CommandStatus rebuild(domain::DeviceMode mode, const std::string& room);
     domain::CommandStatus selectPreset(const domain::Command& command);

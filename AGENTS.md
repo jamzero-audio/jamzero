@@ -376,6 +376,11 @@ settings); the figures behind it, and what was tried and dropped, are in [doc/ME
   after a mode or preset change are late (cold caches). The LP SRAM is not part of the heap
   (`CONFIG_ESP_SYSTEM_ALLOW_RTC_FAST_MEM_AS_HEAP` off): once internal RAM was short a NAM buffer landed there, and the PIE
   kernel faulted on it (load access fault in `piePlanar3` on a preset change, the board reset).
+  A node is built while the previous one runs: a room change keeps the guitar chain (`NodeInstance::chain`, shared, with its unsaved
+  edits), and the rest of the node takes PSRAM but for blocks of 64 bytes or less (`ControllerSettings::onNodeBuild`). Under 24 KB
+  free, small FreeRTOS objects go to PSRAM (`__wrap_pvPortMalloc`, `esp_platform.cpp`; count in the live log's `heap:` line): a
+  std::mutex that could not be made was locked through a wild pointer and the board reset (leaving a room, every time). Known: internal
+  RAM still touches 0 for a moment during these changes.
 - In the audio hot path: no heap allocation, no blocking mutex, no filesystem, no sockets, no logging, no JSON parsing, no model loading, no UI
   updates, no unbounded loops, no waiting on another task. Prepare every resource before processing starts; parameters and graph changes go
   through bounded, lock-free handoffs.
@@ -422,7 +427,7 @@ One firmware; the mode is configuration (it selects the audio graph, controls an
   a line that is only in PSRAM costs 160 (`doc/MEASUREMENTS.md`, Emulator and board).
 - Cost of a whole preset: `tools/p4_preset.py <id> ...` runs the pedal's firmware (`make esp32`, esp-emu 1.0 or later) with a guitar on its I2S and
   passes five blocks through a model of the caches, at rest and while the other core empties them (a screen being drawn); it lists the functions whose
-  code or data come from the PSRAM. It is low: 5% without a room nor a screen, 10 to 17% beside a board alone in its room, 13 to 19% while the
+  code or data come from the PSRAM. It is low: 4 to 5% beside a board without a room, 10 to 17% beside one alone in its room, 13 to 19% while the
   screen draws, and it gives a mean, not the worst block. Good to compare two versions or to find what to move, not to say that a preset fits.
 - Costs per processor: operations and MACs per sample, estimated cycles per block, working and model memory, latency (`estimateCost`). MAC counts
   are not cycles; memory and cache effects are uncertain. When boards exist: measure codec round trip, DSP and model cycles, convolution,
@@ -939,7 +944,7 @@ One firmware; the mode is configuration (it selects the audio graph, controls an
  parameters) are added to the table, not to the command enum (see Effect stages).
 - Commands: `SetEffectEnabled`, `SetEffectParam`, `SetEffectType` (applied to the running chain by `NodeController`), `SavePreset` (overwrite) and `ClonePreset`
  (new preset, empty name = next numbered name). `DeviceState::presetModified` marks unsaved edits; selecting a preset again reverts, a mode
- change drops them.
+ change drops them, a room change keeps them.
 - Files: `config/authoring.hpp` serializes a preset, adds it to `config.json` and writes through `IFileSource::write` (temp file + rename on
  `DirectoryFileSource`). The preset file is written before `config.json`, so an interrupted save leaves a file that the next load finds in the
  presets folder (see below).

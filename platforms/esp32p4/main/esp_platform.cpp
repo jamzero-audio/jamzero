@@ -6,6 +6,7 @@
 #include <unistd.h>
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
@@ -39,7 +40,29 @@ __attribute__((constructor(101))) static void useRoundRobinL1DcacheArbitration()
     cache_ll_preload_set_strategy(1, CACHE_TYPE_DATA, CACHE_LL_ID_ALL, CACHE_LL_PRELOAD_UNTIL_FETCH_DONE);
 }
 
+// FreeRTOS takes its objects from internal RAM only, and a std::mutex whose semaphore could not be made is locked through a
+// wild pointer (the board reset when a mode, room or preset change came while internal RAM was short). Under kReserve bytes
+// free the small ones (mutexes, semaphores, short queues; never a task's control block, which must be internal) go to PSRAM:
+// the cache stays on during flash writes (CONFIG_SPIRAM_XIP_FROM_PSRAM), so nothing uses them without it
+static std::atomic<uint32_t> gObjectsInPsram{0};
+
+extern "C" void* __real_pvPortMalloc(size_t bytes);
+
+extern "C" void* __wrap_pvPortMalloc(size_t bytes) {
+    constexpr size_t kReserve = 24 * 1024, kSmall = 96;
+    static_assert(sizeof(StaticSemaphore_t) <= kSmall && kSmall < sizeof(StaticTask_t));
+    if (bytes <= kSmall && heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT) < kReserve) {
+        if (void* p = heap_caps_malloc(bytes, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT)) {
+            gObjectsInPsram.fetch_add(1, std::memory_order_relaxed);
+            return p;
+        }
+    }
+    return __real_pvPortMalloc(bytes);
+}
+
 namespace jamzero::esp {
+
+uint32_t rtosObjectsInPsram() noexcept { return gObjectsInPsram.load(std::memory_order_relaxed); }
 
 uint64_t EspClock::nowNs() const noexcept { return static_cast<uint64_t>(esp_timer_get_time()) * 1000ull; }
 

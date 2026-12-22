@@ -58,6 +58,9 @@ if(NOT CMAKE_BUILD_EARLY_EXPANSION)
     target_link_libraries(jamzero_crypto_vendor PRIVATE idf::esp_system)
 endif()
 
+# FreeRTOS objects go to PSRAM when internal RAM is short (esp_platform.cpp)
+target_link_libraries(${COMPONENT_LIB} INTERFACE "-Wl,--wrap=pvPortMalloc")
+
 # The package is a plain directory of files; here it is baked into a read-only FAT partition (-DJAMZERO_P4_PACKAGE=<folder>
 # puts another one in, such as a test package kept outside the repository)
 set(JAMZERO_P4_PACKAGE "${CMAKE_CURRENT_LIST_DIR}/../../../tests/fixtures/packages/p4bench" CACHE PATH "Package folder baked into flash")

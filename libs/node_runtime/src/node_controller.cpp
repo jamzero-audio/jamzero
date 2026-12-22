@@ -270,7 +270,8 @@ ControllerStats NodeController::stats() const {
 
 std::shared_ptr<NodeInstance> NodeController::build(config::LoadedPackage& package, domain::DeviceMode mode,
                                                     const std::string& room, int32_t presetIndex,
-                                                    const std::shared_ptr<player::TrackPlayer>& track, std::string* error) {
+                                                    const std::shared_ptr<player::TrackPlayer>& track, std::string* error,
+                                                    const NodeInstance* keep) {
     auto fail = [&](const std::string& msg) -> std::shared_ptr<NodeInstance> {
         if (error) *error = msg;
         return nullptr;
@@ -279,6 +280,17 @@ std::shared_ptr<NodeInstance> NodeController::build(config::LoadedPackage& packa
     // Instances the audio thread left behind go first: on the ESP32-P4 one takes about 100 KB of internal RAM, and keeping
     // them until after the next build held three at once, which ran internal RAM out (FreeRTOS could not create a mutex)
     host_.collectRetired();
+    // Tells the platform while the node is built, but not while the chain is
+    struct Building {
+        const std::function<void(bool)>& tell;
+        bool on = false;
+        void set(bool now) {
+            if (tell && now != on) tell(now);
+            on = now;
+        }
+        ~Building() { set(false); }
+    } building{settings_.onNodeBuild};
+    building.set(true);
     ModeOptions options;
     options.mode = mode;
     options.room = room;
@@ -323,7 +335,16 @@ std::shared_ptr<NodeInstance> NodeController::build(config::LoadedPackage& packa
     }
     if (recorder_ && recordable_) instance->node->device().setRecorder(makeRecorderState(recorder_->status(), package.config.audio.sampleRate));
 
-    if (plan.guitarChain) {
+    if (plan.guitarChain && keep && keep->chain) {
+        // The audio thread runs it in the previous node until it moves to this one: never in both
+        const auto before = keep->node->device().snapshot();
+        instance->chain = keep->chain;
+        instance->sequence = keep->sequence;
+        instance->sequenceText = keep->sequenceText;
+        instance->node->device().setEffectTypes(before->effectTypes);
+        instance->node->device().setEffects(before->effects, before->presetModified);
+    } else if (plan.guitarChain) {
+        building.set(false);
         const uint32_t rate = package.config.audio.sampleRate;
         config::PreparedPreset prepared;
         if (!config::preparePreset(*source_, package, static_cast<size_t>(plan.config.presetIndex), prepared, &err)) {
@@ -331,13 +352,16 @@ std::shared_ptr<NodeInstance> NodeController::build(config::LoadedPackage& packa
         }
         // A preset found in the folder gets the knobs of its model file here, as when it is chosen (selectPreset)
         package.presets[static_cast<size_t>(plan.config.presetIndex)].settings.amp = prepared.settings.amp;
-        instance->chain = std::make_unique<guitar::GuitarChain>();
+        instance->chain = std::make_shared<guitar::GuitarChain>();
         instance->chain->prepare(rate, package.config.audio.blockFrames);
         instance->chain->setPlayhead(instance->track.get());
         if (!config::installPreset(*instance->chain, std::move(prepared), rate, &err)) return fail("preset: " + err);
         takeSequence(*instance, prepared);
+        building.set(true);
         instance->node->device().setEffectTypes(makeEffectTypes());
         instance->node->device().setEffects(makeEffectStates(package.presets[static_cast<size_t>(plan.config.presetIndex)]));
+    }
+    if (instance->chain) {
         instance->node->device().setPresetsWritable(source_->writable());
         if (!instance->node->bus().swapInputProcessor(kLocalInputId, instance->chain.get())) {
             return fail("cannot attach the guitar chain");
@@ -540,7 +564,9 @@ CommandStatus NodeController::rebuild(domain::DeviceMode mode, const std::string
         std::lock_guard<std::mutex> playerLock(playerMutex_);
         track = player_;
     }
-    auto instance = build(*package_, mode, room, snapshot->presetIndex, track, &err);
+    // Same mode, another room: the chain and its edits stay
+    const bool kept = mode == mode_ && previous->chain;
+    auto instance = build(*package_, mode, room, snapshot->presetIndex, track, &err, kept ? previous.get() : nullptr);
     if (!instance) {
         lastError_ = err;
         ++stats_.failedCommands;
@@ -550,7 +576,13 @@ CommandStatus NodeController::rebuild(domain::DeviceMode mode, const std::string
     mode_ = mode;
     room_ = room;
     lastError_.clear();
-    resetWorking(instance->node->device());
+    if (kept) {
+        domain::Device& device = instance->node->device();
+        device.setLibrary(snapshot->models, snapshot->cabinets);
+        device.setChainFiles(snapshot->modelPath, snapshot->cabinetPath, snapshot->effects, snapshot->presetModified);
+    } else {
+        resetWorking(instance->node->device());
+    }
     host_.activate(instance);
     host_.collectRetired();
     if (settings_.onModeActive) settings_.onModeActive(instance->mode);

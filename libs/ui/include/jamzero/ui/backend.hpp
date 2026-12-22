@@ -80,11 +80,11 @@ public:
     virtual DeviceInfo info() = 0;
     // Single entry point for every touch action; may take a while (a preset or mode switch prepares first)
     virtual domain::CommandStatus submit(const domain::Command& command) = 0;
-    // A computer can show the package in its file browser, so presets, models and impulse responses can be dropped into it;
+    // A computer can show the package in its file browser, so presets, models, impulse responses and audio files can be dropped into it;
     // the device itself cannot
     virtual bool canOpenFolders() { return false; }
-    // Shows the package folder (where presets/, models/ and impulses/ are, created when missing) with `packageFolder` ("presets",
-    // "models", "impulses") selected; false when it cannot
+    // Shows the package folder (where presets/, models/, impulses/ and tracks/ are, created when missing) with `packageFolder` ("presets",
+    // "models", "impulses", "tracks"...) selected; false when it cannot
     virtual bool openFolder(const std::string& packageFolder) {
         (void)packageFolder;
         return false;

@@ -74,6 +74,8 @@ public:
     // Player screen: a file row plays it from its start, a folder row opens that folder, Back goes up
     void playTrackRow(int row);
     void stopTrack();
+    // Shows the audio files in the computer's file browser
+    void openTrackFolder();
     void togglePlayback();
     // Seek bar: jumps to a thousandth of the loaded track (a finished track restarts there)
     void seekTrackPermille(int permille);

@@ -770,7 +770,7 @@ void UiPresenter::rebuild() {
             v.tracks.push_back(std::move(r));
             trackTargets_.push_back({RowTarget::Kind::Item, i, {}});
         }
-        v.trackFolderText = trackFolder_.empty() ? std::string() : folderTitle("Files", trackFolder_);  // the root needs no title
+        v.trackFolderText = trackFolder_.empty() && !v.canOpenFolders ? std::string() : folderTitle("Files", trackFolder_);  // the root needs no title on the device
         v.playerLoop = pl.loop;
         v.recordAvailable = rec.available;
         v.recording = rec.recording;
@@ -792,6 +792,11 @@ void UiPresenter::rebuild() {
                 v.playerSeekable = true;
             }
         }
+        // A new card or folder: say where files go
+        if (trackCount == 0) {
+            v.playerEmptyText = v.canOpenFolders ? "Drop .mp3 or .wav files into the tracks folder to play along with them, or record yourself."
+                                                 : "Copy .mp3 or .wav files into the tracks folder of the microSD card to play along with them, or record yourself.";
+        }
         if (!pl.error.empty()) {
             v.playerStatus = pl.error;
             v.playerStatusSeverity = Severity::Error;
@@ -802,8 +807,7 @@ void UiPresenter::rebuild() {
             v.playerStatus = rec.error;
             v.playerStatusSeverity = Severity::Error;
         } else if (trackCount == 0) {
-            // A new card or folder: say where files go
-            v.playerStatus = "No audio file yet: copy .mp3 or .wav files into the tracks folder";
+            v.playerStatus = "Stopped";
             v.playerStatusSeverity = Severity::Neutral;
         } else if (v.playerPlaying && pl.underruns > 0) {
             v.playerStatus = format("Playing, decoder late %llu time%s", static_cast<unsigned long long>(pl.underruns), pl.underruns == 1 ? "" : "s");
@@ -833,6 +837,11 @@ void UiPresenter::rebuild() {
     }
     v.roomsEditable = state->roomsEditable;
     v.roomActive = hasRoom;
+    if (state->roomsEditable && state->rooms.empty()) {
+        // A computer is usually on a network already; the pedal only has its Ethernet socket
+        v.roomsEmptyText = v.canOpenFolders ? "Create a room, or join one with its code, to play remotely with a friend."
+                                            : "Connect your JamZero to an Ethernet cable and join a room to play remotely with a friend.";
+    }
     v.playerName = state->playerName;
     v.screenTurnable = state->screenTurnable;
     v.screenTurned = state->screenTurned;
@@ -1138,6 +1147,14 @@ void UiPresenter::selectPresetRow(int row) {
 void UiPresenter::openPresetFolder() {
     if (!backend_.openFolder("presets")) notify("Cannot open the folder here", Severity::Error);
     else notify("Drop preset files into the presets folder", Severity::Neutral);
+    rebuild();
+}
+
+void UiPresenter::openTrackFolder() {
+    // The top folder on screen (recordings for instance), tracks from the root
+    const std::string top = trackFolder_.empty() ? "tracks" : trackFolder_.substr(0, trackFolder_.find('/'));
+    if (!backend_.openFolder(top)) notify("Cannot open the folder here", Severity::Error);
+    else notify("Drop .mp3 or .wav files into the tracks folder", Severity::Neutral);
     rebuild();
 }
 

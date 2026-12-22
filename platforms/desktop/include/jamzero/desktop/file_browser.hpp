@@ -9,7 +9,7 @@ namespace jamzero::desktop {
 // The browser runs as its own process; nothing waits for it. False with a reason when it cannot be started.
 bool openInFileBrowser(const std::string& folder, std::string* error = nullptr, const std::string& select = {});
 
-// Shows a package: its presets, models and impulses folders are created when missing, then the package folder is opened with
+// Shows a package: its presets, models, impulses and tracks folders are created when missing, then the package folder is opened with
 // `highlight` ("presets", "models"...) selected
 bool showPackageInFileBrowser(const std::string& packageRoot, const std::string& highlight, std::string* error = nullptr);
 

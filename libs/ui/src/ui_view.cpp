@@ -31,7 +31,7 @@ constexpr Palette kLight = {0xF2F4F7, 0xFFFFFF, 0xDDE3EA, 0x14181F, 0x5C6675, 0x
 enum class IntentType : uint8_t {
     Screen, PresetRow, PresetConfirm, Room, Volume, Gain, Mute, Mode, StreamGain, StreamMute,
     EffectToggle, EffectParam, EffectType, EffectDetails, PresetRevert, SaveOverwriteAsk, SaveCloneAsk, SaveConfirm, SaveCancel, CloneText,
-    TrackRow, TrackToggle, TrackGain, TrackSeek, TrackLoop, TrackRecord, TrackRename, TrackDelete, PresetFolderOpen, LibraryOpen, LibraryRow, LibraryClose, LibraryFolderOpen,
+    TrackRow, TrackToggle, TrackGain, TrackSeek, TrackLoop, TrackRecord, TrackRename, TrackDelete, TrackFolderOpen, PresetFolderOpen, LibraryOpen, LibraryRow, LibraryClose, LibraryFolderOpen,
     AudioOpen, AudioTab, AudioRow, AudioChannel, AudioClose,
     BlockOpen, BlockHold, MoveStep, MoveDone, PageBack, PageType, PageRemove, PickerCategory, PickerModel, PickerBack, StepAdd, StepRemove, TempoTap,
     RoomCreate, RoomJoinAsk, RoomLeave, RoomRenameAsk, RoomForgetAsk, PlayerNameAsk, ScreenTurn, UpdateTouch,
@@ -72,6 +72,12 @@ struct UiView::Impl {
     };
 
     // A scrollable list that is rebuilt only when its row texts change; other changes restyle the rows in place
+    struct EmptyState {
+        lv_obj_t* container = nullptr;
+        lv_obj_t* text = nullptr;
+        lv_obj_t* actions = nullptr;
+    };
+
     struct List {
         lv_obj_t* container = nullptr;
         std::string signature;
@@ -166,6 +172,8 @@ struct UiView::Impl {
     List presetList;
     std::unique_ptr<Hook> confirmHook;  // of every Activate button
     List roomList;
+    EmptyState roomsEmpty;
+    lv_obj_t* roomCard = nullptr;
     lv_obj_t* roomStatusLabel = nullptr;
     SaveDialog keyboardDialog = SaveDialog::None;  // the text dialog the keyboard is set up for
     lv_obj_t* roomBar = nullptr;       // the bar of actions, hidden on a node that cannot make rooms
@@ -197,7 +205,10 @@ struct UiView::Impl {
     lv_obj_t* playerButton = nullptr;
     lv_obj_t* playerButtonLabel = nullptr;
     lv_obj_t* playerStatusLabel = nullptr;
+    EmptyState playerEmpty;
+    lv_obj_t* trackFolderBar = nullptr;
     lv_obj_t* trackFolderLabel = nullptr;
+    lv_obj_t* trackFolderButton = nullptr;
     lv_obj_t* loopButton = nullptr;
     lv_obj_t* loopLabel = nullptr;
     lv_obj_t* recordButton = nullptr;
@@ -901,6 +912,32 @@ struct UiView::Impl {
     }
 
     // A column that holds a list and whatever sits under it
+    // What takes the place of an empty list: a title and a text in the middle, then a row for the buttons that fill it
+    EmptyState emptyState(lv_obj_t* s, const char* title, const std::string& widgetName) {
+        EmptyState e;
+        e.container = box(s, LV_FLEX_FLOW_COLUMN, 12);
+        lv_obj_set_size(e.container, lv_pct(100), px(10));
+        lv_obj_set_flex_grow(e.container, 1);
+        lv_obj_set_flex_align(e.container, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+        label(e.container, font(28), colors.text, title);
+        e.text = label(e.container, font(16), colors.textDim);
+        lv_obj_set_width(e.text, lv_pct(80));
+        lv_label_set_long_mode(e.text, LV_LABEL_LONG_MODE_WRAP);
+        lv_obj_set_style_text_align(e.text, LV_TEXT_ALIGN_CENTER, 0);
+        e.actions = box(e.container, LV_FLEX_FLOW_ROW, 10);
+        lv_obj_set_size(e.actions, LV_SIZE_CONTENT, LV_SIZE_CONTENT);
+        lv_obj_set_hidden(e.container, true);
+        name(widgetName, e.container);
+        return e;
+    }
+
+    // Shows the empty state instead of the list while it has a text
+    void applyEmptyState(EmptyState& e, List& list, const std::string& text) {
+        setText(e.text, text);
+        lv_obj_set_hidden(e.container, text.empty());
+        lv_obj_set_hidden(list.container, !text.empty());
+    }
+
     void buildListScreen(lv_obj_t* s, List& list, const char* listName) {
         lv_obj_set_style_pad_all(s, px(12), 0);
         list.container = box(s, LV_FLEX_FLOW_COLUMN, 8);
@@ -1252,11 +1289,12 @@ struct UiView::Impl {
     // The tracks of the card, and under them what is playing: progress, play or stop, level
     void buildPlayer(lv_obj_t* s) {
         lv_obj_set_style_pad_all(s, px(12), 0);
-        trackFolderLabel = label(s, font(20), colors.text);
-        lv_obj_set_width(trackFolderLabel, lv_pct(100));
-        lv_label_set_long_mode(trackFolderLabel, LV_LABEL_LONG_MODE_DOTS);
+        trackFolderBar = folderBar(s, &trackFolderLabel, makeStaticHook(IntentType::TrackFolderOpen, 0), &trackFolderButton);
         name("track_folder", trackFolderLabel);
+        name("tracks_open_folder", trackFolderButton);
         buildListScreen(s, trackList, "track_list");
+        playerEmpty = emptyState(s, "No audio file yet", "player_empty");
+        name("player_empty_open", button(playerEmpty.actions, LV_SYMBOL_DIRECTORY "  Open folder", true, makeStaticHook(IntentType::TrackFolderOpen, 0)));
         lv_obj_t* now = card(s);
         lv_obj_set_flex_flow(now, LV_FLEX_FLOW_COLUMN);
         lv_obj_set_flex_align(now, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_START);
@@ -1433,6 +1471,7 @@ struct UiView::Impl {
 
         // The active room: its code to give to the others, how it is connected, Rename and Forget
         lv_obj_t* status = card(s);
+        roomCard = status;
         lv_obj_set_size(status, lv_pct(100), LV_SIZE_CONTENT);
         lv_obj_set_flex_flow(status, LV_FLEX_FLOW_ROW);
         lv_obj_set_flex_align(status, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
@@ -1471,6 +1510,9 @@ struct UiView::Impl {
         lv_obj_set_scroll_dir(roomList.container, LV_DIR_VER);
         scrollbar(roomList.container);
         name("room_list", roomList.container);
+        roomsEmpty = emptyState(s, "Play together", "rooms_empty");
+        name("rooms_empty_create", button(roomsEmpty.actions, LV_SYMBOL_PLUS "  Create room", true, makeStaticHook(IntentType::RoomCreate, 0)));
+        name("rooms_empty_join", button(roomsEmpty.actions, LV_SYMBOL_KEYBOARD "  Join with code", false, makeStaticHook(IntentType::RoomJoinAsk, 0)));
     }
 
     // Caption and value on one line, the slider under it, the range under the slider
@@ -2265,7 +2307,10 @@ struct UiView::Impl {
 
         applyList(trackList, v.tracks, IntentType::TrackRow, "track_row_", false);
         setText(trackFolderLabel, v.trackFolderText);
-        lv_obj_set_hidden(trackFolderLabel, v.trackFolderText.empty());
+        applyEmptyState(playerEmpty, trackList, v.playerEmptyText);
+        lv_obj_set_hidden(playerEmpty.actions, !v.canOpenFolders);
+        lv_obj_set_hidden(trackFolderBar, v.trackFolderText.empty() || !v.playerEmptyText.empty());
+        lv_obj_set_hidden(trackFolderButton, !v.canOpenFolders);
         setStyle(LV_STYLE_BG_COLOR, loopButton, color(v.playerLoop ? colors.accent : colors.surfaceRaised), 0);
         setStyle(LV_STYLE_TEXT_COLOR, loopLabel, color(v.playerLoop ? colors.accentText : colors.text), 0);
         lv_obj_set_hidden(recordButton, !v.recordAvailable);
@@ -2296,7 +2341,10 @@ struct UiView::Impl {
         setText(roomStatusLabel, v.roomStatus);
         setText(roomCodeLabel, v.roomCode);
         lv_obj_set_hidden(roomCodeLabel, v.roomCode.empty());
-        lv_obj_set_hidden(roomBar, !v.roomsEditable);
+        // Without a room, Create and Join are in the middle of the screen
+        applyEmptyState(roomsEmpty, roomList, v.roomsEmptyText);
+        lv_obj_set_hidden(roomCard, !v.roomsEmptyText.empty());
+        lv_obj_set_hidden(roomBar, !v.roomsEditable || !v.roomsEmptyText.empty());
         lv_obj_set_hidden(roomLeaveButton, !(v.roomsEditable && v.roomActive));
         lv_obj_set_hidden(roomManage, !v.roomManaged);
         lv_obj_set_hidden(playerSection, !v.roomsEditable);
@@ -2409,6 +2457,7 @@ struct UiView::Impl {
             case IntentType::TrackRecord: presenter.toggleRecording(); break;
             case IntentType::TrackRename: presenter.requestTrackRename(); break;
             case IntentType::TrackDelete: presenter.requestTrackDelete(); break;
+            case IntentType::TrackFolderOpen: presenter.openTrackFolder(); break;
             case IntentType::PresetFolderOpen: presenter.openPresetFolder(); break;
             case IntentType::LibraryOpen: presenter.openLibrary(static_cast<LibraryKind>(i.value)); break;
             case IntentType::LibraryRow: presenter.selectLibraryRow(i.value); break;

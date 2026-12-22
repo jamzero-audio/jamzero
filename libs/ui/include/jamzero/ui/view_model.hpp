@@ -187,7 +187,7 @@ struct ViewModel {
     // Player (the tab exists when the card has audio files or can be recorded to); the list shows one folder
     bool playerTab = false;
     std::vector<Row> tracks;      // Back, subfolders, then the files of the folder; detail shows the state of the loaded track
-    std::string trackFolderText;  // "Files / recordings"; empty at the root
+    std::string trackFolderText;  // "Files / recordings"; at the root "Files" beside the folder button, else empty
     bool playerLoop = false;      // the loaded track starts again at its end
     bool recordAvailable = false; // the card can be recorded to
     bool recording = false;
@@ -203,10 +203,12 @@ struct ViewModel {
     Severity playerStatusSeverity = Severity::Neutral;
     float trackGainDb = 0.0f;
     std::string trackGainText;
+    std::string playerEmptyText;  // no audio file at all: where they go, in the middle of the screen; else empty
 
     // Rooms: the rooms the node knows (tap = join), what can be done, and the code of the active room to give to the others
     std::vector<Row> rooms;
     std::string roomStatus;
+    std::string roomsEmptyText;  // no room yet: what a room is for, above Create and Join in the middle of the screen; else empty
     std::string roomCode;        // "7E1F-2A9C" of the active room; empty for a package room or none
     bool roomsEditable = false;  // Create and Join exist
     bool roomActive = false;     // Leave exists

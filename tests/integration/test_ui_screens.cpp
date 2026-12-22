@@ -1125,6 +1125,56 @@ TEST_CASE("presets in folders and the library are browsed by touch") {
     CHECK(h.presenter.view().screen == Screen::EffectPage);  // back on the amp's page
 }
 
+TEST_CASE("on a computer the player opens the folder of the audio files") {
+    Harness h({}, testing::makeUiRecorderState());
+    h.backend.foldersOpenable = true;
+    h.step(50);
+    h.tap("nav_player");
+    CHECK(h.presenter.view().trackFolderText == "Files");
+    h.tap("tracks_open_folder");
+    h.tap("track_row_0");  // the recordings folder
+    CHECK(h.presenter.view().trackFolderText == "Files / recordings");
+    h.tap("tracks_open_folder");
+    CHECK(h.backend.openedFolders == std::vector<std::string>{"tracks", "recordings"});
+}
+
+TEST_CASE("the empty player and rooms screens say what to do in their middle") {
+    domain::DeviceState state = testing::makeUiRecorderState();
+    state.tracks.clear();
+    state.player = {};
+    state.roomsEditable = true;
+    state.rooms.clear();
+    state.roomIndex = -1;
+    state.connection = domain::ConnectionState::Disconnected;
+    {
+        Harness h({}, state);
+        h.tap("nav_player");
+        CHECK(h.view.widgetShown("player_empty"));
+        CHECK_FALSE(h.view.widgetShown("player_empty_open"));  // no file browser on the device
+        checkScreenshot(h.view, "player_empty");
+        h.tap("nav_rooms");
+        CHECK_FALSE(h.view.widgetShown("room_create"));
+        checkScreenshot(h.view, "rooms_empty");
+        h.tap("rooms_empty_join");
+        CHECK(h.presenter.view().saveDialog == SaveDialog::RoomCode);
+        h.tap("clone_cancel");
+        h.tap("rooms_empty_create");
+        CHECK(h.backend.last.type == domain::CommandType::CreateRoom);
+    }
+    Harness computer({}, state);
+    computer.backend.foldersOpenable = true;
+    computer.step(50);
+    computer.tap("nav_player");
+    checkScreenshot(computer.view, "player_empty_computer");
+    computer.tap("player_empty_open");
+    CHECK(computer.backend.openedFolders == std::vector<std::string>{"tracks"});
+    // The lists come back with their first entry
+    Harness filled({}, testing::makeUiRecorderState());
+    filled.tap("nav_player");
+    CHECK_FALSE(filled.view.widgetShown("player_empty"));
+    CHECK(filled.view.widgetShown("track_list"));
+}
+
 TEST_CASE("the folder buttons are hidden on the device") {
     Harness h({}, testing::makeUiLibraryState());
     h.tap("nav_presets");

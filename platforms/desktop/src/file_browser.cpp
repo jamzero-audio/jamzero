@@ -90,7 +90,7 @@ bool openUrl(const std::string& url, std::string* error) {
 
 bool showPackageInFileBrowser(const std::string& packageRoot, const std::string& highlight, std::string* error) {
     std::error_code ec;
-    for (const char* sub : {"presets", "models", "impulses"}) fs::create_directories(fs::path(packageRoot) / sub, ec);
+    for (const char* sub : {"presets", "models", "impulses", "tracks"}) fs::create_directories(fs::path(packageRoot) / sub, ec);
     if (!highlight.empty() && !config::validatePackagePath(highlight, 256)) {
         if (error) *error = highlight + ": not a package folder";
         return false;

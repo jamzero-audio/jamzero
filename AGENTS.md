@@ -1087,7 +1087,7 @@ One firmware; the mode is configuration (it selects the audio graph, controls an
   Back, subfolders, None at the root, files; choosing one applies it and returns to Effects). On a computer (`canOpenFolders`) both screens, and the Player, send
   `RescanLibrary` when they open and every 2 s while shown; never on the pedal, where reading the card's folders held the screen for
   0.7 s each time, nor from a remote window. `IUiBackend::canOpenFolders` / `openFolder` (desktop node and ui-sim: `desktop::openInFileBrowser`, Finder / Explorer /
-  xdg-open, no shell) show the "Open folder" button: drop files into the folder and they appear. The device has no such button.
+  xdg-open, no shell) show the "Open folder" button (on the Player too): drop files into the folder and they appear. The device has no such button.
 - Package paths accept ASCII letters, digits, space and `._-/()[]+,'&#!~@=` (model file names); nothing beyond ASCII yet.
 - Limits: a found preset's model and IR are not checked before it is chosen, and it is not counted in the memory estimate of the package; files
   are not watched (a computer's screens poll); dropping files into the folders of the card while the P4 runs is not a use case (no screen button there).
@@ -1290,7 +1290,7 @@ not run: no Rosetta on the development Mac).
 - No header bar: the screens use the whole height above the tabs; the connection shows on Home (network card) and Rooms, the
   mode in Settings.
 - The Rooms screen: Create room and Join with code (a keyboard dialog) and Leave, the active room's code in large type with
-  Rename and Forget (device rooms only), the members heard (present slots, `StreamState::remote`) with a local Mute, then the
+  Rename and Forget (device rooms only; while no room is known, a text and Create and Join in the middle of the screen instead), the members heard (present slots, `StreamState::remote`) with a local Mute, then the
   known rooms (a tap joins one; a named room shows its code). A node that cannot make rooms (`DeviceState::roomsEditable`
   false: the plugin, no network) hides the actions. Settings has the player name (a keyboard dialog) and, on a device whose
   screen can be turned (`DeviceState::screenTurnable`: `ControllerSettings::onScreenTurned` set, the P4 in live mode), the
@@ -1373,7 +1373,7 @@ cd platforms/esp32p4 && ./run_emu.sh   # builds, runs in the emulator, prints JA
   also takes its audio files and recordings from `/JamZero` (`PosixFileSource(root, writable)`: writes go through a temp file and fsync, folders are
   created, a file being streamed is closed before it is renamed or deleted); without a card there is no file and no
   recording. At boot it creates `JamZero/` and its `tracks/`, `recordings/`, `presets/`, `models/`, `impulses/` and `sequences/` on the card (the desktop package gets
-  `recordings/` too), and an empty Player screen says where files go.
+  `recordings/` too), and an empty Player screen says in its middle where files go (with Open folder on a computer).
   Recording to the card: the bus runs at 5 MHz. Recordings are written by their own task (`recorderTaskMain`, core 0,
   priority 6, every 20 ms; `ControllerSettings::recorderThread`), one 512-byte sector at a time (single-block writes, no stop
   command: cheap cards lost the response to the controller's automatic stop after a multi-block write and stayed silent until

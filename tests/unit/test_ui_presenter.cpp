@@ -1640,7 +1640,7 @@ TEST_CASE("an empty card that can be recorded to says where audio files go") {
     REQUIRE(p.view().screen == Screen::Player);
     CHECK(p.view().tracks.empty());
     CHECK(p.view().recordAvailable);
-    CHECK(p.view().playerStatus.find("tracks folder") != std::string::npos);
+    CHECK(p.view().playerEmptyText.find("tracks folder") != std::string::npos);
 }
 
 namespace {

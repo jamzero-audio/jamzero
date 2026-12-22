@@ -1,6 +1,7 @@
 // What the emulator leaves out (it counts a cycle per instruction): the wait for a result, a jump, a read by memory. The figures tools/p4_cost.py uses.
 #include <cstdint>
 #include <cstdio>
+#include <initializer_list>
 #include "esp_cpu.h"
 #include "esp_heap_caps.h"
 #include "freertos/FreeRTOS.h"
@@ -141,12 +142,83 @@ void instructions() {
     CORE("fadd then fsw, apart", "fadd.s ft0, %[x], %[y]\nfsw ft0, 4(%[p])\nfadd.s ft1, %[x], %[y]\nfsw ft1, 8(%[p])");
     CORE("fadd then fmul, apart", "fadd.s ft0, %[x], %[y]\nfmul.s ft1, ft0, %[y]\nfadd.s ft2, %[x], %[y]\nfmul.s ft3, ft2, %[y]");
 }
+
+// The vector instructions of the NAM kernel (wavenet_int16_pie.cpp)
+void vectors() {
+    alignas(16) static int16_t cell[64];
+    asm volatile("esp.zero.qacc\nesp.zero.q q0\nesp.zero.q q1\nesp.zero.q q2\nesp.zero.q q3\nesp.zero.q q4\nesp.zero.q q5");  // the first use switches the unit on
+    CORE("vld, same register", "esp.vld.128.ip q0, %[p], 0");
+    CORE("4 vld apart", "esp.vld.128.ip q0, %[p], 0\nesp.vld.128.ip q1, %[p], 0\nesp.vld.128.ip q2, %[p], 0\nesp.vld.128.ip q3, %[p], 0");
+    CORE("vld then vadd", "esp.vld.128.ip q0, %[p], 0\nesp.vadd.s16 q1, q0, q2");
+    CORE("vldbc then vmulas", "esp.vldbc.16.ip q0, %[p], 0\nesp.vmulas.s16.qacc q0, q1");
+    CORE("vld, vldbc then vmulas", "esp.vld.128.ip q0, %[p], 0\nesp.vldbc.16.ip q1, %[p], 0\nesp.vmulas.s16.qacc q0, q1");
+    CORE("4 vmulas", "esp.vmulas.s16.qacc q0, q1\nesp.vmulas.s16.qacc q2, q1\nesp.vmulas.s16.qacc q3, q1\nesp.vmulas.s16.qacc q4, q1");
+    CORE("ld.usar then src.q", "esp.ld.128.usar.ip q0, %[p], 0\nesp.src.q q2, q0, q1");
+    CORE("vmulas then srcmb", "esp.vmulas.s16.qacc q0, q1\nesp.srcmb.s16.qacc q2, %[a], 1");
+    CORE("srcmb alone", "esp.srcmb.s16.qacc q2, %[a], 1");
+    CORE("srcmb then vadd", "esp.srcmb.s16.qacc q2, %[a], 1\nesp.vadd.s16 q3, q2, q1");
+    CORE("vadd alone", "esp.vadd.s16 q3, q2, q1");
+    CORE("vadd chain", "esp.vadd.s16 q3, q3, q1");
+    CORE("vmul alone", "esp.vmul.s16 q3, q2, q1");
+    CORE("vmul then vadd", "esp.vmul.s16 q3, q2, q1\nesp.vadd.s16 q4, q3, q1");
+    CORE("vmax chain", "esp.vmax.s16 q3, q3, q1");
+    CORE("vst alone", "esp.vst.128.ip q0, %[p], 0");
+    CORE("vadd then vst", "esp.vadd.s16 q3, q2, q1\nesp.vst.128.ip q3, %[p], 0");
+    CORE("movx.w.sar then vmul", "esp.movx.w.sar %[a]\nesp.vmul.s16 q3, q2, q1");
+    CORE("zero.qacc then vmulas", "esp.zero.qacc\nesp.vmulas.s16.qacc q0, q1");
+}
+
+// What the other core does meanwhile: 0 nothing, 1 reads a large area, 2 fills it (a screen being drawn)
+volatile int otherWork = 0;
+void otherCore(void* area) {
+    auto* words = static_cast<volatile uint32_t*>(area);
+    constexpr uint32_t kWords = 1024 * 1024 / 4;
+    while (true) {
+        const int work = otherWork;
+        if (work == 0) vTaskDelay(1);
+        for (uint32_t i = 0; work != 0 && i < kWords && otherWork == work; i += work == 1 ? 32 : 1) {
+            if (work == 1) sink = words[i];
+            else words[i] = i;
+        }
+    }
+}
+
+// Cycles per line of an area read once per audio block, as a model reads its history, while the other core works
+void shared() {
+    auto* large = static_cast<uint32_t*>(heap_caps_aligned_alloc(kLine, 1024 * 1024, MALLOC_CAP_SPIRAM));
+    xTaskCreatePinnedToCore(otherCore, "other", 4096, large, 1, nullptr, 1);
+    for (uint32_t kib : {32, 96, 160}) {
+        auto* area = static_cast<uint32_t*>(heap_caps_aligned_alloc(kLine, kib * 1024, MALLOC_CAP_SPIRAM));
+        const uint32_t lines = kib * 1024 / 64;
+        for (int work = 0; work < 3; ++work) {
+            otherWork = work;
+            vTaskDelay(20);
+            uint32_t sum = 0, worst = 0;
+            for (int block = 0; block < 200; ++block) {
+                const uint32_t start = esp_cpu_get_cycle_count();
+                uint32_t total = 0;
+                for (uint32_t i = 0; i < lines; ++i) total += const_cast<volatile uint32_t*>(area)[i * 16];
+                const uint32_t cycles = esp_cpu_get_cycle_count() - start;
+                sink = total;
+                sum += cycles;
+                worst = cycles > worst ? cycles : worst;
+                while (esp_cpu_get_cycle_count() - start < 533333) {}
+            }
+            printf("MEMORY shared %3u KiB, other core %-7s: %6.1f cycles a 64-byte line, worst block %6.1f\n", static_cast<unsigned>(kib),
+                   work == 0 ? "idle" : work == 1 ? "reading" : "writing", static_cast<float>(sum) / 200 / lines, static_cast<float>(worst) / lines);
+        }
+        otherWork = 0;
+        heap_caps_free(area);
+    }
+}
 }  // namespace
 
 extern "C" void app_main() {
     instructions();
+    vectors();
     measure("internal", MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT, 64);
     measure("psram", MALLOC_CAP_SPIRAM, 4096);
+    shared();
     printf("PROBE_DONE\n");
     while (true) vTaskDelay(1000);
 }

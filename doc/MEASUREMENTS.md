@@ -1133,7 +1133,32 @@ caches: in the firmware, with a model and the screen drawing, it pays more misse
 | remy_drive | 8.01 | 7.95 | 8.40 | 4.79 | 7.6 |
 | synth_sequencer | 13.57 | 17.60 | 25.20 | 10.58 | 12.9 |
 
-The live firmware in the emulator 1.6.0 (guitar WAV through the I2S, AC30 Top Boost): 44.4% of a block, about 59% on a board.
+The vector instructions of the NAM kernels (`probes/core`): one cycle each like in the emulator, but 2 for srcmb; a result can be used after 3 for vmul, 2 for a load
+and srcmb, 1 for the others.
+
+An area of PSRAM read once per block, one read every 64 bytes, cycles per read, while the other core does nothing, reads 1 MB of PSRAM over and over, or fills it:
+
+| Area | Idle | Reading | Writing |
+|---|---|---|---|
+| 32 KiB | 4.8 | 153 | 110 |
+| 96 KiB | 12.5 | 162 | 125 |
+| 160 KiB | 12.5 | 162 | 109 |
+
+So whatever a block reads from PSRAM is lost between two blocks once the other core works through the PSRAM.
+
+Whole presets, `tools/p4_preset.py` against Board B (live firmware, screen, card, alone in its room, no guitar played), mean % of a block. "Drawing" on the board is the mean
+of the blocks during which the screen draws, computed from the means at rest and with the volume changed 10 times a second (the screen then draws 11 to 12% of the time):
+
+| Preset | Emulator | Predicted, rest | Board, rest | Predicted, drawing | Board, drawing | Board, worst block | Late per 5 s |
+|---|---|---|---|---|---|---|---|
+| AC30 Top Boost (NAM, IR) | 43.2 | 52.6 | 58.7 (up to 62.4 after other starts) | 72.3 | 89 | 142 | 97, all while it draws |
+| Mars 59 Drive (FIR) | 19.4 | 25.2 | 30.4 | 41.5 | 48 | 71 | 0 |
+| Amp V4 Fuzz (FIR) | 19.9 | 25.9 | 30.8 | 42.4 | 49 | 79 | 0 |
+
+The prediction is about 5 points low on all three at rest. The board's room keeps its network task at 11% of core 0, which shares the caches, and the emulator has no
+room: the likely cause, not proven (without a room nor a screen the AC30 was measured at 55.5%). The two values of the screen's model were
+chosen on these presets. While it draws, about 430 lines a block come from PSRAM with the AC30, 144 of them the spectra of the cabinet
+(`multiplyAccumulateRing`), and 400 with the FIR amps, 80 of them their filters.
 
 ### Stage guard
 

@@ -76,8 +76,8 @@ class Gdb:
         reply = reply or self.ask('g')
         return [int.from_bytes(bytes.fromhex(reply[8 * i:8 * i + 8]), 'little') for i in range(33)]
 
-    def follow(self):
-        """The registers before each instruction, up to the return of the function it is stopped in."""
+    def follow(self, end=None):
+        """The registers before each instruction of this task, up to the return of the function it is stopped in, or up to an address."""
         rows = [self.registers()]
         back, stack = rows[0][1], rows[0][2]
         while len(rows) < 1000000:
@@ -86,8 +86,8 @@ class Gdb:
             for _ in range(128):
                 self.read()
                 now = self.registers(self.read())
-                if found is None and now[32] == back and now[2] == stack: found = now
-                if found is None: rows.append(now)
+                if found is None and (now[32] == end if end else now[32] == back and now[2] == stack): found = now
+                if found is None and stack - 12288 < now[2] <= stack + 2048: rows.append(now)  # an interrupt has a stack of its own
             if found: return rows
         raise RuntimeError('the block does not end')
 
@@ -97,9 +97,9 @@ def tool(name):
     return path or sys.exit('riscv32-esp-elf-%s not found: load ESP-IDF first' % name)
 
 
-def disassemble():
+def disassemble(elf=os.path.join(PROBE, 'build/stages_probe.elf')):
     code = {}
-    elfs = [os.path.join(PROBE, 'build/stages_probe.elf')] + sorted(glob.glob(os.path.expanduser('~/.espressif/tools/esp-rom-elfs/*/esp32p4*rom.elf')))[-1:]
+    elfs = [elf] + sorted(glob.glob(os.path.expanduser('~/.espressif/tools/esp-rom-elfs/*/esp32p4*rom.elf')))[-1:]
     for elf in reversed(elfs):
         for line in subprocess.run([tool('objdump'), '-d', '--no-show-raw-insn', elf], capture_output=True, text=True, check=True).stdout.splitlines():
             m = re.match(r'\s*([0-9a-f]+):\s+(\S+)\s*(.*)', line)
@@ -107,7 +107,22 @@ def disassemble():
     return code
 
 
+def decodeVector(op, text):
+    """The PIE instructions of the NAM kernels: one cycle each, their results after 1 to 3."""
+    name, names = op[4:], [x.strip() for x in text.split(',')]
+    vectors = [x for x in names if re.fullmatch(r'q\d', x)]
+    others = [x for x in names if re.fullmatch(r'[ast]\d+', x)]
+    loads, stores = name.startswith(('vld', 'ld')), name.startswith(('vst', 'st'))
+    memory = (0, REGISTERS.index(others[0])) if (loads or stores) and others else None
+    if stores or name.startswith(('vmulas', 'zero.qacc', 'zero.xacc')): return op, None, others if stores else vectors, 1, memory
+    if name.startswith('movx.w'): return op, 'sar', others, 1, memory
+    if name.startswith('movx.r'): return op, others[0] if others else None, [], 1, memory
+    waits = others if loads or name.startswith('srcmb') else vectors[1:] + (['sar'] if name.startswith('vmul') else [])
+    return op, vectors[0] if vectors else None, waits, 3 if name.startswith('vmul') else 2 if loads or name.startswith('srcmb') else 1, memory
+
+
 def decode(op, text):
+    if op.startswith('esp.'): return decodeVector(op, text)
     names = [r for r in re.findall(r'[a-z]+\d*', text) if re.fullmatch(r'ra|sp|gp|tp|f?[ast]\d+|ft\d+', r)]
     memory = re.search(r'(-?\d+)\((\w+)\)', text)
     memory = (int(memory[1]), REGISTERS.index(memory[2])) if memory and op not in JUMPS else None

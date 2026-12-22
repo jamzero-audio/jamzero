@@ -418,9 +418,12 @@ One firmware; the mode is configuration (it selects the audio graph, controls an
 - Cost of an effect on the board, without the board: `tools/p4_cost.py` follows two blocks of each in the emulator instruction by instruction
   and adds the waits measured on a board (4.5% rms and 8% at worst from the board on 24 effects; the emulator alone is 13 to 59% under).
   Run it on a new or changed effect. Its figures come from `probes/core`, its effects from `probes/stages`; both run on a board too
-  (`./run.sh flash`: they replace the firmware, `make flash` puts it back). It does not cover the amps, the IRs, the screen nor
-  the network. What to write for this core: a division costs 17 cycles and holds the next one, a float result is ready after 3 or 4,
+  (`./run.sh flash`: they replace the firmware, `make flash` puts it back). What to write for this core: a division costs 17 cycles and holds the next one, a float result is ready after 3 or 4,
   a line that is only in PSRAM costs 160 (`doc/MEASUREMENTS.md`, Emulator and board).
+- Cost of a whole preset: `tools/p4_preset.py <id> ...` runs the pedal's firmware (`make esp32`, esp-emu 1.0 or later) with a guitar on its I2S and
+  passes five blocks through a model of the caches, at rest and while the other core empties them (a screen being drawn); it lists the functions whose
+  code or data come from the PSRAM. It is low: 5% without a room nor a screen, 10 to 17% beside a board alone in its room, 13 to 19% while the
+  screen draws, and it gives a mean, not the worst block. Good to compare two versions or to find what to move, not to say that a preset fits.
 - Costs per processor: operations and MACs per sample, estimated cycles per block, working and model memory, latency (`estimateCost`). MAC counts
   are not cycles; memory and cache effects are uncertain. When boards exist: measure codec round trip, DSP and model cycles, convolution,
   Ethernet and AoO overhead, PSRAM contention, scheduling delays and underruns, and version the calibration by board, commit, ESP-IDF, clock,

@@ -15,13 +15,20 @@ constexpr float kFilterPot = 100e3f, kR15 = 1500.0f, kC11 = 3.3e-9f;
 constexpr float kC12 = 22e-9f, kR12 = 1e6f, kR13 = 10e3f, kC13 = 1e-6f, kVolumePot = 100e3f;
 constexpr float kEnd = 1.0f;  // what is left of a pot at the end of its track (ohm)
 
-// The LM308 with its 30 pF: ASSUMED 0.3 V/us, an input pair without emitter resistors (so about 0.9 MHz of gain-bandwidth) and a swing 1 V short of the supplies
-constexpr float kVoltsPerSecond = 0.3e6f, kPairVolts = 2.0f * 0.02585f, kSwing = 3.5f;
+// The LM308 with its 30 pF: ASSUMED 0.3 V/us, an input pair without emitter resistors (so about 0.9 MHz of gain-bandwidth) and swings set on captures of
+// two pedals: it reaches one supply before the other, so a loud note gets a second harmonic
+constexpr float kVoltsPerSecond = 0.3e6f, kPairVolts = 2.0f * 0.02585f, kSwingUp = 4.2f, kSwingDown = 3.5f;
 // Silicon diode: the 1N4148's usual model
 constexpr float kIs = 2.52e-9f, kNVt = 1.752f * 0.02585f, kRs = 0.568f;
 constexpr float kTableAmps = 6e-3f;  // more than the op amp sends
 // 2N5458: the usual model's threshold and gain
 constexpr float kJfetOff = 2.882f, kJfetBeta = 488.9e-6f;
+
+// How far along its track a pot is: the usual audio taper, two straight lines that meet at half a turn (16%, set on captures of two pedals)
+float audioTaper(float knob) {
+    constexpr float kHalf = 0.16f;
+    return knob < 0.5f ? 2.0f * kHalf * knob : kHalf + (1.0f - kHalf) * (2.0f * knob - 1.0f);
+}
 
 }  // namespace
 
@@ -88,7 +95,7 @@ void RemyDriveEffect::reset() noexcept {
 }
 
 void RemyDriveEffect::setDistortion(float knob) noexcept {
-    feed_ = 1.0f / (kDistortionPot * knob * knob + kEnd) + g9_;
+    feed_ = 1.0f / (kDistortionPot * audioTaper(knob) + kEnd) + g9_;
     node_ = 1.0f / (legA_ + legB_ + feed_);
     share_ = feed_ * node_;
     // The loop is far faster than a step at low gain and slower at full gain: the weights that are exact for both
@@ -105,7 +112,7 @@ void RemyDriveEffect::setFilter(float knob) noexcept {
     const float free = 1.0f / (4.0f * sampleRate_ * kC11);
     loaded_ = 1.0f / (1.0f + free / kR12);
     const float z = free * loaded_;
-    branch_ = 1.0f / (kFilterPot * knob * knob + kR15 + kEnd + z);
+    branch_ = 1.0f / (kFilterPot * audioTaper(knob) + kR15 + kEnd + z);
     spare_ = 1.0f / (kR15 + kEnd + z) - branch_;
     back11_ = z * branch_;
 }
@@ -121,7 +128,7 @@ inline float RemyDriveEffect::half(float plus) noexcept {
         t = y + slope * (size - u - pull_ * y) / (1.0f + pull_ * slope);
     }
     pair_ = q < 0.0f ? -t : t;
-    amp_ = std::clamp(from + now_ * pair_, -kSwing, kSwing);
+    amp_ = std::clamp(from + now_ * pair_, -kSwingDown, kSwingUp);
     const float minus = share_ * amp_ + held;
     sA_ += backA_ * (minus - sA_);
     sB_ += backB_ * (minus - sB_);

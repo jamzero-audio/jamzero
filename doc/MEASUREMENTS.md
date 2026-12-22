@@ -851,6 +851,22 @@ Gain of a soft tone at distortion 5, filter 0: 34.5 dB at 100 Hz, 50.6 at 1 kHz,
 settings: 0.1 dB louder for a note at a peak of 0.25 of full scale, 12.1 dB at 0.05. Not listened to.
 Cost on the board: 9.5% of a block at distortion 10, 9.0% at 5 (next table).
 
+Remy Drive against real pedals (host, 48 kHz, 2026-12-22): NAM A2 captures (TONE3000, their 8-channel networks run by NAMCore; not in the repository) of two RAT 2,
+A by OutmodedElectronics (20 settings, distortion 7:30 to 12:00, 11.5 dBu for a full scale both ways) and B by jakkwiat (7 x 7 positions, level not
+documented: fitted, 2.13 V peak for a full scale). Fitted on sweeps and guitar, both knobs free for each file. Error: what is left of the magnitude spectrum
+from 60 Hz to 10 kHz, in amplitude, on 10 s of guitar not used for the fit. A's captures are themselves 3.8 to 6.9% from their pedal (their training's figure).
+
+- Before (3.5 V each way): 2 to 13% on A, 2 to 21% on B, growing with the distortion. Fundamental and third harmonic were right on steady notes of three
+  settings of A (mostly within 0.7 dB), but the second harmonic is at -17 to -20 dB on the pedal at high gain and was at -50 to -60 dB here.
+- Fifteen parts and op amp figures freed one at a time: none helps (10.6% on five files of A). The swing towards one supply alone: 5.6%. A gives +4.05 and
+  -3.5 V, B +4.4 and -3.5; the waveform of A says which side. +4.2 V is kept.
+- Pots, share of the track. Distortion: A 0.5-0.8, 4.0, 7.9 and 12% at 7:30, 9:00, 10:30, 12:00; B 0.6, 6.7, 13, 20, 50, 79 and 100% at its seven positions
+  (ASSUMED evenly spaced). Filter: A 14, 18, 29, 42 and 61% at 12:00, 1:00, 1:30, 2:00, 3:00; B 3, 7, 13, 16, 34, 56 and 79%. The square of the knob gave 25% in the middle.
+- With both changes, as built: 1.8 to 4.9% on A, 1.9 to 9.6% on B (most at full distortion with the filter open).
+- Not known: which op amp these two have (LM308 or OP07). The volume pot was not swept. The figures against ngspice and the gains above are from before;
+  now -59.1 to -43.5 dB of error in the same five runs, 45.9 dB for a soft 1 kHz tone at distortion 5, the default settings 0.4 dB quieter at a peak of 0.25.
+  The cost on the board was not measured again.
+
 ### Remy Drive and the delays with their tempo and width, on the board
 
 Board B (screen, shield and a live input connected, no room), AC30 preset with one stage at `pre.1`, mean of the last two 5 s windows. The

@@ -845,8 +845,10 @@ One firmware; the mode is configuration (it selects the audio graph, controls an
     nearly implicit at low gain, where the loop is 60 times faster than a step and would ring.
   - Everything from the op amp to the filter's capacitor runs at twice the rate; the diodes as in the Screamer (a table for the filter
     open, one Newton step for the others). The follower is its curve's first three terms.
-  - ASSUMED: the op amp's figures and its swing (3.5 V each way), the pots (the square of the knob). Left out: noise, the output's load. No listening test, no
-    comparison with a real pedal. The default volume gives a loud note back at its level.
+  - From NAM captures of two real pedals (RAT 2, 69 settings; `doc/MEASUREMENTS.md`): the op amp reaches one supply first (+4.2 and -3.5 V: loud notes at
+    high gain get a second harmonic), and the distortion and filter pots have the usual audio taper (`audioTaper`: two straight lines, 16% at half a turn).
+  - ASSUMED: the op amp's other figures, the volume pot (the square of the knob). Left out: noise, the output's load. No listening test. The default volume
+    gives a loud note back at its level.
   - Checked against ngspice: `tests/fixtures/remy_drive/reference.py`, `test_stages`. Cost on the P4: 9.5% of a block.
 - Phaser 90 (`PhaserEffect`, `StageType::Phaser90`, key `phaser_90`, category Mod): after its published schematic (three agree: ElectroSmash,
   GEOFEX with Nero Rox's mods, a DIY layout). Input high-pass (10 kohm, 10 nF, 470 kohm, 33 Hz), four allpass stages (47 nF into 22 kohm

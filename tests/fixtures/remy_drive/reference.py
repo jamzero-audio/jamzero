@@ -14,10 +14,10 @@ C3 b a 22n
 R2 a 0 1meg
 R1 a p 1k
 C2 p 0 1n
-* the LM308 with its 30 pF: an input pair that can only give 0.3 V/us, then a swing of 3.5 V each way (around its 4.5 V)
+* the LM308 with its 30 pF: an input pair that can only give 0.3 V/us, then a swing of +4.2 and -3.5 V (around its 4.5 V)
 B1 0 x I = 9e-6*tanh((v(p)-v(n))/0.0517)
 C1 x 0 30p
-Vhi hi 0 3.5
+Vhi hi 0 4.2
 Vlo lo 0 -3.5
 Dhi x hi DCL
 Dlo lo x DCL
@@ -61,6 +61,6 @@ def run(name,src,d,t,stop=0.1,maxstep=5e-7):
 def pluck(a,hz=110):  # a note: harmonics that fall as 1/n and die faster higher up
     s='+'.join(f'{1/n:.4f}*exp(-{4+2*n}*time)*sin({2*math.pi*hz*n*(1+0.0001*n*n)!r}*time)' for n in range(1,9))
     return f'{a}*({s})'
+def taper(k): return 0.032*k if k<5 else 0.16+0.168*(k-5)  # the distortion and filter pots against their knob, 0..10
 if __name__=='__main__':
-    # The distortion and filter pots turn as the square of their knob, 0..10
-    for d,t,a in ((0,0,0.3),(3,3,0.05),(6,5,0.3),(10,2,0.3),(10,8,1.0)): run(f'pluck_d{d}_f{t}_a{a}',pluck(a),100e3*(d/10)**2,100e3*(t/10)**2)
+    for d,t,a in ((0,0,0.3),(3,3,0.05),(6,5,0.3),(10,2,0.3),(10,8,1.0)): run(f'pluck_d{d}_f{t}_a{a}',pluck(a),100e3*taper(d),100e3*taper(t))

@@ -2294,9 +2294,11 @@ TEST_CASE("the Screamer and the Super Drive follow a simulation of their circuit
     for (const Run& run : {Run{"pluck_d0_t5_a0.3", 0, 5}, Run{"pluck_d4_t5_a0.1", 4, 5}, Run{"pluck_d6_t10_a0.3", 6, 10}, Run{"pluck_d10_t2_a1.0", 10, 2}}) {
         for (DriveKind kind : {DriveKind::Screamer, DriveKind::SuperDrive}) {
             const std::string name = (kind == DriveKind::Screamer ? "" : "super_") + std::string(run.name);
+            // The reference turns the tone pot itself: the knob for it on the Screamer's S track (0.2 of the track)
+            const float tone = kind == DriveKind::Screamer && run.tone == 2.0f ? 5.0f * std::pow(0.4f, 0.4f) : run.tone;
             const double error = circuitErrorDb(std::string(JAMZERO_SCREAMER_FIXTURE_DIR) + "/" + name + ".f32", dsp::ScreamerEffect::kVoltsFullScale,
                                                 dsp::ScreamerEffect::kVoltsFullScale * (kind == DriveKind::Screamer ? 1.01 : 1.47),  // the level pot's divider undone
-                                                [&](const std::vector<float>& in) { return screamer(in, {run.drive, run.tone, 10.0f}, kBlock, kind); });
+                                                [&](const std::vector<float>& in) { return screamer(in, {run.drive, tone, 10.0f}, kBlock, kind); });
             MESSAGE(name << ": error " << error << " dB");
             CHECK(error < -38.0);
         }

@@ -35,7 +35,7 @@ private:
     static constexpr int kGroup = 16;             // samples between two steps of a gliding knob
 
     void setDrive(float drive) noexcept;
-    void setTone(float tone) noexcept;
+    void setTone(float knob) noexcept;
     float clip(float amps) noexcept;  // voltage across the feedback, at twice the rate
     float tick(float volts) noexcept;
 

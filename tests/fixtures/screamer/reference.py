@@ -35,11 +35,14 @@ R11 w w2 220
 C6 w2 0 220n
 R10 m o3 1k
 X2 q m o3 opamp
+* the output's coupling capacitors as one high-pass at 10 Hz
+C8 o3 h 1u
+R14 h 0 15915
 .options reltol=1e-5 abstol=1e-12 vntol=1e-7 method=trap interp
 .ic
 .control
 tran {step} {stop} 0 {maxstep}
-wrdata {f} v(b) v(o3)
+wrdata {f} v(b) v(h)
 quit
 .endc
 .end

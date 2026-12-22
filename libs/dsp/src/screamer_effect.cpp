@@ -17,15 +17,17 @@ struct ScreamerEffect::Parts {
     bool levelSquare;               // the level pot turns as the square of the knob
     bool driveSquare;               // the drive pot too; else it is linear with little at its two ends
     float outHz;                    // the high-pass of the output's coupling capacitors
+    float toneBend;                 // the tone pot's track: 1 is linear, more is slower towards both ends (an S)
 };
 
 namespace {
 
+// The output's high-pass and the tone pot's track are set on 49 captures of a reissue of 2003
 constexpr ScreamerEffect::Parts kScreamer = {20e-9f, 1000.0f, 510e3f, 1e-6f, 10e3f, 4700.0f, 47e-9f, 51e3f, 500e3f, 51e-12f, 1, 1,
-                                             1000.0f, 220e-9f, 10e3f, 20e3f, 220.0f, 220e-9f, 1000.0f, 0.0f, 100e3f, 1000.0f, true, true, 0.0f};
+                                             1000.0f, 220e-9f, 10e3f, 20e3f, 220.0f, 220e-9f, 1000.0f, 0.0f, 100e3f, 1000.0f, true, true, 10.0f, 2.5f};
 // Set on captures of two pedals: C3 (18 nF on the schematic), the drive pot (1 Mohm there), its law and the output's high-pass
 constexpr ScreamerEffect::Parts kSuperDrive = {47e-9f, 10e3f, 470e3f, 18e-9f, 100e3f, 4700.0f, 47e-9f, 33e3f, 0.7e6f, 47e-12f, 2, 1,
-                                               10e3f, 15e-9f, 0.0f, 20e3f, 470.0f, 27e-9f, 10e3f, 10e-9f, 10e3f, 4700.0f, false, false, 18.0f};
+                                               10e3f, 15e-9f, 0.0f, 20e3f, 470.0f, 27e-9f, 10e3f, 10e-9f, 10e3f, 4700.0f, false, false, 18.0f, 1.0f};
 constexpr float kEnd = 1.0f;  // what is left of a pot at the end of its track (ohm)
 constexpr float kTableAmps = 1.2e-3f;  // more than a full-scale step sends
 
@@ -97,7 +99,8 @@ void ScreamerEffect::setDrive(float drive) noexcept {
 }
 
 // The tone pot sits between the two inputs of its op amp: one way its wiper's capacitor takes the treble away, the other it boosts it
-void ScreamerEffect::setTone(float tone) noexcept {
+void ScreamerEffect::setTone(float knob) noexcept {
+    const float side = std::min(knob, 1.0f - knob), bent = 0.5f * std::pow(2.0f * side, parts_.toneBend), tone = knob < 0.5f ? bent : 1.0f - bent;
     toPlus_ = 1.0f / (parts_.tonePot * tone + kEnd);
     toMinus_ = 1.0f / (parts_.tonePot * (1.0f - tone) + kEnd);
     pot_ = toPlus_ + toMinus_;

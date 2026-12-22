@@ -834,8 +834,8 @@ square wave never steps by more than 0.006 a sample. Not listened to.
 
 ### Screamer and Super Drive
 
-Host, 48 kHz (`test_stages`). Against ngspice on a plucked 110 Hz note, the half-bands' delay taken out: error of -59.5 dB at drive 0,
-tone 5, 0.3 V; -59.0 at 4, 5, 0.1 V; -50.9 at 6, 10, 0.3 V; -58.7 at 10, 2, 1 V. Gain of a tone too soft to clip (drive 4, tone 5): 9.1 dB at
+Host, 48 kHz (`test_stages`). Against ngspice on a plucked 110 Hz note, the half-bands' delay taken out: error of -56.7 dB at drive 0,
+tone pot at 0.5, 0.3 V; -51.6 at 4, 0.5, 0.1 V; -49.6 at 6, 1, 0.3 V; -58.2 at 10, 0.2, 1 V (2 to 7 dB lower without the output's high-pass). Gain of a tone too soft to clip (drive 4, tone 5): 9.1 dB at
 80 Hz, 22.8 at 720 Hz, 12.2 at 5 kHz (8.5 with the tone at 0, 24.9 at 10). Strongest alias of a 2.5 kHz tone at full drive: -52 dB at level 0.05,
 -43 dB at 0.3. A 196 Hz note at the default settings comes out 0.6 dB lower at a peak of 0.25 of full scale, 6.4 dB louder at 0.05.
 
@@ -847,6 +847,22 @@ not used for the fit; one output level for both files. The volts at the pedal's 
 - With the drive pot free: 0.19 of its track at 5 (ours, the square of the knob: 0.25), 2.1 and 2.3%. The tone comes out at 5.3.
 - Twelve parts freed one at a time: at best 1.7 and 2.0%, with C3 or R8 6 to 7% higher, within a part's tolerance. Nothing was changed.
 - Not covered: other positions of the tone and level, drive under 5. The TS9's output stage differs from the 808's: not in the model.
+
+Screamer against a TS808 (host, 2026-12-22): 50 NAM captures from TONE3000 of one reissue of 2003 (tone 30104): drive 0 to 10 with the tone at 1, 2, 3
+and 4, drive 0 to 5 at 5. No input level given: one fitted for all (0.45 V for a full scale). One capture (drive 8, tone 4) is unlike its
+neighbours and fits nothing (0.46): left out. ESR on 5 s of guitar not used for the fit:
+
+| The effect itself, every knob as marked | ESR median (worst) | spectrum error median (worst) |
+|---|---|---|
+| Before: linear tone pot, no high-pass at the output | 0.0116 (0.041) | 6.5% (9.4) |
+| Now | 0.0012 (0.012) | 2.1% (8.7) |
+
+- With one position fitted per mark: 0.0007 (0.0069). Drive 0 to 10: 0.02, 0.04, 0.06, 0.10, 0.15, 0.21, 0.28, 0.39, 0.72, 0.94, 1.0 of its track: the square of
+  the knob gives 0.0009, an audio taper 0.0014.
+- Tone at 1, 2, 3 and 5: 0.01, 0.05, 0.11 and 0.57 of its track; ours now 0.009, 0.05, 0.14 and 0.5 (exponent 2.5, the same towards 10: ASSUMED, no capture
+  above 5). 4 fits at 0.80, a place where the tone hardly changes anything; those captures have the level at its maximum and stay the worst.
+- The high-pass at 10 Hz alone (the coupling capacitors, and perhaps the recording chain): median from 0.0067 to 0.0008, worst from 0.042 to 0.0036 on eleven captures.
+- Nineteen parts freed one at a time (before the high-pass): at best 4.1% instead of 4.4 over four levels, with C3 11% higher. Nothing was changed.
 
 Super Drive, the same runs: -58.4, -54.4, -48.8 and -52.2 dB of error; 6.3 dB at 80 Hz, 23.7 at 720 Hz, 13.5 at 5 kHz (5.5 and 23.4 with the
 tone at 0 and 10); aliases at -56 and -41 dB; second harmonic of a 440 Hz tone at 0.1, drive 6: -27.5 dB (none from the Screamer). Not

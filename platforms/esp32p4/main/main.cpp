@@ -1335,16 +1335,16 @@ float stageLoad(dsp::StageType type) {
         case dsp::StageType::PitchSequencer: return 0.15f;
         case dsp::StageType::DelaySingle: return 0.10f;  // with some width (two lines); 0.07 in the middle
         case dsp::StageType::DelayDual: return 0.105f;
-        case dsp::StageType::DelayTwoTap: return 0.065f;
-        case dsp::StageType::DelaySerial: return 0.08f;
-        case dsp::StageType::DelayRhythm: return 0.075f;
+        case dsp::StageType::DelayTwoTap: return 0.07f;
+        case dsp::StageType::DelaySerial: return 0.085f;
+        case dsp::StageType::DelayRhythm: return 0.08f;
         case dsp::StageType::DelayCrystal: return 0.15f;
         case dsp::StageType::Reverb: return 0.12f;
         case dsp::StageType::Ambience: return 0.19f;
         case dsp::StageType::Spring: return 0.18f;
         case dsp::StageType::Compressor: return 0.03f;
         case dsp::StageType::TrebleBooster: return 0.05f;
-        case dsp::StageType::Phaser90: return 0.06f;  // ASSUMED: the circuit model, not measured on the board yet (the former one cost 2.2%)
+        case dsp::StageType::Phaser90: return 0.095f;  // four divisions a stage and sample
         case dsp::StageType::Chorus: return 0.04f;
         case dsp::StageType::Tremolo: return 0.015f;
         case dsp::StageType::Centaur: return 0.08f;
@@ -1354,7 +1354,7 @@ float stageLoad(dsp::StageType type) {
         case dsp::StageType::BigFuzz: return 0.18f;
         case dsp::StageType::RoundFuzz: return 0.17f;  // at worst: it takes more steps on a loud signal
         case dsp::StageType::RemyDrive: return 0.10f;
-        case dsp::StageType::SynthSequencer: return 0.17f;  // measured with a guitar played
+        case dsp::StageType::SynthSequencer: return 0.18f;  // with notes played
         case dsp::StageType::FuzzMaker: return 0.45f;  // the light engine: 37 to 54% in the emulator with a guitar (UNVERIFIED on the board: set low enough to test it behind an amp)
         case dsp::StageType::Count: break;
     }

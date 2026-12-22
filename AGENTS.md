@@ -413,7 +413,14 @@ One firmware; the mode is configuration (it selects the audio graph, controls an
   Scenarios in `tests/scenarios/` (two nodes, four-piece band, remote studio, stress); stream counts there are not P4 capacities.
 - Real UDP mode: nodes over localhost or the LAN (`udp_peer`, `test_udp_socket`, `test_desktop_node`); not deterministic.
 - ESP32-P4 emulator: boots the real ESP-IDF firmware and FreeRTOS; no I2S (synthetic audio), the ES8388 is a register file. Its time is not
-  silicon time.
+  silicon time: it counts one cycle per instruction, whatever the memory. From version 1.0 it has I2S: with 1.6.0 the pedal's own image
+  (`make esp32`, merged) plays a 32-bit stereo WAV (`--i2s-wav-in`, `--i2s-wav`, `--psram-size 32M`).
+- Cost of an effect on the board, without the board: `tools/p4_cost.py` follows two blocks of each in the emulator instruction by instruction
+  and adds the waits measured on a board (4.5% rms and 8% at worst from the board on 24 effects; the emulator alone is 13 to 59% under).
+  Run it on a new or changed effect. Its figures come from `probes/core`, its effects from `probes/stages`; both run on a board too
+  (`./run.sh flash`: they replace the firmware, `make flash` puts it back). It does not cover the amps, the IRs, the screen nor
+  the network. What to write for this core: a division costs 17 cycles and holds the next one, a float result is ready after 3 or 4,
+  a line that is only in PSRAM costs 160 (`doc/MEASUREMENTS.md`, Emulator and board).
 - Costs per processor: operations and MACs per sample, estimated cycles per block, working and model memory, latency (`estimateCost`). MAC counts
   are not cycles; memory and cache effects are uncertain. When boards exist: measure codec round trip, DSP and model cycles, convolution,
   Ethernet and AoO overhead, PSRAM contention, scheduling delays and underruns, and version the calibration by board, commit, ESP-IDF, clock,
@@ -874,8 +881,7 @@ One firmware; the mode is configuration (it selects the audio graph, controls an
     660 Hz and 3.9 kHz): the sources give neither the LFO's swing at the gates nor the JFETs' IDSS, and the trimmer is set by ear on every
     pedal. The speed law, the LFO as a pure triangle (the gate network's 0.05 uF may round it), and the mixer as an exact sum (its PNP
     stage, its gain and the block version's treble cut are left out). Not compared with a real pedal, not listened to.
-  - Checked against ngspice: `tests/fixtures/phaser_90/reference.py`, `test_stages`. Cost on the board not measured yet (`stageLoad`
-    0.06, ASSUMED; the former model cost 2.2%).
+  - Checked against ngspice: `tests/fixtures/phaser_90/reference.py`, `test_stages`. Cost on the P4: 9.0% of a block (the former model 2.2%).
 - Chorus (`ChorusEffect`, `StageType::Chorus`, key `chorus`, category Mod): Speed (0.1 to 8 Hz) and Depth, Mix in More settings (equal power; 50%
   = as much of each, 100% a vibrato). One delay line around 7 ms, a sine sway of at most 4 ms either way, shortened at fast speeds so the detune
   never passes Depth's (40 cents at 10), cubic interpolation, a 7 kHz first-order high cut on the copy. Stereo: the two sides sway in opposite

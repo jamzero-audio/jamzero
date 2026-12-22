@@ -1088,6 +1088,53 @@ Fuzz Maker: 95 to 114% of a core on the P4 (emulator figures of the fuzz-maker p
 stack in `CircuitT::dc_point()` (`Static` 2.9 KB, a `LinT<double>` 8.8 KB, the matrices of `build_base`), which overflowed the
 control task.
 
+### Emulator and board
+
+2026-12-22, one board (rev v3.2, ESP-IDF 6.1, 400 MHz, 256 KiB of L2 in lines of 128 bytes, code from PSRAM), the same two programs on it and in the
+emulator (0.51 and 1.6.0 agree). `probes/core`, cycles, where the emulator says 1 per instruction:
+
+- Results: fadd, fmul, fcvt, fmv and comparisons can be used after 3, fmadd after 4, loads and mul after 2. Without a wait each takes 1. Two
+  results in a row into the same float register: one more. A float to store is not waited for.
+- fdiv and fsqrt: 17, one at a time (4 to 6 for 1 / 1, which misled a first test); integer instructions go on meanwhile.
+- A branch taken or a jump: 2 more, less in some loops.
+- Reads 128 bytes apart, each waiting for the one before (5 instructions a turn): 5.0 in the first cache, 14.0 from L2, 166 from PSRAM. Writing PSRAM in order: 11.5
+  a word against 4.0 in internal RAM.
+
+`probes/stages`, % of a 64-frame block, each effect alone at its default settings; "predicted" is `tools/p4_cost.py`, at rest. One value of it was
+chosen on these effects (1 cycle for a jump), the others are the figures above. Error 4.5% rms and 8.2% at worst; one factor for every
+effect would give 13% and 38%, so the gap is mostly the waits for float results and divisions, not the PSRAM: effects without
+any PSRAM have it too. The lines read from PSRAM matter for the delays (up to 0.8% of a block). Alone, an effect finds its data in the
+caches: in the firmware, with a model and the screen drawing, it pays more misses, and that is not in the prediction.
+
+| Effect | Board, rest | Board, notes | Worst block, notes | Emulator, rest | Predicted, rest |
+|---|---|---|---|---|---|
+| pitch | 5.94 | 10.25 | 17.50 | 5.15 | 6.1 |
+| delay_single | 5.97 | 6.12 | 6.56 | 4.04 | 6.1 |
+| delay_dual | 8.28 | 8.40 | 8.89 | 5.09 | 8.5 |
+| delay_twotap | 6.56 | 6.68 | 7.08 | 4.41 | 6.6 |
+| delay_serial | 8.28 | 8.41 | 9.01 | 5.30 | 8.6 |
+| delay_rhythm | 7.83 | 7.97 | 8.38 | 5.19 | 8.1 |
+| pitch_sequencer | 5.54 | 9.89 | 18.23 | 4.64 | 5.3 |
+| reverb | 9.92 | 9.92 | 10.39 | 6.82 | 10.0 |
+| ambience | 17.12 | 17.12 | 17.60 | 11.52 | 17.5 |
+| spring | 17.19 | 17.18 | 17.64 | 11.49 | 16.1 |
+| compressor | 1.93 | 1.90 | 2.33 | 1.26 | 1.9 |
+| treble_booster | 3.80 | 3.80 | 4.19 | 2.54 | 3.5 |
+| phaser_90 | 8.98 | 8.98 | 9.34 | 3.70 | 8.6 |
+| chorus | 2.70 | 2.70 | 3.10 | 1.92 | 2.7 |
+| tremolo | 0.53 | 0.53 | 0.96 | 0.38 | 0.5 |
+| centaur | 7.24 | 7.24 | 7.63 | 5.24 | 6.6 |
+| equalizer | 0.92 | 0.92 | 1.32 | 0.65 | 0.9 |
+| screamer | 6.86 | 6.86 | 7.23 | 3.94 | 6.3 |
+| super_drive | 6.86 | 6.85 | 7.23 | 3.94 | 6.3 |
+| big_fuzz | 16.89 | 16.89 | 17.22 | 11.26 | 15.7 |
+| round_fuzz | 11.54 | 13.20 | 16.98 | 7.64 | 11.5 |
+| delay_crystal | 11.77 | 11.97 | 12.84 | 7.29 | 12.2 |
+| remy_drive | 8.01 | 7.95 | 8.40 | 4.79 | 7.6 |
+| synth_sequencer | 13.57 | 17.60 | 25.20 | 10.58 | 12.9 |
+
+The live firmware in the emulator 1.6.0 (guitar WAV through the I2S, AC30 Top Boost): 44.4% of a block, about 59% on a board.
+
 ### Stage guard
 
 Checked on the board: Marshall + Reverb + TwoTap at 68.8%, an Ambience refused, a single delay accepted (74.3% expected, 74.4%

@@ -790,12 +790,21 @@ One firmware; the mode is configuration (it selects the audio graph, controls an
   - Gain computed every 8 samples in dB, ramped over the next 8, the same at any block size; no latency, 88 bytes of state. One channel (a
     stereo input is folded to mono). It raises the noise between notes by the makeup; the noise block before it counts that gain
     (`followingGainDb`). Cost on the P4: 2.2% of a block. `test_stages`.
-- Treble booster (`TrebleBoosterEffect`, `StageType::TrebleBooster`, key `treble_booster`, category Drive): Boost, Tone, Volume, in the manner of
-  the one-transistor germanium pedals. Our own behavioural model, not a circuit: a first-order low cut (Tone 0..10: 150 Hz, nearly full range, to
-  3 kHz), 0 to 30 dB of gain (Boost), a biased cubic soft clip (one side saturates first: even harmonics) at four times the rate (elliptic
-  polyphase half-bands), a fixed 9 kHz first-order high cut and a DC block. At volume 0 dB the output stays around full scale, the most a
-  NAM model's input takes. All the constants are ASSUMED (no listening test). Before the amp it is meant to push it. No mix. Cost on
-  the P4: 4.1% of a block. `test_stages`.
+- Treble booster (`TrebleBoosterEffect`, `StageType::TrebleBooster`, key `treble_booster`, category Drive): Boost, Tone (0..10), Volume (dB), and in
+  More settings Transistors (Germanium, the default, or Silicon) and Bias (0..10): the one-transistor booster of the sixties, after its published
+  schematic. The whole circuit and the guitar's pickup in front of it, which its low input loads.
+  - Boost is the pedal's pot (its audio taper): the level of what the transistor made, not its drive. Tone is the input capacitor: 5 is the original
+    5 nF, 0 is 30 nF (nearly full range), 10 is 0.8 nF. Bias is R2: 5 is the original 68 kohm, from 46 to 185. At boost 10 it leaves several times full
+    scale, as the pedal does.
+  - At twice the rate, around the quiescent point (silence is exactly zero). One equation, the base-emitter voltage, solved by Newton steps (1 to 1.7 on
+    average, at most 8): the forward current is one exponential table, the saturation another one that depends on no knob, so the bias only moves
+    a few numbers. A change of transistor fades the sound out and back.
+  - From NAM captures of a real pedal with both transistors (`doc/MEASUREMENTS.md`): the schematic's parts as they are, the germanium transistor's gain
+    (100) and collector capacitance (36 pF), the silicon one's gain (200), the pot's taper.
+  - ASSUMED: a single coil pickup (7 kohm, 2.5 H), as for the Round Fuzz; the saturation currents. Left out: the output's load on the pot (1%), the
+    germanium's leakage and drift with temperature. Best as the first effect. No listening test.
+  - Until 2026-12-22 it was a behavioural model: a preset made with it keeps its keys but does not sound the same (`tone` most of all).
+  - Checked against ngspice: `tests/fixtures/treble_booster/reference.py`, `test_stages`. Cost on the P4: 7.3% of a block (predicted by `tools/p4_cost.py`, not measured on the board).
 - Centaur (`CentaurEffect`, `StageType::Centaur`, key `centaur`, category Drive): Gain, Treble, Output (0..10), the overdrive whose gain knob also
   mixes the clean sound in, after its published schematic (two independent analyses agree on every part value). The whole circuit but the input
   buffer (a 1.6 Hz high-pass, left out) and the bypass.
@@ -919,7 +928,7 @@ One firmware; the mode is configuration (it selects the audio graph, controls an
   `MoveEffect(row, ±1)` moves a stage one place (`guitar::moveStage`: within its zone, across the amp at the edge when the other zone has room). The rows
   then change; `EffectState::zone` / `position` let a surface follow a stage. Types belong to a category (`guitar::stageCategories`: Drive (Fuzz Maker, Treble Booster, Centaur, Screamer, Super Drive, Big Fuzz, Round Fuzz, Remy Drive), Delay, Pitch (Pitch, Sequencer and Synth Sequencer), Reverb (Reverb, Ambience and Spring), Mod (Phaser 90, Chorus, Tremolo), Dynamics (Compressor; "Dyn" on the screen), EQ (Equalizer);
   `EffectTypeInfo::category`, `categoryName`, `model`) and the controller lists them grouped by category; `stageMainParams` gives the controls a page shows
-  first (a delay's own, the Fuzz Maker's five knobs, the Round Fuzz's fuzz and volume, the Compressor's three, the Phaser 90's speed, the Chorus's and the Tremolo's speed and depth, the
+  first (a delay's own, the Fuzz Maker's five knobs, the Round Fuzz's fuzz and volume, the Treble booster's boost, tone and volume, the Compressor's three, the Phaser 90's speed, the Chorus's and the Tremolo's speed and depth, the
   Equalizer's three bands and volume).
 - The Fuzz Maker is left out of the P4 firmware (`JAMZERO_FUZZ_MAKER` OFF in its CMake; `dsp::stageTypeBuilt`): it does
   not fit a core there, and preparing it needs about 20 KB of stack (`CircuitT::dc_point()`), which overflowed the control
@@ -935,7 +944,7 @@ One firmware; the mode is configuration (it selects the audio graph, controls an
   stages accepted in the last 2 s count until the smoothed load shows them. The P4 sets both (`stageLoad` in `main.cpp`: the
   stage cost table, rounded up); the desktop and the plugin leave the guard off. Not guarded: a preset whose stages do not fit
   (selected as saved), a model or cab change (`SetModel`, `SetCabinet`).
-- Not built: a flanger, a rotary speaker, an expression pedal, other circuit simulations than the Fuzz Maker, the Centaur, the Screamer, the Super Drive, the Big Fuzz, the Round Fuzz and the Remy Drive.
+- Not built: a flanger, a rotary speaker, an expression pedal, other circuit simulations than the Fuzz Maker, the Treble Booster, the Centaur, the Screamer, the Super Drive, the Big Fuzz, the Round Fuzz and the Remy Drive.
 
 ## Editing and saving presets
 

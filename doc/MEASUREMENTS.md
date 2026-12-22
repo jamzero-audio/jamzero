@@ -699,6 +699,44 @@ blocks: 0-1 per 5 s with and without.
 
 ### Treble booster
 
+Circuit model (2026-12-22), host, 48 kHz, against ngspice on the same circuit with the pickup (`tests/fixtures/treble_booster/reference.py`), a plucked
+110 Hz note over 0.1 s, the output's load on the pot (1%) taken out (`test_stages`):
+
+| | 0.02 V | 0.4 V | 1 V, tone 0 | 0.2 V, bias 0 | 0.2 V, tone 8, bias 10 |
+|---|---|---|---|---|---|
+| Germanium | -56.6 dB | -56.1 | -43.0 | -55.9 | -53.1 |
+| Silicon | -53.3 | -39.2 | -33.3 | -52.2 | -46.0 |
+
+The equation solved to 1 uV gives -41.9 and -36.5 dB on the two worst: the rest is the place of the edges of a square wave. Newton steps per half sample: 1.00
+to 1.72 on average, 6 at most. Gain at boost 10 of 100 Hz, 1 and 4 kHz, germanium: 23.3, 33.0 and 21.0 dB at tone 0; 8.2, 30.5 and 22.0 at tone 5; -7.4,
+13.2 and 31.9 at tone 10. Strongest alias of a 2.5 kHz tone at boost 10: -69.9, -57.1 and -44.7 dB at levels 0.05, 0.3 and 1 (silicon -68.6, -67.7, -40.7).
+Default settings, a note at a peak of 0.05, 0.1 and 0.25: 13.4, 12.5 and 9.3 dB louder (silicon 16.6, 17.5, 16.0). Not listened to.
+
+Against real pedals (host, 2026-12-22): NAM captures from TONE3000 of a ThroBak Strange Master (tone 115589: levels given, germanium and silicon, two input
+capacitors Hi and Lo, five marks of the boost, its bias knob at about 1:00). Made without a pickup, so compared on a solver of the same circuit with every part
+free, not on the effect itself. Free: R2 (the bias), the source resistance, the input and output levels, one pot position per capture; the
+schematic's other parts and the effect's transistors held. ESR on 5 s of guitar not used for the fit:
+
+| | ESR, 12:00 to max | spectrum error over four levels | R2 |
+|---|---|---|---|
+| Germanium, Hi | 0.0027 to 0.0028 (five) | 3.7% | 129k |
+| Germanium, Lo | 0.0046 (two) | 5.6% | 113k |
+| Silicon, Hi | 0.0037 to 0.0054 (five) | 5.4% | 80k |
+| Silicon, Lo | 0.0041, 0.0043 (two) | 5.7% | 77k |
+
+- With C1, C2, R2, Re, the gain and the load all free: 0.0016 (germanium Hi), 0.0008 and 0.0013 (silicon Hi): the schematic's 5 nF, 10 nF and 3.9k are kept.
+- The pot at 12:00, 1:00, 2:00, 3:00: 0.16, 0.36, 0.54, 0.77 of its track (germanium), 0.19, 0.39, 0.53, 0.79 (silicon). The usual audio taper: 0.16, 0.33, 0.50, 0.66.
+- The levels given only fit as peak values (3 dB under what the format says). The silicon captures fit better with the input's polarity turned
+  (0.003 against 0.14), as this maker's Fuzz Haze did; on the germanium ones both polarities do as well.
+- A second pedal (tone 45843, "Rangemaster", three of six captures, no levels, so all parts free): 0.0043, 0.0042 and 0.015.
+- Greuter Audio Boost V2 (31234): does not fit (0.21 to 0.27). It has a tone knob and lets the lows through: taken as another circuit.
+- The former model, its knobs and the input level set at best: ESR 0.0029 on the germanium Hi at max (with boost at 2), 0.017 on the silicon one;
+  spectrum error over the four levels 12.7 and 27.7%.
+
+Cost on the P4: 7.3% of a block at rest, predicted by `tools/p4_cost.py` (5.1% in the emulator, 5.4% on its worst block of played notes); not measured on the board.
+
+Former model (until 2026-12-22; also the one of the cost tables below):
+
 Host, 48 kHz, synthetic tones (`test_stages`): small-signal gain at boost 6 of -13.4 dB at 100 Hz and 13.6 dB at 4 kHz with Tone at
 10, 12.7 and 17.2 dB with Tone at 0; a 1 kHz tone at -10 dBFS, boost 7, tone 5: second harmonic -21.1 dB, third -11.4 dB; a 2618 Hz tone at full
 boost: -59.3 dB of aliasing. Not listened to yet.

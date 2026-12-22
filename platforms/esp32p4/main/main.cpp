@@ -1343,7 +1343,7 @@ float stageLoad(dsp::StageType type) {
         case dsp::StageType::Ambience: return 0.19f;
         case dsp::StageType::Spring: return 0.18f;
         case dsp::StageType::Compressor: return 0.03f;
-        case dsp::StageType::TrebleBooster: return 0.05f;
+        case dsp::StageType::TrebleBooster: return 0.09f;  // predicted by tools/p4_cost.py: 0.073 at rest, more steps on a loud signal
         case dsp::StageType::Phaser90: return 0.095f;  // four divisions a stage and sample
         case dsp::StageType::Chorus: return 0.04f;
         case dsp::StageType::Tremolo: return 0.015f;

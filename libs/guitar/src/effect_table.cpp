@@ -217,10 +217,12 @@ const EffectInfo kStages[static_cast<int>(dsp::StageType::Count)] = {
       {"Volume", "dB", -24.0f, 12.0f, 1.0f, "volume_db", 0.0f},
       {"Mix", "%", 0.0f, 100.0f, 5.0f, "mix", 100.0f}}},
     // Order of dsp::TrebleBoosterEffect::Param
-    {"treble_booster", "Treble booster", true, EffectNeeds::Nothing, 3,
+    {"treble_booster", "Treble booster", true, EffectNeeds::Nothing, 5,
      {{"Boost", "", 0.0f, 10.0f, 0.1f, "boost", 6.0f},
-      {"Tone", "", 0.0f, 10.0f, 0.1f, "tone", 7.0f},
-      {"Volume", "dB", -24.0f, 12.0f, 1.0f, "volume_db", 0.0f}}},
+      {"Tone", "", 0.0f, 10.0f, 0.1f, "tone", 5.0f},
+      {"Volume", "dB", -24.0f, 12.0f, 1.0f, "volume_db", 0.0f},
+      {"Transistors", "", 0.0f, 1.0f, 1.0f, "transistors", 0.0f, kTransistorLabels},
+      {"Bias", "", 0.0f, 10.0f, 0.1f, "bias", 5.0f}}},
     // Order of dsp::PhaserEffect::Param
     {"phaser_90", "Phaser 90", true, EffectNeeds::Nothing, 3,
      {{"Speed", "", 0.0f, 10.0f, 0.1f, "speed", 4.0f}, {"Version", "", 0.0f, 1.0f, 1.0f, "version", 1.0f, kPhaserLabels},
@@ -651,6 +653,7 @@ int stageMainParams(dsp::StageType type) noexcept {
         case dsp::StageType::Equalizer: return 4;    // three bands and the volume; the middle's frequency and the cuts on request
         case dsp::StageType::Chorus:                 // speed and depth; the mix on request
         case dsp::StageType::Tremolo: return 2;      // speed and depth; the wave on request
+        case dsp::StageType::TrebleBooster: return 3;  // boost, tone, volume; the transistor and its bias on request
         case dsp::StageType::RoundFuzz: return 2;    // fuzz and volume; the transistors on request
         case dsp::StageType::Phaser90: return 1;     // the speed, as on the pedal; the version on request
         default: return 0;

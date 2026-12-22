@@ -142,6 +142,9 @@ bool validTrackName(const std::string& name) {
     return true;
 }
 
+// The Player exists with audio files, a place to record to, or a card to ask for
+bool hasPlayer(const domain::DeviceState& s) { return !s.tracks.empty() || s.recorder.available || s.recorder.cardMissing; }
+
 std::string folderTitle(const std::string& root, const std::string& folder) {
     std::string out = root;
     size_t start = 0;
@@ -300,7 +303,7 @@ void UiPresenter::rebuild() {
     if (state->effects.empty() && (screen_ == Screen::Effects || screen_ == Screen::Library || screen_ == Screen::EffectPage || screen_ == Screen::EffectPicker)) {
         screen_ = guitarChain ? Screen::Presets : Screen::Mix;
     }
-    if (state->tracks.empty() && !state->recorder.available && screen_ == Screen::Player) screen_ = Screen::Home;
+    if (!hasPlayer(*state) && screen_ == Screen::Player) screen_ = Screen::Home;
     if (state->rooms.empty() && !state->roomsEditable && screen_ == Screen::Rooms) screen_ = Screen::Home;
     // The tuner screen needs a listening tuner: a mode without a guitar input, or a stopped tuner, sends it home
     if (screen_ == Screen::Tuner && !(state->tuner.available && state->tuner.active)) screen_ = Screen::Home;
@@ -729,7 +732,7 @@ void UiPresenter::rebuild() {
         const domain::RecorderState& rec = state->recorder;
         const int trackCount = static_cast<int>(state->tracks.size());
         const bool loaded = pl.trackIndex >= 0 && pl.trackIndex < trackCount;
-        v.playerTab = trackCount > 0 || rec.available;
+        v.playerTab = hasPlayer(*state);
         // One folder at a time, as on the Presets screen
         std::vector<std::string> folders;
         for (const auto& t : state->tracks) folders.push_back(t.folder);
@@ -793,7 +796,13 @@ void UiPresenter::rebuild() {
             }
         }
         // A new card or folder: say where files go
-        if (trackCount == 0) {
+        if (trackCount == 0 && rec.cardMissing) {
+            // The card is only mounted at boot
+            v.playerControls = false;
+            v.playerEmptyTitle = "No microSD card";
+            v.playerEmptyText = "Insert a microSD card (FAT32) and restart your JamZero to play audio files and record yourself.";
+        } else if (trackCount == 0) {
+            v.playerEmptyTitle = "No audio file yet";
             v.playerEmptyText = v.canOpenFolders ? "Drop .mp3 or .wav files into the tracks folder to play along with them, or record yourself."
                                                  : "Copy .mp3 or .wav files into the tracks folder of the microSD card to play along with them, or record yourself.";
         }
@@ -1085,7 +1094,7 @@ void UiPresenter::showScreen(Screen screen) {
     if (screen == Screen::Presets && !guitarChain) screen = Screen::Mix;
     if (screen == Screen::Mix && guitarChain) screen = Screen::Presets;
     if (screen == Screen::Effects && backend_.state()->effects.empty()) return;
-    if (screen == Screen::Player && backend_.state()->tracks.empty() && !backend_.state()->recorder.available) return;
+    if (screen == Screen::Player && !hasPlayer(*backend_.state())) return;
     if (screen == Screen::Rooms && backend_.state()->rooms.empty() && !backend_.state()->roomsEditable) return;
     if (screen == Screen::Library || screen == Screen::EffectPage || screen == Screen::EffectPicker) return;  // open from the chain
     if (screen == Screen::Audio) {

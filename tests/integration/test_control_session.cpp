@@ -328,6 +328,13 @@ TEST_CASE("the state survives the trip through JSON, and UI commands become requ
     }
 }
 
+TEST_CASE("a missing card reaches a remote screen") {
+    domain::DeviceState device, remote;
+    device.recorder.cardMissing = true;
+    REQUIRE(control::decodeState(json::parse(control::stateJson(device).dump()), remote));
+    CHECK(remote.recorder.cardMissing);
+}
+
 TEST_CASE("recording, loop, rename and delete over JSON-RPC; the player topic carries the recorder") {
     ControlRig rig;
     Session s(rig.api, rig.config, rig.guard, kLan);

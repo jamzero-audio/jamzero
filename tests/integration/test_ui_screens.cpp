@@ -1175,6 +1175,17 @@ TEST_CASE("the empty player and rooms screens say what to do in their middle") {
     CHECK(filled.view.widgetShown("track_list"));
 }
 
+TEST_CASE("without a card the player asks for one and has no controls") {
+    domain::DeviceState state = testing::makeUiDeviceState();
+    state.recorder.cardMissing = true;
+    Harness h({}, state);
+    h.tap("nav_player");
+    REQUIRE(h.presenter.view().screen == Screen::Player);
+    CHECK(h.view.widgetShown("player_empty"));
+    CHECK_FALSE(h.view.widgetShown("player_card"));
+    checkScreenshot(h.view, "player_no_card");
+}
+
 TEST_CASE("the folder buttons are hidden on the device") {
     Harness h({}, testing::makeUiLibraryState());
     h.tap("nav_presets");

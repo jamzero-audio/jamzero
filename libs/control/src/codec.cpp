@@ -54,7 +54,7 @@ json playerJson(const domain::DeviceState& s) {
             {"duration_ms", p.durationMs}, {"duration_exact", p.durationExact}, {"underruns", p.underruns}, {"error", p.error},
             {"loop", p.loop},
             {"recorder", {{"available", r.available}, {"recording", r.recording}, {"path", r.path}, {"elapsed_ms", r.elapsedMs},
-                          {"dropped_ms", r.droppedMs}, {"error", r.error}}}};
+                          {"dropped_ms", r.droppedMs}, {"error", r.error}, {"card_missing", r.cardMissing}}}};
 }
 
 json libraryJson(const domain::DeviceState& s) {
@@ -277,6 +277,7 @@ void decodePlayer(const json& j, domain::DeviceState& s) {
         read(*r, "elapsed_ms", rec.elapsedMs);
         read(*r, "dropped_ms", rec.droppedMs);
         read(*r, "error", rec.error);
+        read(*r, "card_missing", rec.cardMissing);
     }
 }
 

@@ -1251,6 +1251,20 @@ TEST_CASE("Without files or a card to record to there is no player") {
     CHECK_FALSE(state->recorder.available);
 }
 
+TEST_CASE("A device without its card says so in every graph") {
+    PackageBuilder b = standardPackage();
+    node::ControllerSettings settings;
+    settings.media = std::make_shared<EmptyReadOnlySource>();
+    settings.cardMissing = true;
+    Rig rig(b, settings);
+    REQUIRE_MESSAGE(rig.import(), rig.error);
+    CHECK(playerState(rig)->recorder.cardMissing);
+    CHECK_FALSE(playerState(rig)->recorder.available);
+    REQUIRE(rig.controller.submit(Command::changeMode(DeviceMode::Audio)) == CommandStatus::Ok);
+    rig.run(50);
+    CHECK(playerState(rig)->recorder.cardMissing);
+}
+
 TEST_CASE("Playing a track allocates nothing on the audio thread") {
     PackageBuilder b = packageWithTracks();
     Rig rig(b);

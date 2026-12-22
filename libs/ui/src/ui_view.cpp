@@ -74,6 +74,7 @@ struct UiView::Impl {
     // A scrollable list that is rebuilt only when its row texts change; other changes restyle the rows in place
     struct EmptyState {
         lv_obj_t* container = nullptr;
+        lv_obj_t* title = nullptr;
         lv_obj_t* text = nullptr;
         lv_obj_t* actions = nullptr;
     };
@@ -206,6 +207,7 @@ struct UiView::Impl {
     lv_obj_t* playerButtonLabel = nullptr;
     lv_obj_t* playerStatusLabel = nullptr;
     EmptyState playerEmpty;
+    lv_obj_t* playerCard = nullptr;
     lv_obj_t* trackFolderBar = nullptr;
     lv_obj_t* trackFolderLabel = nullptr;
     lv_obj_t* trackFolderButton = nullptr;
@@ -919,7 +921,7 @@ struct UiView::Impl {
         lv_obj_set_size(e.container, lv_pct(100), px(10));
         lv_obj_set_flex_grow(e.container, 1);
         lv_obj_set_flex_align(e.container, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
-        label(e.container, font(28), colors.text, title);
+        e.title = label(e.container, font(28), colors.text, title);
         e.text = label(e.container, font(16), colors.textDim);
         lv_obj_set_width(e.text, lv_pct(80));
         lv_label_set_long_mode(e.text, LV_LABEL_LONG_MODE_WRAP);
@@ -1293,9 +1295,11 @@ struct UiView::Impl {
         name("track_folder", trackFolderLabel);
         name("tracks_open_folder", trackFolderButton);
         buildListScreen(s, trackList, "track_list");
-        playerEmpty = emptyState(s, "No audio file yet", "player_empty");
+        playerEmpty = emptyState(s, "", "player_empty");
         name("player_empty_open", button(playerEmpty.actions, LV_SYMBOL_DIRECTORY "  Open folder", true, makeStaticHook(IntentType::TrackFolderOpen, 0)));
         lv_obj_t* now = card(s);
+        playerCard = now;
+        name("player_card", now);
         lv_obj_set_flex_flow(now, LV_FLEX_FLOW_COLUMN);
         lv_obj_set_flex_align(now, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_START);
         lv_obj_set_style_pad_gap(now, px(8), 0);
@@ -2308,7 +2312,9 @@ struct UiView::Impl {
         applyList(trackList, v.tracks, IntentType::TrackRow, "track_row_", false);
         setText(trackFolderLabel, v.trackFolderText);
         applyEmptyState(playerEmpty, trackList, v.playerEmptyText);
-        lv_obj_set_hidden(playerEmpty.actions, !v.canOpenFolders);
+        setText(playerEmpty.title, v.playerEmptyTitle);
+        lv_obj_set_hidden(playerEmpty.actions, !v.canOpenFolders || !v.playerControls);
+        lv_obj_set_hidden(playerCard, !v.playerControls);
         lv_obj_set_hidden(trackFolderBar, v.trackFolderText.empty() || !v.playerEmptyText.empty());
         lv_obj_set_hidden(trackFolderButton, !v.canOpenFolders);
         setStyle(LV_STYLE_BG_COLOR, loopButton, color(v.playerLoop ? colors.accent : colors.surfaceRaised), 0);

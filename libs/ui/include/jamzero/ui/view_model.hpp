@@ -184,7 +184,7 @@ struct ViewModel {
     std::vector<Row> libraryRows;
     std::string libraryHint;      // what to do when the folder is empty
 
-    // Player (the tab exists when the card has audio files or can be recorded to); the list shows one folder
+    // Player (the tab exists when the card has audio files or can be recorded to, or is missing); the list shows one folder
     bool playerTab = false;
     std::vector<Row> tracks;      // Back, subfolders, then the files of the folder; detail shows the state of the loaded track
     std::string trackFolderText;  // "Files / recordings"; at the root "Files" beside the folder button, else empty
@@ -203,6 +203,8 @@ struct ViewModel {
     Severity playerStatusSeverity = Severity::Neutral;
     float trackGainDb = 0.0f;
     std::string trackGainText;
+    std::string playerEmptyTitle;
+    bool playerControls = true;   // false without a card: nothing to play or record
     std::string playerEmptyText;  // no audio file at all: where they go, in the middle of the screen; else empty
 
     // Rooms: the rooms the node knows (tap = join), what can be done, and the code of the active room to give to the others

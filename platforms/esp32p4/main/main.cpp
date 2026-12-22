@@ -1499,6 +1499,7 @@ void controlTaskMain(void*) {
             std::printf("  microSD: %s (the firmware's presets only, no audio files, no recording)\n", sdError.c_str());
         }
 #endif
+        settings.cardMissing = !mounted;
         if (mounted) {
             // The folders a user fills from a computer, ready on a new card: audio files go in tracks (or any folder), recordings
             // come here, presets, models and impulse responses join the firmware's

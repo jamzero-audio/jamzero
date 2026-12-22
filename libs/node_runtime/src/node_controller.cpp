@@ -333,7 +333,13 @@ std::shared_ptr<NodeInstance> NodeController::build(config::LoadedPackage& packa
         instance->node->device().setTracks(makeTrackList(package));
         publishPlayer(instance->node->device(), track);
     }
-    if (recorder_ && recordable_) instance->node->device().setRecorder(makeRecorderState(recorder_->status(), package.config.audio.sampleRate));
+    if (recorder_ && recordable_) {
+        instance->node->device().setRecorder(makeRecorderState(recorder_->status(), package.config.audio.sampleRate));
+    } else if (settings_.cardMissing) {
+        domain::RecorderState none;
+        none.cardMissing = true;
+        instance->node->device().setRecorder(none);
+    }
 
     if (plan.guitarChain && keep && keep->chain) {
         // The audio thread runs it in the previous node until it moves to this one: never in both

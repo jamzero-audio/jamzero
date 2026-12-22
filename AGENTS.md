@@ -1373,7 +1373,7 @@ cd platforms/esp32p4 && ./run_emu.sh   # builds, runs in the emulator, prints JA
   also takes its audio files and recordings from `/JamZero` (`PosixFileSource(root, writable)`: writes go through a temp file and fsync, folders are
   created, a file being streamed is closed before it is renamed or deleted); without a card there is no file and no
   recording. At boot it creates `JamZero/` and its `tracks/`, `recordings/`, `presets/`, `models/`, `impulses/` and `sequences/` on the card (the desktop package gets
-  `recordings/` too), and an empty Player screen says in its middle where files go (with Open folder on a computer).
+  `recordings/` too), and an empty Player screen says in its middle where files go (with Open folder on a computer), or without a card asks for one and a restart, the card being mounted only at boot (`ControllerSettings::cardMissing`, `card_missing` of the protocol's `recorder`).
   Recording to the card: the bus runs at 5 MHz. Recordings are written by their own task (`recorderTaskMain`, core 0,
   priority 6, every 20 ms; `ControllerSettings::recorderThread`), one 512-byte sector at a time (single-block writes, no stop
   command: cheap cards lost the response to the controller's automatic stop after a multi-block write and stayed silent until

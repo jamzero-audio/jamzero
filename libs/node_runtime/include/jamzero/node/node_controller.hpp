@@ -71,6 +71,8 @@ struct ControllerSettings {
     // Shows the device's own screen turned by 180 degrees or not (control thread, once at the first import with the saved
     // choice, then on each SetScreenTurned). Empty: the screen cannot be turned (no screen, or a window on a computer)
     std::function<void(bool turned)> onScreenTurned;
+    // The audio files and recordings belong on a card that is not there (`media` is not set): the Player says so
+    bool cardMissing = false;
     // Stage guard: a stage is refused (Overloaded) when the measured load plus its cost would pass loadLimit. Both are
     // fractions of a block; negative means not known, and an empty function turns the guard off (a computer's CPU)
     std::function<float()> audioLoad;                     // the audio thread's load now, smoothed over about half a second

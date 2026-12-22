@@ -84,7 +84,7 @@ std::string ViewModel::describe() const {
          (playerPlaying ? "playing " : "idle ") + playerButtonText + " | " + playerStatus + " (" + std::to_string(static_cast<int>(playerStatusSeverity)) +
          ") | " + trackGainText + " " + std::to_string(trackGainDb) + "\n";
     addRows(s, "tracks", tracks);
-    if (!playerEmptyText.empty()) s += "no file: " + playerEmptyText + "\n";
+    if (!playerEmptyText.empty()) s += "no file: " + playerEmptyTitle + ": " + playerEmptyText + "\n";
     if (!roomsEmptyText.empty()) s += "no room: " + roomsEmptyText + "\n";
     s += "files: " + trackFolderText + " | loop " + (playerLoop ? "on" : "off") + " | record " + (recordAvailable ? "available " : "none ") +
          (recording ? "recording " : "") + recordText + " | " + (trackEditable ? "editable" : "fixed") + "\n";

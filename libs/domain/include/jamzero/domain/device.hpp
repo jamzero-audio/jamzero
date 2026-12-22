@@ -75,10 +75,11 @@ struct RecorderState {
     uint32_t elapsedMs = 0;  // length of the current (or last) recording
     uint32_t droppedMs = 0;  // audio lost because the card was too slow
     std::string error;       // why the last recording failed
+    bool cardMissing = false;  // the device plays and records on a card, and none was mounted at boot
 
     bool operator==(const RecorderState& o) const noexcept {
         return available == o.available && recording == o.recording && path == o.path && elapsedMs == o.elapsedMs &&
-               droppedMs == o.droppedMs && error == o.error;
+               droppedMs == o.droppedMs && error == o.error && cardMissing == o.cardMissing;
     }
 };
 

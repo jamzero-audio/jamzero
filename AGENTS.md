@@ -649,6 +649,9 @@ One firmware; the mode is configuration (it selects the audio graph, controls an
   `stage_registry` (`makeStageEffect`, `estimateStageCost`). Adding a type = a `StageType` value, an effect class, a registry case and a row in the table below.
 - Effect types, parameters and ranges live in `libs/guitar/effect_table.cpp` (`kStages`, with the preset key and the default of each parameter). The table also
   builds the row layout (`effectLayout`) that device state, commands and the Effects screen index.
+- What each effect and each parameter does, in plain words, and the real product an effect takes after (`inspired_by`, empty for our own designs) are in
+  `libs/guitar/src/effect_notes.cpp` (`effectNotes`, `paramNote`; a line without an effect is shared by every effect that has the key). `describe` sends them, for a
+  client that sets effects without hearing them; the screens do not show them. A new type needs its lines there (`test_control` fails without).
 - Pitch (the whammy, ported from the motp project; `PitchShifter` is a variable-speed delay line whose read head jumps by one period of what is played): two
   independent voices (interval -24..24 semitones, fractional allowed, level 0..100%) plus the dry level, so one stage gives a double voice such as -12 and +24. A voice
   at level 0 is not run. No glide: a new interval is reached within one block. Unison goes straight through the dry path. Single precision only (the P4 has no double FPU).
@@ -995,7 +998,7 @@ One firmware; the mode is configuration (it selects the audio graph, controls an
   `gate.reduction`, `gate.hard_gate`, `gate.threshold`, `gate.release`, `gate.mains`, `eq.low`, `eq.mid`, `eq.high`, `output.level`). A free stage's place moves when stages are
   moved: a client that must not follow moves (a MIDI mapping) also accepts `stage:<type>` (the first stage of that type).
 - Methods (v1), one per existing command, plus reading: `describe` (modes, limits, effect types and every parameter with its key,
-  name, unit, min, max, step, labels and default), `state.get` (the device state with the identifiers above, and its revision),
+  name, unit, min, max, step, labels, default and description; the amp's knobs have no default, theirs come from the model file), `state.get` (the device state with the identifiers above, and its revision),
   `subscribe` {`topics`: `state`, `health`, `tuner`, `player`}, `mode.set`, `preset.select`, `room.select`, `volume.set`,
   `mute.set`, `gain.set`, `stream.set`, `effect.enable`, `param.set`, `effect.set_type`, `effect.move`, `preset.save`,
   `preset.clone`, `model.set`, `cabinet.set`, `library.rescan`, `track.play`, `track.stop`, `track.seek`, `track.loop` {`loop`}, `record.start`, `record.stop`, `track.rename` {`id`,

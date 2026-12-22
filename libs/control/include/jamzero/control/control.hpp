@@ -88,11 +88,15 @@ struct ParamDescription {
     std::string key, name, unit;
     float min = 0.0f, max = 1.0f, step = 1.0f, def = 0.0f;
     std::vector<std::string> labels;  // names of the values of a choice; empty = a number
+    std::string description;          // what it does
+    bool hasDefault = true;           // false for the amp's knobs: their values come from the model file
 };
 
 struct EffectDescription {
     std::string id, name, category, categoryName, model;  // category and model: effect types only
-    std::vector<ParamDescription> params;    // the amp's knobs depend on its model: see the state
+    std::vector<ParamDescription> params;    // the amp's are those of an amp profile; another model has none: see the state
+    std::string description;                 // what it does and when to use it
+    std::string inspiredBy;                  // the real pedal or sound it takes after; empty = our own design
 };
 
 struct Description {

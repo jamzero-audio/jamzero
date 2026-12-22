@@ -94,13 +94,24 @@ int findById(const List& list, std::string_view id) {
     return -1;
 }
 
-ParamDescription describeParam(const guitar::EffectParamInfo& p) {
-    ParamDescription d{p.key ? p.key : "", p.name, p.unit, p.min, p.max, p.step, p.def, {}};
+ParamDescription describeParam(const char* effect, const guitar::EffectParamInfo& p) {
+    ParamDescription d{p.key ? p.key : "", p.name, p.unit, p.min, p.max, p.step, p.def, {}, guitar::paramNote(effect, p.key ? p.key : "")};
     if (p.labels) {
         const int count = static_cast<int>(std::lround((p.max - p.min) / p.step)) + 1;
         for (int k = 0; k < count; ++k) d.labels.push_back(p.labels[k]);
     }
     return d;
+}
+
+EffectDescription describeEffect(const guitar::EffectInfo& info) {
+    EffectDescription e;
+    e.id = info.id;
+    e.name = info.name;
+    const guitar::EffectNotes notes = guitar::effectNotes(info.id);
+    e.description = notes.description;
+    e.inspiredBy = notes.inspiredBy;
+    for (int i = 0; i < info.paramCount; ++i) e.params.push_back(describeParam(info.id, info.params[i]));
+    return e;
 }
 
 }  // namespace
@@ -163,9 +174,11 @@ Description Api::describe() {
         if (d.capabilities.supportsMode(m)) d.modes.push_back(domain::deviceModeName(m));
     }
     for (int c = 0; c < static_cast<int>(guitar::CoreEffect::Count); ++c) {
-        const guitar::EffectInfo& info = guitar::coreInfo(static_cast<guitar::CoreEffect>(c));
-        EffectDescription e{info.id, info.name, "", "", "", {}};
-        for (int i = 0; i < info.paramCount; ++i) e.params.push_back(describeParam(info.params[i]));
+        const bool amp = static_cast<guitar::CoreEffect>(c) == guitar::CoreEffect::Amp;
+        EffectDescription e = describeEffect(amp ? guitar::ampKnobsInfo() : guitar::coreInfo(static_cast<guitar::CoreEffect>(c)));
+        if (amp) {
+            for (ParamDescription& p : e.params) p.hasDefault = false;
+        }
         d.fixed.push_back(std::move(e));
     }
     for (const guitar::StageCategory& category : guitar::stageCategories()) {
@@ -173,9 +186,10 @@ Description Api::describe() {
             const auto type = static_cast<dsp::StageType>(t);
             if (!dsp::stageTypeBuilt(type)) continue;
             if (std::string(guitar::stageCategory(type).id) != category.id) continue;
-            const guitar::EffectInfo& info = guitar::stageTypeInfo(type);
-            EffectDescription e{info.id, info.name, category.id, category.name, guitar::stageModelName(type), {}};
-            for (int i = 0; i < info.paramCount; ++i) e.params.push_back(describeParam(info.params[i]));
+            EffectDescription e = describeEffect(guitar::stageTypeInfo(type));
+            e.category = category.id;
+            e.categoryName = category.name;
+            e.model = guitar::stageModelName(type);
             d.types.push_back(std::move(e));
         }
     }

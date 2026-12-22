@@ -9,7 +9,9 @@ namespace jamzero::control {
 using json = jamzero::control::Json;
 
 static json paramJson(const ParamDescription& p) {
-    json j{{"key", p.key}, {"name", p.name}, {"unit", p.unit}, {"min", p.min}, {"max", p.max}, {"step", p.step}, {"default", p.def}};
+    json j{{"key", p.key}, {"name", p.name}, {"unit", p.unit}, {"min", p.min}, {"max", p.max}, {"step", p.step}};
+    if (p.hasDefault) j["default"] = p.def;
+    if (!p.description.empty()) j["description"] = p.description;
     if (!p.labels.empty()) j["labels"] = p.labels;
     return j;
 }
@@ -19,12 +21,13 @@ json describeJson(const Description& d) {
     for (const auto& e : d.fixed) {
         json params = json::array();
         for (const auto& p : e.params) params.push_back(paramJson(p));
-        fixed.push_back({{"id", e.id}, {"name", e.name}, {"params", params}});
+        fixed.push_back({{"id", e.id}, {"name", e.name}, {"description", e.description}, {"inspired_by", e.inspiredBy}, {"params", params}});
     }
     for (const auto& e : d.types) {
         json params = json::array();
         for (const auto& p : e.params) params.push_back(paramJson(p));
-        types.push_back({{"id", e.id}, {"name", e.name}, {"category", e.category}, {"category_name", e.categoryName}, {"model", e.model}, {"params", params}});
+        types.push_back({{"id", e.id}, {"name", e.name}, {"category", e.category}, {"category_name", e.categoryName}, {"model", e.model},
+                         {"description", e.description}, {"inspired_by", e.inspiredBy}, {"params", params}});
     }
     const auto& c = d.capabilities;
     return {{"protocol", d.protocol},
@@ -399,6 +402,8 @@ bool decodeDescription(const json& j, Description& d) {
             read(e, "category", effect.category);
             read(e, "category_name", effect.categoryName);
             read(e, "model", effect.model);
+            read(e, "description", effect.description);
+            read(e, "inspired_by", effect.inspiredBy);
             for (const auto& p : array(e, "params")) {
                 ParamDescription param;
                 read(p, "key", param.key);
@@ -408,6 +413,8 @@ bool decodeDescription(const json& j, Description& d) {
                 read(p, "max", param.max);
                 read(p, "step", param.step);
                 read(p, "default", param.def);
+                param.hasDefault = at(p, "default") != nullptr;
+                read(p, "description", param.description);
                 readStrings(p, "labels", param.labels);
                 effect.params.push_back(std::move(param));
             }

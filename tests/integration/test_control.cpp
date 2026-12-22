@@ -4,6 +4,7 @@
 #include <memory>
 #include <string>
 
+#include "jamzero/control/codec.hpp"
 #include "jamzero/control/control.hpp"
 #include "jamzero/dsp/stage_effect.hpp"
 #include "jamzero/guitar/effect_table.hpp"
@@ -85,6 +86,39 @@ TEST_CASE("describe lists the modes, the fixed stages and every effect type with
         sequencer = sequencer || t.id == "pitch_sequencer";
     }
     CHECK(sequencer);
+}
+
+TEST_CASE("every effect and every parameter says what it does, and survives the protocol") {
+    Rig rig;
+    const control::Description d = rig.api.describe();
+    control::Description read;
+    const std::string text = control::describeJson(d).dump();
+    REQUIRE(control::decodeDescription(control::Json::parse(text), read));
+    MESSAGE("describe: " << text.size() << " bytes");
+    const auto check = [](const std::vector<control::EffectDescription>& ours, const std::vector<control::EffectDescription>& theirs) {
+        REQUIRE(ours.size() == theirs.size());
+        for (size_t i = 0; i < ours.size(); ++i) {
+            const auto& e = ours[i];
+            CAPTURE(e.id);
+            CHECK_FALSE(e.description.empty());
+            CHECK(theirs[i].description == e.description);
+            CHECK(theirs[i].inspiredBy == e.inspiredBy);
+            REQUIRE(theirs[i].params.size() == e.params.size());
+            for (size_t k = 0; k < e.params.size(); ++k) {
+                CAPTURE(e.params[k].key);
+                CHECK_FALSE(e.params[k].description.empty());
+                CHECK(theirs[i].params[k].description == e.params[k].description);
+                CHECK(theirs[i].params[k].hasDefault == e.params[k].hasDefault);
+            }
+        }
+    };
+    check(d.fixed, read.fixed);
+    check(d.types, read.types);
+    CHECK(d.fixed[2].id == "amp");
+    CHECK_FALSE(d.fixed[2].params.empty());
+    for (const auto& t : d.types) {
+        if (t.id == "fuzz_maker") CHECK(t.inspiredBy == "Z.Vex Fuzz Factory");
+    }
 }
 
 TEST_CASE("every parameter of the state has a key, and every row an address that finds it again") {

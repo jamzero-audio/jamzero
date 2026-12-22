@@ -8,6 +8,7 @@ add_library(jamzero_guitar STATIC
     src/neural_amp.cpp
     src/guitar_chain.cpp
     src/effect_table.cpp
+    src/effect_notes.cpp
     src/offline.cpp
 )
 add_library(jamzero::guitar ALIAS jamzero_guitar)

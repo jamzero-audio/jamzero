@@ -34,6 +34,15 @@ struct EffectInfo {
     int mainParams = 0;  // a control surface shows this many first and the rest on request (0 = no such split)
 };
 
+// What an effect does and what it takes after, in words (effect_notes.cpp); empty for an unknown id
+struct EffectNotes {
+    const char* description = "";
+    const char* inspiredBy = "";  // the pedal or sound it is modelled on or takes after; empty = our own design
+};
+EffectNotes effectNotes(const char* effectId) noexcept;
+// What a parameter does; empty when nothing is written about it
+const char* paramNote(const char* effectId, const char* key) noexcept;
+
 // The fixed stages of the chain; the stages around the amp are free (see StageType)
 enum class CoreEffect : int { Trim, Gate, Amp, Cab, Eq, Output, Count };
 

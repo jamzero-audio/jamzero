@@ -733,7 +733,7 @@ schematic's other parts and the effect's transistors held. ESR on 5 s of guitar 
 - The former model, its knobs and the input level set at best: ESR 0.0029 on the germanium Hi at max (with boost at 2), 0.017 on the silicon one;
   spectrum error over the four levels 12.7 and 27.7%.
 
-Cost on the P4: 7.3% of a block at rest, predicted by `tools/p4_cost.py` (5.1% in the emulator, 5.4% on its worst block of played notes); not measured on the board.
+Cost on the P4 (`probes/stages` on the board): 7.4% of a block, worst block 8.0%; `tools/p4_cost.py` had predicted 7.3% (5.1% in the emulator alone).
 
 Former model (until 2026-12-22; also the one of the cost tables below):
 

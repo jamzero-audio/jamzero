@@ -804,7 +804,7 @@ One firmware; the mode is configuration (it selects the audio graph, controls an
   - ASSUMED: a single coil pickup (7 kohm, 2.5 H), as for the Round Fuzz; the saturation currents. Left out: the output's load on the pot (1%), the
     germanium's leakage and drift with temperature. Best as the first effect. No listening test.
   - Until 2026-12-22 it was a behavioural model: a preset made with it keeps its keys but does not sound the same (`tone` most of all).
-  - Checked against ngspice: `tests/fixtures/treble_booster/reference.py`, `test_stages`. Cost on the P4: 7.3% of a block (predicted by `tools/p4_cost.py`, not measured on the board).
+  - Checked against ngspice: `tests/fixtures/treble_booster/reference.py`, `test_stages`. Cost on the P4: 7.4% of a block (7.3 predicted by `tools/p4_cost.py`).
 - Centaur (`CentaurEffect`, `StageType::Centaur`, key `centaur`, category Drive): Gain, Treble, Output (0..10), the overdrive whose gain knob also
   mixes the clean sound in, after its published schematic (two independent analyses agree on every part value). The whole circuit but the input
   buffer (a 1.6 Hz high-pass, left out) and the bypass.

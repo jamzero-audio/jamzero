@@ -834,9 +834,11 @@ One firmware; the mode is configuration (it selects the audio graph, controls an
     tables of each with its collector resistor (when the first saturates the second is off, so one variable is enough), solved by Newton steps
     kept between two bounds: 1.3 to 1.8 on average, at most 10 (`kMostSteps`). Plain Newton jumps from one side to the other for good. A change of
     transistors fades the sound out and back.
+  - From NAM captures of four real pedals, two silicon and two germanium (`doc/MEASUREMENTS.md`): C1 is 1 uF (2.2 on the schematic), and R3 5.6 kohm with the silicon
+    pair (8.2 there, kept for the germanium one, whose real values go from 8 to 15): builders trim it to their transistors.
   - ASSUMED: a single coil pickup (7 kohm, 2.5 H); the transistors (germanium: Is 1e-7, gains 80 and 120; silicon: Is 1e-14, gain 300); linear pots.
     Left out: their capacitances, the germanium's drift with temperature. The guitar's volume knob only lowers the level here: on the pedal it
-    also adds resistance in front of the input, which cleans the sound more. Best as the first effect. No listening test, no comparison with a real pedal.
+    also adds resistance in front of the input, which cleans the sound more. Best as the first effect. No listening test.
   - Checked against ngspice: `tests/fixtures/round_fuzz/reference.py`, `test_stages`. Cost on the P4: 11.7% of a block at rest,
     up to 16.9% on loud noise.
 - Remy Drive (`RemyDriveEffect`, `StageType::RemyDrive`, key `remy_drive`, category Drive): Distortion, Filter, Volume (0..10; the filter takes the treble away as it goes

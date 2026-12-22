@@ -39,7 +39,7 @@ private:
         Table starved;             // what both lose per volt that its emitter rises: nothing until it saturates
     };
     struct Model {
-        float is, betaF1, betaF2, betaR, polarity, near;
+        float is, betaF1, betaF2, betaR, polarity, near, r3;
     };
 
     void fill(Pair& pair, const Model& model) noexcept;

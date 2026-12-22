@@ -9,8 +9,8 @@ namespace {
 
 // Parts, named as in reference.py (tests/fixtures/round_fuzz); the pickup is a single coil, ASSUMED
 constexpr float kPickupR = 7e3f, kPickupL = 2.5f;
-constexpr float kR1 = 100e3f, kR2 = 33e3f, kR3 = 8.2e3f, kR4 = 470.0f, kFuzzPot = 1e3f, kVolumePot = 500e3f;
-constexpr float kC1 = 2.2e-6f, kC2 = 10e-9f, kC3 = 20e-6f;
+constexpr float kR1 = 100e3f, kR2 = 33e3f, kR4 = 470.0f, kFuzzPot = 1e3f, kVolumePot = 500e3f;
+constexpr float kC1 = 1e-6f, kC2 = 10e-9f, kC3 = 20e-6f;  // C1 is 2.2 uF on the schematic: 1 matches four real pedals better (doc/MEASUREMENTS.md)
 constexpr float kEnd = 1.0f, kSupply = 9.0f, kVt = 0.025865f;  // what is left of a pot at the end of its track (ohm); the battery (V); 27 C
 
 constexpr float kFarAmps = 4e-4f, kSpan = 1.0f;  // ranges of the tables (A, V)
@@ -51,7 +51,7 @@ void RoundFuzzEffect::fill(Pair& pair, const Model& m) noexcept {
     pair.near = m.near;
     const float g = pickupG_ + 1.0f / kR1, emitter = kFuzzPot + 2.0f * kEnd;
     const Transistor one{m.is, m.betaF1, m.betaR, kR2, kSupply};
-    Transistor two{m.is, m.betaF2, m.betaR, kR3 + kR4, kSupply};
+    Transistor two{m.is, m.betaF2, m.betaR, m.r3 + kR4, kSupply};
 
     // The quiescent point: what the second emitter sends back through R1 is the first base's current
     float lo = 1e-5f, hi = 9e-4f, b1 = 0, amps1 = 0, amps2 = 0;
@@ -122,8 +122,8 @@ void RoundFuzzEffect::prepare(uint32_t sampleRate, uint32_t) {
     step1_ = 0.5f / (sampleRate_ * kC1);
     g3_ = four * kC3;
     step2_ = 1.0f / (kC2 * (kVolumePot + kR4) * sampleRate_);
-    fill(pairs_[0], {1e-7f, 80.0f, 120.0f, 20.0f, -1.0f, 1.2e-5f});  // AC128
-    fill(pairs_[1], {1e-14f, 300.0f, 300.0f, 2.0f, 1.0f, 6e-6f});    // a BC108 or the like
+    fill(pairs_[0], {1e-7f, 80.0f, 120.0f, 20.0f, -1.0f, 1.2e-5f, 8.2e3f});  // AC128
+    fill(pairs_[1], {1e-14f, 300.0f, 300.0f, 2.0f, 1.0f, 6e-6f, 5.6e3f});    // a BC108 or the like; R3 as its builders trim it, 8.2k clips one side only
     glide_ = std::min(1.0f, kGroup / (0.020f * sampleRate_));
     levelGlide_ = std::min(1.0f, 1.0f / (0.010f * sampleRate_));
     reset();

@@ -862,12 +862,36 @@ The tables alone took the Screamer from 7.8 to 6.9%.
 ### Round Fuzz
 
 Host, 48 kHz (`test_stages`). Against ngspice on a plucked 110 Hz note (pickup included; computed at 384 kHz and filtered down to 48, since
-sampling the square wave as it is moves its edges by up to half a sample), germanium then silicon: -41.1 and -36.7 dB at fuzz 0, 0.1 V; -43.9
-and -38.8 dB at fuzz 6, 0.05 V; -29.2 and -27.0 dB at fuzz 10, 0.3 V, where the output is a square wave and the error is the place of its
-edges. The levels of three bands from 40 Hz to 10 kHz are within 0.25 dB. The junction capacitances given to ngspice (10 and 2 pF, it does
-not converge without) do not count: 50 times less gives the same. Newton steps per half sample: 1.3 to 1.8 on average. Gain of a soft
-220 Hz: 15 dB at fuzz 0, 41 to 43 dB at fuzz 10. Strongest alias of a 2.5 kHz tone at full fuzz: -31 to -38 dB. Default settings:
-the same level for a note at a peak of 0.25 of full scale, 13 dB louder at 0.05. Not listened to.
+sampling the square wave as it is moves its edges by up to half a sample), germanium then silicon: -40.4 and -40.0 dB at fuzz 0, 0.1 V; -43.0
+and -44.3 dB at fuzz 6, 0.05 V; -28.7 and -24.9 dB at fuzz 10, 0.3 V, where the output is a square wave and the error is the place of its
+edges. Before the parts below changed, the levels of three bands from 40 Hz to 10 kHz were within 0.25 dB, the junction capacitances given to ngspice
+(10 and 2 pF, it does not converge without) did not count, and a half sample took 1.3 to 1.8 Newton steps on average. Gain of a soft
+220 Hz: 15 dB at fuzz 0, 41 to 43 dB at fuzz 10. Strongest alias of a 2.5 kHz tone at full fuzz: -31 to -38 dB. Default settings, a note at a
+peak of 0.25 of full scale and at 0.05: 0.2 and 13 dB louder with germanium, 3 and 15.5 dB with silicon. Not listened to.
+
+Against real pedals (host, 2026-12-22): NAM captures from TONE3000 that say their input level: two silicon clones by the same builder (tones 29347,
+"S", and 29887 with BC109C, "B", fuzz not marked) and a germanium one with AC128 and a bias knob (96791, "G", nine captures, four used). They were made without a
+pickup, so the comparison ran on a solver of the same circuit with every part free (-64 to -69 dB from ngspice but for the square waves), not on the effect
+itself. Fuzz fitted per capture, source resistance and output load per pack, R3 per capture on G (its bias knob). ESR on 5 s of guitar not used for the fit:
+
+| C1, silicon R3 | S (lowest, highest) | B (lowest, highest) | G (fuzz 6.5, 7, 9, 10) |
+|---|---|---|---|
+| 2.2 uF, 8.2k (schematic) | 0.085, 0.100 | 0.179, 0.398 | 0.043, 0.033, 0.202, 0.285 |
+| 1 uF, 8.2k | 0.058, 0.070 | 0.141, 0.382 | 0.025, 0.016, 0.179, 0.270 |
+| 2.2 uF, 5.6k | 0.053, 0.063 | 0.245, 0.282 | |
+| 1 uF, 5.6k (kept) | 0.016, 0.019 | 0.193, 0.268 | |
+
+- With 8.2k the silicon pair clips on one side first (second harmonic -9 dB, third -26 on a 60 mV tone); the real ones clip on both (-15 and -12). R3 fitted
+  alone gives 4.9k on S and 5.7k on B, and 5.9 to 6.3k with four other parts free.
+- G with one set of parts for its four captures (fuzz pot x1.7, C1 1.2 uF, C3 11 uF): 0.003, 0.004, 0.008 and 0.016, so the circuit is right up to full fuzz.
+- Checked on a pedal not used to choose the parts: ThroBak Fuzz Haze (114690, a replica of the germanium original, no bias knob, input level given; fuzz at 10:00,
+  12:00, 2:00 and max). Its captures are upside down: with the input's polarity turned too, R3 fitted at 13k and C1 at 1 uF, 0.010, 0.015, 0.019 and 0.026
+  (2.2 uF: 0.018 to 0.046; R3 at 8.2k: 0.050 to 0.089; polarity not turned: 0.55 to 0.70). Its fuzz pot fits at 0.98 kohm, and 2k gives 0.11 to 0.22: 1k kept.
+- Fuzz fitted on G: 0.56 to 0.65 for 6.5, 0.84 to 0.90 for 9, 0.94 to 0.97 for 10: linear kept.
+- The germanium R3 is not one value: 13k on the Haze, about 15k on a homemade one (93697, two captures, 0.14 and 0.21), 7.5 to 8.2k on a Dunlop JDF2 (46529, one capture,
+  no level, 0.06), and G has a knob for it. The schematic's 8.2k is kept.
+- A Dunlop JHF1 (46528, silicon, one capture, no level given), its polarity turned: spectrum error 29% with the schematic's parts, 13% with C1 1 uF and R3 5.6k, but an
+  ESR of 0.29 at best. Not explained: that, and B at high fuzz. The Dunlop FFM6 (100225) does not fit (0.54 to 0.83, polarity not turned): taken as another circuit.
 
 Cost on the board (AC30, no guitar, no late block): 11.7% of a block at rest. It grows with the signal (more Newton steps on the edges), so it
 was also measured behind a Screamer with every knob at 10, noise reduction off and the trim at +12 dB, which turns the input's own noise into a loud one

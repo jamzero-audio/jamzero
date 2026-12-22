@@ -26,6 +26,8 @@ public:
     bool canSelectAudioDevices() override { return audio_ != nullptr; }
     ui::AudioSetup audioSetup(bool listDevices) override;
     bool selectAudioDevices(const ui::AudioSelection& selection, std::string* error) override;
+    // Address of the app's MCP server, shown in Settings
+    void setMcp(std::string url) { mcp_ = std::move(url); }
     // The app's update check (the standalone app; the plugin has none): Settings looks for a later release
     void setAppUpdate(AppUpdate* update) { update_ = update; }
     ui::UpdateInfo updateInfo() override { return update_ ? update_->info() : ui::UpdateInfo{}; }
@@ -37,6 +39,7 @@ private:
 
     DesktopNode& node_;
     std::string address_;
+    std::string mcp_;
     std::string hardware_;
     AudioSession* audio_;
     std::string choicePath_;

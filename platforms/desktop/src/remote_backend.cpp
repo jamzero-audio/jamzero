@@ -393,6 +393,7 @@ ui::DeviceInfo RemoteBackend::info() {
     ui::DeviceInfo i;
     i.firmwareVersion = firmware_ + " (remote)";
     i.hardware = device_;
+    i.mcp = mcp_;
     i.address = (serial() ? config_.host : config_.host + ":" + std::to_string(config_.port)) + (connected_.load() ? "" : " (disconnected)");
     return i;
 }

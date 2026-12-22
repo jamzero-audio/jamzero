@@ -1068,8 +1068,28 @@ One firmware; the mode is configuration (it selects the audio graph, controls an
 - Plan: (1) `libs/control` (model, identifiers, describe) with host tests: done; (2) the JSON-RPC encoding and dispatch,
   with malformed, oversized, unauthorized and unknown-method tests: done; (3) a remote `ui::IUiBackend` for the desktop app, tested against a
   simulated node over a loopback socket: done; (4) the server in the P4 firmware: done (serial and TCP). Later, on the same protocol: the web page, the MIDI
-  bridge, the MCP adapter, the pedal's LVGL screen as a local client, discovery (the room announce carrying the control port;
+  bridge, the pedal's LVGL screen as a local client, discovery (the room announce carrying the control port;
   v1 takes an address).
+
+## MCP server (the app)
+
+- An AI assistant on the same computer lists the effects and builds presets. The app (`jamzero`, with `--remote` too: the assistant then drives
+  that pedal) serves it as soon as it is open, without a command or a setting: `http://127.0.0.1:9002/mcp`, shown in Settings and at startup
+  (`--mcp-port`, 0 = none). Not in the plugin, nor on the pedal itself. A port already taken (a second JamZero) leaves the app running without it.
+- `platforms/desktop` (`jamzero::desktop_control`, `mcp.hpp`): `McpService` (the protocol and the tools over `control::Api`, no socket),
+  `McpServer` (HTTP, one thread, one request per connection, 16 clients, 16 KB of headers, 1 MiB of body, 10 s), `BackendTarget` (a
+  `control::Target` over a UI backend). No new dependency.
+- Protocol: Streamable HTTP, one JSON answer per POST, no stream (GET answers 405), no session. Revision 2026-07-28 (each request carries its
+  version, `server/discover`, headers checked against the body) and 2025-03-26 to 2025-11-25 (`initialize`) on the same address.
+- Access: loopback only, and a `Host` or an `Origin` that is not this computer is refused (a web page could otherwise reach it). With
+  `control.password` in the package, or `--password` with `--remote`, a client sends it as `Authorization: Bearer`; 5 wrong ones lock it for 10 s.
+- Tools (14): `get_state`, `list_effects` and `describe_effect` (the texts of `effect_notes.cpp`), `list_presets`, `list_library`, `select_preset`
+  (refused over unsaved changes unless `discard_changes`), `add_effect`, `remove_effect`, `move_effect`, `set_effect_enabled`, `set_params` (every
+  parameter is checked before one is set), `set_amp_model`, `set_cabinet`, `save_preset_as`. None overwrites a preset or deletes a file, and there
+  is none for the rooms, the player or the master volume. A failure is a sentence the assistant can act on.
+- `test_mcp`: both generations, malformed requests, origins, password, every tool with arguments of every type, HTTP cut in pieces. Checked by hand:
+  a headless `jamzero` with the official TypeScript client. Not checked: Windows, a real assistant, the remote window on a pedal.
+- Claude Code: `claude mcp add --transport http jamzero http://127.0.0.1:9002/mcp`, once.
 
 ## Library and preset folders
 
@@ -1158,7 +1178,7 @@ not run: no Rosetta on the development Mac).
 
 - `build/host/apps/desktop/JamZero.app/Contents/MacOS/JamZero --package tests/fixtures/packages/guitarist` (or without `--package`: the user package, see Plugin) runs a real node: RtAudio duplex device (callback = audio thread), a
   `network::UdpSocket` thread with a real monotonic clock, a service thread (player decoder, retired objects) and the LVGL window (or `--headless`).
-  Options: `--control-port`, `--remote host[:port]` and `--password` (see Control protocol), `--list-devices`, `--input-device`, `--output-device` (substring), `--input-channel`, `--input-channels`, `--no-input`, `--no-audio`, `--buffer`,
+  Options: `--control-port`, `--mcp-port`, `--remote host[:port]` and `--password` (see Control protocol), `--list-devices`, `--input-device`, `--output-device` (substring), `--input-channel`, `--input-channels`, `--no-input`, `--no-audio`, `--buffer`,
   `--device-rate` (default: the device's own rate), `--margin`, `--port`, `--settings`, `--portrait`, `--light`, `--scale`, `--exit-after-ms`, `--no-update-check`. Settings default to `~/.config/jamzero/<package>.settings`.
 - `platforms/desktop`: `DuplexAudio` (RtAudio, vendored in `third_party/rtaudio`; the only class that knows it), `DriftRing`, `DuplexBridge` (device callback of any size -> node blocks, unit-tested),
   `DesktopNode` (threads and wiring), `RateAdapter` (device rate <-> node rate, below), `runWindow` (window loop shared with `ui-sim`). `apps/desktop/desktop_backend` is its `ui::IUiBackend`.

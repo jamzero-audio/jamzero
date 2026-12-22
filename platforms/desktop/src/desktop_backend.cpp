@@ -26,6 +26,7 @@ ui::DeviceInfo DesktopBackend::info() {
     i.firmwareVersion = JAMZERO_VERSION " (desktop)";
     i.hardware = hardware_;
     i.address = address_;
+    i.mcp = mcp_;
     i.sampleRate = node_.sampleRate();
     i.blockFrames = node_.blockFrames();
     return i;

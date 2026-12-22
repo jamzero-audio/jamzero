@@ -59,6 +59,9 @@ jamzero_add_test(test_control_session SOURCES test_control_session.cpp
     LIBS jamzero::control jamzero::node_runtime jamzero::sim_platform jamzero::testkit jamzero_json)
 target_compile_definitions(test_control_session PRIVATE JAMZERO_FIXTURE_DIR="${CMAKE_SOURCE_DIR}/tests/fixtures/guitar")
 if(TARGET jamzero_desktop_control)
+    jamzero_add_test(test_mcp SOURCES test_mcp.cpp
+        LIBS jamzero::desktop_control jamzero::node_runtime jamzero::sim_platform jamzero::testkit jamzero_json)
+    target_compile_definitions(test_mcp PRIVATE JAMZERO_FIXTURE_DIR="${CMAKE_SOURCE_DIR}/tests/fixtures/guitar")
     jamzero_add_test(test_remote_control SOURCES test_remote_control.cpp
         LIBS jamzero::desktop_control jamzero::node_runtime jamzero::sim_platform jamzero::testkit)
     target_compile_definitions(test_remote_control PRIVATE JAMZERO_FIXTURE_DIR="${CMAKE_SOURCE_DIR}/tests/fixtures/guitar")

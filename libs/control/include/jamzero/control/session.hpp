@@ -28,6 +28,9 @@ private:
     std::string partial_;
 };
 
+// Compares two passwords without stopping at the first difference
+bool sameSecret(std::string_view given, std::string_view secret) noexcept;
+
 // Private, link-local and loopback IPv4 addresses (host byte order): who may connect when no password is set
 bool isLocalAddress(uint32_t ipv4) noexcept;
 

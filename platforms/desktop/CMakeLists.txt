@@ -25,9 +25,9 @@ if(ZLIB_FOUND)
 endif()
 jamzero_target_defaults(jamzero_desktop_io)
 
-# The UI backend of a node elsewhere, over the control protocol (a socket, or a serial port except on Windows)
+# The UI backend of a node elsewhere, over the control protocol (a socket, or a serial port except on Windows), and the app's MCP server
 if(TARGET jamzero_ui_core)
-    add_library(jamzero_desktop_control STATIC src/remote_backend.cpp)
+    add_library(jamzero_desktop_control STATIC src/remote_backend.cpp src/mcp_service.cpp src/mcp_server.cpp)
     add_library(jamzero::desktop_control ALIAS jamzero_desktop_control)
     target_include_directories(jamzero_desktop_control PUBLIC include)
     target_link_libraries(jamzero_desktop_control PUBLIC jamzero::control jamzero::ui_core)

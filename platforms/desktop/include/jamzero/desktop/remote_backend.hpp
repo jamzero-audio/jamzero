@@ -46,6 +46,8 @@ public:
     domain::DeviceCapabilities capabilities() override;
     ui::HealthInfo health() override;
     ui::DeviceInfo info() override;
+    // Address of the window's MCP server, shown in Settings; before the window runs
+    void setMcp(std::string url) { mcp_ = std::move(url); }
     domain::CommandStatus submit(const domain::Command& command) override;
 
 private:
@@ -82,7 +84,7 @@ private:
     std::shared_ptr<const domain::DeviceState> state_;
     control::Description description_;
     control::Health health_;
-    std::string device_, firmware_;
+    std::string device_, firmware_, mcp_;
     std::string readBuffer_;  // bytes of the handshake read after its last answer
 };
 

@@ -1678,17 +1678,17 @@ struct UiView::Impl {
         playerSection = box(s, LV_FLEX_FLOW_COLUMN, 12);
         lv_obj_set_size(playerSection, lv_pct(100), LV_SIZE_CONTENT);
         label(playerSection, font(12), colors.textDim, "PLAYER NAME");
-        lv_obj_t* playerCard = card(playerSection);
-        lv_obj_set_width(playerCard, lv_pct(100));
-        setStyle(LV_STYLE_BG_COLOR, playerCard, color(colors.surfaceRaised), 0);
-        setStyle(LV_STYLE_BG_OPA, playerCard, LV_OPA_70, LV_STATE_PRESSED);
-        lv_obj_set_clickable(playerCard, true);
-        playerNameLabel = label(playerCard, font(16), colors.text);
+        lv_obj_t* nameCard = card(playerSection);
+        lv_obj_set_width(nameCard, lv_pct(100));
+        setStyle(LV_STYLE_BG_COLOR, nameCard, color(colors.surfaceRaised), 0);
+        setStyle(LV_STYLE_BG_OPA, nameCard, LV_OPA_70, LV_STATE_PRESSED);
+        lv_obj_set_clickable(nameCard, true);
+        playerNameLabel = label(nameCard, font(16), colors.text);
         lv_obj_set_flex_grow(playerNameLabel, 1);
         lv_label_set_long_mode(playerNameLabel, LV_LABEL_LONG_MODE_DOTS);
-        label(playerCard, font(16), colors.textDim, LV_SYMBOL_EDIT);
-        lv_obj_add_event_cb(playerCard, clickCallback, LV_EVENT_CLICKED, makeStaticHook(IntentType::PlayerNameAsk, 0));
-        name("player_name", playerCard);
+        label(nameCard, font(16), colors.textDim, LV_SYMBOL_EDIT);
+        lv_obj_add_event_cb(nameCard, clickCallback, LV_EVENT_CLICKED, makeStaticHook(IntentType::PlayerNameAsk, 0));
+        name("player_name", nameCard);
 
         // A device whose case holds the panel the other way up
         screenSection = box(s, LV_FLEX_FLOW_COLUMN, 12);

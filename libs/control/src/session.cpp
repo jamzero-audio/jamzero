@@ -44,16 +44,6 @@ std::string notification(const char* method, json params) {
     return json{{"jsonrpc", "2.0"}, {"method", method}, {"params", std::move(params)}}.dump();
 }
 
-// Compares two passwords without stopping at the first difference
-bool sameSecret(std::string_view given, std::string_view secret) noexcept {
-    unsigned diff = given.size() == secret.size() ? 0u : 1u;
-    for (size_t i = 0; i < secret.size(); ++i) {
-        const unsigned char g = i < given.size() ? static_cast<unsigned char>(given[i]) : 0u;
-        diff |= g ^ static_cast<unsigned char>(secret[i]);
-    }
-    return diff == 0;
-}
-
 // A string member of an object, or "" (never throws, whatever the client sent)
 std::string member(const json& m, const char* key) {
     if (!m.is_object()) return {};
@@ -71,6 +61,15 @@ std::string paramSetTarget(const json& m) {
 json resultJson(const Result& r) { return {{"status", r.status == domain::CommandStatus::Clamped ? "clamped" : "ok"}}; }
 
 }  // namespace
+
+bool sameSecret(std::string_view given, std::string_view secret) noexcept {
+    unsigned diff = given.size() == secret.size() ? 0u : 1u;
+    for (size_t i = 0; i < secret.size(); ++i) {
+        const unsigned char g = i < given.size() ? static_cast<unsigned char>(given[i]) : 0u;
+        diff |= g ^ static_cast<unsigned char>(secret[i]);
+    }
+    return diff == 0;
+}
 
 bool LineReader::feed(const char* data, size_t size, std::vector<std::string>& lines) {
     for (size_t i = 0; i < size; ++i) {

@@ -133,6 +133,8 @@ To try the example presets in the app, start it from the terminal:
 
 The plugin and the app share the same presets, models, impulses and tracks, in `~/Library/Application Support/JamZero` on macOS.
 
+While the app is open, an AI assistant on the same computer can list the effects and build presets (MCP): `claude mcp add --transport http jamzero http://127.0.0.1:9002/mcp`.
+
 Want to add an effect or fix something? See [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## Acknowledgements

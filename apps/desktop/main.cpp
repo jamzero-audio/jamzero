@@ -22,6 +22,7 @@
 
 #ifdef JAMZERO_DESKTOP_CONTROL
 #include "jamzero/control/tcp_server.hpp"
+#include "jamzero/desktop/mcp.hpp"
 #include "jamzero/desktop/remote_backend.hpp"
 #endif
 
@@ -60,6 +61,7 @@ void printUsage() {
                  "  --device-rate <hz>     ask the device for this rate (default: its own rate; the node converts to and from the package rate)\n"
                  "  --margin <frames>      extra capture frames kept against device jitter (default 0)\n"
                  "  --control-port <n>     TCP port of the remote control (default: the package's control.port, 9001; 0 = none)\n"
+                 "  --mcp-port <n>         port of the MCP server for AI assistants on this computer (default 9002; 0 = none)\n"
                  "  --remote <host[:port]> no node here: the window drives the node at that address (a pedal on the network),\n"
                  "                         or on a serial device (/dev/cu.usbmodem...: a board on its USB cable, 921600 baud)\n"
                  "  --password <text>      with --remote, when that node asks for one\n"
@@ -132,9 +134,24 @@ void printLevels(desktop::DesktopNode& node, bool hasInput) {
     std::fflush(stdout);
 }
 
+#ifdef JAMZERO_DESKTOP_CONTROL
+// The MCP server of this app, on this computer only; without its port (another JamZero has it) the app runs all the same
+std::unique_ptr<desktop::McpServer> startMcp(control::Api& api, uint16_t port, const std::string& password) {
+    if (port == 0) return nullptr;
+    auto server = std::make_unique<desktop::McpServer>(api, desktop::McpConfig{JAMZERO_VERSION, password});
+    std::string error;
+    if (!server->start(port, &error)) {
+        std::fprintf(stderr, "MCP: no server (%s)\n", error.c_str());
+        return nullptr;
+    }
+    std::printf("MCP: %s\n", server->url().c_str());
+    return server;
+}
+#endif
+
 #if defined(JAMZERO_DESKTOP_CONTROL) && defined(JAMZERO_DESKTOP_WINDOW)
 // The window alone, driving a node elsewhere through the control protocol
-int runRemote(const std::string& target, const std::string& password, bool portrait, bool light, float scale, uint32_t exitAfterMs) {
+int runRemote(const std::string& target, const std::string& password, bool portrait, bool light, float scale, uint32_t exitAfterMs, uint16_t mcpPort) {
     desktop::RemoteConfig remote;
     remote.host = target;
     const size_t colon = target.rfind(':');
@@ -154,6 +171,11 @@ int runRemote(const std::string& target, const std::string& password, bool portr
         return 1;
     }
     std::printf("remote: driving %s\n", backend.info().address.c_str());
+    // The assistant drives the same node as the window
+    desktop::BackendTarget controlTarget(backend);
+    control::Api api(controlTarget);
+    const auto mcp = startMcp(api, mcpPort, password);
+    if (mcp) backend.setMcp(mcp->url());
     ui::UiPresenter presenter(backend);
     ui::UiConfig uiConfig;
     if (portrait) uiConfig.width = 480, uiConfig.height = 640;
@@ -184,6 +206,7 @@ int main(int argc, char** argv) {
     uint32_t exitAfterMs = 0;
     uint32_t buffer = 0;
     long controlPort = -1;  // -1: the package's
+    uint16_t mcpPort = 9002;
     std::string remoteTarget, password;
     // Devices: the choice saved by the screen, then whatever the command line names on top of it
     std::string audioChoiceFile;
@@ -215,6 +238,7 @@ int main(int argc, char** argv) {
         else if (arg == "--device-rate") audio.sampleRate = number();
         else if (arg == "--margin") config.marginFrames = number();
         else if (arg == "--control-port") controlPort = static_cast<long>(number());
+        else if (arg == "--mcp-port") mcpPort = static_cast<uint16_t>(number());
         else if (arg == "--remote") remoteTarget = next();
         else if (arg == "--password") password = next();
         else if (arg == "--headless") headless = true;
@@ -246,7 +270,7 @@ int main(int argc, char** argv) {
             std::fprintf(stderr, "--remote needs the window\n");
             return 2;
         }
-        return runRemote(remoteTarget, password, portrait, light, scale, exitAfterMs);
+        return runRemote(remoteTarget, password, portrait, light, scale, exitAfterMs, mcpPort);
 #else
         std::fprintf(stderr, "--remote is not built in this version\n");
         return 2;
@@ -303,8 +327,10 @@ int main(int argc, char** argv) {
             }
         }
     }
+    auto mcpServer = startMcp(controlApi, mcpPort, node.controller().controlSettings().password);
 #else
     (void)controlPort;
+    (void)mcpPort;
 #endif
 
     // The device runs the node from its callback; stop it before the node
@@ -381,6 +407,9 @@ int main(int argc, char** argv) {
         // Looks for a later release once at start (never in a run that stops by itself: the smoke tests); Settings says it
         desktop::AppUpdate appUpdate(JAMZERO_UPDATE_URL, JAMZERO_VERSION);
         backend.setAppUpdate(&appUpdate);
+#ifdef JAMZERO_DESKTOP_CONTROL
+        if (mcpServer) backend.setMcp(mcpServer->url());
+#endif
         if (updateCheck && exitAfterMs == 0) appUpdate.check();
         ui::UiPresenter presenter(backend);
         ui::UiConfig uiConfig;
@@ -423,6 +452,7 @@ int main(int argc, char** argv) {
     }
 
 #ifdef JAMZERO_DESKTOP_CONTROL
+    mcpServer.reset();
     controlServer.reset();
 #endif
     const uint64_t inputGaps = session.inputGaps();

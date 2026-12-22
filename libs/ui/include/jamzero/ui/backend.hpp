@@ -27,6 +27,7 @@ struct DeviceInfo {
     std::string address;
     uint32_t sampleRate = 48000;
     uint32_t blockFrames = 64;
+    std::string mcp{};  // address of the MCP server of a computer's app; empty = none
 };
 
 // The update of the device's own firmware, looked for and installed only when asked; or a computer's app, which only looks

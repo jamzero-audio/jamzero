@@ -1024,6 +1024,7 @@ void UiPresenter::rebuild() {
               {"Network", v.networked ? v.connectionText : std::string("No rooms configured")},
               {"Address", info.address.empty() ? std::string("-") : info.address},
               {"Audio", format("%u Hz, %u frames", info.sampleRate, info.blockFrames)}};
+    if (!info.mcp.empty()) v.info.push_back({"MCP", info.mcp});
     // Settings is where the cable state is told: the other screens hide the network status while it is out
     if (v.networked && state->connection == ConnectionState::NoLink) v.info[3].second = "Cable unplugged";
 

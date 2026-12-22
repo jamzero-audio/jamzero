@@ -1082,6 +1082,30 @@ to 114 % of a block on average and 185 % worst for the committed solver, so the 
 `estimateCost` (ASSUMED 9000 cycles per sample) says so; its uncommitted "light" solver mode was not taken. Not run on the P4
 firmware or the board. About 31 KB of state.
 
+Against a real pedal (host; 21 NAM captures of one unbuffered Fuzz Factory from TONE3000, four guitar volumes simulated by the
+author's box; Gate, Comp and Stab "off", which is 0, 10 and 9.5 to 10 on our knobs). Nothing was changed in the stage. 8 of the
+captures were fitted (C1, Comp, Stab, each drive mark, the source of each guitar volume, an output high-pass), ESR on another passage:
+
+| Guitar volume | C1 100 nF (the stage) | C1 fitted: 29 nF |
+|---|---|---|
+| 1 to 3 (3 captures) | 0.005 to 0.033 | 0.002 to 0.006 |
+| 4 (2) | 0.06 to 0.20 | 0.024 to 0.041 |
+| full (3) | 0.51 | 0.13 to 0.23 |
+
+- The light engine of the P4 gives the same ESR as the full solver (within 0.01), at the same settings.
+- The captures' own validation ESR is 0.004 to 0.032: full volume is not explained by them. A pickup's inductance helps a little; a
+  collector resistor of Q1 of 40 to 80 kohm instead of 10 brings it to 0.03 to 0.08, but no schematic found has it (Aion's Flare: 10 kohm, 100 nF).
+- C1 at 29 to 33 nF comes back in most fits, but both schematics say 100 nF and the fuzz-maker project found 99.6 from the
+  self-oscillations of a pedal in a video: another version of the pedal, or a stand-in for something else. The 100 nF fits put the lowest drive mark at 0 and may not be the best ones.
+- Other captures, one fit per capture (knobs within a unit or two of their marks, up to 5 off at worst; 400 starts), median ESR at 100 and 33 nF:
+  another ZVEX (4 captures) 0.22 and 0.31, 100 nF better on all four; a Vexter (4 of its 15) 0.52 and 0.27, 33 nF better on all four. The
+  unbuffered pedal's author also has a buffered pack (8 of 26 fitted together): 0.25 and 0.14. So two versions of the pedal, probably; not
+  confirmed by a schematic. These gated settings are captured less well (the Vexter's own validation ESR is 0.05 to 0.2) and the fits stay
+  rough: they rank the two values, they do not validate Gate, Comp and Stab. A home-made clone (6 captures) could not be fitted (0.85 to 0.89).
+- C1 sets the pitch of the self-oscillation, which is what the 99.6 nF was found from: at 33 nF it goes up by 17 to 18.5 semitones at most
+  settings (54 tried, about 43 oscillate). So C1 stays at 100 nF.
+- The input's polarity cannot be told from steady tones (a sine turned over is the same sine later), only from a guitar.
+
 ### Reverb and Ambience
 
 Measured (host, 48 kHz, `test_stages`): the decay within 4% from 0.5 to 8 s, 17 s for 20 s; nothing before the pre-delay; mix 0

@@ -126,7 +126,7 @@ void applyEffectStates(const std::vector<domain::EffectState>& effects, guitar::
 std::vector<domain::PresetInfo> makePresetList(const config::LoadedPackage& package) {
     std::vector<domain::PresetInfo> list;
     for (size_t i = 0; i < package.config.presets.size() && i < package.presets.size(); ++i) {
-        list.push_back({package.config.presets[i].id, package.presets[i].name, package.config.presets[i].folder});
+        list.push_back({package.config.presets[i].id, package.presets[i].name, package.config.presets[i].folder, package.config.presets[i].factory});
     }
     return list;
 }
@@ -722,6 +722,7 @@ CommandStatus NodeController::savePreset(const Command& command, const std::shar
 
     std::string err;
     if (command.type == CommandType::SavePreset) {
+        if (package_->config.presets[index].factory) return fail(CommandStatus::Unsupported, "a factory preset stays as it is: save a copy");
         if (!config::savePresetOver(*source_, *package_, index, doc, &err)) return fail(CommandStatus::Failed, err);
         resetWorking(device);
     } else {

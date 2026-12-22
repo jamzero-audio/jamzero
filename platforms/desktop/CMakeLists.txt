@@ -25,6 +25,26 @@ if(ZLIB_FOUND)
 endif()
 jamzero_target_defaults(jamzero_desktop_io)
 
+# The factory amps, those of the pedal (without its presets), compiled in: a program always has them, wherever it runs from
+set(factory_root ${JAMZERO_ROOT}/packages/pedal)
+file(GLOB_RECURSE factory_files CONFIGURE_DEPENDS RELATIVE ${factory_root} ${factory_root}/models/*.json ${factory_root}/models/*.nam
+     ${factory_root}/impulses/*.wav)
+set(factory_data "// Generated from packages/pedal by platforms/desktop/CMakeLists.txt\n#pragma once\n\n#include <cstddef>\n\n")
+set(factory_table "")
+set(factory_index 0)
+foreach(file ${factory_files})
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${factory_root}/${file})
+    file(READ ${factory_root}/${file} bytes HEX)
+    string(REGEX REPLACE "(................................)" "\\1\n" bytes "${bytes}")
+    string(REGEX REPLACE "([0-9a-f][0-9a-f])" "0x\\1," bytes "${bytes}")
+    string(APPEND factory_data "static const unsigned char kFactory${factory_index}[] = {\n${bytes}};\n")
+    string(APPEND factory_table "    {\"${file}\", kFactory${factory_index}, sizeof kFactory${factory_index}},\n")
+    math(EXPR factory_index "${factory_index} + 1")
+endforeach()
+string(APPEND factory_data "\nstruct FactoryFile {\n    const char* path;\n    const unsigned char* data;\n    size_t size;\n};\nstatic const FactoryFile kFactoryFiles[] = {\n${factory_table}};\n")
+file(CONFIGURE OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/factory/jamzero_factory.h CONTENT "${factory_data}" @ONLY)
+target_include_directories(jamzero_desktop_io PRIVATE ${CMAKE_CURRENT_BINARY_DIR}/factory)
+
 # The UI backend of a node elsewhere, over the control protocol (a socket, or a serial port except on Windows), and the app's MCP server
 if(TARGET jamzero_ui_core)
     add_library(jamzero_desktop_control STATIC src/remote_backend.cpp src/mcp_service.cpp src/mcp_server.cpp)

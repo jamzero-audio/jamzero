@@ -150,6 +150,7 @@ struct ViewModel {
     std::string effectsTitle;     // the preset being edited, with a mark when modified
     bool presetModified = false;  // Revert and Overwrite are available
     bool canSave = false;         // the card accepts writes
+    bool factoryPreset = false;   // the preset comes with JamZero: Clone, no Overwrite
     // The chain: before the amp (input, gate, stages), then the amp and after (amp, cab, EQ, stages, output)
     std::vector<ChainBlock> chainBeforeAmp;
     std::vector<ChainBlock> chainAfterAmp;

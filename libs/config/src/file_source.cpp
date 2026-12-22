@@ -174,15 +174,12 @@ bool StdioFileWriter::close() {
 
 // --- OverlayFileSource ---
 
-bool OverlayFileSource::isBaseOnly(const std::string& path) const {
-    return std::find(baseOnly_.begin(), baseOnly_.end(), path) != baseOnly_.end();
+bool OverlayFileSource::inBase(const std::string& path) const {
+    uint64_t size = 0;
+    return base_->fileSize(path, size);
 }
 
-IFileSource& OverlayFileSource::reader(const std::string& path) {
-    uint64_t size = 0;
-    if (!isBaseOnly(path) && top_->fileSize(path, size)) return *top_;
-    return *base_;
-}
+IFileSource& OverlayFileSource::reader(const std::string& path) { return inBase(path) ? *base_ : *top_; }
 
 bool OverlayFileSource::fileSize(const std::string& path, uint64_t& size) { return reader(path).fileSize(path, size); }
 
@@ -230,47 +227,31 @@ bool OverlayFileSource::listFolders(const std::string& dir, std::vector<std::str
 }
 
 bool OverlayFileSource::write(const std::string& path, const std::vector<uint8_t>& data, std::string* error) {
-    if (!isBaseOnly(path)) return top_->write(path, data, error);
     // The device's configuration is the firmware's: a preset saved to the card is found in its presets folder instead
-    if (top_->writable()) return true;
-    if (error) *error = "the package is read-only";
-    return false;
+    if (top_->writable() && std::find(dropped_.begin(), dropped_.end(), path) != dropped_.end()) return true;
+    return changeable(path, error) && top_->write(path, data, error);
 }
 
 std::unique_ptr<IFileWriter> OverlayFileSource::create(const std::string& path, std::string* error) {
-    uint64_t size = 0;
-    if (base_->fileSize(path, size)) {
-        if (error) *error = path + " already exists";
-        return nullptr;
-    }
+    if (!changeable(path, error)) return nullptr;
     return top_->create(path, error);
 }
 
 std::unique_ptr<IFileWriter> OverlayFileSource::reopen(const std::string& path, std::string* error) {
-    if (!onlyInBase(path, error)) return nullptr;
+    if (!changeable(path, error)) return nullptr;
     return top_->reopen(path, error);
 }
 
-bool OverlayFileSource::onlyInBase(const std::string& path, std::string* error) {
-    uint64_t size = 0;
-    if (top_->fileSize(path, size) || !base_->fileSize(path, size)) return true;
-    if (error) *error = path + " is part of the firmware's package";
+bool OverlayFileSource::changeable(const std::string& path, std::string* error) {
+    if (!inBase(path)) return true;
+    if (error) *error = path + " comes with JamZero and cannot be changed";
     return false;
 }
 
-bool OverlayFileSource::remove(const std::string& path, std::string* error) {
-    if (!onlyInBase(path, error)) return false;
-    return top_->remove(path, error);
-}
+bool OverlayFileSource::remove(const std::string& path, std::string* error) { return changeable(path, error) && top_->remove(path, error); }
 
 bool OverlayFileSource::rename(const std::string& from, const std::string& to, std::string* error) {
-    uint64_t size = 0;
-    if (base_->fileSize(to, size)) {
-        if (error) *error = to + " already exists";
-        return false;
-    }
-    if (!onlyInBase(from, error)) return false;
-    return top_->rename(from, to, error);
+    return changeable(from, error) && changeable(to, error) && top_->rename(from, to, error);
 }
 
 }  // namespace jamzero::config

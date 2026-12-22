@@ -20,7 +20,11 @@ std::string makePresetId(std::string_view name, const LoadedPackage& package, IF
 // Adds an entry to the "presets" list of config.json text, keeping everything else; the active preset stays in the list
 bool addPresetToConfig(std::string_view configText, const PresetRef& ref, std::string& out, std::string* error);
 
-// Writes the edited document over the preset at `index` (same id and path)
+// The user's files that sit where a factory preset is (an edit saved by an older version, which hid it): each different one becomes
+// a preset of its own beside it, "<name> (mine)", since the factory's is always the one shown. Returns how many moved.
+size_t keepEditedFactoryPresets(IFileSource& factory, IFileSource& user, const PackageLimits& limits);
+
+// Writes the edited document over the preset at `index` (same id and path); a factory preset is refused
 bool savePresetOver(IFileSource& source, LoadedPackage& package, size_t index, const PresetDoc& edited, std::string* error);
 
 // Writes the document as a new preset called `name` in presets/<folder>/ and appends it to the package; `newIndex` is its

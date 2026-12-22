@@ -36,12 +36,32 @@ bool readPackageFile(IFileSource& source, const PackageLimits& limits, const std
 
 namespace {
 
+// Whether a file comes with JamZero
+bool isFactory(IFileSource& source, const std::string& path) {
+    uint64_t size = 0;
+    return source.factory() && source.factory()->fileSize(path, size);
+}
+
+// listLibrary with the factory's files always in it, however many the user has
+std::vector<LibraryFile> listWithFactory(IFileSource& source, const std::string& root, const std::vector<std::string>& extensions, size_t maxFiles, bool* cut) {
+    std::vector<LibraryFile> files = listLibrary(source, root, extensions, maxFiles, cut);
+    if (!*cut || !source.factory()) return files;
+    std::vector<LibraryFile> all = listLibrary(*source.factory(), root, extensions, maxFiles, nullptr);
+    for (LibraryFile& f : files) {
+        if (all.size() < maxFiles && !isFactory(source, f.path)) all.push_back(std::move(f));
+    }
+    std::stable_sort(all.begin(), all.end(), [](const LibraryFile& a, const LibraryFile& b) {
+        return a.folder != b.folder ? a.folder < b.folder : a.name < b.name;
+    });
+    return all;
+}
+
 // The model and impulse response files of the library
 void listModelsAndCabinets(IFileSource& source, LoadedPackage& pkg, std::vector<std::string>& warnings) {
     bool cut = false;
-    pkg.models = listLibrary(source, kModelsFolder, {".nam", ".json"}, pkg.limits.maxLibraryFiles, &cut);
+    pkg.models = listWithFactory(source, kModelsFolder, {".nam", ".json"}, pkg.limits.maxLibraryFiles, &cut);
     if (cut) warnings.push_back("models: only the first " + std::to_string(pkg.limits.maxLibraryFiles) + " files are listed");
-    pkg.cabinets = listLibrary(source, kImpulsesFolder, {".wav"}, pkg.limits.maxLibraryFiles, &cut);
+    pkg.cabinets = listWithFactory(source, kImpulsesFolder, {".wav"}, pkg.limits.maxLibraryFiles, &cut);
     if (cut) warnings.push_back("impulses: only the first " + std::to_string(pkg.limits.maxLibraryFiles) + " files are listed");
 }
 
@@ -56,7 +76,12 @@ bool sameFiles(const std::vector<LibraryFile>& a, const std::vector<LibraryFile>
 }  // namespace
 
 size_t discoverPresets(IFileSource& source, LoadedPackage& pkg, std::vector<std::string>& warnings) {
-    const std::vector<LibraryFile> files = listLibrary(source, kPresetsFolder, {".json"}, pkg.limits.maxPresets * 2);
+    // The factory's first: the user's files never take their place in the list
+    std::vector<LibraryFile> files;
+    if (source.factory()) files = listLibrary(*source.factory(), kPresetsFolder, {".json"}, pkg.limits.maxPresets);
+    for (LibraryFile& f : listLibrary(source, kPresetsFolder, {".json"}, pkg.limits.maxPresets * 2)) {
+        if (!isFactory(source, f.path)) files.push_back(std::move(f));
+    }
     size_t added = 0;
     std::vector<uint8_t> bytes;
     std::string err;
@@ -76,15 +101,15 @@ size_t discoverPresets(IFileSource& source, LoadedPackage& pkg, std::vector<std:
             warnings.push_back(f.path + ": " + err);
             continue;
         }
-        if (pkg.config.presetIndex(doc.id) >= 0) {
-            warnings.push_back(f.path + ": preset id '" + doc.id + "' is already used, file skipped");
-            continue;
-        }
+        // A file copied from another preset holds its id: both are kept
+        const std::string id = doc.id;
+        for (int n = 2; pkg.config.presetIndex(doc.id) >= 0; ++n) doc.id = id + "-" + std::to_string(n);
         PresetRef ref;
         ref.id = doc.id;
         ref.path = f.path;
         ref.folder = f.folder;
         ref.discovered = true;
+        ref.factory = isFactory(source, f.path);
         pkg.config.presets.push_back(std::move(ref));
         pkg.presets.push_back(std::move(doc));
         ++added;
@@ -130,7 +155,8 @@ bool loadPackage(IFileSource& source, const PackageLimits& limits, LoadedPackage
         return false;
     }
 
-    for (const PresetRef& ref : pkg.config.presets) {
+    for (PresetRef& ref : pkg.config.presets) {
+        ref.factory = isFactory(source, ref.path);
         PresetDoc doc;
         if (!readPackageFile(source, limits, ref.path, limits.maxJsonBytes, bytes, &err)) {
             report.errors.push_back(err);
@@ -140,6 +166,7 @@ bool loadPackage(IFileSource& source, const PackageLimits& limits, LoadedPackage
             report.errors.push_back(ref.path + ": " + err);
             continue;
         }
+        if (doc.id != ref.id && ref.factory) doc.id = ref.id;  // the user's config.json named a file of its own there
         if (doc.id != ref.id) {
             report.errors.push_back(ref.path + ": preset id '" + doc.id + "' does not match the id '" + ref.id + "' in config.json");
             continue;

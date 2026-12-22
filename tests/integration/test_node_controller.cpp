@@ -1500,7 +1500,8 @@ TEST_CASE("Files dropped into the package folders appear after a rescan, presets
     REQUIRE(rig.controller.submit(Command::rescanLibrary()) == CommandStatus::Ok);
     s = stateOf(rig);
     CHECK(hasModel(*s, "models/Dropped/new amp.json"));
-    REQUIRE(s->presets.size() == 4);
+    REQUIRE(s->presets.size() == 5);
+    CHECK(presetIndexOf(*s, "encore-2") >= 0);  // the copy is kept, with an id of its own
     const int slow = presetIndexOf(*s, "slow");
     REQUIRE(slow >= 0);
     CHECK(s->presets[static_cast<size_t>(slow)].folder == "Blues/Slow");
@@ -1516,9 +1517,9 @@ TEST_CASE("Files dropped into the package folders appear after a rescan, presets
     rig.source->remove("presets/Blues/Slow/slow.json");
     REQUIRE(rig.controller.submit(Command::rescanLibrary()) == CommandStatus::Ok);
     s = stateOf(rig);
-    // encore.json is gone; again.json, which was skipped for using the same id, now takes it
-    REQUIRE(presetIndexOf(*s, "encore") >= 0);
-    CHECK(s->presets[static_cast<size_t>(presetIndexOf(*s, "encore"))].folder == "Blues");
+    CHECK(presetIndexOf(*s, "encore") < 0);
+    REQUIRE(presetIndexOf(*s, "encore-2") >= 0);
+    CHECK(s->presets[static_cast<size_t>(presetIndexOf(*s, "encore-2"))].folder == "Blues");
     CHECK(presetIndexOf(*s, "slow") == s->presetIndex);
     CHECK(s->presets[static_cast<size_t>(s->presetIndex)].id == "slow");
 }

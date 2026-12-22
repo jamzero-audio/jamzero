@@ -17,6 +17,7 @@ namespace jamzero::desktop {
 
 struct DesktopNodeConfig {
     std::string packageDir;        // the node's package (config.json, presets, models, tracks); edited in place
+    bool factoryAmps = false;      // the amps that come with JamZero beside the package's, always there (the user's own package)
     std::string settingsFile;      // last mode, preset and room; empty = not remembered
     uint16_t port = 9000;          // UDP port of the AoO socket, the one the peers' configuration points at
     uint16_t nodeId = 1;

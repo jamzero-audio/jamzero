@@ -115,7 +115,7 @@ json toolList() {
              {{"category", property("string", "Only this category: drive, delay, pitch, reverb, mod, dynamics or eq")}}, {}, true),
         tool("describe_effect", "Parameters of an effect", "The parameters of an effect: what each does, its range, unit, default and choices.",
              {{"type", property("string", "Effect id from list_effects, or a fixed stage: trim, gate, amp, cab, eq, output")}}, {"type"}, true),
-        tool("list_presets", "Presets", "The presets, with their ids and folders.", none, {}, true),
+        tool("list_presets", "Presets", "The presets, with their ids and folders; the factory ones come with JamZero and never change.", none, {}, true),
         tool("list_library", "Amp models and cabinets", "The amp model or cabinet files that set_amp_model and set_cabinet take.", {{"kind", kind}}, {"kind"}, true),
         tool("select_preset", "Choose a preset", "Makes a preset active. Refused while there are unsaved changes, unless discard_changes is true; ask the user first. "
              "Selecting the active preset again reverts its changes.",
@@ -303,6 +303,7 @@ json McpService::callTool(const std::string& name, const json& a) {
             const auto& p = state->presets[i];
             json j{{"id", p.id}, {"name", p.name}};
             if (!p.folder.empty()) j["folder"] = p.folder;
+            if (p.factory) j["factory"] = true;
             if (static_cast<int32_t>(i) == state->presetIndex) j["active"] = true;
             presets.push_back(std::move(j));
         }

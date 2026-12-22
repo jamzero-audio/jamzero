@@ -285,6 +285,7 @@ int main(int argc, char** argv) {
     if (config.packageDir.empty()) {
         // No package named: the user's own, created on the first run (shared with the plugin)
         config.packageDir = desktop::defaultUserPackageDir();
+        config.factoryAmps = true;
         std::string err;
         if (!desktop::ensureUserPackage(config.packageDir, &err)) {
             reportFailure(err, box);

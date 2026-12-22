@@ -4,6 +4,8 @@
 #include <filesystem>
 #include <fstream>
 
+#include "jamzero_factory.h"
+
 namespace jamzero::desktop {
 
 namespace fs = std::filesystem;
@@ -70,6 +72,12 @@ bool ensureUserPackage(const std::string& dir, std::string* error) {
     }
     if (fs::exists(fs::path(dir) / "config.json", ec)) return true;
     return writeNew(fs::path(dir) / "presets" / "clean.json", kCleanPreset, error) && writeNew(fs::path(dir) / "config.json", kConfig, error);
+}
+
+std::shared_ptr<config::IFileSource> factoryPackage() {
+    auto package = std::make_shared<config::MemoryFileSource>();
+    for (const FactoryFile& f : kFactoryFiles) package->add(f.path, std::vector<uint8_t>(f.data, f.data + f.size));
+    return package;
 }
 
 }  // namespace jamzero::desktop

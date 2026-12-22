@@ -74,7 +74,7 @@ json libraryJson(const domain::DeviceState& s) {
 // The state without the tuner, the player and the library lists, which have their own notifications or change rarely
 json coreJson(const domain::DeviceState& s) {
     json presets = json::array(), rooms = json::array(), streams = json::array(), effects = json::array();
-    for (const auto& p : s.presets) presets.push_back({{"id", p.id}, {"name", p.name}, {"folder", p.folder}});
+    for (const auto& p : s.presets) presets.push_back({{"id", p.id}, {"name", p.name}, {"folder", p.folder}, {"factory", p.factory}});
     for (const auto& r : s.rooms) rooms.push_back({{"id", r.id}, {"name", r.name}, {"code", r.code}, {"local_name", r.localName}});
     for (const auto& st : s.streams) {
         streams.push_back({{"id", st.id}, {"name", st.name}, {"gain_db", st.gainDb}, {"muted", st.muted}, {"remote", st.remote},
@@ -313,6 +313,7 @@ bool decodeState(const json& j, domain::DeviceState& s) {
             read(p, "id", preset.id);
             read(p, "name", preset.name);
             read(p, "folder", preset.folder);
+            read(p, "factory", preset.factory);
             s.presets.push_back(std::move(preset));
         }
         s.presetIndex = indexOf(j, "preset", s.presets);

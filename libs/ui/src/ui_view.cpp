@@ -2203,7 +2203,7 @@ struct UiView::Impl {
         setText(effectsTitleLabel, v.effectsTitle);
         setStyle(LV_STYLE_TEXT_COLOR, effectsTitleLabel, color(v.presetModified ? colors.warning : colors.text), 0);
         enable(revertButton, v.presetModified);
-        enable(overwriteButton, v.presetModified);
+        enable(overwriteButton, v.presetModified && !v.factoryPreset);
         enable(cloneButton, true);
     }
 

@@ -1099,7 +1099,8 @@ One firmware; the mode is configuration (it selects the audio graph, controls an
   `cabinets` hold them (at most `limits.maxLibraryFiles` = 256 each); `DeviceState::modelPath` / `cabinetPath` are the files of the edited preset.
 - Presets: the ones `config.json` lists come first (validated with a dry run at load, as before), then `presets/**.json` it does not list
   (`PresetRef::discovered`, `folder`). Found presets are only parsed at load: a broken model shows when the preset is chosen (`SelectPreset` fails,
-  the sound stays). A found file that does not parse, or whose id is taken, is skipped with a warning. `maxPresets` is 128.
+  the sound stays). A found file that does not parse is skipped with a warning; one whose id is taken
+  gets a number after it (`x-2`). `maxPresets` is 128.
 - Commands: `SetModel(path)` and `SetCabinet(path)` put a library file (or none: empty path) in the edited preset (prepared on the control thread,
   installed like a preset; the amp knobs take the new model's values; a broken file is `Failed` and nothing changes); `RescanLibrary` lists the
   folders again (new files appear, found presets whose file is gone leave the list, except the active one). `NodeController::working_` is the edited
@@ -1115,6 +1116,12 @@ One firmware; the mode is configuration (it selects the audio graph, controls an
 - Limits: a found preset's model and IR are not checked before it is chosen, and it is not counted in the memory estimate of the package; files
   are not watched (a computer's screens poll); dropping files into the folders of the card while the P4 runs is not a use case (no screen button there).
 
+- Factory files (`IFileSource::factory`): what comes with JamZero is always there. The pedal has the amps and the presets of `packages/pedal` in its
+  flash; the app and the plugin have its 17 amps only, compiled in (`desktop::factoryPackage`, beside the user's own package: not with `--package`
+  nor `JAMZERO_PLUGIN_PACKAGE`), listed with the user's models. `OverlayFileSource` reads them before the user's files and refuses to write, rename
+  or remove them, and the lists keep them however many files the user has. On the pedal an edited factory preset (`PresetInfo::factory`) is saved as a
+  copy (Overwrite is greyed, `SavePreset` answers `Unsupported`), and a card file that hid one (saved by a version before this) becomes
+  "<name> (mine)" beside it at start (`keepEditedFactoryPresets`; not tried on a real card).
 - Default amps of the pedal (`packages/pedal`): 17 presets on FIR amp profiles: Fan (Super Clean, Crunch, Drive), Mars (M45 Clean,
   Crunch, Treble, Blues Crunch, Drive, 59 Crunch, Drive), Voice (30 Crunch, Drive), Deez (D3 Drive, D4 Lead), Amp (V4 Crunch, Fuzz), Supo (Supro). Amps only: no artist or song presets. Input trim -17 dB, output
   gains set so that a recorded guitar comes out at the same level (Super Clean 3 dB lower, at the 12 dB limit). The profiles are converted from Kemper
@@ -1244,7 +1251,7 @@ not run: no Rosetta on the development Mac).
 - Audio: one stereo input (the guitar is the mean of its two channels) and one stereo output; 32-bit float only; no parameters for the host to
   automate yet. State: JSON with the active preset id, the volume and input gain, and the unsaved edits as a preset document
   (`NodeController::editedPreset` / `restoreEditedPreset`).
-- Package: `~/Library/Application Support/JamZero` (Windows: `%APPDATA%\JamZero`, Linux: `~/.local/share/jamzero`), created on first use with one plain preset (`desktop::ensureUserPackage`), or
+- Package: `~/Library/Application Support/JamZero` (Windows: `%APPDATA%\JamZero`, Linux: `~/.local/share/jamzero`), created on first use with one plain preset (`desktop::ensureUserPackage`) and the factory amps, or
   the folder in `JAMZERO_PLUGIN_PACKAGE`. `jamzero` without `--package` uses the same folder, so a preset saved in one is found by the other.
   The plugin does not write the standalone's settings file. Not ~/Documents: macOS (TCC) denies it to `AUHostingService`, the sandboxed process
   GarageBand and Logic load Audio Units in, which then had no package and no editor (seen in the system log as a `System Policy ... deny
@@ -1393,11 +1400,11 @@ cd platforms/esp32p4 && ./run_emu.sh   # builds, runs in the emulator, prints JA
   log: `priorities:`, 0 mutexes and none inherited expected). `CONFIG_JAMZERO_SD_TEST` mounts it, lists `/JamZero`, measures read and write, writes then renames a file
   (how a preset save replaces one), imports the package in `/sdcard/JamZero` instead of the flash one and measures every
   preset, found ones included. Live mode imports the flash package with the card's `/JamZero` over it
-  (`config::OverlayFileSource`): a file is read from the card when it is there, else from the flash, a folder lists both,
+  (`config::OverlayFileSource`): a file is read from the flash when it is there, else from the card, a folder lists both,
   every write goes to the card, and `config.json` is always the firmware's (a write to it is dropped). So the card's
   `presets/`, `models/` and `impulses/` join the library: a found preset is parsed at import and its model read only when it
-  is chosen (nothing copied to flash, no flash space needed), a preset saved (even one of the flash) lands on the card and
-  hides the flash one, and a flash file cannot be removed or renamed. Without a card: the flash package alone, read-only.
+  is chosen (nothing copied to flash, no flash space needed), a preset saved lands on the card, and a flash file cannot be
+  hidden, changed, removed or renamed (see Factory files). Without a card: the flash package alone, read-only.
   Checked on a board: two presets of `presets/Kemper` listed and one played (`test_config` covers the rules). Live mode
   also takes its audio files and recordings from `/JamZero` (`PosixFileSource(root, writable)`: writes go through a temp file and fsync, folders are
   created, a file being streamed is closed before it is renamed or deleted); without a card there is no file and no

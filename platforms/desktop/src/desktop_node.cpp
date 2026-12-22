@@ -9,6 +9,7 @@
 #include "jamzero/config/documents.hpp"
 #include "jamzero/config/package.hpp"
 #include "jamzero/desktop/directory_file_source.hpp"
+#include "jamzero/desktop/user_package.hpp"
 #include "jamzero/desktop/file_settings_store.hpp"
 #include "jamzero/network/aoo_runtime.hpp"
 
@@ -63,7 +64,8 @@ bool DesktopNode::start(std::string* error) {
     if (running_.load()) return true;
 
     // The package decides the sample rate and the block size
-    auto source = std::make_shared<desktop::DirectoryFileSource>(config_.packageDir);
+    std::shared_ptr<config::IFileSource> source = std::make_shared<desktop::DirectoryFileSource>(config_.packageDir);
+    if (config_.factoryAmps) source = std::make_shared<config::OverlayFileSource>(desktop::factoryPackage(), source, std::vector<std::string>{});
     {
         config::PackageLimits limits;
         std::vector<uint8_t> text;

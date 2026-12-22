@@ -1,6 +1,9 @@
 #pragma once
 
+#include <memory>
 #include <string>
+
+#include "jamzero/config/file_source.hpp"
 
 namespace jamzero::desktop {
 
@@ -12,5 +15,8 @@ std::string defaultUserPackageDir();
 // Makes `dir` a usable package when it is not one yet: config.json in guitar mode with one plain preset, and the presets, models,
 // impulses and tracks folders. An existing config.json is left alone. False with a reason when the folder cannot be written.
 bool ensureUserPackage(const std::string& dir, std::string* error = nullptr);
+
+// The factory amps (the models of packages/pedal, without its presets), compiled into the program
+std::shared_ptr<config::IFileSource> factoryPackage();
 
 }  // namespace jamzero::desktop

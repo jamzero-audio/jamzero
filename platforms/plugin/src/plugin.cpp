@@ -106,6 +106,7 @@ public:
         }
         desktop::DesktopNodeConfig config;
         config.packageDir = packageDir_;
+        config.factoryAmps = !(env && *env);
         config.network = false;        // no room in a plugin yet, and no UDP port to share between instances
         config.fixedLatency = true;    // the delay is reported once to the host
         config.forceGuitarMode = true;

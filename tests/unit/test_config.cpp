@@ -655,18 +655,19 @@ TEST_CASE("presets found in the presets folder join the package; broken ones are
     PackageReport report;
     LoadedPackage pkg;
     REQUIRE_MESSAGE(load(b, report, &pkg), report.message());
-    REQUIRE(pkg.config.presets.size() == 4);
+    REQUIRE(pkg.config.presets.size() == 5);
     CHECK(pkg.config.presets[0].folder == "");
     CHECK_FALSE(pkg.config.presets[0].discovered);
-    CHECK(pkg.config.presets[2].id == "slow");
-    CHECK(pkg.config.presets[2].folder == "Blues");
-    CHECK(pkg.config.presets[2].discovered);
-    CHECK(pkg.presets[2].name == "Slow");
-    CHECK(pkg.config.presets[3].id == "later");
-    CHECK(report.warnings.size() == 2);
+    CHECK(pkg.config.presets[2].id == "clean-2");  // a copy of a file holds its id: both are kept
+    CHECK(pkg.config.presets[3].id == "slow");
+    CHECK(pkg.config.presets[3].folder == "Blues");
+    CHECK(pkg.config.presets[3].discovered);
+    CHECK(pkg.presets[3].name == "Slow");
+    CHECK(pkg.config.presets[4].id == "later");
+    CHECK(report.warnings.size() == 1);
     PreparedPreset prepared;
     std::string err;
-    CHECK_FALSE(preparePreset(b.source, pkg, 3, prepared, &err));
+    CHECK_FALSE(preparePreset(b.source, pkg, 4, prepared, &err));
     CHECK(err.find("models/missing.json") != std::string::npos);
     // The library of models and impulse responses
     REQUIRE(pkg.models.size() == 2);
@@ -723,7 +724,7 @@ TEST_CASE("a card over the firmware's package: its presets and models join the l
     std::string err;
     CHECK_MESSAGE(preparePreset(overlay, pkg, 2, prepared, &err), err);
 
-    // Both sides listed once; a card file hides the flash one of the same name
+    // Both sides listed once; a card file never hides the flash one of the same name
     std::vector<std::string> names;
     REQUIRE(overlay.list("presets", names, nullptr));
     CHECK(names == std::vector<std::string>{"clean.json", "crunch.json"});
@@ -733,7 +734,7 @@ TEST_CASE("a card over the firmware's package: its presets and models join the l
     card->add("presets/clean.json", "{}");
     std::vector<uint8_t> bytes;
     REQUIRE(overlay.read("presets/clean.json", 1024, bytes, nullptr));
-    CHECK(bytes.size() == 2);
+    CHECK(bytes == *flash->find("presets/clean.json"));
     card->remove("presets/clean.json");
 
     // Saves go to the card; config.json is left as the firmware has it, and the new preset is found again from the card
@@ -746,8 +747,13 @@ TEST_CASE("a card over the firmware's package: its presets and models join the l
     LoadedPackage again;
     REQUIRE_MESSAGE(loadPackage(overlay, PackageLimits{}, again, report), report.message());
     CHECK(again.config.presets.size() == 4);
-    REQUIRE(savePresetOver(overlay, pkg, 0, pkg.presets[0], &err));
-    CHECK(card->find("presets/clean.json") != nullptr);  // the flash preset edited: its new version lives on the card
+    // The firmware's presets are never written over; those of the card are
+    CHECK(pkg.config.presets[0].factory);
+    CHECK_FALSE(pkg.config.presets[2].factory);
+    CHECK_FALSE(savePresetOver(overlay, pkg, 0, pkg.presets[0], &err));
+    CHECK_FALSE(overlay.write("presets/clean.json", {1}, &err));
+    CHECK(card->find("presets/clean.json") == nullptr);
+    CHECK(savePresetOver(overlay, pkg, 2, pkg.presets[2], &err));
 
     // A file of the firmware cannot be removed or renamed, nor taken as a new file's name
     CHECK_FALSE(overlay.remove("presets/crunch.json", &err));
@@ -755,6 +761,55 @@ TEST_CASE("a card over the firmware's package: its presets and models join the l
     CHECK_FALSE(overlay.rename("tracks/song.mp3", "presets/crunch.json", &err));
     CHECK(overlay.create("presets/crunch.json", &err) == nullptr);
     CHECK(overlay.rename("tracks/song.mp3", "tracks/tune.mp3", &err));
+}
+
+TEST_CASE("the factory presets are always there, whatever the user's folder holds") {
+    PackageBuilder b;
+    makeStandardPackage(b);
+    auto factory = std::make_shared<MemoryFileSource>();
+    factory->add("presets/Fan/Super Clean.json", replaceOnce(testing::kCleanPreset, "\"id\": \"clean\", \"name\": \"Clean\"", "\"id\": \"fan\", \"name\": \"Super Clean\""));
+    factory->add("models/clean-amp.json", *b.source.find("models/clean-amp.json"));
+    auto user = std::make_shared<MemoryFileSource>(b.source);
+    // An edit saved over it by an older version, a file with its id, a broken model under its model's name, and too many presets
+    const std::string edited = replaceOnce(testing::kCleanPreset, "\"id\": \"clean\", \"name\": \"Clean\"", "\"id\": \"fan\", \"name\": \"My Clean\"");
+    user->add("presets/Fan/Super Clean.json", edited);
+    user->add("presets/A/copy.json", edited);
+    user->add("models/clean-amp.json", "{}");
+    for (int i = 0; i < 300; ++i) {
+        const std::string n = std::to_string(i);
+        user->add("presets/A/many" + n + ".json", replaceOnce(testing::kCleanPreset, "\"id\": \"clean\"", "\"id\": \"many" + n + "\""));
+        user->add("models/A/many" + n + ".json", "{}");
+    }
+    CHECK(keepEditedFactoryPresets(*factory, *user, PackageLimits{}) == 1);
+    CHECK(keepEditedFactoryPresets(*factory, *user, PackageLimits{}) == 0);  // once
+    CHECK(user->find("presets/Fan/Super Clean.json") == nullptr);
+    REQUIRE(user->find("presets/Fan/Super Clean (mine).json") != nullptr);
+
+    OverlayFileSource overlay(factory, user, {});
+    PackageReport report;
+    LoadedPackage pkg;
+    REQUIRE_MESSAGE(loadPackage(overlay, PackageLimits{}, pkg, report), report.message());
+    const int fan = pkg.config.presetIndex("fan");
+    REQUIRE(fan >= 0);
+    CHECK(pkg.config.presets[static_cast<size_t>(fan)].factory);
+    CHECK(pkg.presets[static_cast<size_t>(fan)].name == "Super Clean");
+    CHECK(std::any_of(pkg.models.begin(), pkg.models.end(), [](const LibraryFile& f) { return f.path == "models/clean-amp.json"; }));
+    PreparedPreset prepared;
+    std::string err;
+    CHECK_MESSAGE(preparePreset(overlay, pkg, static_cast<size_t>(fan), prepared, &err), err);
+    // The user's own of the same id is there too, under another one
+    const int copy = pkg.config.presetIndex("fan-2");
+    REQUIRE(copy >= 0);
+    CHECK_FALSE(pkg.config.presets[static_cast<size_t>(copy)].factory);
+    // config.json is the user's here: written, unlike on the pedal
+    CHECK(overlay.write("config.json", {1}, &err));
+    CHECK(user->find("config.json")->size() == 1);
+
+    // The moved edit keeps its settings under a name of its own
+    for (int i = 0; i < 300; ++i) user->remove("presets/A/many" + std::to_string(i) + ".json");
+    user->add("config.json", *b.source.find("config.json"));
+    REQUIRE_MESSAGE(loadPackage(overlay, PackageLimits{}, pkg, report), report.message());
+    CHECK(std::any_of(pkg.presets.begin(), pkg.presets.end(), [](const PresetDoc& p) { return p.name == "My Clean (mine)"; }));
 }
 
 TEST_CASE("a preset holds a pitch sequencer with its tempo, division and pattern") {

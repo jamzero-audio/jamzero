@@ -673,6 +673,7 @@ void UiPresenter::rebuild() {
     if (state->presetModified) v.effectsTitle += " *";
     v.presetModified = state->presetModified;
     v.canSave = state->presetsWritable;
+    v.factoryPreset = hasPreset && state->presets[static_cast<size_t>(state->presetIndex)].factory;
     v.saveDialog = saveDialog_;
     v.cloneName = cloneName_;
     std::string cleanName;
@@ -1925,6 +1926,11 @@ void UiPresenter::requestOverwrite() {
     if (!state->presetsWritable) {
         notify("The card is read-only", Severity::Error);
         rebuild();
+        return;
+    }
+    // A factory preset is never written over: its edit is saved as a copy
+    if (static_cast<size_t>(state->presetIndex) < state->presets.size() && state->presets[static_cast<size_t>(state->presetIndex)].factory) {
+        requestClone();
         return;
     }
     saveDialog_ = SaveDialog::ConfirmOverwrite;

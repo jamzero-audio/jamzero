@@ -20,6 +20,7 @@ struct PresetInfo {
     std::string id;
     std::string name;
     std::string folder;  // subfolder of the presets folder, "Blues/Live"; "" at its root
+    bool factory = false;  // comes with JamZero: always there, an edit is saved as a copy
 };
 
 // A file of the library (amp models, cabinet impulse responses) the edited preset can use

@@ -8,6 +8,7 @@
 
 #include <nlohmann/json.hpp>
 
+#include "jamzero/config/library.hpp"
 #include "jamzero/config/paths.hpp"
 #include "jamzero/domain/preset_name.hpp"
 
@@ -118,9 +119,38 @@ bool addPresetToConfig(std::string_view configText, const PresetRef& ref, std::s
     return true;
 }
 
+size_t keepEditedFactoryPresets(IFileSource& factory, IFileSource& user, const PackageLimits& limits) {
+    if (!user.writable()) return 0;
+    size_t moved = 0;
+    for (const LibraryFile& f : listLibrary(factory, kPresetsFolder, {".json"}, limits.maxPresets)) {
+        uint64_t size = 0;
+        std::vector<uint8_t> original, edited;
+        if (!user.fileSize(f.path, size) || !readPackageFile(factory, limits, f.path, limits.maxJsonBytes, original, nullptr) ||
+            !readPackageFile(user, limits, f.path, limits.maxJsonBytes, edited, nullptr) || original == edited) {
+            continue;
+        }
+        ordered j = ordered::parse(edited.begin(), edited.end(), nullptr, false);
+        if (!j.is_object() || !j.contains("name") || !j["name"].is_string()) continue;
+        std::string name;
+        if (!domain::normalizePresetName(j["name"].get<std::string>() + " (mine)", name)) continue;
+        j["name"] = name;
+        const std::string stem = f.path.substr(0, f.path.size() - 5) + " (mine";  // without ".json"
+        std::string path = stem + ").json";
+        for (int n = 2; user.fileSize(path, size) || factory.fileSize(path, size); ++n) path = stem + " " + std::to_string(n) + ").json";
+        // Written before the old one goes: an interruption leaves both
+        if (!validatePackagePath(path, limits.maxPathLength, nullptr) || !user.write(path, toBytes(j.dump(2) + "\n"), nullptr)) continue;
+        if (user.remove(f.path, nullptr)) ++moved;
+    }
+    return moved;
+}
+
 bool savePresetOver(IFileSource& source, LoadedPackage& package, size_t index, const PresetDoc& edited, std::string* error) {
     if (index >= package.config.presets.size() || index >= package.presets.size()) {
         if (error) *error = "no such preset";
+        return false;
+    }
+    if (package.config.presets[index].factory) {
+        if (error) *error = "a factory preset stays as it is: save a copy";
         return false;
     }
     PresetDoc doc = edited;

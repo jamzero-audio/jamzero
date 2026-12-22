@@ -609,6 +609,20 @@ TEST_CASE("revert reloads the saved preset") {
     CHECK(p.view().message == "Changes dropped");
 }
 
+TEST_CASE("a factory preset is never written over: its edit is saved as a copy") {
+    DeviceBackend backend;
+    auto presets = backend.state()->presets;
+    presets[0].factory = true;
+    backend.device().setPresets(presets, 0);
+    UiPresenter p(backend);
+    p.refresh(0);
+    p.toggleEffect(kGate);
+    CHECK(p.view().factoryPreset);
+    REQUIRE(p.view().presetModified);
+    p.requestOverwrite();
+    CHECK(p.view().saveDialog == SaveDialog::CloneName);
+}
+
 TEST_CASE("overwrite asks for confirmation and then saves") {
     DeviceBackend backend;
     UiPresenter p(backend);

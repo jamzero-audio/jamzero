@@ -51,7 +51,7 @@ bool readPackageFile(IFileSource& source, const PackageLimits& limits, const std
                      std::vector<uint8_t>& out, std::string* error);
 
 // Adds the presets/**.json files config.json does not list (parsed, not prepared: a broken model shows when the preset is
-// chosen). A file that does not parse, or whose id is taken, is skipped with a warning. Returns how many were added.
+// chosen). A file that does not parse, is skipped with a warning; an id already taken gets a number. The factory presets come first. Returns how many were added.
 size_t discoverPresets(IFileSource& source, LoadedPackage& package, std::vector<std::string>& warnings);
 
 // Lists the models and impulse responses again, adds new preset files and forgets found presets whose file is gone (except

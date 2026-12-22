@@ -10,6 +10,7 @@
 #include <memory>
 #include <vector>
 
+#include "jamzero/config/authoring.hpp"
 #include "jamzero/cost_model.hpp"
 #include "jamzero/device/audio_shield.hpp"
 #include "jamzero/device/i2s_audio_device.hpp"
@@ -1554,6 +1555,10 @@ void controlTaskMain(void*) {
     // go to the card (the configuration stays the firmware's)
     std::shared_ptr<config::IFileSource> package = std::make_shared<esp::PosixFileSource>(packageRoot);
     const bool overCard = a.media && std::strcmp(packageRoot, "/package") == 0;
+    if (overCard) {
+        const size_t moved = config::keepEditedFactoryPresets(*package, *a.media, config::PackageLimits{});
+        if (moved > 0) std::printf("%u edited factory presets of the card kept as presets of their own\n", static_cast<unsigned>(moved));
+    }
     if (overCard) package = std::make_shared<config::OverlayFileSource>(package, a.media);
     std::printf("\n== Package from %s%s\n", packageRoot, overCard ? " and the microSD card" : "");
     if (!a.controller->importPackage(package, &error)) {

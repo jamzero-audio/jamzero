@@ -1,5 +1,6 @@
 #include <doctest.h>
 
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <cmath>
@@ -11,6 +12,7 @@
 #include <nlohmann/json.hpp>
 
 #include "jamzero/desktop/desktop_node.hpp"
+#include "jamzero/desktop/user_package.hpp"
 
 using namespace jamzero;
 using namespace jamzero::desktop;
@@ -198,4 +200,49 @@ TEST_CASE("a device that works in packets of 10 ms and a steady one hear each ot
     }
     std::error_code ignored;
     fs::remove_all(root, ignored);
+}
+
+TEST_CASE("the app always has the factory amps in its library, and only the user's presets") {
+    const fs::path root = fs::temp_directory_path() / "jamzero-factory-amps";
+    fs::remove_all(root);
+    std::string error;
+    REQUIRE_MESSAGE(ensureUserPackage(root.string(), &error), error);
+    // A broken file under an amp's name does not take its place
+    fs::create_directories(root / "models" / "Fan");
+    std::ofstream(root / "models" / "Fan" / "Super Clean.json") << "{}";
+    DesktopNodeConfig config;
+    config.packageDir = root.string();
+    config.factoryAmps = true;
+    config.network = false;
+    {
+        DesktopNode node(config);
+        REQUIRE_MESSAGE(node.start(&error), error);
+        const auto state = node.host().current()->node->device().snapshot();
+        CHECK(state->presets.size() == 1);
+        CHECK(state->models.size() == 17);
+        std::vector<float> in(64), out(128);
+        for (const domain::LibraryItem& amp : state->models) {
+            CHECK_MESSAGE(node.controller().submit(domain::Command::setModel(amp.path)) == domain::CommandStatus::Ok, amp.path);
+            // The audio runs between two amps, as in the app; each one is heard
+            float peak = 0.0f;
+            for (int block = 0; block < 400; ++block) {
+                for (size_t n = 0; n < in.size(); ++n) in[n] = 0.1f * std::sin(0.0288f * static_cast<float>(static_cast<size_t>(block) * in.size() + n));
+                node.process(in.data(), 1, 0, out.data(), 64);
+                if (block >= 200) for (const float v : out) peak = std::max(peak, std::fabs(v));
+            }
+            CHECK_MESSAGE(peak > 0.001f, amp.path);
+        }
+        CHECK(node.controller().submit(domain::Command::clonePreset("Mine")) == domain::CommandStatus::Ok);
+        node.stop();
+    }
+    // The user's models folder deleted: the amps are still there, and so is the preset saved on one
+    fs::remove_all(root / "models");
+    DesktopNode again(config);
+    REQUIRE_MESSAGE(again.start(&error), error);
+    const auto state = again.host().current()->node->device().snapshot();
+    CHECK(state->models.size() == 17);
+    REQUIRE(state->presets.size() == 2);
+    CHECK(again.controller().submit(domain::Command::selectPreset(1)) == domain::CommandStatus::Ok);
+    again.stop();
+    fs::remove_all(root);
 }

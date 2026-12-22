@@ -814,6 +814,22 @@ Super Drive, the same runs: -58.4, -54.4, -48.8 and -52.2 dB of error; 6.3 dB at
 tone at 0 and 10); aliases at -56 and -41 dB; second harmonic of a 440 Hz tone at 0.1, drive 6: -27.5 dB (none from the Screamer). Not
 listened to. Cost on the board: below.
 
+Super Drive against real pedals (host, 48 kHz, 2026-12-22): NAM A2 captures (TONE3000, 8-channel networks run by NAMCore; not in the repository) of two SD-1,
+M by mcjano (drive 0, 2, 3.5, 5, 8, 10, tone 5) and J by jakkwiat (eight drive settings, tone about 1:00). Their input levels are not documented: fitted, 2.57 and
+2.15 V peak for a full scale (J's captures of a RAT 2 gave 2.13 V). Spectrum error as for the Remy Drive; ESR: energy of the waveform's error over
+the signal's, whole band, gain and delay taken out. Both on 10 s of guitar not used for the fit.
+
+- Before, only drive, tone and levels fitted: 3.4% (M) and 2.5% (J) on the fitted sweeps and guitar. With M's knobs as marked: 3.4 to 10.8%, ESR 0.023 to 0.14.
+- Nineteen parts freed one at a time: C3 (or R8, the same corner) helps on both, by the same factor (0.85 and 0.86); M's tone then comes out at 5.1 to 5.5 instead of
+  6.0 (it is marked 5). The diodes' current helps J only, and makes up for the unknown input level: not changed.
+- Drive pot, share of 1 Mohm: M 0.1, 9, 25, 41, 65 and 74% at its marks, J 0 to 62%: nearly linear, less at both ends.
+- The spectrum was right and the waveform was not (ESR up to 0.065 on J, 0.12 on M): a first-order high-pass after the clipping was missing. J asks for 17 to 21 Hz, M for
+  44 to 48 (ASSUMED its interface). Diodes turned the other way: far worse, so ours are the right way round.
+- As built: M with its knobs as marked 1.8 to 4.6%, ESR 0.008 to 0.011. Drive and tone fitted: M 0.8 to 2.7%, ESR 0.004 to 0.007; J 1.2 to 1.9%, ESR 0.0001 to 0.0009.
+- Not covered: the tone pot (fixed in both), the level pot (M's captures are at one loudness whatever the level, J does not say), the captures' own error (not given).
+- The gains, aliases and errors against ngspice above are from before; now -58.1, -53.2, -46.2 and -52.1 dB of error, 9.1 dB at 80 Hz, 27.1 at 720 Hz, 17.5 at 5 kHz at
+  drive 4, aliases at -57 and -42 dB, the default settings 0.1 dB quieter for a note at 0.25. The cost on the board was not measured again (one more state).
+
 ### Big Fuzz
 
 Host, 48 kHz (`test_stages`). Against ngspice on a plucked 110 Hz note, the half-bands' delay taken out: error of -50.5 dB at sustain 0,

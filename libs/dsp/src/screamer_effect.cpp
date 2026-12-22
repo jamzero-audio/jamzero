@@ -15,14 +15,17 @@ struct ScreamerEffect::Parts {
     float tonePot, r11, c6, r10, c7;
     float levelPot, levelFeed;
     bool levelSquare;               // the level pot turns as the square of the knob
+    bool driveSquare;               // the drive pot too; else it is linear with little at its two ends
+    float outHz;                    // the high-pass of the output's coupling capacitors
 };
 
 namespace {
 
 constexpr ScreamerEffect::Parts kScreamer = {20e-9f, 1000.0f, 510e3f, 1e-6f, 10e3f, 4700.0f, 47e-9f, 51e3f, 500e3f, 51e-12f, 1, 1,
-                                             1000.0f, 220e-9f, 10e3f, 20e3f, 220.0f, 220e-9f, 1000.0f, 0.0f, 100e3f, 1000.0f, true};
-constexpr ScreamerEffect::Parts kSuperDrive = {47e-9f, 10e3f, 470e3f, 18e-9f, 100e3f, 4700.0f, 47e-9f, 33e3f, 1e6f, 47e-12f, 2, 1,
-                                               10e3f, 18e-9f, 0.0f, 20e3f, 470.0f, 27e-9f, 10e3f, 10e-9f, 10e3f, 4700.0f, false};
+                                             1000.0f, 220e-9f, 10e3f, 20e3f, 220.0f, 220e-9f, 1000.0f, 0.0f, 100e3f, 1000.0f, true, true, 0.0f};
+// Set on captures of two pedals: C3 (18 nF on the schematic), the drive pot (1 Mohm there), its law and the output's high-pass
+constexpr ScreamerEffect::Parts kSuperDrive = {47e-9f, 10e3f, 470e3f, 18e-9f, 100e3f, 4700.0f, 47e-9f, 33e3f, 0.7e6f, 47e-12f, 2, 1,
+                                               10e3f, 15e-9f, 0.0f, 20e3f, 470.0f, 27e-9f, 10e3f, 10e-9f, 10e3f, 4700.0f, false, false, 18.0f};
 constexpr float kEnd = 1.0f;  // what is left of a pot at the end of its track (ohm)
 constexpr float kTableAmps = 1.2e-3f;  // more than a full-scale step sends
 
@@ -53,6 +56,9 @@ void ScreamerEffect::prepare(uint32_t sampleRate, uint32_t) {
     g6_ = 1.0f / (parts_.r11 + r6_);
     g7_ = two * parts_.c7;
     feed_ = 1.0f / (1.0f / parts_.r10 + g7_);
+    const float turn = 3.14159265f * parts_.outHz / sampleRate_;
+    out_ = 1.0f / (1.0f + turn);
+    backOut_ = 2.0f * turn;
 
     glide_ = std::min(1.0f, kGroup / (0.020f * sampleRate_));
     levelGlide_ = std::min(1.0f, 1.0f / (0.010f * sampleRate_));
@@ -77,7 +83,7 @@ void ScreamerEffect::prepare(uint32_t sampleRate, uint32_t) {
 }
 
 void ScreamerEffect::reset() noexcept {
-    s1_ = s2_ = z5_ = s4_ = s3_ = z6_ = s7_ = volts_ = 0.0f;
+    s1_ = s2_ = z5_ = s4_ = s3_ = z6_ = s7_ = sOut_ = volts_ = 0.0f;
     up_.reset();
     down_.reset();
     clean_.reset();
@@ -85,7 +91,10 @@ void ScreamerEffect::reset() noexcept {
     first_ = true;
 }
 
-void ScreamerEffect::setDrive(float drive) noexcept { spare_ = 1.0f / parts_.r5 - 1.0f / (parts_.r5 + parts_.drivePot * drive * drive); }
+void ScreamerEffect::setDrive(float drive) noexcept {
+    const float track = drive * drive * (parts_.driveSquare ? 1.0f : 3.0f - 2.0f * drive);
+    spare_ = 1.0f / parts_.r5 - 1.0f / (parts_.r5 + parts_.drivePot * track);
+}
 
 // The tone pot sits between the two inputs of its op amp: one way its wiper's capacitor takes the treble away, the other it boosts it
 void ScreamerEffect::setTone(float tone) noexcept {
@@ -133,7 +142,9 @@ inline float ScreamerEffect::tick(float x) noexcept {
     z6_ += 2.0f * r6_ * pot_ * drop;
     const float lift = (toMinus_ * drop + s7_) * feed_;
     s7_ = 2.0f * g7_ * lift - s7_;
-    return v + lift;
+    const float out = out_ * (v + lift - sOut_);
+    sOut_ += backOut_ * out;
+    return out;
 }
 
 void ScreamerEffect::process(const ConstAudioBlock& input, AudioBlock& output, const StageParams& params) noexcept {

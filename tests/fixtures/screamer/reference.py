@@ -69,7 +69,7 @@ D2 c d DSI
 D3 d n DSI
 X1 p n c opamp
 R8 c q 10k
-C3 q 0 18n
+C3 q 0 15n
 R12 q w {{20k*tr+1}}
 R13 w m {{20k*(1-tr)+1}}
 R11 w w2 470
@@ -77,11 +77,14 @@ C6 w2 0 27n
 R10 m o3 10k
 C7 m o3 10n
 X2 q m o3 opamp
+* the output's coupling capacitors as one high-pass at 18 Hz
+C8 o3 h 1u
+R14 h 0 8842
 .options reltol=1e-5 abstol=1e-12 vntol=1e-7 method=trap interp
 .ic
 .control
 tran {step} {stop} 0 {maxstep}
-wrdata {f} v(b) v(o3)
+wrdata {f} v(b) v(h)
 quit
 .endc
 .end
@@ -100,6 +103,6 @@ def pluck(a,hz=110):  # a note: harmonics that fall as 1/n and die faster higher
     s='+'.join(f'{1/n:.4f}*exp(-{4+2*n}*time)*sin({2*math.pi*hz*n*(1+0.0001*n*n)!r}*time)' for n in range(1,9))
     return f'{a}*({s})'
 if __name__=='__main__':
-    # Drive is the knob 0..10, whose pot turns as its square
-    for net,pot,pre in ((NET,500e3,''),(SUPER,1e6,'super_')):
-        for d,t,a in ((0,5,0.3),(4,5,0.1),(6,10,0.3),(10,2,1.0)): run(net,f'{pre}pluck_d{d}_t{t}_a{a}',pluck(a),pot*(d/10)**2,t/10,0.1)
+    # Drive is the knob 0..10: the Screamer's pot turns as its square, the Super Drive's is linear with little at its two ends
+    for net,pot,pre in ((NET,lambda k:500e3*k*k,''),(SUPER,lambda k:0.7e6*k*k*(3-2*k),'super_')):
+        for d,t,a in ((0,5,0.3),(4,5,0.1),(6,10,0.3),(10,2,1.0)): run(net,f'{pre}pluck_d{d}_t{t}_a{a}',pluck(a),pot(d/10),t/10,0.1)

@@ -53,9 +53,10 @@ private:
     float g4_ = 0, spare_ = 0;                         // C4, and what the table's conductance has more than this drive's
     float g3_ = 0, g6_ = 0, r6_ = 0, pot_ = 0, share_ = 0, toPlus_ = 0, toMinus_ = 0, node_ = 0, entry_ = 0;
     float g7_ = 0, feed_ = 0;                          // C7 and the tone op amp's feedback
+    float out_ = 1, backOut_ = 0;                      // the output's high-pass
 
     // One state per capacitor, and the feedback's last voltage
-    float s1_ = 0, s2_ = 0, z5_ = 0, s4_ = 0, s3_ = 0, z6_ = 0, s7_ = 0, volts_ = 0;
+    float s1_ = 0, s2_ = 0, z5_ = 0, s4_ = 0, s3_ = 0, z6_ = 0, s7_ = 0, sOut_ = 0, volts_ = 0;
 
     HalfBand<5> up_{kHalfBandSteep}, down_{kHalfBandSteep}, clean_{kHalfBandSteep};
     CurveTable<512> feedback_;  // its voltage at drive 0 against the current sent into it

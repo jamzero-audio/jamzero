@@ -21,3 +21,6 @@ ui-sim-*.png
 
 # Release packaging
 /dist/
+
+# API keys
+.env

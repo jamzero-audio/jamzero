@@ -21,7 +21,9 @@
 <p align="center">
   <b>Download the app and the plugins:</b>
   <a href="https://github.com/jamzero-audio/jamzero/releases/latest/download/JamZero-macos.zip">Mac</a> /
-  <a href="https://github.com/jamzero-audio/jamzero/releases/latest/download/JamZero-windows.zip">Windows</a>
+  <a href="https://github.com/jamzero-audio/jamzero/releases/latest/download/JamZero-windows.zip">Windows</a> /
+  <a href="https://github.com/jamzero-audio/jamzero/releases/latest/download/JamZero-linux-amd64.deb">Linux (.deb, app only)</a> /
+  <a href="https://github.com/jamzero-audio/jamzero/releases/latest/download/JamZero-linux-arm64.deb">Linux ARM</a>
 </p>
 
 ---

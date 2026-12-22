@@ -258,10 +258,11 @@ const EffectInfo kStages[static_cast<int>(dsp::StageType::Count)] = {
     {"big_fuzz", "Big fuzz", true, EffectNeeds::Nothing, 3,
      {{"Sustain", "", 0.0f, 10.0f, 0.1f, "sustain", 6.0f}, {"Tone", "", 0.0f, 10.0f, 0.1f, "tone", 5.0f}, {"Volume", "", 0.0f, 10.0f, 0.1f, "volume", 3.0f}}},
     // Order of dsp::RoundFuzzEffect::Param
-    {"round_fuzz", "Round fuzz", true, EffectNeeds::Nothing, 3,
+    {"round_fuzz", "Round fuzz", true, EffectNeeds::Nothing, 4,
      {{"Fuzz", "", 0.0f, 10.0f, 0.1f, "fuzz", 8.0f},
       {"Volume", "", 0.0f, 10.0f, 0.1f, "volume", 5.0f},
-      {"Transistors", "", 0.0f, 1.0f, 1.0f, "transistors", 0.0f, kTransistorLabels}}},
+      {"Transistors", "", 0.0f, 1.0f, 1.0f, "transistors", 0.0f, kTransistorLabels},
+      {"Bias", "", 0.0f, 10.0f, 0.1f, "bias", 5.0f}}},
     // Order of dsp::DelayEffect::CrystalParam; its reverse is the share of the crystal in the echoes
     {"delay_crystal", "Crystal delay", true, EffectNeeds::Nothing, 20,
      {{"Note", "", 0.0f, 10.0f, 1.0f, "note", 0.0f, kNoteLabels},

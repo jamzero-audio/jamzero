@@ -869,6 +869,10 @@ edges. Before the parts below changed, the levels of three bands from 40 Hz to 1
 220 Hz: 15 dB at fuzz 0, 41 to 43 dB at fuzz 10. Strongest alias of a 2.5 kHz tone at full fuzz: -31 to -38 dB. Default settings, a note at a
 peak of 0.25 of full scale and at 0.05: 0.2 and 13 dB louder with germanium, 3 and 15.5 dB with silicon. Not listened to.
 
+Bias (R3), against ngspice at fuzz 6, 0.05 V: germanium -47.1 dB at 0 and -41.5 at 10, silicon -43.0 and -35.3. Jumping from one end to the other under a
+110 Hz tone, the largest step between two samples is 0.011 (0.010 with the bias still) and 0.044 (0.040). On the host a bias that never stops moving costs up
+to a quarter more than a still one; not measured on the board. The state is 63 KB.
+
 Against real pedals (host, 2026-12-22): NAM captures from TONE3000 that say their input level: two silicon clones by the same builder (tones 29347,
 "S", and 29887 with BC109C, "B", fuzz not marked) and a germanium one with AC128 and a bias knob (96791, "G", nine captures, four used). They were made without a
 pickup, so the comparison ran on a solver of the same circuit with every part free (-64 to -69 dB from ngspice but for the square waves), not on the effect

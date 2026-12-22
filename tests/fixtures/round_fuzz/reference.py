@@ -34,14 +34,14 @@ quit
 .end
 '''
 # The small capacitances are there for ngspice to converge with the pickup in front; the germanium pair is PNP (the battery is upside down), the silicon one NPN
-KINDS={'ge':(-9,'.model Q1M PNP(Is=100n Bf=80 Br=20 Cje=10p Cjc=2p)\n.model Q2M PNP(Is=100n Bf=120 Br=20 Cje=10p Cjc=2p)','8.2k'),'si':(9,'.model Q1M NPN(Is=10f Bf=300 Br=2 Cje=10p Cjc=2p)\n.model Q2M NPN(Is=10f Bf=300 Br=2 Cje=10p Cjc=2p)','5.6k')}
+KINDS={'ge':(-9,'.model Q1M PNP(Is=100n Bf=80 Br=20 Cje=10p Cjc=2p)\n.model Q2M PNP(Is=100n Bf=120 Br=20 Cje=10p Cjc=2p)',8200),'si':(9,'.model Q1M NPN(Is=10f Bf=300 Br=2 Cje=10p Cjc=2p)\n.model Q2M NPN(Is=10f Bf=300 Br=2 Cje=10p Cjc=2p)',5600)}
 # From 384 to 48 kHz without aliases: the edges of the output are steeper than a sample
 def decimate(v):
     n=np.arange(-512,513); h=np.sinc(n*2*21500/384000)*np.kaiser(1025,9); h/=h.sum()
     return np.convolve(np.concatenate([np.full(512,v[0]),v,np.full(512,v[-1])]),h,'valid')[::8]
-def run(name,src,g,kind,stop=0.25,maxstep=1.5e-6,op='',extra=''):
+def run(name,src,g,kind,stop=0.25,maxstep=1.5e-6,op='',extra='',bias=5):
     f=f'{out}/{name}'
-    open(f+'.cir','w').write(NET.format(src=src,g=g,supply=KINDS[kind][0],models=KINDS[kind][1],r3=KINDS[kind][2],step=1/384000,stop=stop,maxstep=maxstep,op=op,extra=extra,f=f+'.dat'))
+    open(f+'.cir','w').write(NET.format(src=src,g=g,supply=KINDS[kind][0],models=KINDS[kind][1],r3=KINDS[kind][2]*math.exp(.12*(bias-5)),step=1/384000,stop=stop,maxstep=maxstep,op=op,extra=extra,f=f+'.dat'))
     r=subprocess.run(['ngspice','-b',f+'.cir'],capture_output=True,text=True)
     d=np.loadtxt(f+'.dat'); x=np.stack([decimate(d[:,1]),decimate(d[:,3])]).astype('<f4')
     tt=d[:,0]
@@ -55,3 +55,4 @@ def pluck(a,hz=110):  # a note: harmonics that fall as 1/n and die faster higher
 if __name__=='__main__':
     for kind in KINDS:
         for g,a in ((0.0,0.1),(0.6,0.05),(1.0,0.3)): run(f'{kind}_f{g}_a{a}',pluck(a),g,kind,0.1)
+        for bias in (0,10): run(f'{kind}_b{bias}',pluck(0.05),0.6,kind,0.1,bias=bias)

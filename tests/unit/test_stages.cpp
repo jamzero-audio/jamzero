@@ -2563,8 +2563,9 @@ TEST_CASE("the Big Fuzz plays the same at any block size, glides its knobs, rest
 
 namespace {
 
-std::vector<float> roundFuzz(const std::vector<float>& in, const dsp::StageParams& params, uint32_t blockSize = kBlock) {
+std::vector<float> roundFuzz(const std::vector<float>& in, dsp::StageParams params, uint32_t blockSize = kBlock, float bias = 5.0f) {
     dsp::RoundFuzzEffect fx;
+    params[dsp::RoundFuzzEffect::kBias] = bias;
     return runStereo(fx, in, params, blockSize).first;
 }
 
@@ -2581,6 +2582,47 @@ TEST_CASE("the Round Fuzz follows a simulation of its whole circuit and the pick
             MESSAGE(name << ": error " << error << " dB");
             CHECK(error < run.limit);
         }
+    }
+}
+
+TEST_CASE("the Round Fuzz's bias follows the circuit, and moves without a click or an allocation") {
+    for (float kind : {0.0f, 1.0f}) {
+        for (float bias : {0.0f, 10.0f}) {
+            const std::string name = std::string(kind > 0 ? "si_b" : "ge_b") + (bias > 0 ? "10" : "0");
+            // The bias takes 0.29 s from the middle to an end: it does during the silence
+            const double error = circuitErrorDb(std::string(JAMZERO_ROUND_FUZZ_FIXTURE_DIR) + "/" + name + ".f32", dsp::RoundFuzzEffect::kVoltsFullScale,
+                                                dsp::RoundFuzzEffect::kVoltsFullScale, [&](const std::vector<float>& in) {
+                                                    std::vector<float> late(kRate / 2, 0.0f);
+                                                    late.insert(late.end(), in.begin(), in.end());
+                                                    const auto out = roundFuzz(late, {6.0f, 10.0f, kind}, kBlock, bias);
+                                                    for (size_t i = 0; i < kRate / 2; ++i) REQUIRE(out[i] == 0.0f);
+                                                    return std::vector<float>(out.begin() + kRate / 2, out.end());
+                                                });
+            MESSAGE(name << ": error " << error << " dB");
+            CHECK(error < -33.0);
+        }
+
+        const auto tone = sine(110.0, 2.0, 0.05);
+        const auto largest = [](const std::vector<float>& y) {
+            float worst = 0.0f;
+            for (size_t i = 1; i < y.size(); ++i) worst = std::max(worst, std::fabs(y[i] - y[i - 1]));
+            return worst;
+        };
+        const float steady = std::max({largest(roundFuzz(tone, {6.0f, 10.0f, kind}, kBlock, 0.0f)), largest(roundFuzz(tone, {6.0f, 10.0f, kind})),
+                                       largest(roundFuzz(tone, {6.0f, 10.0f, kind}, kBlock, 10.0f))});
+        dsp::RoundFuzzEffect fx;
+        fx.prepare(kRate, kBlock);
+        std::vector<float> moved(tone);
+        testkit::AllocGuard guard;
+        for (size_t offset = 0; offset + kBlock <= moved.size(); offset += kBlock) {
+            float* chans[1] = {moved.data() + offset};
+            AudioBlock io{chans, 1, kBlock, offset};
+            fx.process(io, io, {6.0f, 10.0f, kind, (offset / 25600) % 2 == 0 ? 10.0f : 0.0f});
+        }
+        const auto allocations = guard.allocations();
+        CHECK(allocations == 0);
+        MESSAGE("largest step: " << steady << " steady, " << largest(moved) << " while the bias jumps from one end to the other");
+        CHECK(largest(moved) < 1.5f * steady);
     }
 }
 
@@ -2633,7 +2675,7 @@ TEST_CASE("the Round Fuzz plays the same at any block size, glides its knobs, re
         for (uint32_t i = 0; i < kBlock; ++i) block[i] = tone[offset + i];
         float* chans[1] = {block};
         AudioBlock io{chans, 1, kBlock, offset};
-        fx.process(io, io, {(offset / 4800) % 2 == 0 ? 10.0f : 0.0f, 10.0f, (offset / 19200) % 2 == 0 ? 0.0f : 1.0f});
+        fx.process(io, io, {(offset / 4800) % 2 == 0 ? 10.0f : 0.0f, 10.0f, (offset / 19200) % 2 == 0 ? 0.0f : 1.0f, 5.0f});
         for (float y : block) {
             REQUIRE(std::isfinite(y));
             worst = std::max(worst, std::fabs(y - last));

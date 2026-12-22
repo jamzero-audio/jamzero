@@ -827,8 +827,8 @@ One firmware; the mode is configuration (it selects the audio graph, controls an
   - ASSUMED: the transistors (Is 1e-14, gain 590) and diodes are the usual models, the volume pot is linear; the booster saturates 0.6 V from
     base to collector; the output stage is linear. Left out: the transistors' own capacitances and noise. No listening test. It brings up whatever is quiet, noise included: keep the noise reduction on.
   - Checked against ngspice: `tests/fixtures/big_fuzz/reference.py`, `test_stages`. Cost on the P4: 17.5% of a block.
-- Round Fuzz (`RoundFuzzEffect`, `StageType::RoundFuzz`, key `round_fuzz`, category Drive): Fuzz and Volume (0..10), Transistors in More settings (Germanium,
-  the default, or Silicon): the two-transistor fuzz in a round case, after its published schematic. The whole circuit and the guitar's
+- Round Fuzz (`RoundFuzzEffect`, `StageType::RoundFuzz`, key `round_fuzz`, category Drive): Fuzz and Volume (0..10), Transistors (Germanium,
+  the default, or Silicon) and Bias (0..10) in More settings: the two-transistor fuzz in a round case, after its published schematic. The whole circuit and the guitar's
   pickup in front of it, which its low input loads (the treble goes down, as with the pedal).
   - At twice the rate, around the quiescent point solved in `prepare` (silence is exactly zero). One equation for the loop of the two transistors, from
     tables of each with its collector resistor (when the first saturates the second is off, so one variable is enough), solved by Newton steps
@@ -836,6 +836,9 @@ One firmware; the mode is configuration (it selects the audio graph, controls an
     transistors fades the sound out and back.
   - From NAM captures of four real pedals, two silicon and two germanium (`doc/MEASUREMENTS.md`): C1 is 1 uF (2.2 on the schematic), and R3 5.6 kohm with the silicon
     pair (8.2 there, kept for the germanium one, whose real values go from 8 to 15): builders trim it to their transistors.
+  - Bias is that R3: 5 (the default) is the values above, a unit is 12.7% (4.5 to 15 kohm in germanium, 3.1 to 10.2 in silicon); lower is louder (0.60 V at 0, 0.22 at 10 in germanium, fuzz 6).
+    The tables of the second transistor are made again on the audio thread, one point every 16 samples into a spare set, then faded in over 10 ms inside the equation
+    (only at the output it clicked), at most 2 units at a time: 0.1 s for a small move, half a second from one end to the other.
   - ASSUMED: a single coil pickup (7 kohm, 2.5 H); the transistors (germanium: Is 1e-7, gains 80 and 120; silicon: Is 1e-14, gain 300); linear pots.
     Left out: their capacitances, the germanium's drift with temperature. The guitar's volume knob only lowers the level here: on the pedal it
     also adds resistance in front of the input, which cleans the sound more. Best as the first effect. No listening test.

@@ -18,19 +18,24 @@ public:
     // `curve(x)` gives the value and the slope; not for the audio thread
     template <typename Curve>
     void fill(float range, Curve curve) {
-        perUnit_ = static_cast<float>(N / 2) / range;
-        const auto point = [&](size_t i) {
-            const Point p = curve((static_cast<float>(i) - static_cast<float>(N / 2)) / perUnit_);
-            return Point{p.y, p.slope / perUnit_};
-        };
-        Point p = point(0);
+        setRange(range);
+        Point p = curve(place(0));
         for (size_t i = 0; i < N; ++i) {
-            const Point q = point(i + 1);
-            const float rise = q.y - p.y;
-            pieces_[i] = {p.y, p.slope, 3.0f * rise - 2.0f * p.slope - q.slope, p.slope + q.slope - 2.0f * rise};
+            const Point q = curve(place(i + 1));
+            setPiece(i, p, q);
             p = q;
         }
-        end_ = p;
+    }
+
+    // The same one piece at a time: the range, then every piece from the curve at place(i) and place(i + 1)
+    void setRange(float range) noexcept { perUnit_ = static_cast<float>(N / 2) / range; }
+    float place(size_t i) const noexcept { return (static_cast<float>(i) - static_cast<float>(N / 2)) / perUnit_; }
+    void setPiece(size_t i, Point p, Point q) noexcept {
+        p.slope /= perUnit_;
+        q.slope /= perUnit_;
+        const float rise = q.y - p.y;
+        pieces_[i] = {p.y, p.slope, 3.0f * rise - 2.0f * p.slope - q.slope, p.slope + q.slope - 2.0f * rise};
+        if (i + 1 == N) end_ = q;
     }
 
     // Value and slope at x

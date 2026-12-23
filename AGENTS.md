@@ -1324,7 +1324,7 @@ not run: no Rosetta on the development Mac).
   Node tests; `make web-demo` serves `platforms/web/package/demo` (the screens, the audio input or a looped DI file, Download
   preset) on http://localhost:8080/demo/ with `PACKAGE` (default `packages/pedal`). The amp profiles of `packages/pedal` are not
   under the MIT license (see Default amps): the npm package carries no package; publishing one on a site is the owner's call.
-- Publishing: not on npm yet. `make web`, then `npm publish` in `platforms/web/package` (public, version in its `package.json`; the
+- Publishing: not on npm yet. `make web`, then `npm publish` in `platforms/web/package` (public; its version is JamZero's, checked by the build: raise both together; the
   wasm is built before, npm does not build it). The archive holds `dist/`, `bin/`, the MIT license and the notices of the libraries
   in the binary (`THIRD_PARTY_NOTICES.txt`, from `cmake/Notices.cmake`): 1.6 MB; a page downloads 0.6 MB of wasm once compressed.
 - Cost (`doc/MEASUREMENTS.md`, Web): 1.25% of a core for a FIR amp preset in WebAssembly, measured in Node.js on Apple silicon.
@@ -1524,7 +1524,7 @@ cd platforms/esp32p4 && ./run_emu.sh   # builds, runs in the emulator, prints JA
 - Partitions (`partitions.csv`): two firmware slots, each with its package (presets and amps), in the first 16 MB. The table and
   the bootloader cannot be changed by an update. `CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE`: an updated firmware that resets before
   two live status periods with audio gives way to the previous one (`confirmFirmware`).
-- A release: raise `project(jamzero VERSION ...)` and push the tag `v<version>`: GitHub builds the firmware and
+- A release (steps in `.claude/skills/release/SKILL.md`): raise `project(jamzero VERSION ...)` and push the tag `v<version>`: GitHub builds the firmware and
   publishes it; `jamzero-pedal-usb.bin` is the whole flash for a first installation. The app's zips are
   published without a version in their names (`JamZero-macos.zip`, `JamZero-windows.zip`), so `releases/latest/download/` links stay true.
 

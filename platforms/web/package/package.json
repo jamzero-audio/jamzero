@@ -1,6 +1,6 @@
 {
   "name": "@jamzero/engine",
-  "version": "0.1.0",
+  "version": "0.4.1",
   "description": "The JamZero pedal in a web page or Node.js: the same guitar chain, presets and control protocol, in WebAssembly",
   "license": "MIT",
   "type": "module",

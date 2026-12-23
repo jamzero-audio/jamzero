@@ -1,11 +1,18 @@
 // Builds dist/: the library (tsc, ES modules and types), the AudioWorklet processor as one file (esbuild), the wasm module
 import { execFileSync } from "node:child_process";
-import { copyFileSync, existsSync, mkdirSync, rmSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, readFileSync, rmSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { build } from "esbuild";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
+// The package has the version of JamZero (project(jamzero VERSION ...))
+const version = JSON.parse(readFileSync(join(root, "package.json"), "utf8")).version;
+const jamzero = /^project\(jamzero VERSION ([\d.]+)/m.exec(readFileSync(join(root, "..", "..", "..", "CMakeLists.txt"), "utf8"))?.[1];
+if (version !== jamzero) {
+  console.error(`package.json is at ${version} and JamZero at ${jamzero}: run npm version ${jamzero} --no-git-tag-version`);
+  process.exit(1);
+}
 const wasm = join(root, "wasm", "jamzero.wasm");
 if (!existsSync(wasm)) {
   console.error("wasm/jamzero.wasm is missing: build it first (make web, or emcmake cmake --preset wasm && cmake --build --preset wasm)");

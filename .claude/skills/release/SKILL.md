@@ -8,8 +8,8 @@ description: Release a new version of JamZero - the app, the plugins, the pedal'
 One version number for everything: `project(jamzero VERSION X.Y.Z)` in `CMakeLists.txt`, the tag `vX.Y.Z`, and
 `platforms/web/package/package.json`. The build of the package stops when they differ.
 
-A pushed tag and a version on npm are public, and a version on npm can never be replaced. Ask the user before step 4
-(push and tag) and leave the publishing of step 5 to them. Stop at the first failure and show it.
+A pushed tag and a version on npm are public, and a version on npm can never be replaced. Ask the user before step 4:
+the tag publishes both GitHub's release and npm's. Stop at the first failure and show it.
 
 ## 1. Look at the state
 
@@ -38,18 +38,19 @@ A pushed tag and a version on npm are public, and a version on npm can never be 
 
 - Commit "Version X.Y.Z: <what it brings, in a few words>", then ask the user before pushing.
 - `git push origin main`, then `git tag vX.Y.Z && git push origin vX.Y.Z`. The release workflow waits for the CI of that
-  commit, builds everything and publishes the release: the pedals and the apps offer it from then on.
+  commit, builds everything and publishes the release (the pedals and the apps offer it from then on), then the npm package.
 - Follow it on https://github.com/jamzero-audio/jamzero/actions and check that the release has its files, under these names:
   `JamZero-macos.zip`, `JamZero-windows.zip`, `JamZero-linux-amd64.deb`, `JamZero-linux-arm64.deb`,
   `jamzero-pedal-firmware.bin`, `jamzero-pedal-package.bin`, `jamzero-pedal-usb.bin`.
 
 ## 5. npm: @jamzero/engine
 
-- After the GitHub release succeeded, so that a failed release does not use up the number on npm.
-- `npm whoami`: if it fails, the user runs `npm login`.
-- npm asks for two-factor authentication, which only the user can give. Hand them the command with the full path of the
-  archive tested in step 3: `npm publish <path>/jamzero-engine-X.Y.Z.tgz --access public`.
-- Check that `npm view @jamzero/engine@X.Y.Z dist.shasum` equals `shasum` of that archive. npm may take a minute to show it.
+- The same workflow publishes it once the GitHub release is out, without a token: npm trusts `release.yml` of this
+  repository (trusted publishing, OIDC). Nothing to run.
+- Check that `npm view @jamzero/engine version` is X.Y.Z. npm validates a version for a few minutes before showing it.
+- If the npm job alone failed, run that job again: the GitHub release stays. `npm trust list @jamzero/engine` shows what npm
+  trusts (the user runs it: two-factor authentication). By hand, as a last resort and by the user:
+  `npm publish <path>/jamzero-engine-X.Y.Z.tgz --access public` with the archive of step 3.
 
 ## 6. The website
 

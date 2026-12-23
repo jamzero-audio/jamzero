@@ -183,3 +183,17 @@ jobs:
           . "$IDF_PATH/export.sh"
           idf.py build
           ccache --show-stats
+
+  web:
+    name: WebAssembly and the npm package
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: emscripten-core/setup-emsdk@v16
+        with:
+          version: 4.0.6
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Build and test
+        run: make web

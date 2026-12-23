@@ -1,0 +1,44 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>jamzero screens</title></head>
+<body style="margin:0">
+<canvas id="screen" style="width:640px;height:480px"></canvas>
+<script type="module">
+// The pedal's screens in this browser: draws, takes taps, and the playing node follows (test/browser/run.mjs collects the result)
+import { createJamZero, fetchPack } from "../../dist/index.js";
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const canvas = document.getElementById("screen");
+const shots = {};
+const shot = (name) => (shots[name] = canvas.toDataURL("image/png"));
+// A tap at screen pixels (the canvas is shown at its own size)
+const tap = async (x, y) => {
+  const r = canvas.getBoundingClientRect();
+  const at = { clientX: r.left + x, clientY: r.top + y, pointerId: 1, button: 0, bubbles: true };
+  canvas.dispatchEvent(new PointerEvent("pointerdown", at));
+  await sleep(80);
+  canvas.dispatchEvent(new PointerEvent("pointerup", at));
+  await sleep(400);
+};
+try {
+  const context = new AudioContext({ sampleRate: 48000 });
+  const jz = await createJamZero(context, { package: await fetchPack("/package.jzpk"), ui: { canvas } });
+  await sleep(800);
+  shot("home");
+  const params = new URLSearchParams(location.search);
+  for (const step of (params.get("taps") ?? "").split(";").filter(Boolean)) {
+    const [x, y] = step.split(",").map(Number);
+    await tap(x, y);
+  }
+  await sleep(500);
+  shot("after");
+  // Asked of the playing node itself, not the page's replica
+  const playing = await new Promise((resolve) => {
+    const id = 1e9;
+    jz.node.port.addEventListener("message", (e) => e.data.type === "result" && e.data.id === id && resolve(e.data.value));
+    jz.node.port.postMessage({ type: "call", id, op: "exportPreset" });
+  });
+  await fetch("/result", { method: "POST", body: JSON.stringify({ ok: true, screen: jz.client.state.preset, playing: JSON.parse(playing).id, playingGain: JSON.parse(playing).model?.knobs?.gain, shots }) });
+} catch (e) {
+  await fetch("/result", { method: "POST", body: JSON.stringify({ ok: false, error: String(e && e.stack || e) }) });
+}
+</script>
+</body></html>

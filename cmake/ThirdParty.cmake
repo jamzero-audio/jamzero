@@ -78,6 +78,19 @@ if(JAMZERO_SANITIZE AND CMAKE_CXX_COMPILER_ID MATCHES "Clang|GNU")
         endif()
     endforeach()
 endif()
+# AoO takes Emscripten for Linux and asks for -pthread, which makes the WebAssembly node a shared-memory module (a page would
+# need cross-origin isolation to load it); the web node runs on one thread, and no AoO thread is started without its client
+if(EMSCRIPTEN)
+    foreach(_target aoo_common aoo)
+        foreach(_property INTERFACE_COMPILE_OPTIONS COMPILE_OPTIONS LINK_LIBRARIES INTERFACE_LINK_LIBRARIES)
+            get_target_property(_values ${_target} ${_property})
+            if(_values)
+                list(FILTER _values EXCLUDE REGEX "pthread")  # also $<LINK_ONLY:-pthread>, how a static library passes it on
+                set_target_properties(${_target} PROPERTIES ${_property} "${_values}")
+            endif()
+        endforeach()
+    endforeach()
+endif()
 
 # Header-only third-party libraries
 add_library(jamzero_doctest INTERFACE)

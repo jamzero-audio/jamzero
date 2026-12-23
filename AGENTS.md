@@ -449,6 +449,7 @@ One firmware; the mode is configuration (it selects the audio graph, controls an
   `jamzero::desktop` = the standalone node (RtAudio duplex device, UDP network thread, service thread); `desktop_window` = the window loop (Pugl + OpenGL, vendored in `third_party/pugl`, no system dependency).
 - `platforms/esp32p4/`: ESP-IDF project (platform layer only; the portable libs are pulled in by its CMake).
 - `platforms/plugin/`: the CLAP / VST3 / AU plugin (see Plugin).
+- `platforms/web/`: the WebAssembly node and its TypeScript package `@jamzero/engine` (see Web).
 - `apps/`: `node_sim` (scenario simulator), `ui_sim` (touchscreen UI controlling a simulated node), `desktop` (`jamzero`: the standalone node), `udp_peer` (remote node process, the room peers of `run_emu.sh`).
 - `tests/`: `unit`, `integration`, `scenarios` (JSON for the simulator), `fixtures`.
 - `third_party/`: AoO (develop branch), LVGL, etc. Do not edit. The changes AoO needs are `third_party/patches/aoo/*.patch`,
@@ -1173,10 +1174,10 @@ Real audio in `ui-sim` (window mode only, RtAudio duplex device like `jamzero`):
   have unrealistic capture timing and say nothing about hardware.
 
 
-CI and releases: `.github/workflows/ci.yml` (the host suite on macOS, the asan suite on Linux with clang and libc++, the Windows plugin and its tests, ESP32-P4 firmware build in `espressif/idf:v6.1`) on every push to
+CI and releases: `.github/workflows/ci.yml` (the host suite on macOS, the asan suite on Linux with clang and libc++, the Windows plugin and its tests, the npm package (`make web`), ESP32-P4 firmware build in `espressif/idf:v6.1`) on every push to
 `main` and pull request, unless only documentation changed; `.github/workflows/release.yml` on a `v*` tag that must equal `project(jamzero VERSION ...)`: it runs no test itself but publishes only once the CI passed on the tagged commit (push `main` with the tag, or before), the
 `release` preset (universal arm64 + x86_64, macOS 12+, no tests), `tools/package_macos.sh` (app, CLAP, VST3, AU and INSTALL.txt in one zip;
-signed and notarized only when the repository secrets exist), the Windows app and plugins in another zip (`tools/package_windows.ps1`, not signed), the Linux app as `JamZero-linux-amd64.deb` and `-arm64.deb`, the pedal's firmware, then a GitHub release. The app's icons are `apps/desktop/macos/JamZero.icns` and `apps/desktop/windows/JamZero.ico`: the logo on a red rounded square, its three
+signed and notarized only when the repository secrets exist), the Windows app and plugins in another zip (`tools/package_windows.ps1`, not signed), the Linux app as `JamZero-linux-amd64.deb` and `-arm64.deb`, the pedal's firmware, then a GitHub release and the npm package. The app's icons are `apps/desktop/macos/JamZero.icns` and `apps/desktop/windows/JamZero.ico`: the logo on a red rounded square, its three
 bars alone at 16 and 32 pixels. On macOS the standalone is `JamZero.app` (Info.plist
 with the microphone text in `apps/desktop/macos/`, audio-input entitlement for the hardened runtime); the plugin's version comes from
 `PROJECT_VERSION`. Not verified: a run on GitHub (the repository has no remote yet), signing (no certificate), the Intel slice (built,
@@ -1263,6 +1264,71 @@ not run: no Rosetta on the development Mac).
   unsupported rate). Checked on macOS: `auval -v aufx JzGt JmZr` succeeds; Steinberg's VST3 validator (built from the SDK's hosting examples)
   passes 47/47; the editor shows and resizes inside a throw-away Cocoa CLAP host. Not checked: clap-validator, a real DAW session, Windows (see
   Desktop standalone node), code signing and notarization.
+
+## Web (WebAssembly and the TypeScript package)
+
+- Goal: try the pedal, its presets and effects in a web page, and download a preset, from a site or an app that imports the
+  npm package `@jamzero/engine` (`platforms/web/package`). Not a fourth product of its own; no room (below).
+- `platforms/web` (Emscripten only, preset `wasm`, run through `emcmake`): two standalone modules, no Emscripten JavaScript,
+  the package instantiates them with 8 WASI imports (`src/wasi.ts`), so one file loads in a page, a worker, an AudioWorklet and
+  Node.js. `jamzero.wasm` (1.5 MB): the node (`WebNode`: `NodeHost`, `NodeController`, `control::Session` over a
+  `MemoryFileSource` package; `rooms` off, a transport that drops everything). `jamzero-ui.wasm` (2.5 MB): the same plus the
+  pedal's screens (`libs/ui`). C interface `jz_*` (`src/web_node.cpp`, `src/web_ui.cpp`); the TypeScript speaks the control
+  protocol's JSON-RPC to it, so commands, statuses and the state are the pedal's. Native WebAssembly exceptions
+  (`-fwasm-exceptions`), SIMD (`-msimd128`), no threads: AoO's `-pthread` is filtered out in `cmake/ThirdParty.cmake` (a
+  shared-memory module would need a cross-origin isolated page).
+- One thread: the AudioWorklet (`src/worklet.ts`, bundled alone into `dist/jamzero-worklet.js`) runs the audio per render
+  quantum (128 frames: two blocks), the service every 2 quanta and the notifications every 4, and the page's commands between
+  quanta. A command that loads a model runs on the audio thread (a short gap under the node's fade). The AudioContext must
+  run at the package's rate (48 kHz: `new AudioContext({ sampleRate: 48000 })`); no rate converter in the page.
+- API (`src/index.ts`): `createJamZero(context, { package, ui? })` (an AudioWorkletNode, one input mixed to mono, a stereo
+  output, and a `JamZeroClient`), `createOfflineEngine({ wasm, package })` (same thread: renders a recording through the chain
+  faster than real time, also in Node.js), the client's methods one per protocol method (`selectPreset`, `setParam("amp.gain",
+  7)`, `setEffectType("post.1", "reverb")`, ...), `exportPreset()` (the edited preset, unsaved edits included, in the preset
+  file format), `downloadPreset()`, the files of the package in memory (`listFiles`, `readFile`, `addFiles`). Saved presets
+  and recordings live in memory: the page keeps them if it wants (IndexedDB). A package is one file for a site: `jamzero-pack
+  <folder> <file.jzpk>` ("JZPK", a JSON index and the bytes), read by `fetchPack`.
+- Headless, a play button on a page (`src/player.ts`, `PresetPlayer`): `new PresetPlayer({ library: "/jamzero/" })`, then
+  `play({ preset, source })` from a click. The preset is a preset file (its object, a path of the library or a URL), the source a
+  dry recording (URL, bytes, `AudioBuffer`), a live `MediaStream` or an `AudioNode`. `pause`, `resume`, `stop`, `volume`, `position`,
+  `duration`, `on("change")`, `dispose`; `jamzero.client` edits what plays. No `config.json` and no package: nothing is
+  downloaded before the first play, then only the files the preset names, once each, from the library folder. A new `play` replaces
+  the one before, even while it loads. After a stop what rings fades out (time constant 0.7 s, ASSUMED: the Fuzz Maker can whistle for good without a guitar), and the player's own AudioContext sleeps 6 s later. The
+  `sequence` of a preset is left out: its song is not played, the sequencers run their own pattern.
+  - `load(preset)` prepares without playing, `openScreen({ canvas })` shows the pedal's screens on what is loaded, edits included (they can come
+    and go while it plays; `start: "effects"` opens them on the chain; `responsive: true` lays them out for the canvas
+    as the desktop window does, in the display's own pixels, with the wheel), and `play({ source })` without a preset plays it as it was tuned there.
+  - A live guitar: `openGuitar({ id })` (`src/input.ts`: the browser's voice processing off), `guitarInputs()`, `play({ source: stream, channel })`
+    (one input of the interface; the mean of the first two otherwise), `inputGainDb`, `inputPeak`, `outputLatency` (what the browser says of
+    the way out; the way in is not known). Tested with a fake interface only.
+  - Below it: `client.loadPreset(preset, files)` (`jz_load_preset`, `NodeController::openPreset`) adds a preset file to the package's list,
+    or replaces the one with its id, and chooses it: a revert brings it back. It rejects with the node's reason and the sound stays.
+    `createJamZero` and `createOfflineEngine` without a `package` start on an empty one (`emptyPackage`).
+  - A site built with Vite or Nuxt: `new URL("./jamzero.wasm", import.meta.url)` stays a whole literal in the sources (bundlers look for
+    it); the development server needs `optimizeDeps: { exclude: ["@jamzero/engine"] }` (checked in Nuxt 4, development and production).
+- The pedal's screens (`ui: { canvas }`): `jamzero-ui.wasm` on the page's thread draws them (LVGL, 640 x 480) into the canvas,
+  pointer events as touches. The screens need each command's status at once, which the AudioWorklet cannot give: the page
+  runs a replica of the node (same package, no audio) that executes every command first (the screen's and the client's), then
+  the same request goes to the node that plays, by identifier (`control::encodeCommand`). The replica is the controller of
+  record; the tuner, the player, the recorder and the health come from the playing node (`jz_ui_feed`). A command the playing
+  node refuses after the replica took it is logged (they no longer agree). Memory: the package and its models twice.
+- No rooms in a browser (decided 2026-12-15): a page has no UDP, no broadcast and no hole punching; reaching the pedals would
+  need the audio through a server (a WebTransport to UDP gateway in jamzero-relay) or WebRTC on the P4. AoO is still linked
+  (`AudioNode` is built around `AooSession`) but never started; taking it out needs the network part of `AudioNode` split off.
+- Tests: `npm test` in the package (Node.js: the 17 default presets sound, an edit and its export, a clone read back, a
+  refusal); `npm run test:browser -- <pack> <page> <browser> [flags]` (`test/browser/run.mjs` serves the package and collects
+  what the page posts): `player.html` (the headless player on the files of `packages/pedal`: two clicks in a row, pause, end, live source, missing file), `smoke.html` (sound out, a preset, a stage, the export) and `screen.html?taps=x,y;...` (screenshots of
+  the screens; taps choose a preset and move the amp's gain, and the playing node is asked what it plays). Checked in headless
+  Chrome 159 and Firefox 159 on macOS. Not checked: Safari, a phone, a real browser's audio latency, a long session.
+- `make web` (Emscripten: `brew install emscripten`; Node.js 20 or newer) builds both modules and the package and runs the
+  Node tests; `make web-demo` serves `platforms/web/package/demo` (the screens, the audio input or a looped DI file, Download
+  preset) on http://localhost:8080/demo/ with `PACKAGE` (default `packages/pedal`). The amp profiles of `packages/pedal` are not
+  under the MIT license (see Default amps): the npm package carries no package; publishing one on a site is the owner's call.
+- Publishing: on npm since 0.4.1. Its version is JamZero's, checked by the build: raise both together. The release workflow
+  publishes it after the GitHub release, without a token (npm trusts `release.yml` of this repository, OIDC: renaming the file
+  breaks it; not run yet, 0.4.1 was published by hand). The CI builds and tests it (`web`). The archive holds `dist/`, `bin/`, the MIT license and the notices of the libraries
+  in the binary (`THIRD_PARTY_NOTICES.txt`, from `cmake/Notices.cmake`): 1.6 MB; a page downloads 0.6 MB of wasm once compressed.
+- Cost (`doc/MEASUREMENTS.md`, Web): 1.25% of a core for a FIR amp preset in WebAssembly, measured in Node.js on Apple silicon.
 
 ## UI
 
@@ -1459,7 +1525,7 @@ cd platforms/esp32p4 && ./run_emu.sh   # builds, runs in the emulator, prints JA
 - Partitions (`partitions.csv`): two firmware slots, each with its package (presets and amps), in the first 16 MB. The table and
   the bootloader cannot be changed by an update. `CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE`: an updated firmware that resets before
   two live status periods with audio gives way to the previous one (`confirmFirmware`).
-- A release: raise `project(jamzero VERSION ...)` and push the tag `v<version>`: GitHub builds the firmware and
+- A release (steps in `.claude/skills/release/SKILL.md`): raise `project(jamzero VERSION ...)` and push the tag `v<version>`: GitHub builds the firmware and
   publishes it; `jamzero-pedal-usb.bin` is the whole flash for a first installation. The app's zips are
   published without a version in their names (`JamZero-macos.zip`, `JamZero-windows.zip`), so `releases/latest/download/` links stay true.
 

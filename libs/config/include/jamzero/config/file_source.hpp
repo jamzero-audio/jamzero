@@ -127,6 +127,12 @@ public:
         const auto it = files_.find(path);
         return it == files_.end() ? nullptr : &it->second;
     }
+    // Every file held, sorted by path
+    std::vector<std::string> paths() const {
+        std::vector<std::string> out;
+        for (const auto& entry : files_) out.push_back(entry.first);
+        return out;
+    }
 
     bool fileSize(const std::string& path, uint64_t& size) override;
     bool read(const std::string& path, uint64_t maxBytes, std::vector<uint8_t>& out, std::string* error) override;

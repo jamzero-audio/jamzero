@@ -128,6 +128,9 @@ public:
     bool editedPreset(config::PresetDoc& out) const;
     // Puts an edited document back on the active preset (same id; the edits stay unsaved); false with a reason, nothing changed
     bool restoreEditedPreset(const config::PresetDoc& doc, std::string* error = nullptr);
+    // Adds a preset that comes from outside the package to its list (or replaces the one of the same id) and chooses it, without
+    // unsaved edits: a revert brings this document back. False with a reason, nothing changed. Its file is not written.
+    bool openPreset(const config::PresetDoc& doc, std::string* error = nullptr);
 
     bool hasConfiguration() const;
     domain::DeviceMode mode() const;

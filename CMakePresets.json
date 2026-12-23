@@ -63,6 +63,22 @@
         "CMAKE_CXX_COMPILER": "clang-cl",
         "CMAKE_MSVC_RUNTIME_LIBRARY": "MultiThreaded"
       }
+    },
+    {
+      "name": "wasm",
+      "displayName": "WebAssembly node for the TypeScript package (run through emcmake)",
+      "binaryDir": "${sourceDir}/build/${presetName}",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Release",
+        "JAMZERO_BUILD_SIM": "OFF",
+        "JAMZERO_BUILD_TESTS": "OFF",
+        "JAMZERO_BUILD_DESKTOP": "OFF",
+        "JAMZERO_BUILD_UI": "ON",
+        "JAMZERO_BUILD_PLUGIN": "OFF",
+        "JAMZERO_AOO_NET": "OFF",
+        "CMAKE_C_FLAGS": "-fwasm-exceptions -msimd128",
+        "CMAKE_CXX_FLAGS": "-fwasm-exceptions -msimd128"
+      }
     }
   ],
   "buildPresets": [
@@ -109,6 +125,15 @@
         "test_config",
         "test_authoring",
         "test_player"
+      ]
+    },
+    {
+      "name": "wasm",
+      "configurePreset": "wasm",
+      "jobs": 8,
+      "targets": [
+        "jamzero_web",
+        "jamzero_web_ui"
       ]
     }
   ],

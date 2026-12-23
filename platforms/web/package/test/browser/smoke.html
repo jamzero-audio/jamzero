@@ -1,0 +1,37 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>jamzero smoke</title></head>
+<body>
+<script type="module">
+// Runs the engine in this browser and posts what it saw to /result (test/browser/run.mjs serves the page and collects it)
+import { createJamZero, fetchPack } from "../../dist/index.js";
+const report = (r) => fetch("/result", { method: "POST", body: JSON.stringify(r) });
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+try {
+  const context = new AudioContext({ sampleRate: 48000 });
+  await context.resume();
+  const jz = await createJamZero(context, { package: await fetchPack("/package.jzpk") });
+  const tone = new OscillatorNode(context, { frequency: 110 });
+  const level = new GainNode(context, { gain: 0.2 });
+  const analyser = new AnalyserNode(context, { fftSize: 2048 });
+  tone.connect(level).connect(jz.node).connect(analyser).connect(context.destination);
+  tone.start();
+  const rms = async () => {
+    await sleep(600);
+    const x = new Float32Array(analyser.fftSize);
+    analyser.getFloatTimeDomainData(x);
+    return Math.sqrt(x.reduce((s, v) => s + v * v, 0) / x.length);
+  };
+  const first = await rms();
+  await jz.client.selectPreset("deez-d4-lead");
+  await jz.client.setEffectType("post.1", "reverb");
+  await jz.client.setParam("amp.gain", 8);
+  const second = await rms();
+  await sleep(300);
+  const preset = JSON.parse(await jz.client.exportPreset());
+  await report({ ok: true, userAgent: navigator.userAgent, first, second, preset: jz.client.state.preset, modified: jz.client.state.modified,
+                 exported: { id: preset.id, gain: preset.model.knobs.gain, post: preset.stages.post.map((s) => s.type) } });
+} catch (e) {
+  await report({ ok: false, error: String(e && e.stack || e) });
+}
+</script>
+</body></html>

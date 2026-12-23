@@ -1,5 +1,5 @@
 # Publishes a GitHub release when a version tag (v0.1.0) is pushed: the macOS app and plugins, universal, as one zip, the
-# Windows plugins as another, the Linux app as Debian packages, and the pedal's firmware. The pedals ask GitHub for the latest release and check its files with the SHA-256 GitHub gives for each:
+# Windows plugins as another, the Linux app as Debian packages, and the pedal's firmware; then @jamzero/engine on npm. The pedals ask GitHub for the latest release and check its files with the SHA-256 GitHub gives for each:
 # keep the names jamzero-pedal-firmware.bin and jamzero-pedal-package.bin.
 # The tag must match the version in CMakeLists.txt. Signing and notarization run when these repository secrets exist:
 #   MACOS_CERTIFICATE_P12 (base64 of a Developer ID Application .p12), MACOS_CERTIFICATE_PASSWORD, MACOS_SIGN_IDENTITY,
@@ -156,9 +156,31 @@ jobs:
           path: dist/jamzero-pedal*
           if-no-files-found: error
 
+  web:
+    name: npm package
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: emscripten-core/setup-emsdk@v16
+        with:
+          version: 4.0.6
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Build and test
+        run: make web
+      - name: Package
+        working-directory: platforms/web/package
+        run: npm pack --ignore-scripts
+      - uses: actions/upload-artifact@v4
+        with:
+          name: npm
+          path: platforms/web/package/*.tgz
+          if-no-files-found: error
+
   publish:
     name: Publish the release
-    needs: [tests, macos, windows, linux, firmware]
+    needs: [tests, macos, windows, linux, firmware, web]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/download-artifact@v4
@@ -171,6 +193,27 @@ jobs:
           GH_REPO: ${{ github.repository }}
         # No version in the names: releases/latest/download/JamZero-macos.zip is always the last one
         run: |
+          rm dist/jamzero-engine-*.tgz  # goes to npm, below
           mv dist/JamZero-*-macos-*.zip dist/JamZero-macos.zip
           mv dist/JamZero-*-windows-*.zip dist/JamZero-windows.zip
           gh release create "$GITHUB_REF_NAME" dist/* --title "JamZero ${GITHUB_REF_NAME#v}" --generate-notes
+
+  # After the GitHub release: a number used on npm can never be used again. No token: npm trusts this workflow of this
+  # repository (trusted publishing, OIDC). Renaming this file breaks it: npm trust list @jamzero/engine
+  npm:
+    name: Publish @jamzero/engine on npm
+    needs: publish
+    runs-on: ubuntu-latest
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - uses: actions/download-artifact@v4
+        with:
+          name: npm
+      - name: Publish
+        run: |
+          npm install -g npm@12  # trusted publishing needs 11.5.1 or later
+          npm publish ./jamzero-engine-"${GITHUB_REF_NAME#v}".tgz --access public

@@ -74,6 +74,11 @@ if(JAMZERO_BUILD_SIM)
     endif()
 endif()
 
+# The node for web pages and Node.js (the TypeScript package of platforms/web): Emscripten builds only (the wasm preset)
+if(EMSCRIPTEN)
+    add_subdirectory(platforms/web)
+endif()
+
 if(JAMZERO_BUILD_PLUGIN AND TARGET jamzero::desktop_window)
     add_subdirectory(platforms/plugin)
 endif()

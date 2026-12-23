@@ -1333,6 +1333,27 @@ Komplete Audio 6 (44.1 kHz, one stream, 64 and 128 frames, a guitar, 8 to 22 s p
 microphone mode, kept per app, takes a guitar for noise: the same app received -18 dBFS down to digital silence with it, -3 to -14 dBFS
 started from a terminal (which has its own mode). Standard mode brings the guitar back.
 
+## Web
+
+### WebAssembly cost
+
+Measured 2026-12-15 in Node.js 26 (V8, the engine of Chrome) on an Apple-silicon MacBook, `jamzero.wasm` built with `-O3
+-msimd128`: 20 s of a 110 Hz tone rendered offline (`createOfflineEngine`), time over audio time. Deez D4 Lead (FIR amp):
+1.25%; with a Screamer before the amp, a single delay and a reverb after it: 2.08%; with a Pitch and a Big Fuzz too: 3.26%;
+with the Fuzz Maker too: 7.83%. Not measured in a browser's AudioWorklet, nor on a phone.
+
+### Checks in browsers
+
+Headless Chrome 159 and Firefox 159 on macOS (`test/browser` of the package): sound out of the AudioWorklet (RMS 0.22 of a
+0.2 tone through Mars 59 Crunch), a preset chosen and a stage added by the client, the export; the pedal's screens drawn in
+a canvas, a preset chosen by taps and the amp's gain moved from 4.6 to 8.9 by a tap, both followed by the node that plays.
+
+`PresetPlayer` (`test/browser/player.html`, 2026-12-23, same browsers, files on localhost): 100 ms (Chrome) and 248 ms (Firefox) from the
+first `play()` to the sound, wasm, preset, amp profile and recording included; Mars 59 Crunch, then Deez D4 Lead at gain 8: RMS 0.23 and
+0.16, silence once paused. Built with Vite 7 from the npm archive: the page's files are 0.59 MB of `jamzero.wasm` (gzip) and 8 KB of
+JavaScript; the screens' module (0.94 MB) is only downloaded when they are used. The website's preset page (Nuxt development server, Chrome 159, macOS): the pedal opened, a gain moved by touch
+while it plays, a fake audio interface; `outputLatency` said 35 ms. Not heard, not tried with a real interface, in Safari nor on a phone.
+
 ## UI
 
 ### Screen held by the card's folders

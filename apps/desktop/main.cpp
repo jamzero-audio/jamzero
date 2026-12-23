@@ -412,6 +412,8 @@ int main(int argc, char** argv) {
         if (mcpServer) backend.setMcp(mcpServer->url());
 #endif
         if (updateCheck && exitAfterMs == 0) appUpdate.check();
+        // "Open in JamZero" on a preset's page of jamzero.audio
+        desktop::onPresetLink([&](const std::string& code) { backend.downloadPreset(code); });
         ui::UiPresenter presenter(backend);
         ui::UiConfig uiConfig;
         if (portrait) uiConfig.width = 480, uiConfig.height = 640;
@@ -432,6 +434,7 @@ int main(int argc, char** argv) {
                 printLevels(node, hasInput());
             }
         });
+        desktop::onPresetLink(nullptr);
     } else
 #else
     (void)portrait;

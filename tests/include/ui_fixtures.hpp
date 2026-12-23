@@ -181,6 +181,19 @@ public:
     bool checkForUpdate() override { return ++updateChecks > 0; }
     bool installUpdate() override { return ++updateInstalls > 0; }
     void restart() override { ++restarts; }
+    // A preset download as the devices report it: the test plays the server
+    ui::PresetDownloadInfo presetDownload() override { return download; }
+    bool downloadPreset(const std::string& code) override {
+        downloadCode = code;
+        download.state = ui::PresetDownloadInfo::State::Downloading;
+        return true;
+    }
+    std::string takePreset() override {
+        download.state = ui::PresetDownloadInfo::State::Idle;
+        return downloaded;
+    }
+    ui::PresetDownloadInfo download;
+    std::string downloadCode, downloaded;
     ui::UpdateInfo update;
     int updateChecks = 0, updateInstalls = 0, restarts = 0;
     domain::CommandStatus submit(const domain::Command& command) override {
@@ -205,6 +218,14 @@ public:
             return domain::CommandStatus::Ok;
         }
         // Saving as the node controller does it: the edits become the saved state, a clone is appended and selected
+        if (command.type == domain::CommandType::ImportPreset) {
+            const auto state = device_.snapshot();
+            if (!state->presetsWritable) return domain::CommandStatus::Unsupported;
+            auto presets = state->presets;
+            presets.push_back({"imported", "Imported", ""});
+            device_.setPresets(presets, state->presetModified ? state->presetIndex : static_cast<int32_t>(presets.size() - 1));
+            return domain::CommandStatus::Ok;
+        }
         if (command.type == domain::CommandType::SavePreset || command.type == domain::CommandType::ClonePreset) {
             const auto state = device_.snapshot();
             if (!state->presetsWritable) return domain::CommandStatus::Unsupported;

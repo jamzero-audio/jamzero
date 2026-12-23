@@ -60,6 +60,7 @@ void Updater::check() {
         text.append(reinterpret_cast<const char*>(data), size);
         return true;
     }, &error);
+    if (error == kNotFound) error = "no update is published";
     if (!fetched) return finish(State::Failed, error.empty() ? "the release's description is too long" : error);
     Release release;
     if (!readRelease(text, release, &error)) return finish(State::Failed, error);

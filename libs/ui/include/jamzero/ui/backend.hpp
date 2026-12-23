@@ -41,6 +41,14 @@ struct UpdateInfo {
     std::string error;       // why it failed
 };
 
+// A preset of jamzero.audio fetched by the code its page shows
+struct PresetDownloadInfo {
+    enum class State : uint8_t { Idle, Downloading, Ready, Failed };
+    bool supported = false;  // this device can reach the site
+    State state = State::Idle;
+    std::string error;       // why it failed
+};
+
 // One audio device of the computer
 struct AudioDeviceEntry {
     std::string name;
@@ -108,6 +116,14 @@ public:
     virtual UpdateInfo updateInfo() { return {}; }
     virtual bool checkForUpdate() { return false; }
     virtual bool installUpdate() { return false; }
+    // The download of a preset by its code: downloadPreset() returns at once (false when it cannot start), presetDownload() tells
+    // how it goes, takePreset() gives the preset file once Ready and ends it
+    virtual PresetDownloadInfo presetDownload() { return {}; }
+    virtual bool downloadPreset(const std::string& code) {
+        (void)code;
+        return false;
+    }
+    virtual std::string takePreset() { return {}; }
     // Starts the device again, on the firmware just installed
     virtual void restart() {}
 };

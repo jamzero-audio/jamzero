@@ -1,5 +1,7 @@
 #pragma once
 
+#include <string>
+
 #include "jamzero/ui/backend.hpp"
 
 namespace jamzero::esp {
@@ -12,6 +14,10 @@ bool startUpdater();
 ui::UpdateInfo updateInfo();
 bool checkForUpdate();
 bool installUpdate();
+// A preset of jamzero.audio by its code, downloaded on the same task (jamzero/update/preset_download.hpp)
+ui::PresetDownloadInfo presetDownload();
+bool downloadPreset(const std::string& code);
+std::string takePreset();
 // Starts the board again (on the new firmware once one is installed)
 void restartBoard();
 

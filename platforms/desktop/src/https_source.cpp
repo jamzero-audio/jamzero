@@ -55,6 +55,7 @@ bool HttpsSource::fetch(const std::string& url, const std::function<bool(const u
     DWORD status = 0, size = sizeof(status);
     WinHttpQueryHeaders(request.h, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER, WINHTTP_HEADER_NAME_BY_INDEX, &status, &size,
                         WINHTTP_NO_HEADER_INDEX);
+    if (status == 404) return fail(update::kNotFound);
     if (status != 200) return fail("the server answered " + std::to_string(status));
     std::vector<uint8_t> buffer(16384);
     for (;;) {

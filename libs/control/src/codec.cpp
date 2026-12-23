@@ -472,6 +472,10 @@ bool encodeCommand(const domain::DeviceState& s, const domain::Command& c, std::
         case T::MoveEffect: method = "effect.move"; params["delta"] = c.param; return effect(params["effect"]);
         case T::SavePreset: method = "preset.save"; return true;
         case T::ClonePreset: method = "preset.clone"; params["name"] = c.text; return true;
+        case T::ImportPreset:
+            method = "preset.import";
+            params["preset"] = json::parse(c.text, nullptr, false);
+            return params["preset"].is_object();
         case T::PlayTrack: method = "track.play"; return id(s.tracks, c.index, params["id"]);
         case T::StopTrack: method = "track.stop"; return true;
         case T::SeekTrack: method = "track.seek"; params["ms"] = c.index; return true;

@@ -34,6 +34,10 @@ public:
     bool checkForUpdate() override { return update_ && update_->check(); }
     bool installUpdate() override { return update_ && update_->openDownload(); }
 
+    ui::PresetDownloadInfo presetDownload() override { return presets_.info(); }
+    bool downloadPreset(const std::string& code) override { return presets_.start(code); }
+    std::string takePreset() override { return presets_.take(); }
+
 private:
     node::AudioNode& current() const { return *node_.host().current()->node; }
 
@@ -44,6 +48,7 @@ private:
     AudioSession* audio_;
     std::string choicePath_;
     AppUpdate* update_ = nullptr;
+    PresetFetch presets_;
 };
 
 }  // namespace jamzero::desktop

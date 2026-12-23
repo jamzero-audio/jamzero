@@ -47,6 +47,8 @@ public:
     // Shows the folder on screen in the computer's file browser (preset files dropped there appear in the list)
     void openPresetFolder();
     void confirmPreset();
+    // Asks for the code that jamzero.audio shows for a preset, then downloads it
+    void requestPresetDownload();
     // Joins the room of a row immediately
     void joinRoom(int row);
     // Rooms screen: makes a room with a new code and joins it; asks for a code to join; leaves the active room
@@ -161,6 +163,8 @@ private:
     void rebuild();
     // On a computer, asks the node to list its files again, at most every two seconds while a screen that lists them is shown
     void rescanWhenDue();
+    // Follows a preset download, asked here or by a link of the site, and adds the preset once it is there
+    void followPresetDownload();
     void closeTuner();
     // Submits the command; the success text is built only if the device accepted it
     // `failureText` replaces the generic message of a Failed command when given

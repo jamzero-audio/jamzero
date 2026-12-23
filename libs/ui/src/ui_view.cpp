@@ -1,3 +1,4 @@
+#include "jamzero/domain/preset_name.hpp"
 #include "jamzero/domain/room_code.hpp"
 #include "jamzero/ui/ui_view.hpp"
 
@@ -31,7 +32,7 @@ constexpr Palette kLight = {0xF2F4F7, 0xFFFFFF, 0xDDE3EA, 0x14181F, 0x5C6675, 0x
 enum class IntentType : uint8_t {
     Screen, PresetRow, PresetConfirm, Room, Volume, Gain, Mute, Mode, StreamGain, StreamMute,
     EffectToggle, EffectParam, EffectType, EffectDetails, PresetRevert, SaveOverwriteAsk, SaveCloneAsk, SaveConfirm, SaveCancel, CloneText,
-    TrackRow, TrackToggle, TrackGain, TrackSeek, TrackLoop, TrackRecord, TrackRename, TrackDelete, TrackFolderOpen, PresetFolderOpen, LibraryOpen, LibraryRow, LibraryClose, LibraryFolderOpen,
+    TrackRow, TrackToggle, TrackGain, TrackSeek, TrackLoop, TrackRecord, TrackRename, TrackDelete, TrackFolderOpen, PresetFolderOpen, PresetCodeAsk, LibraryOpen, LibraryRow, LibraryClose, LibraryFolderOpen,
     AudioOpen, AudioTab, AudioRow, AudioChannel, AudioClose,
     BlockOpen, BlockHold, MoveStep, MoveDone, PageBack, PageType, PageRemove, PickerCategory, PickerModel, PickerBack, StepAdd, StepRemove, TempoTap,
     RoomCreate, RoomJoinAsk, RoomLeave, RoomRenameAsk, RoomForgetAsk, PlayerNameAsk, ScreenTurn, UpdateTouch,
@@ -170,6 +171,7 @@ struct UiView::Impl {
     // Presets / Rooms
     lv_obj_t* presetFolderLabel = nullptr;
     lv_obj_t* presetFolderButton = nullptr;
+    lv_obj_t* presetCodeButton = nullptr;
     List presetList;
     std::unique_ptr<Hook> confirmHook;  // of every Activate button
     List roomList;
@@ -1058,7 +1060,11 @@ struct UiView::Impl {
 
     void buildPresets(lv_obj_t* s) {
         lv_obj_set_style_pad_all(s, px(12), 0);
-        folderBar(s, &presetFolderLabel, makeStaticHook(IntentType::PresetFolderOpen, 0), &presetFolderButton);
+        lv_obj_t* bar = folderBar(s, &presetFolderLabel, makeStaticHook(IntentType::PresetFolderOpen, 0), &presetFolderButton);
+        presetCodeButton = button(bar, LV_SYMBOL_DOWNLOAD "  Get with a code", false, makeStaticHook(IntentType::PresetCodeAsk, 0));
+        lv_obj_set_style_pad_hor(presetCodeButton, px(12), 0);
+        lv_obj_set_style_pad_ver(presetCodeButton, px(8), 0);
+        name("presets_get", presetCodeButton);
         name("preset_folder", presetFolderLabel);
         name("presets_open_folder", presetFolderButton);
         buildPagedList(s, presetList, "preset_list");
@@ -1454,6 +1460,10 @@ struct UiView::Impl {
         static const lv_buttonmatrix_ctrl_t kHexCtrl[] = {kKey, kKey, kKey, kKey, kKey, kKey, kKey,    kKey,   kKey,
                                                           kKey, kKey, kKey, kKey, kKey, kKey, kKey, kAction, kAction};
         lv_keyboard_set_map(keyboard, LV_KEYBOARD_MODE_USER_1, kHexMap, kHexCtrl);
+        // The code of a preset: ten digits
+        static const char* const kDigitMap[] = {"1", "2", "3", "4", "5", LV_SYMBOL_BACKSPACE, "\n", "6", "7", "8", "9", "0", LV_SYMBOL_OK, ""};
+        static const lv_buttonmatrix_ctrl_t kDigitCtrl[] = {kKey, kKey, kKey, kKey, kKey, kAction, kKey, kKey, kKey, kKey, kKey, kAction};
+        lv_keyboard_set_map(keyboard, LV_KEYBOARD_MODE_USER_2, kDigitMap, kDigitCtrl);
         name("clone_keyboard", keyboard);
         name("clone_dialog", cloneDialog);
     }
@@ -2223,15 +2233,16 @@ struct UiView::Impl {
         if (cloning) {
             setText(cloneCaptionLabel, v.saveDialogCaption);
             setText(cloneSaveLabel, v.saveDialogButton);
-            const bool code = v.saveDialog == SaveDialog::RoomCode;
+            const bool preset = v.saveDialog == SaveDialog::PresetCode;
+            const bool code = preset || v.saveDialog == SaveDialog::RoomCode;
             if (v.saveDialog != keyboardDialog) {
-                // A room code takes hexadecimal digits from the pad, in large type; every other field is free text
+                // A room code takes hexadecimal digits from the pad, a preset's code the ten digits, in large type; every other field is free text
                 keyboardDialog = v.saveDialog;
-                lv_textarea_set_accepted_chars(cloneTextArea, code ? "0123456789ABCDEFabcdef" : nullptr);
-                lv_textarea_set_max_length(cloneTextArea, code ? static_cast<uint32_t>(domain::kRoomCodeLength) : 64);
+                lv_textarea_set_accepted_chars(cloneTextArea, preset ? "0123456789" : code ? "0123456789ABCDEFabcdef" : nullptr);
+                lv_textarea_set_max_length(cloneTextArea, preset ? static_cast<uint32_t>(domain::kPresetCodeLength) : code ? static_cast<uint32_t>(domain::kRoomCodeLength) : 64);
                 lv_obj_set_style_text_font(cloneTextArea, code ? font(40) : font(20), 0);
                 lv_obj_set_height(keyboard, px(code ? 270 : 230));
-                lv_keyboard_set_mode(keyboard, code ? LV_KEYBOARD_MODE_USER_1 : LV_KEYBOARD_MODE_TEXT_LOWER);
+                lv_keyboard_set_mode(keyboard, preset ? LV_KEYBOARD_MODE_USER_2 : code ? LV_KEYBOARD_MODE_USER_1 : LV_KEYBOARD_MODE_TEXT_LOWER);
                 lv_obj_set_style_text_font(keyboard, code ? font(28) : font(20), LV_PART_ITEMS);
             }
             if (v.cloneName != lv_textarea_get_text(cloneTextArea)) lv_textarea_set_text(cloneTextArea, v.cloneName.c_str());
@@ -2301,6 +2312,7 @@ struct UiView::Impl {
         setText(presetFolderLabel, warns ? v.confirmText : v.presetFolderText);
         setStyle(LV_STYLE_TEXT_COLOR, presetFolderLabel, color(warns ? colors.warning : colors.text), 0);
         lv_obj_set_hidden(presetFolderButton, !v.canOpenFolders);
+        lv_obj_set_hidden(presetCodeButton, !v.canDownloadPresets);
         applyPagedList(presetList, v.presets, IntentType::PresetRow, "preset_row_", v.screen == Screen::Presets ? "p" + v.presetFolderText : "");
         setText(libraryTitleLabel, v.libraryTitle);
         setText(libraryPathLabel, v.libraryPathText);
@@ -2465,6 +2477,7 @@ struct UiView::Impl {
             case IntentType::TrackDelete: presenter.requestTrackDelete(); break;
             case IntentType::TrackFolderOpen: presenter.openTrackFolder(); break;
             case IntentType::PresetFolderOpen: presenter.openPresetFolder(); break;
+            case IntentType::PresetCodeAsk: presenter.requestPresetDownload(); break;
             case IntentType::LibraryOpen: presenter.openLibrary(static_cast<LibraryKind>(i.value)); break;
             case IntentType::LibraryRow: presenter.selectLibraryRow(i.value); break;
             case IntentType::LibraryClose: presenter.closeLibrary(); break;

@@ -779,6 +779,45 @@ CommandStatus NodeController::savePreset(const Command& command, const std::shar
     return CommandStatus::Ok;
 }
 
+CommandStatus NodeController::importPreset(const Command& command, const std::shared_ptr<NodeInstance>& current) {
+    auto fail = [&](CommandStatus status, const std::string& why) {
+        lastError_ = why;
+        ++stats_.failedCommands;
+        return status;
+    };
+    if (!current->chain) return CommandStatus::Unsupported;
+    if (!source_->writable()) return fail(CommandStatus::Unsupported, "the package is read-only");
+    std::string err;
+    config::PresetDoc doc;
+    if (!config::parsePreset(command.text, package_->limits, doc, &err)) return fail(CommandStatus::InvalidArgument, err);
+    std::string name;
+    if (!domain::normalizePresetName(doc.name.empty() ? doc.id : doc.name, name)) return fail(CommandStatus::InvalidArgument, "invalid preset name");
+    doc.name = name;
+    // Its files must be here and load before anything is written
+    config::PreparedPreset prepared;
+    if (!config::preparePresetDoc(*source_, *package_, doc, prepared, &err)) return fail(CommandStatus::Failed, err);
+    doc.settings.amp = prepared.settings.amp;
+
+    // The same preset downloaded again is chosen, not added twice
+    const auto content = [](config::PresetDoc d) {
+        d.id.clear();
+        return config::serializePreset(d);
+    };
+    const std::string wanted = content(doc);
+    size_t index = 0;
+    while (index < package_->presets.size() && content(package_->presets[index]) != wanted) ++index;
+    domain::Device& device = current->node->device();
+    const auto state = device.snapshot();
+    if (index == package_->presets.size()) {
+        if (!config::savePresetAsNew(*source_, *package_, doc, name, index, &err)) return fail(CommandStatus::Failed, err);
+        device.setPresets(makePresetList(*package_), state->presetIndex);
+        ++stats_.presetsSaved;
+    }
+    lastError_.clear();
+    if (state->presetModified) return CommandStatus::Ok;
+    return selectPreset(Command::selectPreset(static_cast<int32_t>(index)));
+}
+
 CommandStatus NodeController::setChainFile(const Command& command, const std::shared_ptr<NodeInstance>& current) {
     if (!current->chain) return CommandStatus::Unsupported;
     const bool model = command.type == CommandType::SetModel;
@@ -1314,6 +1353,11 @@ CommandStatus NodeController::submit(const Command& command) {
         case CommandType::SavePreset:
         case CommandType::ClonePreset:
             return savePreset(command, current);
+        case CommandType::ImportPreset: {
+            const CommandStatus status = importPreset(command, current);
+            if (domain::isAccepted(status)) saveSettings();
+            return status;
+        }
         case CommandType::PlayTrack:
             return playTrack(command);
         case CommandType::StopTrack:

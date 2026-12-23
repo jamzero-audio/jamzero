@@ -99,13 +99,13 @@ struct ChainBlock {
 };
 
 // The dialogs over a screen: overwrite a preset, name a copy, rename or delete a recording; the player name; the code of a room
-// to join, the local name of a room, forgetting a room
-enum class SaveDialog : uint8_t { None, ConfirmOverwrite, CloneName, RenameTrack, ConfirmDelete, PlayerName, RoomCode, RoomName, ConfirmForget, ConfirmUpdate };
+// to join, the local name of a room, forgetting a room; the code of a preset to download
+enum class SaveDialog : uint8_t { None, ConfirmOverwrite, CloneName, RenameTrack, ConfirmDelete, PlayerName, RoomCode, RoomName, ConfirmForget, ConfirmUpdate, PresetCode };
 
 // A dialog with a text field and the keyboard (the others ask a question)
 inline bool textDialog(SaveDialog d) {
     return d == SaveDialog::CloneName || d == SaveDialog::RenameTrack || d == SaveDialog::PlayerName || d == SaveDialog::RoomCode ||
-           d == SaveDialog::RoomName;
+           d == SaveDialog::RoomName || d == SaveDialog::PresetCode;
 }
 
 // Everything a screen displays, as plain strings and numbers; LVGL and the tests only read this
@@ -140,6 +140,7 @@ struct ViewModel {
     std::vector<Row> presets;
     std::string presetFolderText;  // "Presets", "Presets / Blues"
     bool canOpenFolders = false;   // the folder buttons exist (a computer: files can be dropped into the package folders)
+    bool canDownloadPresets = false;  // the button that asks for the code of a preset of jamzero.audio exists
     bool confirmVisible = false;
     std::string confirmText;
 

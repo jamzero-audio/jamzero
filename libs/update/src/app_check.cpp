@@ -43,7 +43,7 @@ bool AppCheck::run() {
     std::string version;
     if (!fetched) {
         result.state = State::Failed;
-        result.error = error.empty() ? "the release's description is too long" : error;
+        result.error = error.empty() ? "the release's description is too long" : error == kNotFound ? "no update is published" : error;
     } else if (!readReleaseFile(text, fileName_, version, file, &error)) {
         result.state = State::Failed;
         result.error = error;

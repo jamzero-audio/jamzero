@@ -1,5 +1,6 @@
 #pragma once
 
+#include <functional>
 #include <memory>
 #include <mutex>
 #include <string>
@@ -7,6 +8,7 @@
 
 #include "jamzero/ui/backend.hpp"
 #include "jamzero/update/app_check.hpp"
+#include "jamzero/update/preset_download.hpp"
 
 namespace jamzero::desktop {
 
@@ -41,5 +43,31 @@ private:
     std::mutex threadMutex_;
     std::thread thread_;
 };
+
+// Gets a preset of the site by its code, on a thread of its own
+class PresetFetch {
+public:
+    PresetFetch();
+    // Waits for a download that is still running (the HTTPS client gives up after 15 s)
+    ~PresetFetch();
+    PresetFetch(const PresetFetch&) = delete;
+    PresetFetch& operator=(const PresetFetch&) = delete;
+
+    bool start(const std::string& code);
+    ui::PresetDownloadInfo info() const;
+    std::string take() { return download_.take(); }
+
+private:
+    HttpsSource source_;
+    update::PresetDownload download_;
+    std::mutex threadMutex_;
+    std::thread thread_;
+};
+
+// Calls `open` with the code of each jamzero://preset/<code> link the system hands to the app (macOS; nothing elsewhere).
+// Main thread, before the window opens: the link that started the app comes with the first events
+void onPresetLink(std::function<void(const std::string& code)> open);
+// The code of such a link; empty when it is not one
+std::string presetCodeOfLink(const std::string& link);
 
 }  // namespace jamzero::desktop

@@ -49,7 +49,7 @@ std::string ViewModel::describe() const {
     s += "home: " + presetNumber + " | " + presetName + " | " + roomName + " | " + volumeText + " | " + std::to_string(volumePercent) + "% | gain " + inputGainText + "\n";
     s += "health: " + audioHealthText + " (" + std::to_string(static_cast<int>(audioHealthSeverity)) + ") | " + networkHealthText + " (" +
          std::to_string(static_cast<int>(networkHealthSeverity)) + ")\n";
-    s += "preset folder: " + presetFolderText + (canOpenFolders ? " (can open)" : "") + "\n";
+    s += "preset folder: " + presetFolderText + (canOpenFolders ? " (can open)" : "") + (canDownloadPresets ? " (can download)" : "") + "\n";
     addRows(s, "presets", presets);
     s += std::string("confirm: ") + (confirmVisible ? "yes " : "no ") + confirmText + "\n";
     s += std::string("effects: ") + (effectsTab ? "tab " : "no tab ") + effectsTitle + (presetModified ? " modified" : "") + (canSave ? " writable" : " read-only") + "\n";

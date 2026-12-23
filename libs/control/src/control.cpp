@@ -258,6 +258,7 @@ Result Api::moveEffect(std::string_view effect, int delta) {
 
 Result Api::savePreset() { return submit(domain::Command::savePreset()); }
 Result Api::clonePreset(std::string_view name) { return submit(domain::Command::clonePreset(std::string(name))); }
+Result Api::importPreset(std::string_view json) { return submit(domain::Command::importPreset(std::string(json))); }
 Result Api::setModel(std::string_view path) { return submit(domain::Command::setModel(std::string(path))); }
 Result Api::setCabinet(std::string_view path) { return submit(domain::Command::setCabinet(std::string(path))); }
 Result Api::rescanLibrary() { return submit(domain::Command::rescanLibrary()); }

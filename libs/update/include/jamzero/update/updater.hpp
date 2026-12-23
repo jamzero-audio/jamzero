@@ -9,7 +9,10 @@
 
 namespace jamzero::update {
 
-// How a release is downloaded (the P4: HTTPS)
+// The reason a source gives when the server has nothing at the address (404)
+constexpr const char* kNotFound = "not found";
+
+// How a release or a preset is downloaded (HTTPS)
 class ISource {
 public:
     virtual ~ISource() = default;

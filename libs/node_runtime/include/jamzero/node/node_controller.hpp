@@ -167,6 +167,8 @@ private:
     void resetWorking(domain::Device& device);
     // Writes the edited settings over the selected preset or as a new one
     domain::CommandStatus savePreset(const domain::Command& command, const std::shared_ptr<NodeInstance>& current);
+    // Adds the preset file of the command to the saved presets
+    domain::CommandStatus importPreset(const domain::Command& command, const std::shared_ptr<NodeInstance>& current);
     // Starts or stops the backing track
     domain::CommandStatus playTrack(const domain::Command& command);
     // Keeps the sequence of a preset just installed

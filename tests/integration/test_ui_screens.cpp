@@ -1547,3 +1547,24 @@ TEST_CASE("a long effect name is not cut in two in its block") {
         CHECK((wide > narrow) == computer);
     }
 }
+
+TEST_CASE("The code of a preset is typed on a pad of ten digits") {
+    Harness h;
+    h.backend.download.supported = true;
+    h.step(600);
+    h.tap("nav_presets");
+    REQUIRE(h.view.widgetShown("presets_get"));
+    checkScreenshot(h.view, "presets_get");
+    h.tap("presets_get");
+    REQUIRE(h.presenter.view().saveDialog == SaveDialog::PresetCode);
+    typeText(h, "4829137");
+    key(h, "<backspace>");
+    typeText(h, "3");
+    CHECK(h.presenter.view().cloneName == "482913");
+    int x = 0, y = 0, w = 0, hh = 0;
+    CHECK_FALSE(h.view.keyboardKeyBounds("A", x, y, w, hh));
+    h.step(50);
+    checkScreenshot(h.view, "presets_code");
+    h.tap("clone_save");
+    CHECK(h.backend.downloadCode == "482913");
+}

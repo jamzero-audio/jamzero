@@ -45,6 +45,7 @@ const char* commandTypeName(CommandType type) noexcept {
         case CommandType::SetEffectType: return "SetEffectType";
         case CommandType::SavePreset: return "SavePreset";
         case CommandType::ClonePreset: return "ClonePreset";
+        case CommandType::ImportPreset: return "ImportPreset";
         case CommandType::PlayTrack: return "PlayTrack";
         case CommandType::StopTrack: return "StopTrack";
         case CommandType::SeekTrack: return "SeekTrack";
@@ -211,6 +212,13 @@ Command Command::createRoom(std::string name) {
     Command c;
     c.type = CommandType::CreateRoom;
     c.text = std::move(name);
+    return c;
+}
+
+Command Command::importPreset(std::string json) {
+    Command c;
+    c.type = CommandType::ImportPreset;
+    c.text = std::move(json);
     return c;
 }
 

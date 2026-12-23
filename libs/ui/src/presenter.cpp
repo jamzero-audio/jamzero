@@ -234,6 +234,7 @@ UiPresenter::UiPresenter(IUiBackend& backend, uint32_t messageDurationMs) : back
 void UiPresenter::refresh(uint64_t nowMs) {
     nowMs_ = nowMs;
     rescanWhenDue();
+    followPresetDownload();
     if (!message_.empty() && nowMs_ >= messageUntilMs_) {
         message_.clear();
         dirty_ = true;
@@ -319,6 +320,8 @@ void UiPresenter::rebuild() {
     }
     if (saveDialog_ == SaveDialog::ConfirmUpdate) {
         if (screen_ != Screen::Settings || update.state != UpdateInfo::State::Available) saveDialog_ = SaveDialog::None;
+    } else if (saveDialog_ == SaveDialog::PresetCode) {
+        if (screen_ != Screen::Presets) saveDialog_ = SaveDialog::None;
     } else if (saveDialog_ == SaveDialog::PlayerName) {
         if (screen_ != Screen::Settings || !state->roomsEditable) saveDialog_ = SaveDialog::None;
     } else if (roomDialog) {
@@ -479,6 +482,7 @@ void UiPresenter::rebuild() {
         }
         v.presetFolderText = folderTitle("Presets", presetFolder_);
         v.canOpenFolders = backend_.canOpenFolders();
+        v.canDownloadPresets = backend_.presetDownload().supported;
     }
     v.confirmVisible = pendingPreset_ >= 0;
     if (v.confirmVisible) {
@@ -709,6 +713,11 @@ void UiPresenter::rebuild() {
         v.saveDialogCaption = "CODE OF THE ROOM (12 DIGITS, 0-9 AND A-F)";
         v.saveDialogButton = "Join";
         v.cloneNameValid = domain::normalizeRoomCode(cloneName_, cleanName);
+    } else if (saveDialog_ == SaveDialog::PresetCode) {
+        v.saveDialogText = "Get a preset";
+        v.saveDialogCaption = "CODE SHOWN ON JAMZERO.AUDIO (6 DIGITS)";
+        v.saveDialogButton = "Get";
+        v.cloneNameValid = domain::normalizePresetCode(cloneName_, cleanName);
     } else if (saveDialog_ == SaveDialog::RoomName) {
         v.saveDialogText = "Room name";
         v.saveDialogCaption = "NAME OF THE ROOM ON THIS DEVICE (EMPTY: THE CODE)";
@@ -1153,6 +1162,52 @@ void UiPresenter::selectPresetRow(int row) {
     pendingPreset_ = target.index == state->presetIndex ? -1 : target.index;
     pendingPresetId_ = pendingPreset_ >= 0 ? state->presets[static_cast<size_t>(pendingPreset_)].id : std::string();
     rebuild();
+}
+
+void UiPresenter::requestPresetDownload() {
+    if (!backend_.presetDownload().supported) return;
+    if (!backend_.state()->presetsWritable) {
+        notify("A microSD card is needed to keep presets", Severity::Error);
+    } else {
+        saveDialog_ = SaveDialog::PresetCode;
+        cloneName_.clear();
+    }
+    rebuild();
+}
+
+void UiPresenter::followPresetDownload() {
+    const PresetDownloadInfo download = backend_.presetDownload();
+    switch (download.state) {
+        case PresetDownloadInfo::State::Idle: return;
+        case PresetDownloadInfo::State::Downloading:
+            if (!message_.empty()) return;
+            dirty_ = true;
+            notify("Getting the preset...", Severity::Neutral);
+            return;
+        case PresetDownloadInfo::State::Failed:
+            backend_.takePreset();
+            dirty_ = true;
+            notify("No preset: " + download.error, Severity::Error);
+            return;
+        case PresetDownloadInfo::State::Ready: break;
+    }
+    dirty_ = true;
+    const size_t before = backend_.state()->presets.size();
+    const CommandStatus status = backend_.submit(domain::Command::importPreset(backend_.takePreset()));
+    const auto state = backend_.state();
+    const bool added = state->presets.size() > before;
+    if (isAccepted(status) && !state->presetModified && state->presetIndex >= 0 && state->presetIndex < static_cast<int>(state->presets.size())) {
+        const domain::PresetInfo& preset = state->presets[static_cast<size_t>(state->presetIndex)];
+        presetFolder_ = preset.folder;
+        notify("Preset: " + preset.name, Severity::Ok);
+    } else if (added) {
+        // Unsaved edits keep the preset being played: the new one only joins the list
+        notify(state->presets.back().name + " added to your presets", Severity::Ok);
+    } else if (isAccepted(status)) {
+        notify("You already have this preset", Severity::Ok);
+    } else if (!state->presetsWritable) notify("A microSD card is needed to keep presets", Severity::Error);
+    else if (status == CommandStatus::Unsupported) notify("Presets need the Guitar mode", Severity::Error);
+    else notify("This preset does not work with this version of JamZero", Severity::Error);
 }
 
 void UiPresenter::openPresetFolder() {
@@ -1970,6 +2025,15 @@ void UiPresenter::confirmSave() {
     if (dialog == SaveDialog::ConfirmUpdate) {
         saveDialog_ = SaveDialog::None;
         if (!backend_.installUpdate()) notify("Cannot install the update now", Severity::Error);
+        rebuild();
+        return;
+    }
+    if (dialog == SaveDialog::PresetCode) {
+        std::string code;
+        if (!domain::normalizePresetCode(cloneName_, code)) return;
+        saveDialog_ = SaveDialog::None;
+        if (backend_.downloadPreset(code)) notify("Getting the preset...", Severity::Neutral);
+        else notify("Cannot get a preset now", Severity::Error);
         rebuild();
         return;
     }

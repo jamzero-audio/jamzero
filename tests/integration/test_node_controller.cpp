@@ -929,6 +929,43 @@ TEST_CASE("Selecting the same preset again reverts the edits") {
     CHECK(state->effects[kEffectGate].enabled);
 }
 
+TEST_CASE("An imported preset is saved once, chosen, and never costs unsaved edits") {
+    PackageBuilder b = standardPackage();
+    Rig rig(b);
+    REQUIRE_MESSAGE(rig.import(), rig.error);
+    rig.run(200);
+    const auto snapshot = [&] { return rig.host.current()->node->device().snapshot(); };
+    const size_t before = snapshot()->presets.size();
+    const std::string file = R"({"schema_version": 1, "id": "riff", "name": "Riff", "output_gain_db": -6})";
+
+    REQUIRE_MESSAGE(rig.controller.submit(Command::importPreset(file)) == CommandStatus::Ok, rig.controller.lastError());
+    REQUIRE(snapshot()->presets.size() == before + 1);
+    CHECK(snapshot()->presetIndex == static_cast<int32_t>(before));
+    CHECK(snapshot()->presets.back().name == "Riff");
+
+    // Again: chosen, not added twice
+    REQUIRE(rig.controller.submit(Command::selectPreset(0)) == CommandStatus::Ok);
+    REQUIRE(rig.controller.submit(Command::importPreset(file)) == CommandStatus::Ok);
+    CHECK(snapshot()->presets.size() == before + 1);
+    CHECK(snapshot()->presetIndex == static_cast<int32_t>(before));
+
+    // Unsaved edits stay: another preset of the same name joins the list under an id of its own
+    REQUIRE(rig.controller.submit(Command::selectPreset(0)) == CommandStatus::Ok);
+    REQUIRE(rig.controller.submit(Command::setEffectEnabled(1, false)) == CommandStatus::Ok);
+    REQUIRE(snapshot()->presetModified);
+    REQUIRE(rig.controller.submit(Command::importPreset(R"({"schema_version": 1, "id": "riff", "name": "Riff", "output_gain_db": -9})")) == CommandStatus::Ok);
+    CHECK(snapshot()->presets.size() == before + 2);
+    CHECK(snapshot()->presetIndex == 0);
+    CHECK(snapshot()->presetModified);
+    CHECK(snapshot()->presets[before].id != snapshot()->presets[before + 1].id);
+
+    // Nothing is written for what is not a preset, or names a file that is not here
+    CHECK(rig.controller.submit(Command::importPreset("<html>")) == CommandStatus::InvalidArgument);
+    CHECK(rig.controller.submit(Command::importPreset(R"({"schema_version": 1, "id": "x", "name": "X", "model": {"path": "models/none.nam"}})")) == CommandStatus::Failed);
+    CHECK(rig.controller.submit(Command::importPreset(R"({"schema_version": 1, "id": "x", "name": "X", "model": {"path": "../../secret"}})")) == CommandStatus::InvalidArgument);
+    CHECK(snapshot()->presets.size() == before + 2);
+}
+
 TEST_CASE("A preset from outside the package joins the list, sounds, and is what a revert brings back") {
     PackageBuilder b = standardPackage();
     Rig rig(b);

@@ -16,6 +16,7 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/idf_additions.h"
 #include "freertos/task.h"
+#include "jamzero/update/preset_download.hpp"
 #include "jamzero/update/updater.hpp"
 #include "sdkconfig.h"
 
@@ -60,16 +61,16 @@ private:
     static bool open(esp_http_client_handle_t client, std::string* error) {
         for (int hop = 0; hop < 5; ++hop) {
             if (esp_http_client_open(client, 0) != ESP_OK || esp_http_client_fetch_headers(client) < 0) {
-                return fail(error, "no connection to the update server");
+                return fail(error, "no connection to the server");
             }
             const int status = esp_http_client_get_status_code(client);
             if (status == 200) return true;
-            if (status == 404) return fail(error, "no update is published");
-            if (status == 403 || status == 429) return fail(error, "the update server is busy, try again later");  // 60 requests an hour per address
+            if (status == 404) return fail(error, update::kNotFound);
+            if (status == 403 || status == 429) return fail(error, "the server is busy, try again later");  // 60 requests an hour per address
             if (status < 301 || status > 308 || esp_http_client_set_redirection(client) != ESP_OK) break;
             esp_http_client_close(client);
         }
-        return fail(error, "the update server did not answer as expected");
+        return fail(error, "the server did not answer as expected");
     }
 };
 
@@ -135,11 +136,13 @@ private:
 };
 
 update::Updater* updater = nullptr;
+update::PresetDownload* presets = nullptr;
 TaskHandle_t task = nullptr;
 
 void updateTaskMain(void*) {
     for (;;) {
         ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
+        while (presets->run()) std::printf("  preset: %s\n", presets->status().error.empty() ? "downloaded" : presets->status().error.c_str());
         while (updater->run()) {
             const update::Status s = updater->status();
             std::printf("  update: state %d %s%s\n", static_cast<int>(s.state), s.version.c_str(), s.error.c_str());
@@ -161,8 +164,11 @@ bool startUpdater() {
     if (!target.ready()) return false;
     static update::Updater instance(source, target, CONFIG_JAMZERO_UPDATE_URL, esp_app_get_description()->version);
     updater = &instance;
+    static update::PresetDownload download(source, CONFIG_JAMZERO_PRESET_URL);
+    presets = &download;
     if (xTaskCreatePinnedToCoreWithCaps(updateTaskMain, "update", kStackBytes, nullptr, kPriority, &task, 0, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT) == pdPASS) return true;
     updater = nullptr;
+    presets = nullptr;
     return false;
 }
 
@@ -187,6 +193,29 @@ ui::UpdateInfo updateInfo() {
     info.error = s.error;
     return info;
 }
+
+ui::PresetDownloadInfo presetDownload() {
+    ui::PresetDownloadInfo info;
+    if (!presets) return info;
+    const update::PresetDownload::Status s = presets->status();
+    info.supported = true;
+    using From = update::PresetDownload::State;
+    using To = ui::PresetDownloadInfo::State;
+    switch (s.state) {
+        case From::Idle: info.state = To::Idle; break;
+        case From::Downloading: info.state = To::Downloading; break;
+        case From::Ready: info.state = To::Ready; break;
+        case From::Failed: info.state = To::Failed; break;
+    }
+    info.error = s.error;
+    return info;
+}
+bool downloadPreset(const std::string& code) {
+    if (!presets || !presets->request(code)) return false;
+    xTaskNotifyGive(task);
+    return true;
+}
+std::string takePreset() { return presets ? presets->take() : std::string(); }
 
 bool checkForUpdate() { return ask(&update::Updater::requestCheck); }
 bool installUpdate() { return ask(&update::Updater::requestInstall); }

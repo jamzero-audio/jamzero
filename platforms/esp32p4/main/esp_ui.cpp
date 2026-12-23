@@ -97,6 +97,9 @@ public:
     ui::UpdateInfo updateInfo() override { return esp::updateInfo(); }
     bool checkForUpdate() override { return esp::checkForUpdate(); }
     bool installUpdate() override { return esp::installUpdate(); }
+    ui::PresetDownloadInfo presetDownload() override { return esp::presetDownload(); }
+    bool downloadPreset(const std::string& code) override { return esp::downloadPreset(code); }
+    std::string takePreset() override { return esp::takePreset(); }
     void restart() override { restartBoard(); }
 
 private:

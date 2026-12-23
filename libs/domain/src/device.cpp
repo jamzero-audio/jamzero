@@ -296,6 +296,7 @@ CommandStatus Device::apply(const Command& command) {
         case CommandType::SetEffectType:
         case CommandType::SavePreset:
         case CommandType::ClonePreset:
+        case CommandType::ImportPreset:
             return CommandStatus::Unsupported;  // writing files belongs to the node controller, not to the state container
         case CommandType::PlayTrack:
         case CommandType::StopTrack:

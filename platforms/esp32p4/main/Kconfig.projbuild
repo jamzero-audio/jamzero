@@ -58,6 +58,10 @@ menu "JamZero"
         string "Where the latest release is described (GitHub's API)"
         default "https://api.github.com/repos/jamzero-audio/jamzero/releases/latest"
 
+    config JAMZERO_PRESET_URL
+        string "Where a preset is downloaded by its code (the code is added at the end)"
+        default "https://jamzero.audio/api/codes/"
+
     config JAMZERO_SERVER_TEST
         bool "Join a room on an AoO server (Internet rooms test)"
         default n

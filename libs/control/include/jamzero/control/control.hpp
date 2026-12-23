@@ -137,6 +137,7 @@ public:
     Result setEffectType(std::string_view effect, std::string_view type);  // empty type: remove the stage
     Result moveEffect(std::string_view effect, int delta);
     Result savePreset();
+    Result importPreset(std::string_view json);                  // a preset file, added to the saved ones
     Result clonePreset(std::string_view name);
     Result setModel(std::string_view path);    // empty: none
     Result setCabinet(std::string_view path);  // empty: none

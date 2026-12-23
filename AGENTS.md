@@ -1002,7 +1002,7 @@ One firmware; the mode is configuration (it selects the audio graph, controls an
   name, unit, min, max, step, labels, default and description; the amp's knobs have no default, theirs come from the model file), `state.get` (the device state with the identifiers above, and its revision),
   `subscribe` {`topics`: `state`, `health`, `tuner`, `player`}, `mode.set`, `preset.select`, `room.select`, `volume.set`,
   `mute.set`, `gain.set`, `stream.set`, `effect.enable`, `param.set`, `effect.set_type`, `effect.move`, `preset.save`,
-  `preset.clone`, `model.set`, `cabinet.set`, `library.rescan`, `track.play`, `track.stop`, `track.seek`, `track.loop` {`loop`}, `record.start`, `record.stop`, `track.rename` {`id`,
+  `preset.clone`, `preset.import` {`preset`: a preset file's object}, `model.set`, `cabinet.set`, `library.rescan`, `track.play`, `track.stop`, `track.seek`, `track.loop` {`loop`}, `record.start`, `record.stop`, `track.rename` {`id`,
   `name`}, `track.delete` {`id`}, `tuner.set`, `room.create` {`name`?}, `room.join` {`code`},
   `room.rename` {`id`, `name`}, `room.forget` {`id`}, `room.leave`, `player.set_name` {`name`}, `screen.turn` {`turned`}
   (`unsupported` on a node without a screen of its own). The state carries `player_name`, `rooms_editable`,
@@ -1528,6 +1528,23 @@ cd platforms/esp32p4 && ./run_emu.sh   # builds, runs in the emulator, prints JA
 - A release (steps in `.claude/skills/release/SKILL.md`): raise `project(jamzero VERSION ...)` and push the tag `v<version>`: GitHub builds the firmware and
   publishes it; `jamzero-pedal-usb.bin` is the whole flash for a first installation. The app's zips are
   published without a version in their names (`JamZero-macos.zip`, `JamZero-windows.zip`), so `releases/latest/download/` links stay true.
+
+## Presets of jamzero.audio
+
+- A preset's page gives a code of 6 digits that works for 30 to 60 minutes (the site works it out from the preset and the time and
+  keeps nothing), a zip (the preset file and how to add it) and, on a Mac, a link to the app.
+- "Get with a code" (Presets screen; pedal, app and plugin, not a remote window nor Linux, which has no HTTPS client): the code is
+  typed on a pad of digits, `update::PresetDownload` (portable, `ISource`) gets `<JAMZERO_PRESET_URL><code>`, a preset file of at most
+  64 KB, and `UiPresenter::followPresetDownload` hands it to the node (`ImportPreset`). Set by `JAMZERO_PRESET_URL` (CMake) and
+  `CONFIG_JAMZERO_PRESET_URL`: released versions call `https://jamzero.audio/api/codes/`, so the site must keep that address.
+- `ImportPreset` (`preset.import` in the control protocol) checks the file and loads its amp before writing anything, saves it as a
+  new preset in `presets/` and chooses it, unless there are unsaved edits (then it only joins the list). The same preset again is
+  chosen, not added twice. On the pedal it goes to the microSD card; without one the screen asks for it.
+- A preset file names its amp by path: only the factory amps can be used by the site's presets, nothing else is downloaded.
+- macOS: the app registers `jamzero://` (`Info.plist.in`, `desktop::onPresetLink`); `jamzero://preset/<code>` starts the same
+  download. Not on Windows and Linux.
+- The pedal downloads on the updater's task (`esp_update.cpp`): built, not tried on a board.
+- Tests: `test_update`, `test_ui_presenter`, `test_ui_screens` (`presets_get`, `presets_code`), `test_node_controller`.
 
 ## Git
 

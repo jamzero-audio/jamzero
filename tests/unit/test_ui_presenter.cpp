@@ -2027,3 +2027,71 @@ TEST_CASE("a recording is not cut by a firmware update") {
     CHECK(backend.updateInstalls == 0);
     CHECK(backend.restarts == 0);
 }
+
+TEST_CASE("A preset of the site is asked by its code and joins the list") {
+    using Download = PresetDownloadInfo::State;
+    DeviceBackend backend;
+    UiPresenter p(backend);
+    p.refresh(0);
+    p.showScreen(Screen::Presets);
+    CHECK_FALSE(p.view().canDownloadPresets);
+    p.requestPresetDownload();
+    CHECK(p.view().saveDialog == SaveDialog::None);
+
+    backend.download.supported = true;
+    p.refresh(1000);
+    CHECK(p.view().canDownloadPresets);
+    p.requestPresetDownload();
+    REQUIRE(p.view().saveDialog == SaveDialog::PresetCode);
+    p.setCloneName("48291");
+    CHECK_FALSE(p.view().cloneNameValid);
+    p.confirmSave();
+    CHECK(backend.downloadCode.empty());
+    p.setCloneName("482913");
+    CHECK(p.view().cloneNameValid);
+    p.confirmSave();
+    CHECK(backend.downloadCode == "482913");
+    CHECK(p.view().saveDialog == SaveDialog::None);
+    CHECK(p.view().message == "Getting the preset...");
+
+    // Its answer becomes a preset, chosen at once
+    backend.downloaded = "{}";
+    backend.download.state = Download::Ready;
+    p.refresh(1100);
+    CHECK(backend.last.type == domain::CommandType::ImportPreset);
+    CHECK(backend.last.text == "{}");
+    CHECK(p.view().message == "Preset: Imported");
+    const int sent = backend.submitted;
+    p.refresh(1200);
+    CHECK(backend.submitted == sent);  // once
+
+    // A link of the site starts a download without the dialog; a failure says why
+    backend.downloadPreset("111111");
+    p.showScreen(Screen::Home);
+    backend.download.state = Download::Failed;
+    backend.download.error = "this code is wrong or has expired";
+    p.refresh(1300);
+    CHECK(p.view().message == "No preset: this code is wrong or has expired");
+    CHECK(backend.submitted == sent);
+
+    // Unsaved edits: the preset waits in the list
+    REQUIRE(backend.submit(domain::Command::setEffectEnabled(1, false)) == domain::CommandStatus::Ok);
+    if (backend.state()->presetModified) {
+        backend.download.state = Download::Ready;
+        p.refresh(1400);
+        CHECK(p.view().message == "Imported added to your presets");
+    }
+}
+
+TEST_CASE("A pedal without a card says what a downloaded preset needs") {
+    domain::DeviceState state = jamzero::testing::makeUiDeviceState();
+    state.presetsWritable = false;
+    DeviceBackend backend(state);
+    backend.download.supported = true;
+    UiPresenter p(backend);
+    p.refresh(0);
+    p.showScreen(Screen::Presets);
+    p.requestPresetDownload();
+    CHECK(p.view().saveDialog == SaveDialog::None);
+    CHECK(p.view().message == "A microSD card is needed to keep presets");
+}

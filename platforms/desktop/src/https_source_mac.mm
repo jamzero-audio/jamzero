@@ -41,7 +41,7 @@ bool HttpsSource::fetch(const std::string& url, const std::function<bool(const u
             return false;
         }
         if (status != 200) {
-            if (error) *error = "the server answered " + std::to_string(status);
+            if (error) *error = status == 404 ? std::string(update::kNotFound) : "the server answered " + std::to_string(status);
             return false;
         }
         if ([body length] > 0 && !sink(static_cast<const uint8_t*>([body bytes]), [body length])) {

@@ -268,6 +268,9 @@ std::string Session::dispatch(const json& m, bool skip, double now) {
         if (p.contains("name") && !str("name", name)) return bad("name: a string");
         return done(api_.clonePreset(name));
     }
+    if (method == "preset.import") {
+        return p.contains("preset") && p["preset"].is_object() ? done(api_.importPreset(p["preset"].dump())) : bad("preset: a preset file's object");
+    }
     if (method == "model.set" || method == "cabinet.set") {
         if (p.contains("path") && p["path"].is_null()) s.clear();
         else if (!str("path", s)) return bad("path: a string or null");

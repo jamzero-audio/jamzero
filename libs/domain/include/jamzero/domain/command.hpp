@@ -32,6 +32,7 @@ enum class CommandType : uint8_t {
     SetEffectType,
     SavePreset,
     ClonePreset,
+    ImportPreset,
     PlayTrack,
     StopTrack,
     SeekTrack,
@@ -63,7 +64,8 @@ struct Command {
     int32_t param = 0;                     // SetEffectParam: parameter of the effect; MoveEffect: -1 towards the input, +1 towards the output
     std::string text;                      // ClonePreset: name of the new preset (empty = automatic); SetEffectType: effect type id (empty = none);
                                            // SetModel / SetCabinet: package path of the file (empty = none); RenameTrack: new name;
-                                           // CreateRoom / RenameRoom: local name of the room; JoinRoom: its code; SetPlayerName: the name
+                                           // CreateRoom / RenameRoom: local name of the room; JoinRoom: its code; SetPlayerName: the name;
+                                           // ImportPreset: the preset file's JSON
     StreamId streamId = 0;                 // SetStreamGain / SetStreamMute
     float value = 0.0f;                    // dB for SetVolume / SetGain / SetStreamGain, parameter value for SetEffectParam
     bool flag = false;                     // SetMute / SetStreamMute / SetEffectEnabled / SetTuner / SetTrackLoop / Record / SetScreenTurned
@@ -84,6 +86,8 @@ struct Command {
     static Command savePreset();
     // Writes the edited settings as a new preset and selects it
     static Command clonePreset(std::string name = {});
+    // Adds a preset file made elsewhere (its JSON) to the saved presets; selects it unless that would lose unsaved edits
+    static Command importPreset(std::string json);
     // Plays the track at `index` of the track list from its start (a running track fades out first)
     static Command playTrack(int32_t trackIndex);
     static Command stopTrack();

@@ -1,11 +1,13 @@
 #include <algorithm>
 #include <map>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include <doctest.h>
 #include "jamzero/crypto/crypto.hpp"
 #include "jamzero/update/app_check.hpp"
+#include "jamzero/update/preset_download.hpp"
 #include "jamzero/update/updater.hpp"
 
 using namespace jamzero;
@@ -272,10 +274,44 @@ TEST_CASE("A computer's app finds a later release and the address of its own fil
     REQUIRE(check.requestCheck());
     check.run();
     CHECK(check.status().state == State::Failed);
-    CHECK(check.status().error == "not found");
+    CHECK(check.status().error == "no update is published");
 
     source.files[kUrl] = std::string(kMaxReleaseBytes + 1, 'x');
     REQUIRE(check.requestCheck());
     check.run();
     CHECK(check.status().error == "the release's description is too long");
+}
+
+TEST_CASE("a preset is downloaded by its code") {
+    FakeSource source;
+    source.files["https://site.example/api/codes/482913"] = "{\"id\": \"riff\"}";
+    source.files["https://site.example/api/codes/000001"] = std::string(kMaxPresetBytes + 1, ' ');
+    source.files["https://site.example/api/codes/000002"] = std::string(4000, ' ');
+    source.cutFile = "https://site.example/api/codes/000002";
+    PresetDownload download(source, "https://site.example/api/codes/");
+    using State = PresetDownload::State;
+
+    CHECK_FALSE(download.run());
+    for (const char* wrong : {"", "12345", "1234567", "12345a", "../../"}) CHECK_FALSE(download.request(wrong));
+    CHECK(download.status().state == State::Idle);
+
+    REQUIRE(download.request("482 913"));
+    CHECK_FALSE(download.request("482913"));  // one at a time
+    CHECK(download.status().state == State::Downloading);
+    CHECK(download.take().empty());
+    CHECK(download.run());
+    CHECK(download.status().state == State::Ready);
+    CHECK(download.take() == "{\"id\": \"riff\"}");
+    CHECK(download.status().state == State::Idle);
+    CHECK(download.take().empty());
+
+    const std::pair<const char*, const char*> failures[] = {
+        {"999999", "this code is wrong or has expired"}, {"000001", "the answer is not a preset"}, {"000002", "connection lost"}};
+    for (const auto& [code, reason] : failures) {
+        REQUIRE(download.request(code));
+        CHECK(download.run());
+        CHECK(download.status().state == State::Failed);
+        CHECK(download.status().error == reason);
+        CHECK(download.take().empty());
+    }
 }

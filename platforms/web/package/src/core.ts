@@ -26,15 +26,20 @@ export interface Exports {
   jz_service(node: number): void;
   jz_request(node: number, lines: number): number;
   jz_poll(node: number): number;
+  jz_load_preset(node: number, json: number): number;
+  jz_restore_edits(node: number, json: number): number;
   jz_export_preset(node: number): number;
   jz_list_files(node: number): number;
   jz_read_file(node: number, path: number): number;
   jz_result_size(node: number, file: number): number;
   // jamzero-ui.wasm only
-  jz_ui_create?(node: number, width: number, height: number, theme: number): number;
+  jz_ui_create?(node: number, width: number, height: number, theme: number, scrollLists: number): number;
   jz_ui_destroy?(ui: number): void;
   jz_ui_width?(ui: number): number;
   jz_ui_height?(ui: number): number;
+  jz_ui_resize?(ui: number, width: number, height: number, density: number): number;
+  jz_ui_scroll?(ui: number, x: number, y: number, dy: number): void;
+  jz_ui_show_effects?(ui: number): void;
   jz_ui_pointer?(ui: number, x: number, y: number, pressed: number): void;
   jz_ui_update?(ui: number, elapsedMs: number): number;
   jz_ui_pixels?(ui: number): number;
@@ -153,6 +158,24 @@ export class JamZeroCore {
   // The notifications due now (state, health, tuner, player) for the topics subscribed to
   poll(): string[] {
     return splitLines(this.str(this.x.jz_poll(this.node)));
+  }
+
+  // Adds a preset file's text to the package and plays it (the files it names must have been added). Throws with the node's
+  // reason, the sound unchanged.
+  loadPreset(json: string): void {
+    this.withPreset(json, this.x.jz_load_preset);
+  }
+
+  // Puts the unsaved edits of another node (its exportPreset) back on the active preset
+  restoreEdits(json: string): void {
+    this.withPreset(json, this.x.jz_restore_edits);
+  }
+
+  private withPreset(json: string, use: (node: number, json: number) => number): void {
+    const p = this.cstr(json);
+    const ok = use(this.node, p) !== 0;
+    this.x.free(p);
+    if (!ok) throw new Error(this.str(this.x.jz_error(this.node)) || "the preset was refused");
   }
 
   // The preset as edited now, unsaved changes included, in the pedal's preset file format; null without a guitar chain

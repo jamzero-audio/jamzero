@@ -7,12 +7,15 @@
 //   await jz.client.setParam("amp.gain", 7);
 //   jz.downloadPreset();
 //
-// With `ui: { canvas }` the pedal's own screens are drawn in the canvas (see ui.ts and MirrorChannel below).
+// With `ui: { canvas }` the pedal's own screens are drawn in the canvas (see ui.ts and PageChannel below).
 
 import { JamZeroClient, type Channel, type EngineCalls, type EngineOp } from "./client.js";
 import { JamZeroCore } from "./core.js";
+import { runEngineCall } from "./engine_calls.js";
 import { PROCESSOR_NAME, type FromWorklet, type ToWorklet } from "./messages.js";
 import type { PackageFiles } from "./package.js";
+import type { DeviceState } from "./protocol.js";
+import { emptyPackage } from "./preset.js";
 import { PedalScreen, type ScreenOptions } from "./ui.js";
 
 export interface UiOptions extends ScreenOptions {
@@ -22,7 +25,8 @@ export interface UiOptions extends ScreenOptions {
 }
 
 export interface JamZeroOptions {
-  package: PackageFiles;
+  // The package; none: an empty one, for presets given to client.loadPreset
+  package?: PackageFiles;
   // jamzero.wasm: a URL, its bytes or a compiled module (default: the copy next to this file)
   wasm?: string | URL | ArrayBuffer | WebAssembly.Module;
   // The processor module (default: jamzero-worklet.js next to this file)
@@ -37,8 +41,11 @@ export interface JamZero {
   // Connect the guitar to it and it to the speakers; one input (mono or stereo, mixed to mono), one stereo output
   node: AudioWorkletNode;
   client: JamZeroClient;
-  // The pedal's screens, when ui was given
-  screen: PedalScreen | null;
+  // The pedal's screens while they are open
+  readonly screen: PedalScreen | null;
+  // Shows the pedal's screens, on the node as it is now, or takes them away
+  openScreen(ui: UiOptions): Promise<PedalScreen>;
+  closeScreen(): void;
   sampleRate: number;
   blockFrames: number;
   // Saves the edited preset (unsaved edits included) as a file the pedal reads: "<preset name>.json"
@@ -89,6 +96,7 @@ class PortChannel implements Channel {
   close(): void {
     for (const call of this.calls.values()) call.reject(new Error("jamzero: closed"));
     this.calls.clear();
+    this.post({ type: "close" });
     this.port.onmessage = null;
     this.port.close();
   }
@@ -98,15 +106,16 @@ class PortChannel implements Channel {
   }
 }
 
-// The page's side when the screens are shown. The screens need each command's status at once, which the AudioWorklet cannot
-// give: a replica of the node on this thread (same package, no audio) runs every request and every tap first and answers;
-// the same requests then go to the node that plays. What only the playing node knows (tuner, player, health) comes from it.
-class MirrorChannel implements Channel {
+// The page's side. Without the screens it only passes everything on. The screens need each command's status at once, which the
+// AudioWorklet cannot give: a replica of the node on this thread (same package, no audio) then runs every request and every
+// tap first and answers; the same requests go to the node that plays. What only the playing node knows (tuner, player,
+// health) comes from it.
+class PageChannel implements Channel {
   private receiver: (lines: string[]) => void = () => {};
-  screen: PedalScreen | null = null;
+  private replica: JamZeroCore | null = null;
+  private screen: PedalScreen | null = null;
 
   constructor(
-    readonly replica: JamZeroCore,
     private readonly worklet: PortChannel,
     private readonly log: (line: string, error: boolean) => void,
   ) {
@@ -114,7 +123,12 @@ class MirrorChannel implements Channel {
   }
 
   send(lines: string): void {
-    const answers = this.replica.request(lines);
+    const replica = this.replica;
+    if (!replica) {
+      this.worklet.send(lines);
+      return;
+    }
+    const answers = replica.request(lines);
     queueMicrotask(() => this.receiver(answers));
     // Same requests to the playing node, their ids marked so the answers are told apart
     const mirrored = lines
@@ -137,66 +151,126 @@ class MirrorChannel implements Channel {
   }
 
   async call<K extends EngineOp>(op: K, args: EngineCalls[K]["args"]): Promise<EngineCalls[K]["result"]> {
-    switch (op) {
-      case "exportPreset":
-        return this.replica.exportPreset() as EngineCalls[K]["result"];
-      case "addFiles":
-        this.replica.addFiles(args as PackageFiles);
-        return this.worklet.call(op, args);
-      case "removeFile":
-        this.replica.removeFile(args as string);
-        return this.worklet.call(op, args);
-      default:
-        return this.worklet.call(op, args);  // the files: recordings exist on the playing node only
+    const replica = this.replica;
+    if (replica) {
+      if (op === "exportPreset") return replica.exportPreset() as EngineCalls[K]["result"];
+      if (op === "loadPreset" || op === "addFiles" || op === "removeFile") runEngineCall(replica, op, args);
     }
+    return this.worklet.call(op, args);  // the files are read there: recordings exist on the playing node only
+  }
+
+  // Shows the screens on a copy of the node as it is now
+  async open(wasm: ArrayBuffer | WebAssembly.Module, options: UiOptions): Promise<PedalScreen> {
+    this.closeScreen();
+    const state = await this.ask<{ state: DeviceState }>("state.get");
+    const files: PackageFiles = {};
+    for (const { path } of await this.worklet.call("listFiles", undefined)) {
+      const bytes = await this.worklet.call("readFile", path);
+      if (bytes) files[path] = bytes;
+    }
+    const edits = state.state.modified ? await this.worklet.call("exportPreset", undefined) : null;
+    const replica = await JamZeroCore.create(wasm, { log: this.log });
+    try {
+      replica.addFiles(files);
+      replica.start();
+      const { preset, volume_db, gain_db, muted } = state.state;
+      const setup: [string, Record<string, unknown>][] = [
+        ["hello", { protocol: 1, client: "@jamzero/engine" }],
+        ["volume.set", { db: volume_db }],
+        ["gain.set", { db: gain_db }],
+        ["mute.set", { muted }],
+        ["subscribe", { topics: ["state"] }],
+      ];
+      if (preset) setup.splice(1, 0, ["preset.select", { id: preset }]);
+      replica.request(setup.map(([method, params], id) => JSON.stringify({ jsonrpc: "2.0", id, method, params })).join("\n"));
+      if (edits) replica.restoreEdits(edits);
+      this.screen = new PedalScreen(replica, options.canvas, options, () => this.pump());
+    } catch (e) {
+      replica.destroy();
+      throw e;
+    }
+    this.replica = replica;
+    return this.screen;
+  }
+
+  closeScreen(): void {
+    if (!this.replica) return;
+    this.pump();
+    this.screen?.destroy();
+    this.screen = null;
+    this.replica.destroy();
+    this.replica = null;
+  }
+
+  close(): void {
+    this.closeScreen();
+    this.worklet.close();
   }
 
   // Each frame of the screens: the replica's state notifications, and the taps' commands to the playing node
-  pump(): void {
-    const lines = this.replica.poll().filter((line) => notificationOf(line) === "state");
+  private pump(): void {
+    const lines = this.replica?.poll().filter((line) => notificationOf(line) === "state") ?? [];
     if (lines.length) this.receiver(lines);
     const commands = this.screen?.takeCommands();
     if (commands) this.worklet.send(commands);
   }
 
-  close(): void {
-    this.screen?.destroy();
-    this.screen = null;
-    this.worklet.close();
-    this.replica.destroy();
+  // A request of the page itself to the playing node, past the client
+  private asked = new Map<string, (result: unknown) => void>();
+  private ask<T>(method: string): Promise<T> {
+    const id = `p${method}${this.asked.size}`;
+    return new Promise((resolve) => {
+      this.asked.set(id, resolve as (result: unknown) => void);
+      this.worklet.send(JSON.stringify({ jsonrpc: "2.0", id, method }));
+    });
   }
 
   private fromWorklet(lines: string[]) {
-    const kept: string[] = [];
-    for (const line of lines) {
-      const method = notificationOf(line);
-      if (method === "tuner" || method === "player" || method === "health") {
-        kept.push(line);
-      } else if (method === null && line.includes('"error"')) {
+    const screens: string[] = [];
+    const kept = lines.filter((line) => {
+      const { id, method, error, result } = messageOf(line);
+      if (typeof id === "string") {
+        const asked = this.asked.get(id);
+        this.asked.delete(id);
+        asked?.(result);
         // The replica took it and the node that plays did not: they no longer agree
-        this.log(`the playing node refused a command the screen ran: ${line}`, true);
+        if (!asked && error) this.log(`the playing node refused a command the screen ran: ${line}`, true);
+        return false;
       }
-    }
-    if (kept.length) {
-      this.screen?.feed(kept);
-      this.receiver(kept);
-    }
+      if (id !== undefined) return true;  // asked before the screens opened
+      if (method === "tuner" || method === "player" || method === "health") screens.push(line);
+      else if (this.replica) return false;  // its state: the replica tells it
+      return true;
+    });
+    this.screen?.feed(screens);
+    if (kept.length) this.receiver(kept);
+  }
+}
+
+interface Message {
+  id?: unknown;
+  method?: unknown;
+  result?: unknown;
+  error?: unknown;
+}
+
+function messageOf(line: string): Message {
+  try {
+    return (JSON.parse(line) as Message | null) ?? {};
+  } catch {
+    return {};
   }
 }
 
 // The method of a notification line; null for an answer
-function notificationOf(line: string): string | null {
-  try {
-    const m = JSON.parse(line);
-    return m && typeof m.method === "string" && !("id" in m) ? m.method : null;
-  } catch {
-    return null;
-  }
+function notificationOf(line: string): unknown {
+  const { id, method } = messageOf(line);
+  return id === undefined ? method ?? null : null;
 }
 
-async function wasmBytes(source: JamZeroOptions["wasm"], file = "jamzero.wasm"): Promise<ArrayBuffer | WebAssembly.Module> {
+async function wasmBytes(source: JamZeroOptions["wasm"], fallback: () => URL): Promise<ArrayBuffer | WebAssembly.Module> {
   if (source instanceof WebAssembly.Module || source instanceof ArrayBuffer) return source;
-  const url = source ?? new URL(`./${file}`, import.meta.url);
+  const url = source ?? fallback();
   const response = await fetch(url);
   if (!response.ok) throw new Error(`jamzero: ${String(url)}: HTTP ${response.status}`);
   return response.arrayBuffer();
@@ -204,15 +278,19 @@ async function wasmBytes(source: JamZeroOptions["wasm"], file = "jamzero.wasm"):
 
 // Loads the processor into the context (once per context), starts a node on the package and connects a client to it
 export async function createJamZero(context: BaseAudioContext, options: JamZeroOptions): Promise<JamZero> {
+  const files = options.package ?? emptyPackage();
   let module = loaded.get(context);
   if (!module) {
     module = context.audioWorklet.addModule(String(options.workletUrl ?? new URL("./jamzero-worklet.js", import.meta.url)));
     loaded.set(context, module);
+    module.catch(() => loaded.delete(context));  // a failed download can be tried again
   }
+  const uiBytes = (ui: UiOptions) => wasmBytes(ui.wasm, () => new URL("./jamzero-ui.wasm", import.meta.url));
   const [, wasm, uiWasm] = await Promise.all([
     module,
-    wasmBytes(options.wasm),
-    options.ui ? wasmBytes(options.ui.wasm, "jamzero-ui.wasm") : Promise.resolve(null),
+    // Whole literal URLs: what bundlers look for to ship the files
+    wasmBytes(options.wasm, () => new URL("./jamzero.wasm", import.meta.url)),
+    options.ui ? uiBytes(options.ui) : Promise.resolve(null),
   ]);
 
   const node = new AudioWorkletNode(context, PROCESSOR_NAME, {
@@ -231,7 +309,7 @@ export async function createJamZero(context: BaseAudioContext, options: JamZeroO
       else channel.handle(m);
     };
   });
-  node.port.postMessage({ type: "init", wasm, files: options.package } satisfies ToWorklet);
+  node.port.postMessage({ type: "init", wasm, files } satisfies ToWorklet);
   let info: { sampleRate: number; blockFrames: number };
   try {
     info = await ready;
@@ -241,25 +319,23 @@ export async function createJamZero(context: BaseAudioContext, options: JamZeroO
     throw e;
   }
 
-  let mirror: MirrorChannel | null = null;
+  const page = new PageChannel(channel, log);
+  const client = new JamZeroClient(page);
+  await client.connect();
+  let screen: PedalScreen | null = null;
+  const showScreen = async (ui: UiOptions, bytes: ArrayBuffer | WebAssembly.Module) => {
+    screen = null;
+    screen = await page.open(bytes, ui);
+    return screen;
+  };
   if (options.ui && uiWasm) {
-    const replica = await JamZeroCore.create(uiWasm, { log });
     try {
-      replica.addFiles(options.package);
-      replica.start();
+      await showScreen(options.ui, uiWasm);
     } catch (e) {
-      replica.destroy();
+      client.close();
       node.disconnect();
-      channel.close();
       throw e;
     }
-    mirror = new MirrorChannel(replica, channel, log);
-  }
-  const client = new JamZeroClient(mirror ?? channel);
-  await client.connect();
-  if (mirror && options.ui) {
-    const m = mirror;
-    m.screen = new PedalScreen(m.replica, options.ui.canvas, options.ui, () => m.pump());
   }
 
   const presetBlob = async () => {
@@ -269,7 +345,16 @@ export async function createJamZero(context: BaseAudioContext, options: JamZeroO
   return {
     node,
     client,
-    screen: mirror?.screen ?? null,
+    get screen() {
+      return screen;
+    },
+    async openScreen(ui: UiOptions) {
+      return showScreen(ui, await uiBytes(ui));
+    },
+    closeScreen() {
+      screen = null;
+      page.closeScreen();
+    },
     sampleRate: info.sampleRate,
     blockFrames: info.blockFrames,
     presetBlob,

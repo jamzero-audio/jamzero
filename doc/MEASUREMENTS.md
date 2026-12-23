@@ -1348,6 +1348,12 @@ Headless Chrome 159 and Firefox 159 on macOS (`test/browser` of the package): so
 0.2 tone through Mars 59 Crunch), a preset chosen and a stage added by the client, the export; the pedal's screens drawn in
 a canvas, a preset chosen by taps and the amp's gain moved from 4.6 to 8.9 by a tap, both followed by the node that plays.
 
+`PresetPlayer` (`test/browser/player.html`, 2026-12-23, same browsers, files on localhost): 100 ms (Chrome) and 248 ms (Firefox) from the
+first `play()` to the sound, wasm, preset, amp profile and recording included; Mars 59 Crunch, then Deez D4 Lead at gain 8: RMS 0.23 and
+0.16, silence once paused. Built with Vite 7 from the npm archive: the page's files are 0.59 MB of `jamzero.wasm` (gzip) and 8 KB of
+JavaScript; the screens' module (0.94 MB) is only downloaded when they are used. The website's preset page (Nuxt development server, Chrome 159, macOS): the pedal opened, a gain moved by touch
+while it plays, a fake audio interface; `outputLatency` said 35 ms. Not heard, not tried with a real interface, in Safari nor on a phone.
+
 ## UI
 
 ### Screen held by the card's folders

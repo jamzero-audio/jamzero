@@ -3,6 +3,7 @@
 
 import type { FileInfo } from "./core.js";
 import type { PackageFiles } from "./package.js";
+import type { PresetFile } from "./preset.js";
 import {
   JamZeroError,
   type CommandResult,
@@ -17,6 +18,7 @@ import {
 
 // Operations of the engine that are not in the control protocol (files of the package in memory)
 export interface EngineCalls {
+  loadPreset: { args: { json: string; files: PackageFiles }; result: void };
   exportPreset: { args: undefined; result: string | null };
   listFiles: { args: undefined; result: FileInfo[] };
   readFile: { args: string; result: Uint8Array | null };
@@ -106,6 +108,11 @@ export class JamZeroClient {
 
   // --- Presets ---
   selectPreset(id: string) { return this.command("preset.select", { id }); }
+  // Plays a preset file (its text or object) that is not in the package, with the files it names when they are not there yet.
+  // It joins the presets of the package (in place of the one with its id). Rejects with the node's reason, the sound unchanged.
+  loadPreset(preset: PresetFile | string, files: PackageFiles = {}): Promise<void> {
+    return this.channel.call("loadPreset", { json: typeof preset === "string" ? preset : JSON.stringify(preset), files });
+  }
   // Overwrites the active preset with the edits (in the package in memory: read it back with exportPreset or readFile)
   savePreset() { return this.command("preset.save"); }
   // Saves the edits as a new preset (empty name: the next numbered name)

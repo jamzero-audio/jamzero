@@ -5,6 +5,7 @@ import { JamZeroClient, type Channel, type EngineCalls, type EngineOp } from "./
 import { JamZeroCore, type CoreOptions, type WasmSource } from "./core.js";
 import { runEngineCall } from "./engine_calls.js";
 import type { PackageFiles } from "./package.js";
+import { emptyPackage } from "./preset.js";
 
 // A channel straight to a core of this thread; notifications are polled when render() runs and on a timer while idle
 class CoreChannel implements Channel {
@@ -45,7 +46,7 @@ class CoreChannel implements Channel {
 
 export interface OfflineOptions extends CoreOptions {
   wasm: WasmSource;       // jamzero.wasm's bytes or compiled module
-  package: PackageFiles;  // the package (see fetchPack, unpack)
+  package?: PackageFiles; // the package (see fetchPack, unpack); none: an empty one, for client.loadPreset
 }
 
 export interface RenderOptions {
@@ -64,7 +65,7 @@ export interface OfflineEngine {
 
 export async function createOfflineEngine(options: OfflineOptions): Promise<OfflineEngine> {
   const core = await JamZeroCore.create(options.wasm, options);
-  core.addFiles(options.package);
+  core.addFiles(options.package ?? emptyPackage());
   core.start();
   const channel = new CoreChannel(core);
   const client = new JamZeroClient(channel);

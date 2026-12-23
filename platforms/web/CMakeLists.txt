@@ -23,7 +23,8 @@ function(jamzero_web_module target output)
     target_link_options(${target} PRIVATE ${JAMZERO_WEB_LINK_OPTIONS})
     add_custom_command(TARGET ${target} POST_BUILD
         COMMAND ${CMAKE_COMMAND} -E make_directory ${JAMZERO_WEB_PACKAGE_DIR}/wasm
-        COMMAND ${CMAKE_COMMAND} -E copy $<TARGET_FILE:${target}> ${JAMZERO_WEB_PACKAGE_DIR}/wasm/${output}.wasm)
+        COMMAND ${CMAKE_COMMAND} -E copy $<TARGET_FILE:${target}> ${JAMZERO_WEB_PACKAGE_DIR}/wasm/${output}.wasm
+        COMMAND ${CMAKE_COMMAND} -E copy ${CMAKE_BINARY_DIR}/libs/notices/notices.cpp.txt ${JAMZERO_WEB_PACKAGE_DIR}/wasm/THIRD_PARTY_NOTICES.txt)
 endfunction()
 
 jamzero_web_module(jamzero_web jamzero src/web_node.cpp)

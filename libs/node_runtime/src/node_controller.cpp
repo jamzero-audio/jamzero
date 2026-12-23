@@ -243,6 +243,43 @@ bool NodeController::restoreEditedPreset(const config::PresetDoc& doc, std::stri
     return true;
 }
 
+bool NodeController::openPreset(const config::PresetDoc& doc, std::string* error) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    auto fail = [&](const std::string& why) {
+        if (error) *error = why;
+        return false;
+    };
+    const auto current = host_.current();
+    if (!current || !current->chain || !package_) return fail("no guitar chain");
+    auto& refs = package_->config.presets;
+    size_t index = 0;
+    while (index < refs.size() && refs[index].id != doc.id) ++index;
+    if (index < refs.size() && refs[index].factory) return fail("the id is the one of a factory preset");
+    if (index >= settings_.limits.maxPresets) return fail("too many presets");
+    std::string err;
+    config::PreparedPreset prepared;
+    if (!config::preparePresetDoc(*source_, *package_, doc, prepared, &err)) return fail(err);
+    config::PresetDoc opened = doc;
+    opened.settings.amp = prepared.settings.amp;
+    if (!config::installPreset(*current->chain, std::move(prepared), package_->config.audio.sampleRate, &err)) return fail(err);
+    takeSequence(*current, prepared);
+    if (index == refs.size()) {
+        config::PresetRef ref;
+        ref.id = doc.id;
+        ref.path = std::string(config::kPresetsFolder) + "/" + doc.id + ".json";
+        ref.discovered = true;
+        refs.push_back(std::move(ref));
+        package_->presets.push_back(std::move(opened));
+    } else {
+        package_->presets[index] = std::move(opened);
+    }
+    domain::Device& device = current->node->device();
+    device.setPresets(makePresetList(*package_), static_cast<int32_t>(index));
+    resetWorking(device);
+    ++stats_.presetChanges;
+    return true;
+}
+
 bool NodeController::hasConfiguration() const {
     std::lock_guard<std::mutex> lock(mutex_);
     return package_ != nullptr;

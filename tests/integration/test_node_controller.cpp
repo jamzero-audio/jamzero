@@ -929,6 +929,45 @@ TEST_CASE("Selecting the same preset again reverts the edits") {
     CHECK(state->effects[kEffectGate].enabled);
 }
 
+TEST_CASE("A preset from outside the package joins the list, sounds, and is what a revert brings back") {
+    PackageBuilder b = standardPackage();
+    Rig rig(b);
+    REQUIRE_MESSAGE(rig.import(), rig.error);
+    rig.run(200);
+    const size_t before = rig.host.current()->node->device().snapshot()->presets.size();
+
+    config::PresetDoc doc;
+    std::string error;
+    REQUIRE(config::parsePreset(R"({"schema_version": 1, "id": "visitor", "name": "Visitor", "output_gain_db": -6})", config::PackageLimits{}, doc, &error));
+    REQUIRE_MESSAGE(rig.controller.openPreset(doc, &error), error);
+    rig.run(200);
+    auto state = rig.host.current()->node->device().snapshot();
+    REQUIRE(state->presets.size() == before + 1);
+    CHECK(state->presetIndex == static_cast<int32_t>(before));
+    CHECK(state->presets.back().name == "Visitor");
+    CHECK_FALSE(state->presetModified);
+
+    // The same id again replaces it; a revert drops the edits, not the document
+    doc.settings.outputGainDb = -12.0f;
+    REQUIRE(rig.controller.openPreset(doc, &error));
+    REQUIRE(rig.controller.submit(Command::setEffectEnabled(1, false)) == CommandStatus::Ok);
+    CHECK(rig.host.current()->node->device().snapshot()->presetModified);
+    REQUIRE(rig.controller.submit(Command::selectPreset(static_cast<int32_t>(before))) == CommandStatus::Ok);
+    config::PresetDoc edited;
+    REQUIRE(rig.controller.editedPreset(edited));
+    CHECK(edited.settings.outputGainDb == doctest::Approx(-12.0f));
+
+    // A model that is not there: refused with a reason, nothing changed
+    doc.id = "broken";
+    doc.modelPath = "models/none.nam";
+    error.clear();
+    CHECK_FALSE(rig.controller.openPreset(doc, &error));
+    CHECK_FALSE(error.empty());
+    state = rig.host.current()->node->device().snapshot();
+    CHECK(state->presets.size() == before + 1);
+    CHECK(state->presets[static_cast<size_t>(state->presetIndex)].id == "visitor");
+}
+
 TEST_CASE("Overwrite writes the edits to the preset file and they survive a restart") {
     PackageBuilder b = standardPackage();
     Rig rig(b);

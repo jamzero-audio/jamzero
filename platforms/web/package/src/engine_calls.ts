@@ -1,11 +1,17 @@
 // The engine operations outside the control protocol, on a core of this thread (the offline engine and the worklet)
 
-import type { EngineOp } from "./client.js";
+import type { EngineCalls, EngineOp } from "./client.js";
 import type { JamZeroCore } from "./core.js";
 import type { PackageFiles } from "./package.js";
 
 export function runEngineCall(core: JamZeroCore, op: EngineOp, args: unknown): unknown {
   switch (op) {
+    case "loadPreset": {
+      const { json, files } = args as EngineCalls["loadPreset"]["args"];
+      core.addFiles(files);
+      core.loadPreset(json);
+      return undefined;
+    }
     case "exportPreset":
       return core.exportPreset();
     case "listFiles":

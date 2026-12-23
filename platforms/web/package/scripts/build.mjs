@@ -24,6 +24,9 @@ await build({
   logLevel: "warning",
 });
 copyFileSync(wasm, join(root, "dist", "jamzero.wasm"));
+// The licenses that go with the binary
+copyFileSync(join(root, "wasm", "THIRD_PARTY_NOTICES.txt"), join(root, "dist", "THIRD_PARTY_NOTICES.txt"));
+copyFileSync(join(root, "..", "..", "..", "LICENSE"), join(root, "LICENSE"));
 // The module with the pedal's screens (built with the UI; optional for the engine alone)
 const uiWasm = join(root, "wasm", "jamzero-ui.wasm");
 if (existsSync(uiWasm)) copyFileSync(uiWasm, join(root, "dist", "jamzero-ui.wasm"));

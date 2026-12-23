@@ -1288,6 +1288,24 @@ not run: no Rosetta on the development Mac).
   file format), `downloadPreset()`, the files of the package in memory (`listFiles`, `readFile`, `addFiles`). Saved presets
   and recordings live in memory: the page keeps them if it wants (IndexedDB). A package is one file for a site: `jamzero-pack
   <folder> <file.jzpk>` ("JZPK", a JSON index and the bytes), read by `fetchPack`.
+- Headless, a play button on a page (`src/player.ts`, `PresetPlayer`): `new PresetPlayer({ library: "/jamzero/" })`, then
+  `play({ preset, source })` from a click. The preset is a preset file (its object, a path of the library or a URL), the source a
+  dry recording (URL, bytes, `AudioBuffer`), a live `MediaStream` or an `AudioNode`. `pause`, `resume`, `stop`, `volume`, `position`,
+  `duration`, `on("change")`, `dispose`; `jamzero.client` edits what plays. No `config.json` and no package: nothing is
+  downloaded before the first play, then only the files the preset names, once each, from the library folder. A new `play` replaces
+  the one before, even while it loads. After a stop what rings fades out (time constant 0.7 s, ASSUMED: the Fuzz Maker can whistle for good without a guitar), and the player's own AudioContext sleeps 6 s later. The
+  `sequence` of a preset is left out: its song is not played, the sequencers run their own pattern.
+  - `load(preset)` prepares without playing, `openScreen({ canvas })` shows the pedal's screens on what is loaded, edits included (they can come
+    and go while it plays; `start: "effects"` opens them on the chain; `responsive: true` lays them out for the canvas
+    as the desktop window does, in the display's own pixels, with the wheel), and `play({ source })` without a preset plays it as it was tuned there.
+  - A live guitar: `openGuitar({ id })` (`src/input.ts`: the browser's voice processing off), `guitarInputs()`, `play({ source: stream, channel })`
+    (one input of the interface; the mean of the first two otherwise), `inputGainDb`, `inputPeak`, `outputLatency` (what the browser says of
+    the way out; the way in is not known). Tested with a fake interface only.
+  - Below it: `client.loadPreset(preset, files)` (`jz_load_preset`, `NodeController::openPreset`) adds a preset file to the package's list,
+    or replaces the one with its id, and chooses it: a revert brings it back. It rejects with the node's reason and the sound stays.
+    `createJamZero` and `createOfflineEngine` without a `package` start on an empty one (`emptyPackage`).
+  - A site built with Vite or Nuxt: `new URL("./jamzero.wasm", import.meta.url)` stays a whole literal in the sources (bundlers look for
+    it); the development server needs `optimizeDeps: { exclude: ["@jamzero/engine"] }` (checked in Nuxt 4, development and production).
 - The pedal's screens (`ui: { canvas }`): `jamzero-ui.wasm` on the page's thread draws them (LVGL, 640 x 480) into the canvas,
   pointer events as touches. The screens need each command's status at once, which the AudioWorklet cannot give: the page
   runs a replica of the node (same package, no audio) that executes every command first (the screen's and the client's), then
@@ -1299,13 +1317,16 @@ not run: no Rosetta on the development Mac).
   (`AudioNode` is built around `AooSession`) but never started; taking it out needs the network part of `AudioNode` split off.
 - Tests: `npm test` in the package (Node.js: the 17 default presets sound, an edit and its export, a clone read back, a
   refusal); `npm run test:browser -- <pack> <page> <browser> [flags]` (`test/browser/run.mjs` serves the package and collects
-  what the page posts): `smoke.html` (sound out, a preset, a stage, the export) and `screen.html?taps=x,y;...` (screenshots of
+  what the page posts): `player.html` (the headless player on the files of `packages/pedal`: two clicks in a row, pause, end, live source, missing file), `smoke.html` (sound out, a preset, a stage, the export) and `screen.html?taps=x,y;...` (screenshots of
   the screens; taps choose a preset and move the amp's gain, and the playing node is asked what it plays). Checked in headless
   Chrome 159 and Firefox 159 on macOS. Not checked: Safari, a phone, a real browser's audio latency, a long session.
 - `make web` (Emscripten: `brew install emscripten`; Node.js 20 or newer) builds both modules and the package and runs the
   Node tests; `make web-demo` serves `platforms/web/package/demo` (the screens, the audio input or a looped DI file, Download
   preset) on http://localhost:8080/demo/ with `PACKAGE` (default `packages/pedal`). The amp profiles of `packages/pedal` are not
   under the MIT license (see Default amps): the npm package carries no package; publishing one on a site is the owner's call.
+- Publishing: not on npm yet. `make web`, then `npm publish` in `platforms/web/package` (public, version in its `package.json`; the
+  wasm is built before, npm does not build it). The archive holds `dist/`, `bin/`, the MIT license and the notices of the libraries
+  in the binary (`THIRD_PARTY_NOTICES.txt`, from `cmake/Notices.cmake`): 1.6 MB; a page downloads 0.6 MB of wasm once compressed.
 - Cost (`doc/MEASUREMENTS.md`, Web): 1.25% of a core for a FIR amp preset in WebAssembly, measured in Node.js on Apple silicon.
 
 ## UI

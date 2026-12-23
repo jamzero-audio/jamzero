@@ -22,6 +22,7 @@ class JamZeroProcessor extends AudioWorkletProcessor {
   private input = new Float32Array(128);
   private scratch = new Float32Array(128);  // the right side when the output has one channel
   private quanta = 0;
+  private closed = false;
 
   constructor() {
     super();
@@ -42,11 +43,21 @@ class JamZeroProcessor extends AudioWorkletProcessor {
           core.destroy();
           throw new Error(`the package runs at ${core.sampleRate} Hz and the AudioContext at ${sampleRate} Hz: create the context with { sampleRate: ${core.sampleRate} }`);
         }
+        if (this.closed) {
+          core.destroy();
+          return;
+        }
         this.core = core;
         this.post({ type: "ready", sampleRate: core.sampleRate, blockFrames: core.blockFrames });
       } catch (e) {
         this.post({ type: "failed", error: e instanceof Error ? e.message : String(e) });
       }
+      return;
+    }
+    if (m.type === "close") {
+      this.closed = true;  // process() then lets the browser drop the processor
+      this.core?.destroy();
+      this.core = null;
       return;
     }
     const core = this.core;
@@ -64,6 +75,7 @@ class JamZeroProcessor extends AudioWorkletProcessor {
   }
 
   process(inputs: Float32Array[][], outputs: Float32Array[][]): boolean {
+    if (this.closed) return false;
     const out = outputs[0];
     const core = this.core;
     if (!core || !out || out.length === 0) return true;

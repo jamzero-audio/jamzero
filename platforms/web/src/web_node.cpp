@@ -120,6 +120,45 @@ EMSCRIPTEN_KEEPALIVE const char* jz_poll(WebNode* node) {
     return node->text.c_str();
 }
 
+}  // extern "C"
+
+namespace {
+
+// Hands a preset file's text to `use`; 0 on failure, the reason in jz_error
+template <typename Use>
+int withPreset(WebNode* node, const char* json, Use use) {
+    if (!node || !node->controller || !json) return 0;
+    try {
+        jamzero::config::PresetDoc doc;
+        node->error.clear();
+        return jamzero::config::parsePreset(json, jamzero::config::PackageLimits{}, doc, &node->error) && use(doc) ? 1 : 0;
+    } catch (const std::exception& e) {
+        node->error = e.what();
+    } catch (...) {
+        node->error = "unknown error";
+    }
+    return 0;
+}
+
+}  // namespace
+
+extern "C" {
+
+// Adds a preset file's text to the package (its model and cabinet are files of it) and chooses it; on failure the sound stays
+EMSCRIPTEN_KEEPALIVE int jz_load_preset(WebNode* node, const char* json) {
+    return withPreset(node, json, [&](const jamzero::config::PresetDoc& doc) {
+        if (!node->controller->openPreset(doc, &node->error)) return false;
+        const std::string text(json);
+        node->files->add("presets/" + doc.id + ".json", std::vector<uint8_t>(text.begin(), text.end()));  // a rescan finds it
+        return true;
+    });
+}
+
+// Puts unsaved edits (jz_export_preset of another node) back on the active preset
+EMSCRIPTEN_KEEPALIVE int jz_restore_edits(WebNode* node, const char* json) {
+    return withPreset(node, json, [&](const jamzero::config::PresetDoc& doc) { return node->controller->restoreEditedPreset(doc, &node->error); });
+}
+
 // The preset as edited now (unsaved changes included) in the preset file format; empty without a guitar chain
 EMSCRIPTEN_KEEPALIVE const char* jz_export_preset(WebNode* node) {
     if (!node) return "";

@@ -1,5 +1,5 @@
 // Serves the package folder, opens test/browser/smoke.html in a browser and prints the result it posts:
-//   node test/browser/run.mjs <package.jzpk> <page: smoke.html, screen.html?taps=x,y;x,y> "<browser binary>" [browser flags...]
+//   node test/browser/run.mjs <package.jzpk> <page: smoke.html, player.html, screen.html?taps=x,y;x,y> "<browser binary>" [browser flags...]
 // Screenshots a page posts ({shots: {name: data URL}}) are written next to the pack as <name>.png
 import { spawn } from "node:child_process";
 import { readFileSync, writeFileSync } from "node:fs";
@@ -8,6 +8,7 @@ import { dirname, extname, join, normalize } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
+const library = join(root, "..", "..", "..", "packages", "pedal");
 const [packPath, page, browser, ...flags] = process.argv.slice(2);
 const types = { ".html": "text/html", ".js": "text/javascript", ".wasm": "application/wasm" };
 let child;
@@ -29,7 +30,8 @@ const server = createServer((req, res) => {
     });
     return;
   }
-  const path = req.url === "/package.jzpk" ? packPath : join(root, normalize(decodeURIComponent(req.url.split("?")[0])));
+  const file = normalize(decodeURIComponent(req.url.split("?")[0]));
+  const path = file === "/package.jzpk" ? packPath : file.startsWith("/library/") ? join(library, file.slice(9)) : join(root, file);
   try {
     res.setHeader("content-type", types[extname(path)] ?? "application/octet-stream");
     res.end(readFileSync(path));

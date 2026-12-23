@@ -124,13 +124,14 @@ using jamzero::web::WebUi;
 extern "C" {
 
 // The UI of a started replica node; theme 0 dark, 1 light. Null on failure.
-EMSCRIPTEN_KEEPALIVE WebUi* jz_ui_create(WebNode* replica, uint32_t width, uint32_t height, int theme) {
+EMSCRIPTEN_KEEPALIVE WebUi* jz_ui_create(WebNode* replica, uint32_t width, uint32_t height, int theme, int scrollLists) {
     if (!replica || !replica->controller) return nullptr;
     try {
         jamzero::ui::UiConfig config;
         config.width = width;
         config.height = height;
         config.theme = theme ? jamzero::ui::Theme::Light : jamzero::ui::Theme::Dark;
+        config.scrollLists = scrollLists != 0;
         return new WebUi(*replica, config);
     } catch (...) {
         return nullptr;
@@ -140,6 +141,29 @@ EMSCRIPTEN_KEEPALIVE WebUi* jz_ui_create(WebNode* replica, uint32_t width, uint3
 EMSCRIPTEN_KEEPALIVE void jz_ui_destroy(WebUi* ui) { delete ui; }
 EMSCRIPTEN_KEEPALIVE uint32_t jz_ui_width(WebUi* ui) { return ui ? ui->view.width() : 0; }
 EMSCRIPTEN_KEEPALIVE uint32_t jz_ui_height(WebUi* ui) { return ui ? ui->view.height() : 0; }
+
+// Shows the chain of effects instead of the home screen
+EMSCRIPTEN_KEEPALIVE void jz_ui_show_effects(WebUi* ui) {
+    if (ui) ui->presenter.showScreen(jamzero::ui::Screen::Effects);
+}
+
+// Lays the screens out again for this size in pixels, at `density` pixels per unit; 0 on failure
+EMSCRIPTEN_KEEPALIVE int jz_ui_resize(WebUi* ui, uint32_t width, uint32_t height, float density) {
+    if (!ui || width == 0 || height == 0 || !(density > 0.0f)) return 0;
+    try {
+        ui->view.resize(width, height, density);
+        ui->rgba.assign(static_cast<size_t>(ui->view.width()) * ui->view.height() * 4, 0);
+        ui->view.invalidateAll();
+        return 1;
+    } catch (...) {
+        return 0;
+    }
+}
+
+// Scrolls what is under this position by `dy` pixels, positive towards its top
+EMSCRIPTEN_KEEPALIVE void jz_ui_scroll(WebUi* ui, int x, int y, float dy) {
+    if (ui) ui->view.scroll(x, y, dy);
+}
 
 // The pointer in screen pixels and whether it is pressed
 EMSCRIPTEN_KEEPALIVE void jz_ui_pointer(WebUi* ui, int x, int y, int pressed) {

@@ -8,7 +8,8 @@ export const PROCESSOR_NAME = "jamzero";
 export type ToWorklet =
   | { type: "init"; wasm: ArrayBuffer | WebAssembly.Module; files: PackageFiles }
   | { type: "rpc"; lines: string }
-  | { type: "call"; id: number; op: EngineOp; args: unknown };
+  | { type: "call"; id: number; op: EngineOp; args: unknown }
+  | { type: "close" };
 
 export type FromWorklet =
   | { type: "ready"; sampleRate: number; blockFrames: number }

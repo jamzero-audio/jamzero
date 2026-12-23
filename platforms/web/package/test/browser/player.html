@@ -1,0 +1,158 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>jamzero player</title></head>
+<body>
+<script type="module">
+// PresetPlayer in this browser, files served one by one from /library/ (run.mjs: packages/pedal), the result posted to /result
+import { PresetPlayer } from "../../dist/index.js";
+const report = (r) => fetch("/result", { method: "POST", body: JSON.stringify(r) });
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const check = (ok, what) => { if (!ok) throw new Error(`failed: ${what}`); };
+// One second of a 110 Hz tone as a WAV file
+function wav() {
+  const n = 48000, v = new DataView(new ArrayBuffer(44 + 2 * n));
+  const text = (at, s) => [...s].forEach((c, i) => v.setUint8(at + i, c.charCodeAt(0)));
+  text(0, "RIFF"); v.setUint32(4, 36 + 2 * n, true); text(8, "WAVEfmt "); v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 1, true);
+  v.setUint32(24, n, true); v.setUint32(28, 2 * n, true); v.setUint16(32, 2, true); v.setUint16(34, 16, true); text(36, "data"); v.setUint32(40, 2 * n, true);
+  for (let i = 0; i < n; i++) v.setInt16(44 + 2 * i, 6500 * Math.sin((2 * Math.PI * 110 * i) / n), true);
+  return v.buffer;
+}
+try {
+  // The page's own context first, to listen to what comes out
+  const context = new AudioContext({ sampleRate: 48000 });
+  const analyser = new AnalyserNode(context, { fftSize: 2048 });
+  analyser.connect(context.destination);
+  const rms = () => {
+    const x = new Float32Array(analyser.fftSize);
+    analyser.getFloatTimeDomainData(x);
+    return Math.sqrt(x.reduce((s, v) => s + v * v, 0) / x.length);
+  };
+  const player = new PresetPlayer({ library: "/library/", context, destination: analyser });
+  const seen = [];
+  player.on("change", (c) => seen.push(c.status));
+  const url = URL.createObjectURL(new Blob([wav()]));
+
+  const began = performance.now();
+  await player.play({ preset: "presets/Mars/59 Crunch.json", source: url });
+  const loadMs = Math.round(performance.now() - began);
+  await sleep(500);
+  const first = rms();
+  check(first > 0.01 && player.status === "playing" && player.duration === 1, "the first preset sounds");
+
+  // Two clicks in a row: the last one wins
+  const lead = await (await fetch("/library/presets/Deez/D4%20Lead.json")).json();
+  lead.model.knobs = { gain: 8 };
+  await Promise.all([player.play({ preset: "presets/Fan/Super Clean.json", source: url }), player.play({ preset: lead, source: url })]);
+  await sleep(500);
+  const second = rms();
+  check(second > 0.01, "the second preset sounds");
+  check((await player.jamzero.client.refresh()).model === "models/Deez/D4 Lead.json", "the last play wins");
+
+  player.pause();
+  const at = player.position;
+  await sleep(500);
+  const paused = rms();
+  check(paused < first / 20 && player.position === at && player.status === "paused", "pause is silent and keeps the place");
+  await player.resume();
+  await sleep(300);
+  check(rms() > 0.01, "resume");
+
+  // Played once
+  await player.play({ preset: lead, source: wav(), loop: false });
+  await sleep(1300);
+  check(player.status === "stopped", "a recording played once stops at its end");
+
+  // A fuzz that whistles on its own goes quiet after a stop, and comes back
+  const fuzz = { ...lead, stages: { pre: [{ type: "fuzz_maker", params: { volume: 5, gate: 6, comp: 4, drive: 8, stab: 8 } }] } };
+  await player.play({ preset: fuzz, source: url });
+  await sleep(400);
+  const whistle = rms();
+  player.stop();
+  await sleep(4500);
+  check(whistle > 0.01 && rms() < whistle / 200, "a stop silences a whistling fuzz");
+  await player.play({ preset: fuzz, source: url });
+  await sleep(400);
+  check(rms() > 0.01, "the sound is back after a stop");
+
+  // The pedal's screens on what plays: its name, a tap on the amp's gain heard by the playing node, a revert, and closed
+  const canvas = document.body.appendChild(document.createElement("canvas"));
+  await player.play({ preset: { ...lead, id: "tuned", name: "Tuned" }, source: url });
+  const { client } = player.jamzero;
+  await client.setParam("amp.gain", 6);  // an edit made before the screens open
+  await player.openScreen({ canvas });
+  const playing = async () => JSON.parse(await new Promise((resolve) => {
+    const id = 1e9 + Math.random();
+    player.jamzero.node.port.addEventListener("message", (e) => e.data.type === "result" && e.data.id === id && resolve(e.data.value));
+    player.jamzero.node.port.postMessage({ type: "call", id, op: "exportPreset" });
+  }));
+  const tap = async (x, y) => {
+    const r = canvas.getBoundingClientRect();
+    const at = { clientX: r.left + x, clientY: r.top + y, pointerId: 1, button: 0, bubbles: true };
+    canvas.dispatchEvent(new PointerEvent("pointerdown", at));
+    await sleep(80);
+    canvas.dispatchEvent(new PointerEvent("pointerup", at));
+    await sleep(400);
+  };
+  await sleep(500);
+  const home = canvas.toDataURL("image/png");
+  const state = await client.refresh();
+  check(state.preset === "tuned" && state.modified && state.presets.at(-1).name === "Tuned", "the screens open on the preset, with its edits");
+  await tap(267, 444);  // Effects
+  const chain = canvas.toDataURL("image/png");
+  await tap(47, 258);   // the amp
+  await tap(540, 150);  // gain +
+  await tap(540, 150);
+  const tuned = await playing();
+  check(Math.abs(tuned.model.knobs.gain - 6.2) < 0.01 && tuned.id === "tuned", `the taps reach what plays: ${tuned.model.knobs.gain}`);
+  await player.play({ source: url });
+  await sleep(300);
+  check(rms() > 0.01 && Math.abs((await playing()).model.knobs.gain - 6.2) < 0.01, "playing again keeps the settings");
+  await client.selectPreset("tuned");
+  check(Math.abs((await playing()).model.knobs.gain - 8) < 0.01, "a revert brings the preset back");
+  player.closeScreen();
+  await client.setParam("amp.gain", 5);
+  check(Math.abs((await playing()).model.knobs.gain - 5) < 0.01, "driven without the screens");
+  await player.openScreen({ canvas });
+  await player.openScreen({ canvas });
+  player.closeScreen();
+
+  // An interface with the guitar on its second input
+  const merger = new ChannelMergerNode(context, { numberOfInputs: 2 });
+  const guitar = new OscillatorNode(context, { frequency: 110 });
+  const card = new MediaStreamAudioDestinationNode(context, { channelCount: 2 });
+  guitar.connect(merger, 0, 1);
+  merger.connect(card);
+  guitar.start();
+  await player.play({ source: card.stream, channel: 1 });
+  await sleep(500);
+  const input = player.inputPeak;
+  check(rms() > 0.01 && input > 0.9, `the second input: ${input}`);
+  player.inputGainDb = -20;
+  await sleep(300);
+  check(player.inputPeak < 0.12, "the input gain");
+  player.inputGainDb = 0;
+  await player.play({ source: card.stream, channel: 0 });
+  await sleep(500);
+  check(player.inputPeak < 0.001, "the first input is silent");
+
+  // A live node, a missing preset
+  const tone = new OscillatorNode(context, { frequency: 110 });
+  tone.start();
+  await player.play({ preset: lead, source: tone });
+  await sleep(300);
+  check(rms() > 0.01, "a live source");
+  const refused = await player.play({ preset: "presets/none.json", source: url }).then(() => "", (e) => e.message);
+  check(refused.includes("404") && player.status === "stopped", "a missing preset is an error");
+  player.dispose();
+
+  // With its own context
+  const alone = new PresetPlayer({ library: "/library/", volume: 0.5 });
+  await alone.play({ preset: lead, source: url });
+  await sleep(200);
+  check(alone.status === "playing" && alone.position > 0.1, "its own context");
+  alone.dispose();
+  await report({ ok: true, userAgent: navigator.userAgent, loadMs, first, second, paused, seen, input, shots: { player_home: home, player_chain: chain } });
+} catch (e) {
+  await report({ ok: false, error: String((e && e.message) + "\n" + (e && e.stack)) });
+}
+</script>
+</body></html>

@@ -319,6 +319,10 @@ const EffectInfo kStages[static_cast<int>(dsp::StageType::Count)] = {
       {"Step 14", "st", -24.0f, 24.0f, 1.0f, "step_14", 0.0f},
       {"Step 15", "st", -24.0f, 24.0f, 1.0f, "step_15", 12.0f},
       {"Step 16", "st", -24.0f, 24.0f, 1.0f, "step_16", 0.0f}}},
+    // Order of dsp::Metal2Effect::Param
+    {"metal_2", "Metal 2", true, EffectNeeds::Nothing, 6,
+     {{"Distortion", "", 0.0f, 10.0f, 0.1f, "distortion", 5.0f}, {"Low", "", 0.0f, 10.0f, 0.1f, "low", 5.0f}, {"Mid", "", 0.0f, 10.0f, 0.1f, "mid", 5.0f},
+      {"Mid freq", "", 0.0f, 10.0f, 0.1f, "mid_freq", 5.0f}, {"High", "", 0.0f, 10.0f, 0.1f, "high", 5.0f}, {"Level", "", 0.0f, 10.0f, 0.1f, "level", 5.0f}}},
 };
 
 // The amp row with the knobs of the one kind of model that has some
@@ -587,6 +591,7 @@ const StageCategory& stageCategory(dsp::StageType type) noexcept {
         case dsp::StageType::BigFuzz:
         case dsp::StageType::RoundFuzz:
         case dsp::StageType::RemyDrive:
+        case dsp::StageType::Metal2:
         case dsp::StageType::Centaur: return kCategories[0];
         case dsp::StageType::DelaySingle:
         case dsp::StageType::DelayDual:
@@ -632,6 +637,7 @@ const char* stageModelName(dsp::StageType type) noexcept {
         case dsp::StageType::BigFuzz: return "Big Fuzz";
         case dsp::StageType::RoundFuzz: return "Round Fuzz";
         case dsp::StageType::RemyDrive: return "Remy Drive";
+        case dsp::StageType::Metal2: return "Metal 2";
         case dsp::StageType::SynthSequencer: return "Synth Sequencer";
         default: return "";
     }

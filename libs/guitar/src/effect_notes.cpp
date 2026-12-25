@@ -40,6 +40,8 @@ const Note kNotes[] = {
     {"round_fuzz", {"Two-transistor fuzz of the sixties, warm and woolly in germanium, brighter and harder in silicon. Follows the picking. "
                     "Best first in the chain.", "Dallas Arbiter Fuzz Face"}},
     {"remy_drive", {"Hard-clipping distortion, from gritty overdrive to a thick, almost fuzzy sound, with a filter that darkens it.", "ProCo RAT"}},
+    {"metal_2", {"High-gain distortion with tight lows and its own low, high and sweepable mid controls, for metal. It can be the whole preamp: try it "
+                 "without an amp model, into a cabinet.", "Boss MT-2 Metal Zone"}},
 
     // Delay
     {"delay_single", {"One echo that repeats. The plain delay, for slapback, lead echo or, with width, ping-pong.", ""}},
@@ -141,6 +143,11 @@ const ParamNote kParamNotes[] = {
     {"round_fuzz", "bias", "Operating point of the second transistor: 5 is the original, lower is louder, higher is thinner"},
     {"remy_drive", "distortion", "Amount of distortion"},
     {"remy_drive", "filter", "Takes the treble away as it goes up, the reverse of a tone knob"},
+    {"metal_2", "distortion", "Amount of distortion; there is some even at 0"},
+    {"metal_2", "low", "Bass, around 100 Hz; 5 is flat"},
+    {"metal_2", "mid", "Cut or boost at the mid frequency; 5 is flat"},
+    {"metal_2", "mid_freq", "Frequency the Mid knob acts on, from about 240 Hz (0) to 5 kHz (10)"},
+    {"metal_2", "high", "Treble; 5 is flat"},
 
     {"", "note", "Length of the delay as a note at the tempo; Off = the time in milliseconds counts"},
     {"", "note_1", "Length of the first line as a note at the tempo; Off = its time in milliseconds counts"},

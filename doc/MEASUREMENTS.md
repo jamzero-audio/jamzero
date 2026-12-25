@@ -981,6 +981,27 @@ from 60 Hz to 10 kHz, in amplitude, on 10 s of guitar not used for the fit. A's 
   now -59.1 to -43.5 dB of error in the same five runs, 45.9 dB for a soft 1 kHz tone at distortion 5, the default settings 0.4 dB quieter at a peak of 0.25.
   The cost on the board was not measured again.
 
+### Metal 2
+
+Host, 48 kHz (`test_stages`). Against ngspice at small signals, eight settings: within 0.7 dB from 30 Hz to 8 kHz, 0.9 dB at 12 kHz (before the last change of the
+coupling, 5 to 6.5 Hz). On a plucked 110 Hz note, the half-bands' delay taken out (distortion, volts): -27 dB of error at 0, 0.1; -28 at 2, 0.1; -27 at 3, 0.05;
+-23 at 5, 0.3; -21 at 8, 0.3. At distortion 0 nearly all of it is under 60 Hz (the slow return after an asymmetrical clipping); at high gain it is above 1.5 kHz, the
+edges of the clipped wave. Low +-19 dB at 105 Hz, High +-18 dB at 8 kHz, Mid +-15 dB at 240 Hz and 4.8 kHz. Strongest alias of a 2.5 kHz tone at full
+distortion: -40 dB at level 0.05, -31 dB at 0.3 (more than the Remy Drive's -35). Default settings: 0.4 dB louder for a note at a peak of 0.25 of full scale,
+13.7 dB at 0.05. Not listened to. Cost: 6.4% of a block in the emulator at rest, 9.1% predicted for the board; not measured there.
+
+Against real pedals (host, 2026-12-25): NAM A2 captures (TONE3000, not in the repository), A by drprophecystudio (tone 64957, a pedal of 1992, 17 settings) and B by
+stomptones (tone 45204, 15 settings, knobs named by the clock: LL low, LF high, HL mid frequency, HF mid, ASSUMED from the fits). Neither gives its input
+level: one per pack was fitted (0.4 and 0.1 V peak for a full scale). ESR on guitar, energy of the error over the signal's, gain and delay taken out.
+
+- Op amps at +-3.5 V, pack A with a common equalizer fitted per group of captures: ESR 0.038 on average; +4.0 and -3.3 V: 0.014 (0.025 to 0.033 at full
+  distortion instead of 0.065 to 0.11); the other way round: 0.087.
+- Parts: eight changed by 15 to 18% either way with the equalizer fixed, then sixteen cases left free with it at noon: none helps much (spectrum error 7.8% to
+  6.3% at best, by two parts together). Not changed.
+- As built, every knob as marked, 8 s of guitar: A median 0.048, worst 0.12; B median 0.022, worst 0.35. Two captures of B are far off (0.35 and 0.26); one of
+  them falls to 0.003 with other knob positions, so its name is probably wrong. A linear mid frequency pot gave 0.12 and 0.14 (medians).
+- The tracks were set on these same captures and the same guitar: there is no independent check. The level pot was not measured.
+
 ### Remy Drive and the delays with their tempo and width, on the board
 
 Board B (screen, shield and a live input connected, no room), AC30 preset with one stage at `pre.1`, mean of the last two 5 s windows. The

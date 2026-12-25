@@ -27,6 +27,7 @@ add_library(jamzero_dsp STATIC
     src/screamer_effect.cpp
     src/big_fuzz_effect.cpp
     src/remy_drive_effect.cpp
+    src/metal_2_effect.cpp
     src/round_fuzz_effect.cpp
     src/song_map.cpp
     src/stage_slot.cpp

@@ -8,6 +8,7 @@
 
 #include "jamzero/dsp/centaur_effect.hpp"
 #include "jamzero/dsp/big_fuzz_effect.hpp"
+#include "jamzero/dsp/metal_2_effect.hpp"
 #include "jamzero/dsp/remy_drive_effect.hpp"
 #include "jamzero/dsp/round_fuzz_effect.hpp"
 #include "jamzero/dsp/chorus_effect.hpp"
@@ -2976,6 +2977,93 @@ TEST_CASE("the Remy Drive plays the same at any block size, glides its knobs, re
     for (float distortion : {0.0f, 3.0f, 10.0f}) {
         for (float y : remyDrive(harsh, {distortion, 0.0f, 10.0f})) REQUIRE(std::fabs(y) < 1.5f);
     }
+}
+
+namespace {
+
+std::vector<float> metal2(const std::vector<float>& in, const dsp::StageParams& params, uint32_t blockSize = kBlock) {
+    dsp::Metal2Effect fx;
+    return runStereo(fx, in, params, blockSize).first;
+}
+
+}  // namespace
+
+TEST_CASE("the Metal 2 follows a simulation of its circuit") {
+    struct Run { const char* name; dsp::StageParams knobs; double most; };
+    for (const Run& run : {Run{"pluck_d0_l5_m5_f5_h5_a0.1", {0, 5, 5, 5, 5, 10}, -25}, Run{"pluck_d2_l5_m5_f5_h5_a0.1", {2, 5, 5, 5, 5, 10}, -25}, Run{"pluck_d3_l7_m3_f6_h6_a0.05", {3, 7, 3, 6, 6, 10}, -25},
+                           Run{"pluck_d5_l4_m7_f3_h6_a0.3", {5, 4, 7, 3, 6, 10}, -20}, Run{"pluck_d8_l5_m5_f5_h5_a0.3", {8, 5, 5, 5, 5, 10}, -20}}) {
+        const double error = circuitErrorDb(std::string(JAMZERO_METAL_2_FIXTURE_DIR) + "/" + run.name + ".f32", dsp::Metal2Effect::kVoltsFullScale, dsp::Metal2Effect::kVoltsFullScale,
+                                            [&](const std::vector<float>& in) { return metal2(in, run.knobs); });
+        MESSAGE(std::string(run.name) << ": error " << error << " dB");
+        CHECK(error < run.most);
+    }
+}
+
+TEST_CASE("the Metal 2's hump, controls, aliases and default level") {
+    const auto gain = [](double hz, const dsp::StageParams& knobs) {
+        const auto in = sine(hz, 0.5, 0.0002);  // too soft to clip
+        return 20 * std::log10(rms(metal2(in, knobs), 0.25, 0.5) / rms(in, 0.25, 0.5));
+    };
+    const dsp::StageParams flat{2, 5, 5, 5, 5, 10};
+    MESSAGE("soft gain at distortion 2: " << gain(105, flat) << " dB at 105 Hz, " << gain(800, flat) << " at 800, " << gain(2500, flat) << " at 2500, " << gain(4900, flat) << " at 4900");
+    CHECK(gain(800, flat) > gain(200, flat) + 8);
+    const auto turns = [&](int knob, double hz, float freq) {
+        auto up = flat, down = flat;
+        up[dsp::Metal2Effect::kMidFreq] = down[dsp::Metal2Effect::kMidFreq] = freq;
+        up[static_cast<size_t>(knob)] = 10.0f;
+        down[static_cast<size_t>(knob)] = 0.0f;
+        MESSAGE("knob " << knob << " at " << hz << " Hz: " << gain(hz, up) - gain(hz, flat) << " and " << gain(hz, down) - gain(hz, flat) << " dB");
+        return gain(hz, up) > gain(hz, flat) + 10 && gain(hz, down) < gain(hz, flat) - 10;
+    };
+    CHECK(turns(dsp::Metal2Effect::kLow, 105, 5));
+    CHECK(turns(dsp::Metal2Effect::kHigh, 8000, 5));
+    CHECK(turns(dsp::Metal2Effect::kMid, 240, 0));
+    CHECK(turns(dsp::Metal2Effect::kMid, 4800, 10));
+    const double hz = 2500.0 + 1.0 / 3.0;
+    for (double level : {0.05, 0.3}) {
+        const double alias = aliasDb(metal2(sine(hz, 2.0, level), {10, 5, 5, 5, 5, 5}), hz);
+        MESSAGE("level " << level << ": strongest alias " << alias << " dB");
+        CHECK(alias < -30.0);
+    }
+    for (double level : {0.05, 0.1, 0.25}) {
+        auto in = note(196.0, 1.0);
+        for (float& x : in) x *= static_cast<float>(level / 0.25);
+        MESSAGE("default settings, a note at " << level << ": " << 20 * std::log10(rms(metal2(in, {5, 5, 5, 5, 5, 5}), 0, 1) / rms(in, 0, 1)) << " dB");
+    }
+}
+
+TEST_CASE("the Metal 2 plays the same at any block size, glides its knobs, rests in silence and does not allocate") {
+    const auto in = note(196.0, 0.5);
+    const auto a = metal2(in, {7, 6, 3, 4, 7, 5}), b = metal2(in, {7, 6, 3, 4, 7, 5}, 13);
+    for (size_t i = 0; i < in.size(); ++i) REQUIRE(a[i] == b[i]);
+    for (float y : metal2(std::vector<float>(kRate / 10, 0.0f), {10, 10, 10, 10, 10, 10})) REQUIRE(y == 0.0f);
+
+    // Every knob from one end to the other, then loud noise and square waves with everything up: bounded by the last op amp's supply
+    dsp::Metal2Effect fx;
+    fx.prepare(kRate, kBlock);
+    auto harsh = noiseOf(2.0, 1.0f);
+    for (size_t i = harsh.size() / 2; i < harsh.size(); ++i) harsh[i] = (i / 200) % 2 == 0 ? 1.0f : -1.0f;
+    testkit::AllocGuard guard;
+    float worst = 0.0f;
+    for (size_t offset = 0; offset + kBlock <= harsh.size(); offset += kBlock) {
+        float block[kBlock];
+        std::copy_n(harsh.begin() + static_cast<long>(offset), kBlock, block);
+        float* chans[1] = {block};
+        AudioBlock io{chans, 1, kBlock, offset};
+        const size_t turn = offset / 4800;
+        dsp::StageParams knobs{};
+        for (size_t k = 0; k < 5; ++k) knobs[k] = ((turn >> k) & 1) != 0 ? 10.0f : 0.0f;
+        knobs[dsp::Metal2Effect::kLevel] = 10.0f;
+        fx.process(io, io, knobs);
+        for (float y : block) {
+            REQUIRE(std::isfinite(y));
+            worst = std::max(worst, std::fabs(y));
+        }
+    }
+    const auto allocations = guard.allocations();  // before the message, which allocates
+    CHECK(allocations == 0);
+    MESSAGE("largest sample: " << worst);
+    CHECK(worst < 6.0f);
 }
 
 TEST_CASE("a sequencer follows the place in the song: its bars, its tempo, its jumps") {

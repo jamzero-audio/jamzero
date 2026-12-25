@@ -891,6 +891,16 @@ One firmware; the mode is configuration (it selects the audio graph, controls an
   - ASSUMED: the op amp's other figures, the volume pot (the square of the knob). Left out: noise, the output's load. No listening test. The default volume
     gives a loud note back at its level.
   - Checked against ngspice: `tests/fixtures/remy_drive/reference.py`, `test_stages`. Cost on the P4: 9.5% of a block.
+- Metal 2 (`Metal2Effect`, `StageType::Metal2`, key `metal_2`, category Drive): Distortion, Low, Mid, Mid freq, High, Level (0..10; 5 is flat for the low,
+  mid and high), the high-gain distortion with a sweepable mid, after its service schematic of 1991. The whole circuit: a hump at 800 Hz (40 dB), the
+  gain op amp (up to 48 dB), diodes to ground, two narrow peaks (105 Hz and 4.9 kHz), the low and high controls, the mid's Wien bridge. Left out:
+  the switching, the buffers, two capacitors above 30 kHz; the coupling capacitors are one high-pass before the clipping and one after.
+  - Every op amp saturates and its capacitors go on from there: each stage has two linear regimes solved by hand, no iteration. The op amps and the
+    diodes (one table read, the conductance around them never changes) run at twice the rate, the rest at the node's, its resonances kept in place.
+  - From 32 NAM captures of two pedals (`doc/MEASUREMENTS.md`): the op amps reach one supply first (+4.0 and -3.3 V), and the pots' tracks:
+    distortion as the power 2.5 of the knob, low, mid and high steep in the middle, the mid's frequency a reversed audio taper. The schematic's parts are kept.
+  - ASSUMED: the transistors' gain (300), the 1N4148's usual model for the diodes, the level pot as the square of the knob. No listening test.
+  - Checked against ngspice: `tests/fixtures/metal_2/reference.py`, `test_stages`. Cost on the P4: 9.1% of a block predicted by `tools/p4_cost.py`, not measured.
 - Phaser 90 (`PhaserEffect`, `StageType::Phaser90`, key `phaser_90`, category Mod): after its published schematic (three agree: ElectroSmash,
   GEOFEX with Nero Rox's mods, a DIY layout). Input high-pass (10 kohm, 10 nF, 470 kohm, 33 Hz), four allpass stages (47 nF into 22 kohm
   in parallel with a 2N5952 JFET, an op amp with 10 kohm and 10 kohm), dry and wet in equal parts, the output's high-pass (50 nF into
@@ -935,7 +945,7 @@ One firmware; the mode is configuration (it selects the audio graph, controls an
   absent keys take the type's defaults. The older `whammy` and `processors.whammy` keys are gone.
 - Commands: `SetEffectType(row, type id)` puts a type on an empty slot, replaces the type of a used slot (defaults restored) or removes the stage (empty id);
   `MoveEffect(row, ±1)` moves a stage one place (`guitar::moveStage`: within its zone, across the amp at the edge when the other zone has room). The rows
-  then change; `EffectState::zone` / `position` let a surface follow a stage. Types belong to a category (`guitar::stageCategories`: Drive (Fuzz Maker, Treble Booster, Centaur, Screamer, Super Drive, Big Fuzz, Round Fuzz, Remy Drive), Delay, Pitch (Pitch, Sequencer and Synth Sequencer), Reverb (Reverb, Ambience and Spring), Mod (Phaser 90, Chorus, Tremolo), Dynamics (Compressor; "Dyn" on the screen), EQ (Equalizer);
+  then change; `EffectState::zone` / `position` let a surface follow a stage. Types belong to a category (`guitar::stageCategories`: Drive (Fuzz Maker, Treble Booster, Centaur, Screamer, Super Drive, Big Fuzz, Round Fuzz, Remy Drive, Metal 2), Delay, Pitch (Pitch, Sequencer and Synth Sequencer), Reverb (Reverb, Ambience and Spring), Mod (Phaser 90, Chorus, Tremolo), Dynamics (Compressor; "Dyn" on the screen), EQ (Equalizer);
   `EffectTypeInfo::category`, `categoryName`, `model`) and the controller lists them grouped by category; `stageMainParams` gives the controls a page shows
   first (a delay's own, the Fuzz Maker's five knobs, the Round Fuzz's fuzz and volume, the Treble booster's boost, tone and volume, the Compressor's three, the Phaser 90's speed, the Chorus's and the Tremolo's speed and depth, the
   Equalizer's three bands and volume).
@@ -953,7 +963,7 @@ One firmware; the mode is configuration (it selects the audio graph, controls an
   stages accepted in the last 2 s count until the smoothed load shows them. The P4 sets both (`stageLoad` in `main.cpp`: the
   stage cost table, rounded up); the desktop and the plugin leave the guard off. Not guarded: a preset whose stages do not fit
   (selected as saved), a model or cab change (`SetModel`, `SetCabinet`).
-- Not built: a flanger, a rotary speaker, an expression pedal, other circuit simulations than the Fuzz Maker, the Treble Booster, the Centaur, the Screamer, the Super Drive, the Big Fuzz, the Round Fuzz and the Remy Drive.
+- Not built: a flanger, a rotary speaker, an expression pedal, other circuit simulations than the Fuzz Maker, the Treble Booster, the Centaur, the Screamer, the Super Drive, the Big Fuzz, the Round Fuzz, the Remy Drive and the Metal 2.
 
 ## Editing and saving presets
 

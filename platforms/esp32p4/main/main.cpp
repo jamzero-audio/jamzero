@@ -1355,6 +1355,7 @@ float stageLoad(dsp::StageType type) {
         case dsp::StageType::BigFuzz: return 0.18f;
         case dsp::StageType::RoundFuzz: return 0.17f;  // at worst: it takes more steps on a loud signal
         case dsp::StageType::RemyDrive: return 0.10f;
+        case dsp::StageType::Metal2: return 0.12f;  // ASSUMED: 0.091 predicted by tools/p4_cost.py, not measured on the board
         case dsp::StageType::SynthSequencer: return 0.18f;  // with notes played
         case dsp::StageType::FuzzMaker: return 0.45f;  // the light engine: 37 to 54% in the emulator with a guitar (UNVERIFIED on the board: set low enough to test it behind an amp)
         case dsp::StageType::Count: break;

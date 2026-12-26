@@ -42,6 +42,8 @@ const Note kNotes[] = {
     {"remy_drive", {"Hard-clipping distortion, from gritty overdrive to a thick, almost fuzzy sound, with a filter that darkens it.", "ProCo RAT"}},
     {"metal_2", {"High-gain distortion with tight lows and its own low, high and sweepable mid controls, for metal. It can be the whole preamp: try it "
                  "without an amp model, into a cabinet.", "Boss MT-2 Metal Zone"}},
+    {"morning_drive", {"Open, low-gain overdrive that keeps the character of the guitar and the amp, from a clean boost to light crunch; its High gain switch "
+                       "goes further. Good always on, or before an amp that already breaks up.", "JHS Morning Glory"}},
 
     // Delay
     {"delay_single", {"One echo that repeats. The plain delay, for slapback, lead echo or, with width, ping-pong.", ""}},
@@ -148,6 +150,10 @@ const ParamNote kParamNotes[] = {
     {"metal_2", "mid", "Cut or boost at the mid frequency; 5 is flat"},
     {"metal_2", "mid_freq", "Frequency the Mid knob acts on, from about 240 Hz (0) to 5 kHz (10)"},
     {"metal_2", "high", "Treble; 5 is flat"},
+    {"morning_drive", "drive", "Amount of overdrive; it also gets louder and brighter"},
+    {"morning_drive", "tone", "Treble: darker at 0, brighter at 10"},
+    {"morning_drive", "high_gain", "More gain and a harder clipping, with less bass"},
+    {"morning_drive", "high_cut", "Takes some treble away, for a bright amp or guitar"},
 
     {"", "note", "Length of the delay as a note at the tempo; Off = the time in milliseconds counts"},
     {"", "note_1", "Length of the first line as a note at the tempo; Off = its time in milliseconds counts"},

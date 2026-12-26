@@ -9,6 +9,7 @@
 #include "jamzero/dsp/centaur_effect.hpp"
 #include "jamzero/dsp/big_fuzz_effect.hpp"
 #include "jamzero/dsp/metal_2_effect.hpp"
+#include "jamzero/dsp/morning_drive_effect.hpp"
 #include "jamzero/dsp/remy_drive_effect.hpp"
 #include "jamzero/dsp/round_fuzz_effect.hpp"
 #include "jamzero/dsp/chorus_effect.hpp"
@@ -3064,6 +3065,110 @@ TEST_CASE("the Metal 2 plays the same at any block size, glides its knobs, rests
     CHECK(allocations == 0);
     MESSAGE("largest sample: " << worst);
     CHECK(worst < 6.0f);
+}
+
+namespace {
+
+std::vector<float> morningDrive(const std::vector<float>& in, const dsp::StageParams& params, uint32_t blockSize = kBlock) {
+    dsp::MorningDriveEffect fx;
+    return runStereo(fx, in, params, blockSize).first;
+}
+
+}  // namespace
+
+TEST_CASE("the Morning Drive follows a simulation of its circuit") {
+    struct Run { const char* name; dsp::StageParams knobs; };
+    for (const Run& run : {Run{"pluck_d2_t5_g0_c0_a0.1", {2, 5, 10, 0, 0}}, Run{"pluck_d5_t8_g0_c0_a0.1", {5, 8, 10, 0, 0}}, Run{"pluck_d5_t5_g0_c1_a0.3", {5, 5, 10, 0, 1}}, Run{"pluck_d8_t2_g0_c0_a0.3", {8, 2, 10, 0, 0}},
+                           Run{"pluck_d10_t10_g0_c0_a0.5", {10, 10, 10, 0, 0}}, Run{"pluck_d3_t5_g1_c0_a0.05", {3, 5, 10, 1, 0}}, Run{"pluck_d9_t6_g1_c0_a0.3", {9, 6, 10, 1, 0}}}) {
+        const double error = circuitErrorDb(std::string(JAMZERO_MORNING_DRIVE_FIXTURE_DIR) + "/" + run.name + ".f32", dsp::MorningDriveEffect::kVoltsFullScale, dsp::MorningDriveEffect::kVoltsFullScale,
+                                            [&](const std::vector<float>& in) { return morningDrive(in, run.knobs); });
+        MESSAGE(std::string(run.name) << ": error " << error << " dB");
+        CHECK(error < -40.0);
+    }
+}
+
+TEST_CASE("the Morning Drive's knobs, switches, aliases and default level") {
+    const auto gain = [](double hz, const dsp::StageParams& knobs) {
+        const auto in = sine(hz, 0.5, 0.0002);  // too soft to clip
+        return 20 * std::log10(rms(morningDrive(in, knobs), 0.25, 0.5) / rms(in, 0.25, 0.5));
+    };
+    const dsp::StageParams plain{5, 5, 5, 0, 0};
+    MESSAGE("soft gain at drive 0, 5 and 10, 800 Hz: " << gain(800, {0, 5, 5, 0, 0}) << ", " << gain(800, plain) << " and " << gain(800, {10, 5, 5, 0, 0}) << " dB");
+    CHECK(gain(800, {10, 5, 5, 0, 0}) > gain(800, plain) + 10);
+    CHECK(gain(800, plain) > gain(800, {0, 5, 5, 0, 0}) + 4);
+    CHECK(gain(5000, {5, 10, 5, 0, 0}) - gain(400, {5, 10, 5, 0, 0}) > gain(5000, {5, 0, 5, 0, 0}) - gain(400, {5, 0, 5, 0, 0}) + 10);
+    CHECK(gain(2000, {5, 5, 5, 1, 0}) - gain(2000, plain) == doctest::Approx(8.3).epsilon(0.03));  // as measured on the pedals
+    CHECK(gain(5000, {5, 5, 5, 0, 1}) < gain(5000, plain) - 8);
+    CHECK(std::fabs(gain(200, {5, 5, 5, 0, 1}) - gain(200, plain)) < 0.5);
+    CHECK(rms(morningDrive(note(196.0, 0.2), {5, 5, 0, 0, 0}), 0, 0.2) == 0.0);  // the volume closes
+    const double hz = 2500.0 + 1.0 / 3.0;
+    for (float high : {0.0f, 1.0f}) {
+        for (double level : {0.05, 0.3}) {
+            const double alias = aliasDb(morningDrive(sine(hz, 2.0, level), {10, 5, 5, high, 0}), hz);
+            MESSAGE("high gain " << high << ", level " << level << ": strongest alias " << alias << " dB");
+            CHECK(alias < -30.0);
+        }
+    }
+    for (double level : {0.05, 0.1, 0.25}) {
+        auto in = note(196.0, 1.0);
+        for (float& x : in) x *= static_cast<float>(level / 0.25);
+        MESSAGE("default settings, a note at " << level << ": " << 20 * std::log10(rms(morningDrive(in, {4, 5, 3.3f, 0, 0}), 0, 1) / rms(in, 0, 1)) << " dB, high gain "
+                                               << 20 * std::log10(rms(morningDrive(in, {4, 5, 3.3f, 1, 0}), 0, 1) / rms(in, 0, 1)));
+    }
+}
+
+TEST_CASE("the Morning Drive plays the same at any block size, moves its knobs and switches, rests in silence and does not allocate") {
+    const auto in = note(196.0, 0.5);
+    const auto a = morningDrive(in, {7, 6, 5, 1, 1}), b = morningDrive(in, {7, 6, 5, 1, 1}, 13);
+    for (size_t i = 0; i < in.size(); ++i) REQUIRE(a[i] == b[i]);
+    for (float y : morningDrive(std::vector<float>(kRate / 10, 0.0f), {10, 10, 10, 1, 0})) REQUIRE(y == 0.0f);
+
+    // A switch that moves under a low note makes no step larger than the note's own
+    {
+        dsp::MorningDriveEffect fx;
+        fx.prepare(kRate, kBlock);
+        const auto low = sine(110.0, 1.0, 0.05);
+        float last = 0.0f, still = 0.0f, moving = 0.0f;
+        for (size_t offset = 0; offset + kBlock <= low.size(); offset += kBlock) {
+            float block[kBlock];
+            std::copy_n(low.begin() + static_cast<long>(offset), kBlock, block);
+            float* chans[1] = {block};
+            AudioBlock io{chans, 1, kBlock, offset};
+            const bool second = offset >= low.size() / 2;
+            fx.process(io, io, {5, 5, 5, second && (offset / 4800) % 2 == 0 ? 1.0f : 0.0f, second && (offset / 9600) % 2 == 0 ? 1.0f : 0.0f});
+            for (float y : block) {
+                (second ? moving : still) = std::max(second ? moving : still, std::fabs(y - last));
+                last = y;
+            }
+        }
+        MESSAGE("largest step: " << still << " at rest, " << moving << " with the switches moving");
+        CHECK(moving < 5.0f * still);
+    }
+
+    // Every control from one end to the other, then loud noise and square waves with everything up
+    dsp::MorningDriveEffect fx;
+    fx.prepare(kRate, kBlock);
+    auto harsh = noiseOf(2.0, 1.0f);
+    for (size_t i = harsh.size() / 2; i < harsh.size(); ++i) harsh[i] = (i / 200) % 2 == 0 ? 1.0f : -1.0f;
+    testkit::AllocGuard guard;
+    float worst = 0.0f;
+    for (size_t offset = 0; offset + kBlock <= harsh.size(); offset += kBlock) {
+        float block[kBlock];
+        std::copy_n(harsh.begin() + static_cast<long>(offset), kBlock, block);
+        float* chans[1] = {block};
+        AudioBlock io{chans, 1, kBlock, offset};
+        const size_t turn = offset / 4800;
+        const auto end = [turn](int k) { return ((turn >> k) & 1) != 0 ? 10.0f : 0.0f; };
+        fx.process(io, io, {end(0), end(1), 10.0f, end(2), end(3)});
+        for (float y : block) {
+            REQUIRE(std::isfinite(y));
+            worst = std::max(worst, std::fabs(y));
+        }
+    }
+    const auto allocations = guard.allocations();  // before the message, which allocates
+    CHECK(allocations == 0);
+    MESSAGE("largest sample: " << worst);
+    CHECK(worst < 30.0f);
 }
 
 TEST_CASE("a sequencer follows the place in the song: its bars, its tempo, its jumps") {

@@ -74,6 +74,7 @@ target_compile_definitions(test_stages PRIVATE JAMZERO_CENTAUR_FIXTURE_DIR="${CM
     JAMZERO_SCREAMER_FIXTURE_DIR="${CMAKE_SOURCE_DIR}/tests/fixtures/screamer"
     JAMZERO_REMY_DRIVE_FIXTURE_DIR="${CMAKE_SOURCE_DIR}/tests/fixtures/remy_drive"
     JAMZERO_METAL_2_FIXTURE_DIR="${CMAKE_SOURCE_DIR}/tests/fixtures/metal_2"
+    JAMZERO_MORNING_DRIVE_FIXTURE_DIR="${CMAKE_SOURCE_DIR}/tests/fixtures/morning_drive"
     JAMZERO_BIG_FUZZ_FIXTURE_DIR="${CMAKE_SOURCE_DIR}/tests/fixtures/big_fuzz"
     JAMZERO_TREBLE_BOOSTER_FIXTURE_DIR="${CMAKE_SOURCE_DIR}/tests/fixtures/treble_booster"
     JAMZERO_ROUND_FUZZ_FIXTURE_DIR="${CMAKE_SOURCE_DIR}/tests/fixtures/round_fuzz"

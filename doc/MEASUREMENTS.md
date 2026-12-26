@@ -1002,6 +1002,28 @@ level: one per pack was fitted (0.4 and 0.1 V peak for a full scale). ESR on gui
   them falls to 0.003 with other knob positions, so its name is probably wrong. A linear mid frequency pot gave 0.12 and 0.14 (medians).
 - The tracks were set on these same captures and the same guitar: there is no independent check. The level pot was not measured.
 
+### Morning Drive
+
+Host, 48 kHz (`test_stages`). Against ngspice on a plucked 110 Hz note, the half-bands' delay taken out, seven settings of the knobs and switches: -44 to -62 dB of
+error. A second Newton step gives -52 to -65 dB, the same aliases and 1.8% of a block more: dropped. Two steps from the first version's starting point (the nearer end of the
+curve) gave -30 dB. Strongest alias of a 2.5 kHz tone at full drive: -45 dB at level 0.05, -42 dB at 0.3; -36 and -35 dB with the high gain. Default settings: 1.4 dB
+louder for a note at a peak of 0.25 of full scale, 5.2 dB at 0.05. Not listened to. Cost: 5.4% of a block in the emulator, 8.2% predicted for the board; not measured there.
+
+Against real pedals (host, 2026-12-26): NAM A2 captures (TONE3000, not in the repository) of the fourth version: A by deadsignallab (tone 109266, the same circuit in
+a double pedal, 11 settings, input and output levels given in dBu), B by supplanter64 (85986, 14), C by danielnguyen (87373, 8), D by ethanmh (57368, 8).
+
+- Soft responses of the normal mode (40 Hz to 9 kHz, 17 captures of A, B and C, knobs free around their marks): the schematic of the third version 0.82 dB rms, ten parts left
+  free 0.17 dB, with the knobs back on their marks; standard values (R3 10k without the branch beside it, R5 12k, C8 6.8n, C7 2.2n) 0.19 dB. C7 is 2.7n in the end (waveforms).
+- The gain switch, same pedal and same knobs (B and C): +8.3 dB and a first-order high-pass at 94 Hz at any drive and tone. Where it clips: gain before the diodes and
+  6.8k kept, ESR 0.030; gain after them into a ceiling, 0.023; gain before, 400 ohm, high-pass after, 0.018; gains on both sides with four free figures, 0.015
+  (not kept: nothing in the circuit is known to do it).
+- The third version's JFET at the end, on A: worse at full drive (ESR 0.036, 0.027 without it), the same elsewhere.
+- As built, every knob as marked, 8.5 s of guitar, ESR (gain and delay taken out; the input level is known for A, fitted once per pack for the others): normal mode A median 0.003,
+  worst 0.012; B 0.006, 0.011; C 0.006, 0.023. High gain A 0.018, 0.029; B 0.010, 0.016; C 0.007, 0.033.
+- D does not follow: median 0.06 as marked, whatever the input level; 0.015 to 0.032 with drives 0.1 to 0.35 higher than marked. Not explained.
+- High cut against captures of a simulation of the third version (tone 2805): within 1.5 dB up to 5 kHz at low drive. No capture of a real pedal has it.
+- The parts were set on A, B and C with the same guitar and sweeps: there is no independent check but D, which disagrees.
+
 ### Remy Drive and the delays with their tempo and width, on the board
 
 Board B (screen, shield and a live input connected, no room), AC30 preset with one stage at `pre.1`, mean of the last two 5 s windows. The

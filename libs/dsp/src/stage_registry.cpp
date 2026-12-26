@@ -16,6 +16,7 @@
 #include "jamzero/dsp/pitch_sequencer_effect.hpp"
 #include "jamzero/dsp/reverb_effect.hpp"
 #include "jamzero/dsp/metal_2_effect.hpp"
+#include "jamzero/dsp/morning_drive_effect.hpp"
 #include "jamzero/dsp/remy_drive_effect.hpp"
 #include "jamzero/dsp/round_fuzz_effect.hpp"
 #include "jamzero/dsp/screamer_effect.hpp"
@@ -73,6 +74,7 @@ std::unique_ptr<StageEffect> makeStageEffect(StageType type) {
         case StageType::BigFuzz: return std::make_unique<BigFuzzEffect>();
         case StageType::RemyDrive: return std::make_unique<RemyDriveEffect>();
         case StageType::Metal2: return std::make_unique<Metal2Effect>();
+        case StageType::MorningDrive: return std::make_unique<MorningDriveEffect>();
         case StageType::SynthSequencer: return std::make_unique<SynthSequencerEffect>();
         case StageType::RoundFuzz: return std::make_unique<RoundFuzzEffect>();
         default: return std::make_unique<NullEffect>();

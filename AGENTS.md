@@ -901,6 +901,19 @@ One firmware; the mode is configuration (it selects the audio graph, controls an
     distortion as the power 2.5 of the knob, low, mid and high steep in the middle, the mid's frequency a reversed audio taper. The schematic's parts are kept.
   - ASSUMED: the transistors' gain (300), the 1N4148's usual model for the diodes, the level pot as the square of the knob. No listening test.
   - Checked against ngspice: `tests/fixtures/metal_2/reference.py`, `test_stages`. Cost on the P4: 9.1% of a block predicted by `tools/p4_cost.py`, not measured.
+- Morning Drive (`MorningDriveEffect`, `StageType::MorningDrive`, key `morning_drive`, category Drive): Drive, Tone, Volume (0..10), and in More settings High gain
+  and High cut (off, on): the open-sounding, low-gain overdrive of 2010s boards, itself after a Marshall pedal of 1991. After its published schematics (two that agree,
+  of the third version) and captures of the fourth. A gain op amp whose drive pot also feeds the next one, an inverting op amp with 6.8 kohm and two
+  silicon diodes each way in its feedback, a passive tone control, a plain gain at the end.
+  - The op amps, the diodes and the tone control run at twice the rate, the high-passes behind them at the node's. The diodes: one Newton step from the nearest of
+    five tangents of their curve (`clip`), whose divisions are done when a knob or a switch moves. A switch fades the sound out and back (10 ms).
+  - From 29 NAM captures of three pedals of the fourth version (`doc/MEASUREMENTS.md`): the first op amp's leg is 10 kohm and 10 nF alone, R5 12 kohm, C8 6.8 nF,
+    less lows at the end (59 and 38 Hz), and no trace of the third version's JFET stage. The pots are linear, the knobs as marked.
+  - High gain: its circuit is not published. What the captures show: 8.3 dB more before the diodes, nearly nothing in series with them (400 ohm), a high-pass
+    at 80 Hz after. It fits less well than the normal mode. High cut is the schematic's 470 pF, not compared with a real pedal.
+  - ASSUMED: the diodes (the 1N4148's usual model), the op amps' swing (+-4 V, seldom reached), the volume pot (the usual audio taper) and the last gain (5.6, from the
+    volumes marked on one pedal). No listening test. The default volume gives a loud note back about at its level.
+  - Checked against ngspice: `tests/fixtures/morning_drive/reference.py`, `test_stages`. Cost on the P4: 8.2% of a block predicted by `tools/p4_cost.py`, not measured.
 - Phaser 90 (`PhaserEffect`, `StageType::Phaser90`, key `phaser_90`, category Mod): after its published schematic (three agree: ElectroSmash,
   GEOFEX with Nero Rox's mods, a DIY layout). Input high-pass (10 kohm, 10 nF, 470 kohm, 33 Hz), four allpass stages (47 nF into 22 kohm
   in parallel with a 2N5952 JFET, an op amp with 10 kohm and 10 kohm), dry and wet in equal parts, the output's high-pass (50 nF into
@@ -945,9 +958,9 @@ One firmware; the mode is configuration (it selects the audio graph, controls an
   absent keys take the type's defaults. The older `whammy` and `processors.whammy` keys are gone.
 - Commands: `SetEffectType(row, type id)` puts a type on an empty slot, replaces the type of a used slot (defaults restored) or removes the stage (empty id);
   `MoveEffect(row, ±1)` moves a stage one place (`guitar::moveStage`: within its zone, across the amp at the edge when the other zone has room). The rows
-  then change; `EffectState::zone` / `position` let a surface follow a stage. Types belong to a category (`guitar::stageCategories`: Drive (Fuzz Maker, Treble Booster, Centaur, Screamer, Super Drive, Big Fuzz, Round Fuzz, Remy Drive, Metal 2), Delay, Pitch (Pitch, Sequencer and Synth Sequencer), Reverb (Reverb, Ambience and Spring), Mod (Phaser 90, Chorus, Tremolo), Dynamics (Compressor; "Dyn" on the screen), EQ (Equalizer);
+  then change; `EffectState::zone` / `position` let a surface follow a stage. Types belong to a category (`guitar::stageCategories`: Drive (Fuzz Maker, Treble Booster, Centaur, Screamer, Super Drive, Big Fuzz, Round Fuzz, Remy Drive, Metal 2, Morning Drive), Delay, Pitch (Pitch, Sequencer and Synth Sequencer), Reverb (Reverb, Ambience and Spring), Mod (Phaser 90, Chorus, Tremolo), Dynamics (Compressor; "Dyn" on the screen), EQ (Equalizer);
   `EffectTypeInfo::category`, `categoryName`, `model`) and the controller lists them grouped by category; `stageMainParams` gives the controls a page shows
-  first (a delay's own, the Fuzz Maker's five knobs, the Round Fuzz's fuzz and volume, the Treble booster's boost, tone and volume, the Compressor's three, the Phaser 90's speed, the Chorus's and the Tremolo's speed and depth, the
+  first (a delay's own, the Fuzz Maker's five knobs, the Round Fuzz's fuzz and volume, the Morning Drive's drive, tone and volume, the Treble booster's boost, tone and volume, the Compressor's three, the Phaser 90's speed, the Chorus's and the Tremolo's speed and depth, the
   Equalizer's three bands and volume).
 - The Fuzz Maker is left out of the P4 firmware (`JAMZERO_FUZZ_MAKER` OFF in its CMake; `dsp::stageTypeBuilt`): it does
   not fit a core there, and preparing it needs about 20 KB of stack (`CircuitT::dc_point()`), which overflowed the control
@@ -963,7 +976,7 @@ One firmware; the mode is configuration (it selects the audio graph, controls an
   stages accepted in the last 2 s count until the smoothed load shows them. The P4 sets both (`stageLoad` in `main.cpp`: the
   stage cost table, rounded up); the desktop and the plugin leave the guard off. Not guarded: a preset whose stages do not fit
   (selected as saved), a model or cab change (`SetModel`, `SetCabinet`).
-- Not built: a flanger, a rotary speaker, an expression pedal, other circuit simulations than the Fuzz Maker, the Treble Booster, the Centaur, the Screamer, the Super Drive, the Big Fuzz, the Round Fuzz, the Remy Drive and the Metal 2.
+- Not built: a flanger, a rotary speaker, an expression pedal, other circuit simulations than the Fuzz Maker, the Treble Booster, the Centaur, the Screamer, the Super Drive, the Big Fuzz, the Round Fuzz, the Remy Drive, the Metal 2 and the Morning Drive.
 
 ## Editing and saving presets
 

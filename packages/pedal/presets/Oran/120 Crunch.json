@@ -1,0 +1,10 @@
+{
+  "schema_version": 1,
+  "id": "oran-120-crunch",
+  "name": "Oran 120 Crunch",
+  "model": {
+    "path": "models/Oran/120 Crunch.json"
+  },
+  "input_trim_db": -10.0,
+  "output_gain_db": 0
+}

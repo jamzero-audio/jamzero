@@ -129,7 +129,7 @@ make flash      # build the firmware and flash the board
 ```
 
 `make log` shows the board's log. With several boards, add `PORT=/dev/cu.xxx`; `PACKAGE=folder` puts your own presets in the firmware
-instead of the 17 default amps of `packages/pedal` (write `PACKAGE = folder` in a `local.mk` file to keep it).
+instead of the 28 default amps of `packages/pedal` (write `PACKAGE = folder` in a `local.mk` file to keep it).
 
 **In a web page** (`brew install emscripten`, Node.js 20 or newer): `make web-demo`, then open http://localhost:8080/demo/.
 
@@ -154,5 +154,5 @@ Generation Structures for Spring Reverb Emulation*, EURASIP Journal on Advances 
 ## License
 
 JamZero is released under the [MIT License](LICENSE). The libraries in `third_party/` keep their own licenses (BSD, MIT, ISC, Apache 2.0,
-CC0 or public domain; see `third_party/VERSIONS.txt` and each folder). The amp profiles in `packages/pedal` were converted from rigs made by
-others and are not covered by the MIT License.
+CC0 or public domain; see `third_party/VERSIONS.txt` and each folder). The amp profiles in `packages/pedal` were converted from rigs and captures
+made by others and are not covered by the MIT License.

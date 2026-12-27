@@ -1,0 +1,10 @@
+{
+  "schema_version": 1,
+  "id": "misa-dual-lead",
+  "name": "Misa Dual Lead",
+  "model": {
+    "path": "models/Misa/Dual Lead.json"
+  },
+  "input_trim_db": -14.1,
+  "output_gain_db": 0
+}

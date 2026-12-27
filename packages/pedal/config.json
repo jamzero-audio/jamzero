@@ -81,6 +81,50 @@
     {
       "id": "supo-supro",
       "path": "presets/Supo/Supro.json"
+    },
+    {
+      "id": "mars-800-crunch",
+      "path": "presets/Mars/800 Crunch.json"
+    },
+    {
+      "id": "mars-800-lead",
+      "path": "presets/Mars/800 Lead.json"
+    },
+    {
+      "id": "voice-64-edge",
+      "path": "presets/Voice/64 Edge.json"
+    },
+    {
+      "id": "oran-120-crunch",
+      "path": "presets/Oran/120 Crunch.json"
+    },
+    {
+      "id": "oran-100-lead",
+      "path": "presets/Oran/100 Lead.json"
+    },
+    {
+      "id": "misa-dual-drive",
+      "path": "presets/Misa/Dual Drive.json"
+    },
+    {
+      "id": "misa-dual-lead",
+      "path": "presets/Misa/Dual Lead.json"
+    },
+    {
+      "id": "wyatt-100-clean",
+      "path": "presets/Wyatt/100 Clean.json"
+    },
+    {
+      "id": "wyatt-100-crunch",
+      "path": "presets/Wyatt/100 Crunch.json"
+    },
+    {
+      "id": "amp-bass-clean",
+      "path": "presets/Amp/Bass Clean.json"
+    },
+    {
+      "id": "amp-bass-drive",
+      "path": "presets/Amp/Bass Drive.json"
     }
   ],
   "monitor": {

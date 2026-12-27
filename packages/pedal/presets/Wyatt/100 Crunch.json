@@ -1,0 +1,10 @@
+{
+  "schema_version": 1,
+  "id": "wyatt-100-crunch",
+  "name": "Wyatt 100 Crunch",
+  "model": {
+    "path": "models/Wyatt/100 Crunch.json"
+  },
+  "input_trim_db": -3.8,
+  "output_gain_db": 0
+}

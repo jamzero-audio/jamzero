@@ -568,7 +568,7 @@ One firmware; the mode is configuration (it selects the audio graph, controls an
     then the output (float32, 44.1 kHz) of the double precision reference model for them. They are generated outside this
     repository, not by `guitar-fixture-gen`. Measured: -70 dB error against the reference at 44.1 kHz, harmonics of a steady note
     within 0.08 dB between 44.1 and 48 kHz.
-  - Cost on the P4 (model alone, 64-sample blocks): 13.9% of a block, 15.4% with the profile's noise gate (16 of the pedal's 17 amps),
+  - Cost on the P4 (model alone, 64-sample blocks): 13.9% of a block, 15.4% with the profile's noise gate (16 of the pedal's first 17 amps),
     17.7% with Clarity. It was 37 to 39%. `estimateCost` stays ASSUMED.
 
 ## Audio files and recording
@@ -1145,15 +1145,17 @@ One firmware; the mode is configuration (it selects the audio graph, controls an
   are not watched (a computer's screens poll); dropping files into the folders of the card while the P4 runs is not a use case (no screen button there).
 
 - Factory files (`IFileSource::factory`): what comes with JamZero is always there. The pedal has the amps and the presets of `packages/pedal` in its
-  flash; the app and the plugin have its 17 amps only, compiled in (`desktop::factoryPackage`, beside the user's own package: not with `--package`
+  flash; the app and the plugin have its 28 amps only, compiled in (`desktop::factoryPackage`, beside the user's own package: not with `--package`
   nor `JAMZERO_PLUGIN_PACKAGE`), listed with the user's models. `OverlayFileSource` reads them before the user's files and refuses to write, rename
   or remove them, and the lists keep them however many files the user has. On the pedal an edited factory preset (`PresetInfo::factory`) is saved as a
   copy (Overwrite is greyed, `SavePreset` answers `Unsupported`), and a card file that hid one (saved by a version before this) becomes
   "<name> (mine)" beside it at start (`keepEditedFactoryPresets`; not tried on a real card).
-- Default amps of the pedal (`packages/pedal`): 17 presets on FIR amp profiles: Fan (Super Clean, Crunch, Drive), Mars (M45 Clean,
-  Crunch, Treble, Blues Crunch, Drive, 59 Crunch, Drive), Voice (30 Crunch, Drive), Deez (D3 Drive, D4 Lead), Amp (V4 Crunch, Fuzz), Supo (Supro). Amps only: no artist or song presets. Input trim -17 dB, output
-  gains set so that a recorded guitar comes out at the same level (Super Clean 3 dB lower, at the 12 dB limit). The profiles are converted from Kemper
-  rigs made by others (toomi for most): not covered by the MIT license of the code.
+- Default amps of the pedal (`packages/pedal`): 28 presets on FIR amp profiles: Fan (Super Clean, Crunch, Drive), Mars (M45 Clean,
+  Crunch, Treble, Blues Crunch, Drive, 59 Crunch, Drive, 800 Crunch, Lead), Voice (30 Crunch, Drive, 64 Edge), Deez (D3 Drive, D4 Lead), Amp (V4 Crunch, Fuzz, Bass Clean, Drive), Supo (Supro),
+  Oran (120 Crunch, 100 Lead), Misa (Dual Drive, Lead), Wyatt (100 Clean, Crunch). Amps only: no artist or song presets. Input trim -17 dB (-4 to -14 on the last 11), output
+  gains set so that a recorded guitar comes out at the same level (Super Clean 3 dB lower, at the 12 dB limit; Wyatt 100 Clean too, its picks would clip). The first 17 profiles are converted from Kemper
+  rigs made by others (toomi for most), the last 11 (800, 64 Edge, Bass, Oran, Misa, Wyatt: amp, cab and microphone together) trained on what NAM captures
+  made by others give: not covered by the MIT license of the code.
 
 ## Build and test
 
@@ -1342,7 +1344,7 @@ not run: no Rosetta on the development Mac).
 - No rooms in a browser (decided 2026-12-15): a page has no UDP, no broadcast and no hole punching; reaching the pedals would
   need the audio through a server (a WebTransport to UDP gateway in jamzero-relay) or WebRTC on the P4. AoO is still linked
   (`AudioNode` is built around `AooSession`) but never started; taking it out needs the network part of `AudioNode` split off.
-- Tests: `npm test` in the package (Node.js: the 17 default presets sound, an edit and its export, a clone read back, a
+- Tests: `npm test` in the package (Node.js: the 28 default presets sound, an edit and its export, a clone read back, a
   refusal); `npm run test:browser -- <pack> <page> <browser> [flags]` (`test/browser/run.mjs` serves the package and collects
   what the page posts): `player.html` (the headless player on the files of `packages/pedal`: two clicks in a row, pause, end, live source, missing file), `smoke.html` (sound out, a preset, a stage, the export) and `screen.html?taps=x,y;...` (screenshots of
   the screens; taps choose a preset and move the amp's gain, and the playing node is asked what it plays). Checked in headless

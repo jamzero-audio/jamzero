@@ -1,0 +1,10 @@
+{
+  "schema_version": 1,
+  "id": "oran-100-lead",
+  "name": "Oran 100 Lead",
+  "model": {
+    "path": "models/Oran/100 Lead.json"
+  },
+  "input_trim_db": -10.0,
+  "output_gain_db": 0
+}

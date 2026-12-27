@@ -1,0 +1,10 @@
+{
+  "schema_version": 1,
+  "id": "mars-800-crunch",
+  "name": "Mars 800 Crunch",
+  "model": {
+    "path": "models/Mars/800 Crunch.json"
+  },
+  "input_trim_db": -10.0,
+  "output_gain_db": 0
+}

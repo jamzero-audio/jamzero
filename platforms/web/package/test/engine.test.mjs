@@ -56,7 +56,7 @@ test("the pedal package plays, edits and exports a preset", async () => {
     const { client } = engine;
     assert.equal(engine.sampleRate, 48000);
     assert.equal(client.state.mode, "guitar");
-    assert.equal(client.state.presets.length, 28);
+    assert.equal(client.state.presets.length, 31);
     assert.ok(client.description.types.some((t) => t.id === "screamer"));
 
     await client.selectPreset("fan-super-crunch");

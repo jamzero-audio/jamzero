@@ -91,6 +91,18 @@
       "path": "presets/Mars/800 Lead.json"
     },
     {
+      "id": "voice-15-clean",
+      "path": "presets/Voice/15 Clean.json"
+    },
+    {
+      "id": "voice-15-crunch",
+      "path": "presets/Voice/15 Crunch.json"
+    },
+    {
+      "id": "voice-15-drive",
+      "path": "presets/Voice/15 Drive.json"
+    },
+    {
       "id": "voice-64-edge",
       "path": "presets/Voice/64 Edge.json"
     },

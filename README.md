@@ -129,7 +129,7 @@ make flash      # build the firmware and flash the board
 ```
 
 `make log` shows the board's log. With several boards, add `PORT=/dev/cu.xxx`; `PACKAGE=folder` puts your own presets in the firmware
-instead of the 28 default amps of `packages/pedal` (write `PACKAGE = folder` in a `local.mk` file to keep it).
+instead of the 31 default amps of `packages/pedal` (write `PACKAGE = folder` in a `local.mk` file to keep it).
 
 **In a web page** (`brew install emscripten`, Node.js 20 or newer): `make web-demo`, then open http://localhost:8080/demo/.
 

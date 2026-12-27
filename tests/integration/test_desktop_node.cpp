@@ -219,7 +219,7 @@ TEST_CASE("the app always has the factory amps in its library, and only the user
         REQUIRE_MESSAGE(node.start(&error), error);
         const auto state = node.host().current()->node->device().snapshot();
         CHECK(state->presets.size() == 1);
-        CHECK(state->models.size() == 28);
+        CHECK(state->models.size() == 31);
         std::vector<float> in(64), out(128);
         for (const domain::LibraryItem& amp : state->models) {
             CHECK_MESSAGE(node.controller().submit(domain::Command::setModel(amp.path)) == domain::CommandStatus::Ok, amp.path);
@@ -240,7 +240,7 @@ TEST_CASE("the app always has the factory amps in its library, and only the user
     DesktopNode again(config);
     REQUIRE_MESSAGE(again.start(&error), error);
     const auto state = again.host().current()->node->device().snapshot();
-    CHECK(state->models.size() == 28);
+    CHECK(state->models.size() == 31);
     REQUIRE(state->presets.size() == 2);
     CHECK(again.controller().submit(domain::Command::selectPreset(1)) == domain::CommandStatus::Ok);
     again.stop();

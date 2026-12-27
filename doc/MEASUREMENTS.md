@@ -631,6 +631,22 @@ its model engine unchanged) 59 to 60% mean, worst 111%, 2 late in 20 s.
 - Why not int16 on the PIE unit, as for NAM: the filters need more than 16 bits in front of a high gain, so two passes over split
   samples, about 30 to 60k cycles for the two (ASSUMED, not built) against 30k for the transforms in float.
 
+### FIR amp: resonance of the cab
+
+Host, 2026-12-27, profiles trained outside the repository from NAM captures of complete rigs, a 10 s guitar recording not used for the
+training, one run each. A Mesa Dual Rectifier through a closed 4x12 (V30): without the low cut the profile was 3 to 10 dB too loud under 85 Hz and
+about 4 dB too quiet from 85 to 120 Hz, at every input level and on the training signal too. A loss weighted by third octaves did
+not change it: the tables (one point per 86 Hz) cannot draw the bump. Error against the capture, through the C++ engine (rms over time
+of the third-octave levels) and waveform error (Python copy of the engine):
+
+| Rig | Without | Low cut trained with the profile |
+|---|---|---|
+| Recto, 4x12 V30 | 2.30 dB, ESR 0.24 | 1.76 dB, ESR 0.14 (119 Hz, Q 1.21) |
+| Same, boosted | 2.65 dB, ESR 0.29 | 2.12 dB, ESR 0.26 (126 Hz, Q 1.11) |
+| Orange OTR 120, 2x12 | 1.58 dB, ESR 0.06 | no use for it (the training moved it to 17 Hz) |
+
+Cost on the P4: not measured. No listening test.
+
 ## Effect stages
 
 ### Noise reduction (the chain's noise block)

@@ -28,6 +28,7 @@ constexpr double kInputShelfPoleHz = 1180.2, kInputShelfZeroHz = 2872.5;  // fir
 constexpr double kLowCut[6] = {-49.047, 778.54, -7953.6, 71.911, 80.079, 1.1404};  // third-order low cut after the tube stage: (s^3 + c0 s^2 + c1 s + c2) / ((s + c3)(s^2 + c4 / c5 s + c4^2)), s in Hz
 constexpr double kTiltHz = 82.4, kTiltDb = 16.0, kTiltOctaves = 64.0 / 12.0;  // Definition: corner at 0, dB each way and corner travel at 1
 constexpr double kCabShelfHz = 40.0;
+constexpr double kLowCutHzRange[2] = {20.0, 400.0}, kLowCutQRange[2] = {0.4, 4.0};  // our own addition to the reference model, for the resonance of a cab: the tables have one point per 86 Hz
 constexpr double kEqHz[3] = {200.0, 2000.0, 10000.0};  // Bass / Middle crossover, Middle / Treble crossover, Presence shelf at neutral
 constexpr double kEqSteps = 24.0, kEqOffset = 18.0, kPresenceSteps = 36.0;  // band gain = 24 (2 x - x^2) - 18 steps, Presence = 36 (x - 0.5) steps
 // Gain law
@@ -313,7 +314,7 @@ bool parseFirAmpProfile(std::string_view text, FirAmpProfile& profile, std::stri
     for (auto it = root.begin(); it != root.end(); ++it) {
         const std::string& key = it.key();
         if (key != "format" && key != "version" && key != "name" && key != "knobs" && key != "cab_shelf_db" && key != "eq_before_amp" &&
-            key != "level_db" && key != "amp_input" && key != "amp_output" && key != "cab") {
+            key != "level_db" && key != "low_cut_hz" && key != "low_cut_q" && key != "amp_input" && key != "amp_output" && key != "cab") {
             return fail(error, "profile: unknown key '" + key + "'");
         }
     }
@@ -347,6 +348,15 @@ bool parseFirAmpProfile(std::string_view text, FirAmpProfile& profile, std::stri
     if (root.contains("level_db")) {
         if (!numberIn(root["level_db"], -kMaxLevelDb, kMaxLevelDb)) return fail(error, "profile: level_db must be within -60..60");
         p.levelDb = root["level_db"].get<float>();
+    }
+    if (root.contains("low_cut_hz")) {
+        if (!numberIn(root["low_cut_hz"], kLowCutHzRange[0], kLowCutHzRange[1])) return fail(error, "profile: low_cut_hz must be within 20..400");
+        p.lowCutHz = root["low_cut_hz"].get<float>();
+    }
+    if (root.contains("low_cut_q")) {
+        if (p.lowCutHz <= 0.0f) return fail(error, "profile: low_cut_q needs low_cut_hz");
+        if (!numberIn(root["low_cut_q"], kLowCutQRange[0], kLowCutQRange[1])) return fail(error, "profile: low_cut_q must be within 0.4..4");
+        p.lowCutQ = root["low_cut_q"].get<float>();
     }
     if (root.contains("eq_before_amp")) {
         if (!root["eq_before_amp"].is_boolean()) return fail(error, "profile: eq_before_amp must be a boolean");
@@ -522,6 +532,8 @@ FirAmp::Settings FirAmp::computeSettings(const FirAmpProfile& profile, uint32_t 
         s.lowCut2.a1 = static_cast<float>(2.0 * (a0 - w * w) / norm);
         s.lowCut2.a2 = static_cast<float>((w * w - a1 * w + a0) / norm);
     }
+    s.cabCutOn = profile.lowCutHz > 0.0f;
+    if (s.cabCutOn) s.cabCut = secondOrder(std::tan(kPi * profile.lowCutHz / rate), profile.lowCutQ, true);
     {
         // A cut moves the pole up so that the zero stays at the corner
         const double gain = profile.hasCab ? profile.cabShelfDb : 0.0;
@@ -702,6 +714,7 @@ void FirAmp::clearPick() noexcept {
 void FirAmp::reset() noexcept {
     for (OnePole* f : {&inputShelf_, &highPass_, &tilt_, &lowCut1_, &cabShelf_, &eq_[0], &eq_[1], &eq_[2]}) f->clear();
     lowCut2_.clear();
+    cabCut_.clear();
     pre_.clear();
     post_.clear();
     in_.fill(0.0f);
@@ -873,9 +886,10 @@ void FirAmp::processGroups(const float* in, float* out, uint32_t n) noexcept {
         pickGain_ = pick[g];
     }
 
-    // Output filter: low cut, amp x cab, cab shelf, EQ, level
+    // Output filter: low cut, resonance of the cab, amp x cab, cab shelf, EQ, level
     lowCut1_.runAll(s_.lowCut1, v, v, n);
     lowCut2_.runAll(s_.lowCut2, v, v, n);
+    if (s_.cabCutOn) cabCut_.runAll(s_.cabCut, v, v, n);
     post_.run(v, n);
     if (s_.eqBeforeAmp) {
         cabShelf_.runAll(s_.cabShelf, v, v, n);
@@ -894,7 +908,7 @@ CostEstimate FirAmp::estimateCost() const {
     const double parts = std::ceil(static_cast<double>(pre_.size()) / kBlock) + std::ceil(static_cast<double>(post_.size()) / kBlock);
     // Then four multiply-adds per oversampled value and 19 per sample for its low-passes, eight first-order sections and one
     // biquad at the input rate
-    c.macsPerSample = 4.0 * 14.0 + 4.0 * parts + s_.over * 4.0 + 19.0 + 8.0 * 3.0 + 5.0 + (s_.clarityOn ? 13.0 : 0.0);
+    c.macsPerSample = 4.0 * 14.0 + 4.0 * parts + s_.over * 4.0 + 19.0 + 8.0 * 3.0 + 5.0 + (s_.cabCutOn ? 5.0 : 0.0) + (s_.clarityOn ? 13.0 : 0.0);
     // The curve and its ramps at the oversampled rate, then the gate, compressor and pick stages when they are on
     c.otherOpsPerSample = 4.0 * 6.0 + s_.over * (3.0 + 12.0 * paths) + (s_.gateOn ? 30.0 : 0.0) + (s_.compOn ? 12.0 : 0.0) + (s_.pickOn ? 24.0 : 0.0);
     c.modelBytes = pre_.modelBytes() + post_.modelBytes();

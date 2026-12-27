@@ -500,7 +500,47 @@ TEST_CASE("FIR amp profiles outside the format are rejected with a reason") {
     doc["eq_before_amp"] = 1;
     CHECK(rejection(doc).find("eq_before_amp") != std::string::npos);
 
+    doc = crunchDocument();
+    doc["low_cut_hz"] = 10.0;
+    CHECK(rejection(doc).find("low_cut_hz") != std::string::npos);
+
+    doc = crunchDocument();
+    doc["low_cut_hz"] = 110.0;
+    doc["low_cut_q"] = 9.0;
+    CHECK(rejection(doc).find("low_cut_q") != std::string::npos);
+
+    doc = crunchDocument();
+    doc["low_cut_q"] = 1.0;
+    CHECK(rejection(doc).find("low_cut_hz") != std::string::npos);
+
     CHECK(rejection(crunchDocument(), 96000).find("44100 or 48000") != std::string::npos);
+}
+
+TEST_CASE("The low cut of a profile is a second-order high-pass on what the amp gives") {
+    const Signal in = loadGolden("crunch").in;
+    for (const uint32_t rate : {44100u, 48000u}) {
+        json doc = crunchDocument();
+        std::string err;
+        auto plain = loadNeuralModel(doc.dump(), &err, WaveNetPrecision::BuildDefault, rate);
+        doc["low_cut_hz"] = 119.0;
+        doc["low_cut_q"] = 1.2;
+        auto cut = loadNeuralModel(doc.dump(), &err, WaveNetPrecision::BuildDefault, rate);
+        REQUIRE_MESSAGE((plain && cut), err);
+        Signal want = run(*plain, in, 64);
+        const Signal got = run(*cut, in, 64);
+        // The same high-pass in double precision, after the amp instead of inside it
+        const double k = std::tan(kPi * 119.0 / rate), n = 1.0 + k / 1.2 + k * k;
+        double x1 = 0.0, x2 = 0.0, y1 = 0.0, y2 = 0.0;
+        for (float& v : want) {
+            const double x = v, y = (x - 2.0 * x1 + x2 - 2.0 * (k * k - 1.0) * y1 - (1.0 - k / 1.2 + k * k) * y2) / n;
+            x2 = x1;
+            x1 = x;
+            y2 = y1;
+            y1 = y;
+            v = static_cast<float>(y);
+        }
+        CHECK(errorDb(want, got, 0) < -70.0);
+    }
 }
 
 TEST_CASE("A FIR amp is installed at the rate it was built for and runs in the guitar chain") {

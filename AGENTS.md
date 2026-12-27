@@ -526,6 +526,10 @@ One firmware; the mode is configuration (it selects the audio graph, controls an
   `dsp::NoiseReducerCore`, the chain's noise reduction). A profile is three tables of 256
   gains (bin k at k x 86.13 Hz: `amp_input`, `amp_output`, optional `cab`), 21 knob positions 0..1 and three scalars; unknown keys
   and out-of-range values are rejected.
+  - Resonance of the cab (`low_cut_hz` 20 to 400, `low_cut_q` 0.4 to 4, 0.71 by default; optional, none without the first): a second-order
+    high-pass after the amp, ours, not the reference model's. The tables have one point per 86 Hz, too few for the bump and the slope of a
+    closed 4x12 near 100 Hz. A profile without the keys sounds as before; a version before them refuses a profile that has them.
+    Figures in `doc/MEASUREMENTS.md`. Cost on the P4 not measured (one biquad, ASSUMED under 0.5% of a block).
   - Knobs are live. A model that has knobs returns a `ModelControls` from `NeuralModel::controls()` (networks return nullptr):
     values in display units (Gain 0..10, Bass -5..5, Volume in dB), set from the control thread. For the FIR amp the control thread
     computes the complete settings (`FirAmp::Settings`; the output FIR is designed again only when a cab knob moved) and hands

@@ -51,6 +51,8 @@ struct FirAmpProfile {
     bool hasCab = false;
     float cabShelfDb = 0.0f;    // low shelf that goes with the cab: gain at DC, corner 40 Hz
     float levelDb = 0.0f;       // output level
+    float lowCutHz = 0.0f;      // resonance of the cabinet: second-order high-pass after the amp, 0 = none
+    float lowCutQ = 0.7071f;    // above 0.71 it lifts the lows around lowCutHz
     bool eqBeforeAmp = false;   // the EQ sits before the tube stage instead of after it
     FirAmpKnobs knobs;
 };
@@ -81,7 +83,8 @@ public:
     struct Settings {
         OnePoleK inputShelf, highPass, tilt, lowCut1, cabShelf, clarityDry;
         std::array<OnePoleK, 3> eq;
-        dsp::BiquadCoeffs lowCut2, clarityLow, clarityHigh, pickHigh;
+        dsp::BiquadCoeffs lowCut2, cabCut, clarityLow, clarityHigh, pickHigh;
+        bool cabCutOn = false;  // cabCut runs
         firamp::Decimator lowPass;  // after the curve, from the oversampled rate back to the sample rate
         bool eqBeforeAmp = false;
         float preGain = 1.0f, postGain = 1.0f;
@@ -257,7 +260,7 @@ private:
 
     OnePole inputShelf_, highPass_, tilt_, lowCut1_, cabShelf_, clarityDry_;
     std::array<OnePole, 3> eq_;
-    Biquad lowCut2_, clarityLow_, clarityHigh_;
+    Biquad lowCut2_, cabCut_, clarityLow_, clarityHigh_;
     std::array<float, 4> lowPass_{};  // states of the decimator
 
     float preGain_ = 1.0f, postGain_ = 1.0f, direct_ = 0.0f;  // the three gains as they are now, gliding to their settings

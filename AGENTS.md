@@ -1212,7 +1212,7 @@ Real audio in `ui-sim` (window mode only, RtAudio duplex device like `jamzero`):
   have unrealistic capture timing and say nothing about hardware.
 
 
-CI and releases: `.github/workflows/ci.yml` (the host suite on macOS, the asan suite on Linux with clang and libc++, the Windows plugin and its tests, the npm package (`make web`), ESP32-P4 firmware build in `espressif/idf:v6.1`) on every push to
+CI and releases: `.github/workflows/ci.yml` (the host suite on a Mac of Blacksmith, as for the release: GitHub is short of Apple silicon ones, the asan suite on Linux with clang and libc++, the Windows plugin and its tests, the npm package (`make web`), ESP32-P4 firmware build in `espressif/idf:v6.1`) on every push to
 `main` and pull request, unless only documentation changed; `.github/workflows/release.yml` on a `v*` tag that must equal `project(jamzero VERSION ...)`: it runs no test itself but publishes only once the CI passed on the tagged commit (push `main` with the tag, or before), the
 `release` preset (universal arm64 + x86_64, macOS 12+, no tests), `tools/package_macos.sh` (app, CLAP, VST3, AU and INSTALL.txt in one zip;
 signed and notarized only when the repository secrets exist), the Windows app and plugins in another zip (`tools/package_windows.ps1`, not signed), the Linux app as `JamZero-linux-amd64.deb` and `-arm64.deb`, the pedal's firmware, then a GitHub release and the npm package. The app's icons are `apps/desktop/macos/JamZero.icns` and `apps/desktop/windows/JamZero.ico`: the logo on a red rounded square, its three
@@ -1364,7 +1364,7 @@ not run: no Rosetta on the development Mac).
   under the MIT license (see Default amps): the npm package carries no package; publishing one on a site is the owner's call.
 - Publishing: on npm since 0.4.1. Its version is JamZero's, checked by the build: raise both together. The release workflow
   publishes it after the GitHub release, without a token (npm trusts `release.yml` of this repository, OIDC: renaming the file
-  breaks it; not run yet, 0.4.1 was published by hand). The CI builds and tests it (`web`). The archive holds `dist/`, `bin/`, the MIT license and the notices of the libraries
+  breaks it, and that trust can expire: see the release skill). The CI builds and tests it (`web`). The archive holds `dist/`, `bin/`, the MIT license and the notices of the libraries
   in the binary (`THIRD_PARTY_NOTICES.txt`, from `cmake/Notices.cmake`): 1.6 MB; a page downloads 0.6 MB of wasm once compressed.
 - Cost (`doc/MEASUREMENTS.md`, Web): 1.25% of a core for a FIR amp preset in WebAssembly, measured in Node.js on Apple silicon.
 

@@ -36,6 +36,9 @@ the tag publishes both GitHub's release and npm's. Stop at the first failure and
 
 ## 4. GitHub: the app, the plugins and the firmware
 
+- Before the tag, ask the user to look at https://www.npmjs.com/package/@jamzero/engine/access: the trusted publisher must not have
+  expired (it had for 0.6.0, five days after it was made: the npm job failed with ENEEDAUTH, everything else was out). If it has,
+  delete it and make it again: `jamzero-audio`, `jamzero`, `release.yml`, no environment, `npm publish` allowed.
 - Commit "Version X.Y.Z: <what it brings, in a few words>", then ask the user before pushing.
 - `git push origin main`, then `git tag vX.Y.Z && git push origin vX.Y.Z`. The release workflow waits for the CI of that
   commit, builds everything and publishes the release (the pedals and the apps offer it from then on), then the npm package.

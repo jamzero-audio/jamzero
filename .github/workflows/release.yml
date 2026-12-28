@@ -41,10 +41,9 @@ jobs:
           done
           echo "::error::the CI is still running after 30 minutes"; exit 1
 
-  # An Intel Mac: GitHub is short of the Apple silicon ones, whose jobs wait 15 minutes, then are cancelled (runner-images#15291)
   macos:
     name: macOS release
-    runs-on: macos-15-intel  # builds both processors
+    runs-on: macos-26
     steps:
       - uses: actions/checkout@v4
 

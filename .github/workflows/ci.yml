@@ -18,16 +18,17 @@ env:
   CCACHE_COMPILERCHECK: content  # ESP-IDF writes its compiler specs file again at each build: by date nothing was ever reused
 
 jobs:
+  # An Intel Mac: GitHub is short of the Apple silicon ones, whose jobs wait 15 minutes, then are cancelled (runner-images#15291)
   test:
     name: macOS build
-    runs-on: macos-15
+    runs-on: macos-15-intel
     steps:
       - uses: actions/checkout@v4
       - uses: actions/cache@v4
         with:
           path: .ccache
-          key: ccache-host-${{ github.sha }}
-          restore-keys: ccache-host-
+          key: ccache-host-intel-${{ github.sha }}  # never the objects of the other processor
+          restore-keys: ccache-host-intel-
       - name: Compiler cache
         run: |
           command -v ccache || brew install ccache

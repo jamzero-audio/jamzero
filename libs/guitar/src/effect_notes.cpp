@@ -71,6 +71,8 @@ const Note kNotes[] = {
     {"phaser_90", {"Four-stage phaser with one knob: slow for a gentle swirl on leads, fast for a rotating speaker feel.", "MXR Phase 90"}},
     {"chorus", {"Chorus: a slightly detuned copy that thickens clean sounds, wide in stereo. With the mix at 100% it is a vibrato.", ""}},
     {"tremolo", {"Tremolo: the level goes up and down regularly, smoothly or in chops. Not tied to the tempo.", ""}},
+    {"spread", {"Stereo spread: a different tone on each side, as two amps or two microphones would give. No echo, no movement, nothing lost in mono. "
+                "After the amp: before it the two sides become one again.", ""}},
     {"compressor", {"Evens out the level: longer sustain and steadier picking, for clean funk, country or leads. Before a drive it raises the noise.", ""}},
     {"equalizer", {"Three-band equalizer to place anywhere: before the amp it shapes how it distorts, after it the final tone. "
                    "With only the volume raised it is a clean boost.", ""}},
@@ -230,6 +232,9 @@ const ParamNote kParamNotes[] = {
     {"", "depth", "Amount of the movement"},
     {"chorus", "mix", "Detuned copy against the dry sound: 50% = as much of each, 100% = a vibrato"},
     {"tremolo", "wave", "Sine is smooth, square chops the sound"},
+    {"spread", "width", "How different the two sides are: 0 = the same, unless there is some tilt"},
+    {"spread", "tilt", "Above 0 the right side is brighter and the left one fuller, below 0 the other way round"},
+    {"spread", "low_cut", "What is lower stays in the middle, little by little"},
 
     {"equalizer", "low_db", "Bass, under about 150 Hz"},
     {"equalizer", "mid_db", "Middle, around the mid frequency"},

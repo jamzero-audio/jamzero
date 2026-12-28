@@ -23,6 +23,7 @@
 #include "jamzero/dsp/spring_reverb_effect.hpp"
 #include "jamzero/dsp/synth_sequencer_effect.hpp"
 #include "jamzero/dsp/treble_booster_effect.hpp"
+#include "jamzero/dsp/spread_effect.hpp"
 #include "jamzero/dsp/tremolo_effect.hpp"
 
 namespace jamzero::dsp {
@@ -67,6 +68,7 @@ std::unique_ptr<StageEffect> makeStageEffect(StageType type) {
         case StageType::Phaser90: return std::make_unique<PhaserEffect>();
         case StageType::Chorus: return std::make_unique<ChorusEffect>();
         case StageType::Tremolo: return std::make_unique<TremoloEffect>();
+        case StageType::Spread: return std::make_unique<SpreadEffect>();
         case StageType::Centaur: return std::make_unique<CentaurEffect>();
         case StageType::Equalizer: return std::make_unique<EqualizerEffect>();
         case StageType::Screamer: return std::make_unique<ScreamerEffect>(ScreamerEffect::Kind::Screamer);

@@ -27,6 +27,7 @@
 #include "jamzero/dsp/stage_slot.hpp"
 #include "jamzero/dsp/synth_sequencer_effect.hpp"
 #include "jamzero/dsp/treble_booster_effect.hpp"
+#include "jamzero/dsp/spread_effect.hpp"
 #include "jamzero/dsp/tremolo_effect.hpp"
 #include "jamzero/testkit/alloc_guard.hpp"
 #include "jamzero/testkit/wav.hpp"
@@ -2032,6 +2033,95 @@ TEST_CASE("chorus and tremolo play the same at any block size, take knob changes
         CHECK(guard.allocations() == 0);
         CHECK(worst < 0.025f);  // the tone itself steps by 0.013 a sample, 0.018 with both at their loudest
     }
+}
+
+namespace {
+
+// A complex measure of each side at one frequency, the first half second left out
+std::pair<std::complex<double>, std::complex<double>> sidesAt(const dsp::StageParams& params, double hz) {
+    dsp::SpreadEffect fx;
+    const auto out = runStereo(fx, sine(hz, 1.0, 0.5), params);
+    std::complex<double> l = 0, r = 0;
+    for (size_t i = kRate / 2; i < out.first.size(); ++i) {
+        const auto turn = std::polar(8.0 / kRate, -2.0 * M_PI * hz * static_cast<double>(i) / kRate);
+        l += static_cast<double>(out.first[i]) * turn;
+        r += static_cast<double>(out.second[i]) * turn;
+    }
+    return {l, r};
+}
+
+// Likeness (-1 to 1) of the two sides over a band, and the level of the left one against the right one (dB)
+std::pair<double, double> likeness(const dsp::StageParams& params, double low, double high) {
+    double l2 = 0, r2 = 0, lr = 0;
+    for (double k = std::ceil(low / 20.0); k * 20.0 < high; k *= 1.02) {
+        const auto [l, r] = sidesAt(params, std::round(k) * 20.0);
+        l2 += std::norm(l);
+        r2 += std::norm(r);
+        lr += (l * std::conj(r)).real();
+    }
+    return {lr / std::sqrt(l2 * r2), 10.0 * std::log10(l2 / r2)};
+}
+
+}  // namespace
+
+TEST_CASE("the stereo spread keeps the sum of its sides, the lows in the middle, and is transparent at zero") {
+    const auto in = note(110.0, 1.0);
+    for (dsp::StageParams params : {dsp::StageParams{60.0f, 50.0f, 1200.0f}, dsp::StageParams{100.0f, -100.0f, 50.0f}, dsp::StageParams{0.0f, 0.0f, 1200.0f}}) {
+        dsp::SpreadEffect fx;
+        const auto out = runStereo(fx, in, params);
+        float worst = 0.0f;
+        for (size_t i = 0; i < in.size(); ++i) {
+            worst = std::max(worst, std::fabs(0.5f * (out.first[i] + out.second[i]) - in[i]));
+            if (params[0] == 0.0f) REQUIRE((out.first[i] == in[i] && out.second[i] == in[i]));
+        }
+        CHECK(worst < 1.0e-6f);
+        CHECK((out.first == out.second) == (params[0] == 0.0f));
+    }
+
+    // At the settings of the recording it is set on: as alike as its two sides in each band, the right one brighter
+    const dsp::StageParams live{60.0f, 75.0f, 1200.0f};
+    const double wanted[] = {0.78, 0.75, 0.47, 0.47, 0.17};
+    for (int b = 0; b < 5; ++b) {
+        const auto [alike, tilt] = likeness(live, 200.0 * (1 << b), 400.0 * (1 << b));
+        MESSAGE(200 * (1 << b) << " to " << 400 * (1 << b) << " Hz: likeness " << alike << " (recording " << wanted[b] << "), left against right " << tilt << " dB");
+        CHECK(std::fabs(alike - wanted[b]) < 0.25);
+        CHECK((b < 1 ? tilt > 0.5 : b > 1 ? tilt < -2.0 : true));
+    }
+    const auto [left, right] = likeness({60.0f, -75.0f, 1200.0f}, 1600.0, 3200.0);
+    CHECK(right > 0.0);  // the tilt the other way round
+    CHECK(left < 0.8);
+    CHECK(likeness({60.0f, 0.0f, 1200.0f}, 80.0, 160.0).first > 0.95);
+}
+
+TEST_CASE("the stereo spread plays the same at any block size, takes knob changes without a click and does not allocate") {
+    const auto in = note(196.0, 1.0);
+    dsp::SpreadEffect a, b;
+    CHECK(runStereo(a, in, {60.0f, 50.0f, 1200.0f}) == runStereo(b, in, {60.0f, 50.0f, 1200.0f}, 13));
+
+    auto fx = dsp::makeStageEffect(dsp::StageType::Spread);
+    fx->prepare(kRate, kBlock);
+    const auto tone = sine(196.0, 2.0, 0.5);
+    float last[2] = {}, worst = 0.0f, peak = 0.0f;
+    testkit::AllocGuard guard;
+    for (size_t offset = 0; offset + kBlock <= tone.size(); offset += kBlock) {
+        float left[kBlock], right[kBlock];
+        for (uint32_t i = 0; i < kBlock; ++i) left[i] = right[i] = tone[offset + i];
+        float* chans[2] = {left, right};
+        AudioBlock block{chans, 2, kBlock, offset};
+        const bool one = (offset / 4800) % 2 == 0;
+        fx->process(block, block, {one ? 100.0f : 0.0f, one ? 100.0f : -100.0f, one ? 50.0f : 2000.0f});
+        for (int c = 0; c < 2; ++c) {
+            for (uint32_t i = 0; i < kBlock; ++i) {
+                worst = std::max(worst, std::fabs(chans[c][i] - last[c]));
+                peak = std::max(peak, std::fabs(chans[c][i]));
+                last[c] = chans[c][i];
+            }
+        }
+    }
+    CHECK(guard.allocations() == 0);
+    MESSAGE("largest step " << worst << ", peak " << peak);
+    CHECK(worst < 0.040f);  // the tone itself steps by 0.013 a sample, 0.036 at the 2.8 times a side can reach
+    CHECK(peak < 1.41f);
 }
 
 namespace {

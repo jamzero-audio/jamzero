@@ -327,6 +327,11 @@ const EffectInfo kStages[static_cast<int>(dsp::StageType::Count)] = {
     {"morning_drive", "Morning Drive", true, EffectNeeds::Nothing, 5,
      {{"Drive", "", 0.0f, 10.0f, 0.1f, "drive", 4.0f}, {"Tone", "", 0.0f, 10.0f, 0.1f, "tone", 5.0f}, {"Volume", "", 0.0f, 10.0f, 0.1f, "volume", 3.3f},
       {"High gain", "", 0.0f, 1.0f, 1.0f, "high_gain", 0.0f, kOffOn}, {"High cut", "", 0.0f, 1.0f, 1.0f, "high_cut", 0.0f, kOffOn}}},
+    // Order of dsp::SpreadEffect::Param
+    {"spread", "Stereo spread", true, EffectNeeds::Nothing, 3,
+     {{"Width", "%", 0.0f, 100.0f, 5.0f, "width", 60.0f},
+      {"Tilt", "%", -100.0f, 100.0f, 5.0f, "tilt", 50.0f},
+      {"Low cut", "Hz", 50.0f, 2000.0f, 50.0f, "low_cut", 1200.0f}}},
 };
 
 // The amp row with the knobs of the one kind of model that has some
@@ -611,7 +616,8 @@ const StageCategory& stageCategory(dsp::StageType type) noexcept {
         case dsp::StageType::Equalizer: return kCategories[6];
         case dsp::StageType::Phaser90:
         case dsp::StageType::Chorus:
-        case dsp::StageType::Tremolo: return kCategories[4];
+        case dsp::StageType::Tremolo:
+        case dsp::StageType::Spread: return kCategories[4];
         default: return kCategories[2];
     }
 }
@@ -635,6 +641,7 @@ const char* stageModelName(dsp::StageType type) noexcept {
         case dsp::StageType::Phaser90: return "Phaser 90";
         case dsp::StageType::Chorus: return "Chorus";
         case dsp::StageType::Tremolo: return "Tremolo";
+        case dsp::StageType::Spread: return "Stereo Spread";
         case dsp::StageType::Centaur: return "Centaur";
         case dsp::StageType::Equalizer: return "Equalizer";
         case dsp::StageType::Screamer: return "Screamer";

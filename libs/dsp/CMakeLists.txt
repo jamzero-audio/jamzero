@@ -22,6 +22,7 @@ add_library(jamzero_dsp STATIC
     src/phaser_effect.cpp
     src/chorus_effect.cpp
     src/tremolo_effect.cpp
+    src/spread_effect.cpp
     src/centaur_effect.cpp
     src/equalizer_effect.cpp
     src/screamer_effect.cpp

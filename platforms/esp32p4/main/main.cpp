@@ -1348,6 +1348,7 @@ float stageLoad(dsp::StageType type) {
         case dsp::StageType::Phaser90: return 0.095f;  // four divisions a stage and sample
         case dsp::StageType::Chorus: return 0.04f;
         case dsp::StageType::Tremolo: return 0.015f;
+        case dsp::StageType::Spread: return 0.05f;  // ASSUMED: 0.036 predicted by tools/p4_cost.py, not measured on the board
         case dsp::StageType::Centaur: return 0.08f;
         case dsp::StageType::Equalizer: return 0.035f;
         case dsp::StageType::Screamer:

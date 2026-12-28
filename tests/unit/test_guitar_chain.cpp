@@ -343,6 +343,7 @@ TEST_CASE("moveStage moves a stage within its zone and across the amp when the o
         CHECK(stageCategory(stageTypeFromId(id)).id == std::string("modulation"));
         CHECK(stageMainParams(stageTypeFromId(id)) == 2);
     }
+    CHECK(stageCategory(stageTypeFromId("spread")).id == std::string("modulation"));
     CHECK(stageCategory(stageTypeFromId("equalizer")).id == std::string("eq"));
     CHECK(stageMainParams(dsp::StageType::Equalizer) == 4);
     CHECK(stageTypeFromId("treble_booster") == dsp::StageType::TrebleBooster);
@@ -393,6 +394,30 @@ TEST_CASE("the chain turns stereo after a reverb and a mono stage after it hears
         auto chain = makeChain(64, kept, false, false);
         auto reference = makeChain(64, wide, false, false);
         CHECK(runStereo(*chain, in, 64) == runStereo(*reference, in, 64));
+    }
+    // A spread after the reverb keeps the two sides, and their sum
+    GuitarPreset spread = wide;
+    REQUIRE(appendStage(spread.post, defaultStage(dsp::StageType::Spread)));
+    {
+        auto chain = makeChain(64, spread, false, false);
+        auto reference = makeChain(64, wide, false, false);
+        const auto [l, r] = runStereo(*chain, in, 64);
+        const auto [refL, refR] = runStereo(*reference, in, 64);
+        CHECK(l != refL);
+        double worst = 0.0;
+        for (size_t i = 0; i < in.size(); ++i) worst = std::max(worst, std::fabs((static_cast<double>(l[i]) + r[i]) - (static_cast<double>(refL[i]) + refR[i])));
+        CHECK(worst < 1.0e-6);
+    }
+    // Before a mono stage or the amp it does nothing: its two sides sum to what it was given
+    GuitarPreset before = base;
+    REQUIRE(appendStage(before.pre, defaultStage(dsp::StageType::Spread)));
+    {
+        auto chain = makeChain(64, before, false, false);
+        auto reference = makeChain(64, base, false, false);
+        const auto l = runStereo(*chain, in, 64).first, ref = runStereo(*reference, in, 64).first;
+        double worst = 0.0;
+        for (size_t i = 0; i < in.size(); ++i) worst = std::max(worst, std::fabs(static_cast<double>(l[i]) - ref[i]));
+        CHECK(worst < 1.0e-6);
     }
     // A tremolo after the reverb: one signal on both sides again, the mean of the room
     GuitarPreset folded = wide;

@@ -848,6 +848,22 @@ the same within half a cent at speed 10); on white noise at the default settings
 of the treble) and the sides' correlation is 0.72. Tremolo: the gain goes from 0.40 to 1.00 at depth 6 with both waves, and the
 square wave never steps by more than 0.006 a sample. Not listened to.
 
+### Stereo spread
+
+Set on a live guitar (2026-12-28, host): a concert recording where the guitar plays alone three times, so that its two sides are known not to come from a
+separation. They arrive together (0 ms), the right one 5 to 8 dB louder from 1.3 to 3.2 kHz, the left one 2 to 3 dB louder around 400 Hz. Likeness of the two
+sides (1 = the same) per octave, the recording's mean of three passages, against tones through the effect at Width 60, Tilt 75, Low cut 1200 Hz (`test_stages`):
+
+| Octave from | 200 Hz | 400 | 800 | 1600 | 3200 |
+|---|---|---|---|---|---|
+| Recording | 0.78 | 0.75 | 0.47 | 0.47 | 0.17 |
+| Effect | 0.93 | 0.74 | 0.51 | 0.37 | 0.23 |
+| Effect, left against right | +1.1 dB | +0.8 | -2.5 | -5.2 | -7.8 |
+
+The sum of the sides is the input within 1e-6. Tried and dropped: the ambience alone (a mix of 100% to come near these figures); different allpasses on each side (the
+sum loses 0.6 dB and changes colour); 4 to 16 allpasses instead of 24 (the sides were then either alike or uneven from one third of an octave to the next).
+P4: 2.84% of a block in the emulator (worst 3.00), 3.6% predicted by `tools/p4_cost.py`; not run on the board. Not listened to.
+
 ### Screamer and Super Drive
 
 Host, 48 kHz (`test_stages`). Against ngspice on a plucked 110 Hz note, the half-bands' delay taken out: error of -56.7 dB at drive 0,

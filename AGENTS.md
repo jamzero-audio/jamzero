@@ -942,13 +942,22 @@ One firmware; the mode is configuration (it selects the audio graph, controls an
 - Tremolo (`TremoloEffect`, `StageType::Tremolo`, key `tremolo`, category Mod): Speed (1 to 12 Hz) and Depth (10 = down to silence), Wave (sine or square,
   its edges rounded over 3 ms) in More settings. The loudest moment keeps the input's level, so the average goes down with Depth (no makeup).
   One channel. No tempo sync. Cost on the P4: 0.8% of a block. `test_stages`. The constants of both are ASSUMED (no listening test).
+- Stereo spread (`SpreadEffect`, `StageType::Spread`, key `spread`, category Mod, model "Stereo Spread"): Width (0 to 100%), Tilt (-100 to 100%) and Low cut
+  (50 to 2000 Hz): the two sides get a different tone, as two amps or two microphones give. No delay, no movement.
+  - Left = input + S, right = input - S. S is the sound through a first-order low cut, then 24 first-order allpasses (300 Hz to 6 kHz, evenly in octaves) times
+    Width, plus one allpass at 160 Hz times Tilt (above 0 the right side is the brighter one). So the two sides always sum to the input: nothing is lost in
+    mono, and it does nothing before the amp. At 0 both sides are the input, sample for sample. It keeps the two sides of an effect before it. The
+    treble comes out up to 3 dB louder on two speakers, since S adds power there.
+  - Set on the guitar of one live recording whose two sides differ that way (Width 60, Tilt 75, Low cut 1200): how alike they are in each octave and which
+    is the brighter. The defaults are 60, 50 and 1200. ASSUMED: the allpasses' range and number, the 20 ms glide. No listening test.
+  - Cost on the P4: 3.6% of a block predicted by `tools/p4_cost.py`, not measured. `test_stages`; figures in `doc/MEASUREMENTS.md`.
 - Equalizer (`EqualizerEffect`, `StageType::Equalizer`, key `equalizer`, category EQ): an EQ to place anywhere, before the amp or after it (the
   chain's own EQ stays where it is, after the cabinet). Low, Mid, High (+-15 dB) and Volume; in More settings the middle's frequency (200 to
   5000 Hz), a low cut and a high cut (12 dB per octave, off at 20 Hz and 20 kHz). Shelves at 150 Hz and 3 kHz, bell Q 0.8: ASSUMED (no listening
   test). State variable filters whose knobs glide with a time constant of 8 ms; a flat band is not run, so a flat equalizer changes no sample.
   It keeps the two sides of a stereo effect before it (`StageEffect::perChannel`) and runs one channel otherwise. Cost on the P4: 1.1% of
   a block flat, 3.0% with everything on. `test_stages`.
-- Stereo chain: `StageEffect::perChannel` marks an effect that keeps the two sides it is given (the equalizer, the delays). `StageEffect::stereoOutput` marks an effect whose first two output channels differ (the three reverbs, the chorus, a delay with some width). `GuitarChain` runs the fixed stages
+- Stereo chain: `StageEffect::perChannel` marks an effect that keeps the two sides it is given (the equalizer, the delays, the stereo spread). `StageEffect::stereoOutput` marks an effect whose first two output channels differ (the three reverbs, the chorus, the stereo spread, a delay with some width). `GuitarChain` runs the fixed stages
   (trim, gate, amp, cab, EQ) on the first channel alone; the stages get two channels, and `StageSlot::setStereoInput` / `stereoOutput` tell whether they
   differ. A mono effect after a stereo one hears their mean (`StageSlot` writes it into the first channel and copies the effect's output to the others),
   and so does a fixed stage. The output gain runs on two channels while
@@ -962,7 +971,7 @@ One firmware; the mode is configuration (it selects the audio graph, controls an
   absent keys take the type's defaults. The older `whammy` and `processors.whammy` keys are gone.
 - Commands: `SetEffectType(row, type id)` puts a type on an empty slot, replaces the type of a used slot (defaults restored) or removes the stage (empty id);
   `MoveEffect(row, ±1)` moves a stage one place (`guitar::moveStage`: within its zone, across the amp at the edge when the other zone has room). The rows
-  then change; `EffectState::zone` / `position` let a surface follow a stage. Types belong to a category (`guitar::stageCategories`: Drive (Fuzz Maker, Treble Booster, Centaur, Screamer, Super Drive, Big Fuzz, Round Fuzz, Remy Drive, Metal 2, Morning Drive), Delay, Pitch (Pitch, Sequencer and Synth Sequencer), Reverb (Reverb, Ambience and Spring), Mod (Phaser 90, Chorus, Tremolo), Dynamics (Compressor; "Dyn" on the screen), EQ (Equalizer);
+  then change; `EffectState::zone` / `position` let a surface follow a stage. Types belong to a category (`guitar::stageCategories`: Drive (Fuzz Maker, Treble Booster, Centaur, Screamer, Super Drive, Big Fuzz, Round Fuzz, Remy Drive, Metal 2, Morning Drive), Delay, Pitch (Pitch, Sequencer and Synth Sequencer), Reverb (Reverb, Ambience and Spring), Mod (Phaser 90, Chorus, Tremolo, Stereo Spread), Dynamics (Compressor; "Dyn" on the screen), EQ (Equalizer);
   `EffectTypeInfo::category`, `categoryName`, `model`) and the controller lists them grouped by category; `stageMainParams` gives the controls a page shows
   first (a delay's own, the Fuzz Maker's five knobs, the Round Fuzz's fuzz and volume, the Morning Drive's drive, tone and volume, the Treble booster's boost, tone and volume, the Compressor's three, the Phaser 90's speed, the Chorus's and the Tremolo's speed and depth, the
   Equalizer's three bands and volume).

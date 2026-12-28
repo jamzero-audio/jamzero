@@ -18,9 +18,10 @@ env:
   CCACHE_COMPILERCHECK: content  # ESP-IDF writes its compiler specs file again at each build: by date nothing was ever reused
 
 jobs:
+  # Blacksmith's Mac (150 free minutes a month): GitHub is short of Apple silicon ones. macos-26 is GitHub's own
   test:
     name: macOS build
-    runs-on: macos-26
+    runs-on: blacksmith-6vcpu-macos-26
     steps:
       - uses: actions/checkout@v4
       - uses: actions/cache@v4
